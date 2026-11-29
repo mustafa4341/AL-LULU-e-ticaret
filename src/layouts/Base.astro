@@ -46,9 +46,12 @@ interface Props {
 const { baslik, aciklama, gorsel = '/img/logo/paylasim.jpg', aktif, yapisalVeri, kirinti, ogTuru = 'website', urunMeta, altCubuk = false, indekslenmesin = false, sade = false, ozelDuyuru } = Astro.props;
 const k = Astro.locals.katalog;
 const onizleme = Astro.locals.vitrinOnizleme;
-/* Google Tag Manager kimliği (Vercel: GTM_KIMLIGI). Yönetici ve önizleme ziyaretleri ölçülmez. */
+/* Google Tag Manager kimliği (Vercel: GTM_KIMLIGI). Yönetici ve önizleme ziyaretleri ölçülmez.
+   "Sayfa bulunamadı" (gizli panel adresleri dahil) ve /yonetim adresleri de Analytics'e gönderilmez. */
 const gtmHam = process.env.GTM_KIMLIGI ?? import.meta.env.GTM_KIMLIGI ?? '';
-const gtm = /^GTM-[A-Z0-9]{4,12}$/.test(gtmHam) && !onizleme && !Astro.locals.yonetici ? gtmHam : '';
+const olculmez = onizleme || Astro.locals.yonetici || Astro.response.status === 404
+  || Astro.url.pathname === '/yonetim' || Astro.url.pathname.startsWith('/yonetim/');
+const gtm = /^GTM-[A-Z0-9]{4,12}$/.test(gtmHam) && !olculmez ? gtmHam : '';
 const kok = Astro.site ?? new URL(k.site.url);
 const kanonik = new URL(Astro.url.pathname, kok).href;
 const ogGorsel = new URL(gorsel, kok).href;
@@ -108,6 +111,8 @@ const vitrinGecisi = !onizleme && !geriYol.startsWith('/yonetim');
       window.dataLayer = window.dataLayer || [];
       function gtag(){ window.dataLayer.push(arguments); } /* GTM yalnızca "arguments" nesnesini komut sayar */
       gtag('consent', 'default', { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied', wait_for_update: 500 });
+      /* Reklam izni yokken Google isteklerinden reklam tıklama kimlikleri (gclid vb.) çıkarılır */
+      gtag('set', 'ads_data_redaction', true);
       const gizliYol = (yol) => yol.startsWith('/siparis/') ? '/siparis'
         : yol === '/siparis-takip' ? '/siparis-takip'
           : yol === '/odeme' || yol.startsWith('/odeme/') ? '/odeme' : null;
