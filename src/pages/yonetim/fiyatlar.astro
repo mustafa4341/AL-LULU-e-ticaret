@@ -75,7 +75,8 @@ if (Astro.request.method === 'POST') {
         if (r.hata) return `${ad}: fiyatlar okunamadı (${r.hata}).`;
         if (pazaryeriApiDurumu(r.kanal) !== 'canli') return `${ad} test ortamında; gerçek mağaza fiyatı okunmaz.`;
         const red = r.reddedilen.length ? ` ${r.reddedilen.length} fiyat gönderimi reddedildi (${r.reddedilen.slice(0, 2).map((x) => `${x.ad}: ${x.sebep}`).join('; ')}).` : '';
-        return `${ad}: ${r.okunan} ilanın güncel fiyatı okundu.${red}`;
+        const alinan = r.alinan?.length ? ` ${r.alinan.slice(0, 3).join('; ')}${r.alinan.length > 3 ? ` (+${r.alinan.length - 3} ürün)` : ''}.` : '';
+        return `${ad}: ${r.okunan} ilanın güncel fiyatı okundu.${alinan}${red}`;
       });
       return Astro.redirect(`${yol}?gorunum=${donusGorunum}&ok=${encodeURIComponent(parcalar.join(' ').slice(0, 900))}`, 303);
     }
@@ -364,10 +365,11 @@ if (Astro.request.method === 'POST') {
         const hbHedefler = gonderilecekHb.size ? [...gonderilecekHb] : tumHbBagli;
         const istekler: Promise<Awaited<ReturnType<typeof pazaryeriFiyatlariEsitle>>>[] = [];
         if (tyHedefler.length && ['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'))) {
-          istekler.push(pazaryeriFiyatlariEsitle({ kanallar: ['trendyol'], urunIdler: tyHedefler, zararinaOnay }));
+          // Tablo genelinde gönderimde (ürün seçilmeden) Trendyol panelinde elle değiştirilmiş fiyatlar geri ezilmez, panele alınır
+          istekler.push(pazaryeriFiyatlariEsitle({ kanallar: ['trendyol'], urunIdler: tyHedefler, zararinaOnay, disFiyatiAl: !gonderilecekTy.size }));
         }
         if (hbHedefler.length && pazaryeriApiDurumu('hepsiburada') === 'canli') {
-          istekler.push(pazaryeriFiyatlariEsitle({ kanallar: ['hepsiburada'], urunIdler: hbHedefler, zararinaOnay }));
+          istekler.push(pazaryeriFiyatlariEsitle({ kanallar: ['hepsiburada'], urunIdler: hbHedefler, zararinaOnay, disFiyatiAl: !gonderilecekHb.size }));
         }
         if (!istekler.length) {
           parcalar.push('Kanal özel fiyatları kaydedildi (bu sunucuda canlı pazaryeri anahtarı olmadığı için API gönderimi canlı sitede yapılır).');

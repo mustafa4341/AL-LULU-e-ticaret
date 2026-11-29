@@ -451,6 +451,132 @@ try {
     assert(sepetKaynak.includes('return id && buton && etiket && not ? [{ id, buton, etiket, not }] : [];'), 'Yalnızca aktif sepete-ekle butonu olan set kutuları izlenmeli');
   });
 
+  // 14–19. Trendyol panelinde elle değiştirilen fiyat/stok siteye alınmalı (29.11.2026)
+  const disMod = await vite.ssrLoadModule('/src/lib/kanalDisDegisim.ts');
+  const T0 = Date.parse('2026-11-29T10:00:00.000Z');
+  const iso = (ms) => new Date(T0 + ms).toISOString();
+  const DK = 60_000;
+
+  await test('Faz 9.1: Trendyol’da elle değiştirilen fiyat algılanmalı, panelde Trendyol’a özel fiyat olmalı ve hedef olarak kalmalı', () => {
+    const ayar = pazaryeri.bosAyarlar();
+    const k = ayar.kanallar.trendyol;
+    k.urunler.u1 = { satista: true, kod: 'B1', fiyatTakip: true, kanalFiyat: 1000, kanalFiyatTarih: iso(0) };
+    k.ilanlar.u1 = { durum: 'onaylandi', fiyat: undefined };
+    const urun = { id: 'u1', fiyat: 1000, sepetteIndirim: 0 };
+    assert.equal(pazaryeri.kanalHedefFiyati(urun, k).hedef, 1000);
+    // Mağaza sahibi Trendyol panelinde 899 TL yaptı
+    const okuma = disMod.kanalFiyatOkumasi(k.urunler.u1, 899, iso(5 * DK));
+    assert.deepEqual(okuma, { yaz: true, dis: { eski: 1000, yeni: 899 } });
+    const d = kanalFiyat.kanalFiyatiniYaz(k.urunler.u1, 899, iso(5 * DK), { kanal: k, urunId: 'u1', hedef: 1000 });
+    assert.deepEqual(d, { urunId: 'u1', eski: 1000, yeni: 899 });
+    assert.equal(k.urunler.u1.ozelFiyat, 899, 'Trendyol fiyatı panelde Trendyol’a özel fiyat olmalı');
+    assert.equal(k.ilanlar.u1.fiyat, 899, 'İlan taslağındaki fiyat da eşitlenmeli');
+    assert.equal(k.urunler.u1.kanalFiyat, 899);
+    assert.equal(pazaryeri.kanalHedefFiyati(urun, k).hedef, 899, 'Otomatik fiyat takibi artık 899’u hedef almalı, 1000’e geri çekmemeli');
+    assert.equal(urun.fiyat, 1000, 'Web fiyatı değişmemeli (kanal fiyatları ayrı)');
+    // Sonraki okumada aynı fiyat: yeni değişiklik yok
+    assert.equal(disMod.kanalFiyatOkumasi(k.urunler.u1, 899, iso(10 * DK)).dis, undefined);
+  });
+
+  await test('Faz 9.2: Kendi gönderdiğimiz fiyatın gecikmeli/eski okuması kanal tarafı değişiklik sayılmamalı', () => {
+    // Panelden 1000 → 1200 gönderildi, Trendyol kabul etti; ilan listesi bir süre eski 1000’i döndürüyor
+    const e = { satista: true, kod: 'B1', fiyat: 1200, fiyatTarih: iso(0), fiyatOnceki: 1000, fiyatOnay: iso(1 * DK), kanalFiyat: 1200, kanalFiyatTarih: iso(1 * DK) };
+    assert.deepEqual(disMod.kanalFiyatOkumasi(e, 1000, iso(5 * DK)), { yaz: false }, 'Eski okuma yazılmamalı');
+    assert.deepEqual(disMod.kanalFiyatOkumasi(e, 1000, iso(90 * DK)), { yaz: false }, '2 saate kadar gönderim öncesi fiyat eski sayılmalı');
+    assert.equal(disMod.kanalFiyatOkumasi(e, 1200, iso(5 * DK)).dis, undefined, 'Gönderdiğimiz fiyatın gelmesi değişiklik değil');
+    // Gönderimden hemen sonra mağaza sahibi Trendyol’da üçüncü bir fiyat (1150) girdi: bu gerçek değişiklik
+    assert.deepEqual(disMod.kanalFiyatOkumasi(e, 1150, iso(5 * DK)), { yaz: true, dis: { eski: 1200, yeni: 1150 } });
+    // Gönderim sonucu beklenirken değişiklik aranmaz
+    const bekleyen = { ...e, fiyatIstek: 'batch-1', fiyatOnay: undefined, kanalFiyat: 1000 };
+    assert.deepEqual(disMod.kanalFiyatOkumasi(bekleyen, 1100, iso(1 * DK)), { yaz: true });
+    // İlk okuma (önceki kanal fiyatı yok): değişiklik saptanamaz, yalnız yazılır
+    assert.deepEqual(disMod.kanalFiyatOkumasi({ satista: true, kod: 'B2' }, 500, iso(0)), { yaz: true });
+    // Hedefle aynı fiyata elle çekildiyse özel fiyat sabitlenmez (site fiyatını izlemeye devam eder)
+    const k = pazaryeri.bosAyarlar().kanallar.trendyol;
+    k.urunler.u2 = { satista: true, kod: 'B2', kanalFiyat: 900 };
+    assert.equal(kanalFiyat.kanalFiyatiniYaz(k.urunler.u2, 1000, iso(0), { kanal: k, urunId: 'u2', hedef: 1000 }), undefined);
+    assert.equal(k.urunler.u2.ozelFiyat, undefined);
+    assert.equal(k.urunler.u2.kanalFiyat, 1000);
+  });
+
+  await test('Faz 9.3: Panelden "Gönder" son 30 dk’da aynı fiyat gönderilmiş olsa da tekrar göndermeli (kaynak kuralı)', () => {
+    const kaynak = fs.readFileSync(path.join(repoKoku, 'src', 'lib', 'kanalFiyat.ts'), 'utf8');
+    assert(kaynak.includes("otomatik ? sonGonderim < TEKRAR_BEKLE_MS : !!e.fiyatIstek && sonGonderim < 2 * 60_000"), 'Elle gönderimde 30 dk bekleme kuralı yalnız otomatik çalışmaya uygulanmalı');
+    assert(kaynak.includes("const disAl = (s.disFiyatiAl ?? otomatik) && pazaryeriApiDurumu(kanal) === 'canli';"), 'Otomatik takipte kanal tarafı fiyat geri ezilmemeli');
+  });
+
+  await test('Faz 9.4: Trendyol’da elle artırılan stok iki okumayla doğrulanıp sitedeki toplam stoğa alınmalı', () => {
+    const k = pazaryeri.bosAyarlar().kanallar.trendyol;
+    k.urunler.u1 = { satista: true, kod: 'B1', bildirilen: 5, sonHedef: 5 };
+    const hedefler = [{ urunId: 'u1', kod: 'B1', stok: 5 }];
+    // 1. tur: Trendyol’da 5 → 8 yapıldı: aday, geri ezilmez
+    let plan = disMod.disStokPlani(k, hedefler, new Map([['B1', { stok: 8 }]]), T0);
+    assert.deepEqual(plan.map((x) => x.tur), ['aday']);
+    k.urunler.u1.disStok = { stok: 8, tarih: iso(0) };
+    k.urunler.u1.bildirilen = 8;
+    // 2 dk sonra (panelden "Şimdi eşitle"): hâlâ doğrulanıyor
+    plan = disMod.disStokPlani(k, hedefler, new Map([['B1', { stok: 8 }]]), T0 + 2 * DK);
+    assert.deepEqual(plan.map((x) => x.tur), ['bekle']);
+    // 5 dk sonra aynı adet: siteye alınır
+    plan = disMod.disStokPlani(k, hedefler, new Map([['B1', { stok: 8 }]]), T0 + 5 * DK);
+    assert.deepEqual(plan.map((x) => [x.tur, x.kanalda, x.hedef]), [['al', 8, 5]]);
+    // Toplam stok: web’de ödemesi beklenen 1 adet korunur (toplam 6, satılabilir 5 → kanal 8 ise toplam 9)
+    assert.equal(disMod.disStokYeniToplam(6, 5, 8, 0), 9);
+    assert.equal(disMod.disStokYeniToplam(5, 5, 8, 0), 8);
+    assert.equal(disMod.disStokYeniToplam(5, 5, 2, 0), 2, 'Elle azaltma da alınmalı');
+    assert.equal(disMod.disStokYeniToplam(5, 5, 0, 0), 0);
+    assert.equal(disMod.disStokYeniToplam(7, 6, 3, 1), 5, 'Güvenlik payı geri eklenmeli (kanal 3 + pay 1 + ayrılan 1)');
+  });
+
+  await test('Faz 9.5: Siparişle düşen Trendyol stoğu elle değişiklik sanılmamalı; web satışı ve gecikmeli okuma yanlış alınmamalı', () => {
+    const k = pazaryeri.bosAyarlar().kanallar.trendyol;
+    // Sipariş Trendyol stoğunu 5 → 4 düşürdü, sipariş henüz aktarılmadı: yalnız aday (site stoğu değişmez)
+    k.urunler.u1 = { satista: true, kod: 'B1', bildirilen: 5, sonHedef: 5 };
+    let plan = disMod.disStokPlani(k, [{ urunId: 'u1', kod: 'B1', stok: 5 }], new Map([['B1', { stok: 4 }]]), T0);
+    assert.deepEqual(plan.map((x) => x.tur), ['aday']);
+    k.urunler.u1.disStok = { stok: 4, tarih: iso(0) };
+    k.urunler.u1.bildirilen = 4;
+    // Sonraki turda sipariş aktarıldı, site stoğu da 4: adetler eşit, aday silinir (iki kez düşülmez)
+    plan = disMod.disStokPlani(k, [{ urunId: 'u1', kod: 'B1', stok: 4 }], new Map([['B1', { stok: 4 }]]), T0 + 5 * DK);
+    assert.deepEqual(plan.map((x) => x.tur), ['temizle']);
+
+    // Web satışı: site 5 → 4, Trendyol hâlâ 5 (değişmedi) → karar yok, normal akış Trendyol’u 4’e düşürür
+    const k2 = pazaryeri.bosAyarlar().kanallar.trendyol;
+    k2.urunler.u1 = { satista: true, kod: 'B1', bildirilen: 5, sonHedef: 5 };
+    assert.deepEqual(disMod.disStokPlani(k2, [{ urunId: 'u1', kod: 'B1', stok: 4 }], new Map([['B1', { stok: 5 }]]), T0), []);
+
+    // Az önce 3 → 6 gönderdik ve onaylandı; ilan listesi hâlâ eski 3’ü döndürüyor → değişiklik sayılmaz
+    const k3 = pazaryeri.bosAyarlar().kanallar.trendyol;
+    k3.urunler.u1 = { satista: true, kod: 'B1', bildirilen: 6, sonHedef: 6, stokGonderimTarih: iso(0), stokOnceki: 3 };
+    assert.deepEqual(disMod.disStokPlani(k3, [{ urunId: 'u1', kod: 'B1', stok: 6 }], new Map([['B1', { stok: 3 }]]), T0 + 2 * DK), []);
+    // Satışa kapalı ilan (hedef 0) elle değişiklik olarak alınmaz
+    const k4 = pazaryeri.bosAyarlar().kanallar.trendyol;
+    k4.urunler.u1 = { satista: false, kod: 'B1', bildirilen: 0 };
+    assert.deepEqual(disMod.disStokPlani(k4, [{ urunId: 'u1', kod: 'B1', stok: 0 }], new Map([['B1', { stok: 4 }]]), T0), []);
+    // Aday değeri yeniden değişirse süre baştan başlar
+    k.urunler.u1 = { satista: true, kod: 'B1', bildirilen: 8, disStok: { stok: 8, tarih: iso(0) } };
+    plan = disMod.disStokPlani(k, [{ urunId: 'u1', kod: 'B1', stok: 5 }], new Map([['B1', { stok: 9 }]]), T0 + 6 * DK);
+    assert.deepEqual(plan.map((x) => x.tur), ['aday']);
+  });
+
+  await test('Faz 9.6: Senkron akışı: doğrulanan ilan geri ezilmemeli, stok kaydı şema ile uyumlu olmalı ve eşleşmemiş siparişte alma yapılmamalı', () => {
+    const kaynak = fs.readFileSync(path.join(repoKoku, 'src', 'lib', 'pazaryeriSenkron.ts'), 'utf8');
+    assert(kaynak.includes('if (bekletilen.has(k.urunId)) return false;'), 'Doğrulanan ilana bu turda stok gönderilmemeli');
+    assert(kaynak.includes('if (!siparisSorunu) {'), 'Eşleşmemiş/belirsiz siparişte kanal stoğu siteye alınmamalı');
+    assert(kaynak.includes('if (m.surum !== katalog.surum)'), 'Okumadan sonra mağaza değiştiyse alma ertelenmeli');
+    // Yeni alanlar şemadan geçmeli
+    const ayar = pazaryeri.EnvanterAyarSema.parse({
+      kanallar: {
+        trendyol: {
+          urunler: { u1: { satista: true, kod: 'B1', disStok: { stok: 8, tarih: iso(0) }, stokGonderimTarih: iso(0), stokOnceki: 3, fiyatOnceki: 1000 } },
+          bekleyenStok: { id: 'x', tarih: iso(0), kalemler: [{ urunId: 'u1', kod: 'B1', stok: 4, onceki: 3 }] },
+        },
+      },
+    });
+    assert.equal(ayar.kanallar.trendyol.urunler.u1.disStok.stok, 8);
+    assert.equal(ayar.kanallar.trendyol.bekleyenStok.kalemler[0].onceki, 3);
+  });
+
   console.log(`\nSonuç: ${gecen} geçti, ${kalan} başarısız.`);
   if (kalan > 0) process.exitCode = 1;
 } finally {

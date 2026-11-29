@@ -8,8 +8,8 @@
  */
 import { DogrulamaHatasi, gorselKaydet, gorselSil, magazaGuncelle, magazaOku } from './depo';
 import { benzersizKod } from './form';
-import { kodNormal } from './pazaryeri';
-import { PazaryeriApiHatasi } from './pazaryeriApi';
+import { kanalHedefFiyati, kodNormal } from './pazaryeri';
+import { PazaryeriApiHatasi, pazaryeriApiDurumu } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
 import { kanalFiyatiniYaz, trendyolIlanlariniEsle, type IlanEslesmesi } from './kanalFiyat';
 import { BOS_URUN, yayinEksikleri } from './yonetimUrun';
@@ -527,10 +527,17 @@ export async function kanalFiyatlariniKaydet(satirlar: TyKatalogSatiri[]): Promi
   })());
   if (!okunan.length) return;
   const tarih = new Date().toISOString();
+  // Trendyol panelinde elle değiştirilen fiyat panele (Trendyol'a özel fiyat olarak) alınır; yalnız canlı bağlantıda.
+  const canli = pazaryeriApiDurumu('trendyol') === 'canli';
+  const magaza = canli ? await magazaOku().catch(() => undefined) : undefined;
+  const urunMap = new Map((magaza?.urunler ?? []).map((u) => [u.id, u]));
   await envanterAyarlariGuncelle((a) => {
+    const k = a.kanallar.trendyol;
     for (const s of okunan) {
-      const e = a.kanallar.trendyol.urunler[s.urunId!];
-      if (e?.kod === s.barkod) kanalFiyatiniYaz(e, s.fiyat, tarih);
+      const e = k.urunler[s.urunId!];
+      if (e?.kod !== s.barkod) continue;
+      const u = urunMap.get(s.urunId!);
+      kanalFiyatiniYaz(e, s.fiyat, tarih, u && e.satista !== false ? { kanal: k, urunId: s.urunId!, hedef: kanalHedefFiyati(u, k).hedef } : undefined);
     }
   });
 }

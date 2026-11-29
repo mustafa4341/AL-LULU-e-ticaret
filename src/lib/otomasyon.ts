@@ -34,7 +34,18 @@ export type OtomasyonSecenek = {
   yeniIdler?: string[]; gunlukZorla?: boolean; sureMs?: number;
   /** Bu eşitlemede iptal / iade / teslim edilemedi durumuna geçen pazaryeri siparişleri */
   donenler?: { id: string; eski: string; yeni: string }[];
+  /** Eşitlemenin kendi ürettiği günlük satırları (ör. Trendyol panelinde değiştirilip siteye alınan fiyat/stok) */
+  ekOzet?: string[];
 };
+
+/** Otomatik işler çalışamadığında da günlüğe satır ekler ("Bugünkü işler" › son otomatik işler). */
+export async function otomasyonOzetineEkle(satirlar: string[]): Promise<void> {
+  if (!satirlar.length) return;
+  const saat = new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' });
+  await envanterAyarlariGuncelle((a) => {
+    a.otomasyon.sonOzet = [...satirlar.map((x) => `${saat} · ${x}`.slice(0, 300)), ...a.otomasyon.sonOzet].slice(0, 20);
+  });
+}
 
 /** Trendyol iade kalemi durumları (getClaims claimItemStatus) */
 const IADE_DURUMU: Record<string, string> = {
@@ -48,7 +59,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
   const kaldi = () => bitis - Date.now();
   const ayar = await envanterAyarlariOku();
   const ot = ayar.otomasyon;
-  const ozet: string[] = [];
+  const ozet: string[] = [...(o.ekOzet ?? [])];
   const tyBagli = ['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'));
 
   // 1–2. Yeni siparişler

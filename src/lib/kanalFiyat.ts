@@ -17,6 +17,7 @@ import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
 import { finansOku } from './finansDepo';
 import { hbKategori, hedefFiyat, kategoriOnerisi } from './hepsiburadaTarife';
 import { urunGtin } from './urunKimlik';
+import { disFiyatiUygula, kanalFiyatOkumasi } from './kanalDisDegisim';
 
 const TEKRAR_BEKLE_MS = 30 * 60_000;
 /** Otomatik çalışmada kanal fiyatının yarısından fazla düşüş gönderilmez (sitede yazım hatası olabilir); panelden onaylanır. */
@@ -63,6 +64,8 @@ export type KanalFiyatSonucu = {
   bulunamayan: string[];
   /** Kanalın reddettiği önceki fiyat gönderimleri (Trendyol toplu istek sonucu) */
   reddedilen: { ad: string; kod: string; sebep: string }[];
+  /** Kanal panelinde elle değiştirilip panele (kanala özel fiyat olarak) alınan fiyatlar */
+  alinan?: (FiyatFarki & { eski: number })[];
   hata?: string;
 };
 export type FiyatSecenegi = {
@@ -73,25 +76,44 @@ export type FiyatSecenegi = {
   kanallar?: Kanal[];
   /** Panel düğmesi: yalnız bu ürünler (takip açık olmasa da) */
   urunIdler?: string[];
+  /**
+   * Kanal panelinde elle değiştirilmiş fiyat, hedefe geri çekilmek yerine ürünün kanal fiyatı olarak alınsın mı.
+   * Varsayılan: otomatik çalışmada evet; panelde seçilip "Gönder"e basılan ürünlerde hayır (panel fiyatı gönderilir).
+   */
+  disFiyatiAl?: boolean;
 };
 
 const bagliKanallar = () => KANAL_LISTESI.filter((k) => ['canli', 'test'].includes(pazaryeriApiDurumu(k)));
 const yakin = (a: number | undefined, b: number) => a !== undefined && Math.abs(a - b) < 0.005;
 
-/** Kanal fiyat gönderimini kabul ettikten sonra ilan listesi birkaç dakika eski fiyatı döndürebilir; bu süre boyunca onaylı fiyat korunur. */
-const ONAY_KORUMA_MS = 20 * 60_000;
 type KanalUrunKaydi = KanalAyari['urunler'][string];
+export type DisFiyatDegisimi = { urunId: string; eski: number; yeni: number };
 
 /**
  * Kanaldan okunan güncel satış fiyatını ürün kaydına yazar ("Trendyol'da / HB'de şu an").
- * Az önce gönderilip kanalın onayladığı fiyat 20 dk boyunca eski okumayla ezilmez (Trendyol ilan listesi gecikmeli tazelenir).
+ * Az önce gönderilip kanalın onayladığı fiyat 20 dk boyunca gönderim öncesi (gecikmeli) okumayla ezilmez.
+ * `disAl` verilirse ve fiyat kanal panelinden elle değiştirilmişse (ve hedeften farklıysa) ürünün kanala özel fiyatı yapılır:
+ * panelde görünür ve otomatik fiyat takibi onu geri ezmez. Değişiklik döner.
  */
-export function kanalFiyatiniYaz(e: KanalUrunKaydi, fiyat: number | undefined, tarih: string): void {
-  if (fiyat === undefined || !(fiyat > 0)) return;
-  const onay = Date.parse(e.fiyatOnay ?? '');
-  if (e.fiyat !== undefined && !yakin(fiyat, e.fiyat) && Number.isFinite(onay) && Date.parse(tarih) - onay < ONAY_KORUMA_MS) return;
+export function kanalFiyatiniYaz(
+  e: KanalUrunKaydi, fiyat: number | undefined, tarih: string,
+  disAl?: { kanal: Pick<KanalAyari, 'urunler' | 'ilanlar'>; urunId: string; hedef?: number },
+): DisFiyatDegisimi | undefined {
+  const okuma = kanalFiyatOkumasi(e, fiyat, tarih);
+  if (!okuma.yaz || fiyat === undefined) return undefined;
+  if (okuma.dis && disAl && !yakin(okuma.dis.yeni, disAl.hedef ?? -1)) {
+    disFiyatiUygula(disAl.kanal, disAl.urunId, okuma.dis.yeni, tarih);
+    return { urunId: disAl.urunId, ...okuma.dis };
+  }
   e.kanalFiyat = fiyat;
   e.kanalFiyatTarih = tarih;
+  return undefined;
+}
+
+/** Günlük/panel mesajı */
+export function disFiyatMesaji(kanal: Kanal, d: DisFiyatDegisimi, ad: string): string {
+  const para = (n: number) => new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 }).format(n) + ' TL';
+  return `${KANALLAR[kanal]}’da değiştirilen fiyat panele alındı: ${ad} ${para(d.eski)} → ${para(d.yeni)}`;
 }
 
 async function kanalFiyatlariniEsitle(kanal: Kanal, s: FiyatSecenegi, simdi: number): Promise<KanalFiyatSonucu> {
@@ -111,18 +133,30 @@ async function kanalFiyatlariniEsitle(kanal: Kanal, s: FiyatSecenegi, simdi: num
   if (!bagli.length) return sonuc;
   const sinyal = AbortSignal.timeout(30_000);
   const ilanlar = await kanalStokOku(kanal, bagli.map(([, e]) => e.kod!), sinyal);
-  const gonder: (FiyatKalemi & FiyatFarki)[] = [];
+  const gonder: (FiyatKalemi & FiyatFarki & { onceki?: number })[] = [];
   const okunan = new Map<string, number>();
+  const tarih = new Date(simdi).toISOString();
+  // Test (SIT) hesabındaki fiyat gerçek mağazanın fiyatı değildir: kanal tarafı değişiklik yalnız canlıda alınır.
+  const disAl = (s.disFiyatiAl ?? otomatik) && pazaryeriApiDurumu(kanal) === 'canli';
+  const alinan = new Set<string>();
   for (const [urunId, e] of bagli) {
     const u = urunler.get(urunId)!;
     const hedef = kanalHedefFiyati(u, k, simdi).hedef;
     const ilan = ilanlar.get(e.kod!);
     if (!ilan) { sonuc.bulunamayan.push(e.kod!); continue; }
     if (ilan.fiyat !== undefined && ilan.fiyat > 0) okunan.set(urunId, ilan.fiyat);
+    if (disAl) {
+      // Fiyat Trendyol/HB panelinden elle değiştirildiyse geri ezilmez: kanala özel fiyat olarak alınır (kayıt aşağıda).
+      const dis = kanalFiyatOkumasi(e, ilan.fiyat, tarih).dis;
+      if (dis && !yakin(dis.yeni, hedef)) { alinan.add(urunId); continue; }
+    }
     // Trendyol'da üstü çizili (liste) fiyat da satış fiyatına eşitlenir: başka kanalın indirimi esas alınamaz.
     const listeFarkli = kanal === 'trendyol' && ilan.listeFiyati !== undefined && !yakin(ilan.listeFiyati, hedef);
     if (yakin(ilan.fiyat, hedef) && !listeFarkli) { sonuc.ayni++; continue; }
-    if (yakin(e.fiyat, hedef) && e.fiyatTarih && simdi - Date.parse(e.fiyatTarih) < TEKRAR_BEKLE_MS) { sonuc.bekleyen++; continue; }
+    // Aynı fiyat az önce gönderildiyse beklenir. Otomatik çalışma 30 dk bekler; panelden elle "Gönder"e basılınca yalnız
+    // sonucu henüz okunmamış (2 dk'dan yeni) gönderim beklenir. Eskiden 30 dk boyunca "fiyat zaten güncel" deyip göndermiyordu.
+    const sonGonderim = e.fiyatTarih ? simdi - Date.parse(e.fiyatTarih) : Infinity;
+    if (yakin(e.fiyat, hedef) && (otomatik ? sonGonderim < TEKRAR_BEKLE_MS : !!e.fiyatIstek && sonGonderim < 2 * 60_000)) { sonuc.bekleyen++; continue; }
     if (!(hedef > 0)) continue;
     const fark: FiyatFarki = { urunId, ad: `${u.marka} ${u.kisaAd}`, kod: e.kod!, kanalda: ilan.fiyat, site: hedef };
     const hbBilgi = maliyetler[urunId];
@@ -149,26 +183,31 @@ async function kanalFiyatlariniEsitle(kanal: Kanal, s: FiyatSecenegi, simdi: num
       sonuc.onayBekleyen.push({ ...fark, neden: kontrol.mesaj });
       continue;
     }
-    gonder.push({ ...fark, fiyat: hedef });
+    gonder.push({ ...fark, fiyat: hedef, onceki: ilan.fiyat });
   }
   const istekId = gonder.length ? await kanalFiyatGonder(kanal, gonder, ilanlar, sinyal) : undefined;
-  const tarih = new Date(simdi).toISOString();
+  const alinanKayit: (FiyatFarki & { eski: number })[] = [];
   if (gonder.length || okunan.size) {
     await envanterAyarlariGuncelle((a) => {
+      alinanKayit.length = 0; // güncelleme çakışınca yeniden çalışabilir
       const kanalAyari = a.kanallar[kanal];
       for (const [urunId, fiyat] of okunan) {
         const e = kanalAyari.urunler[urunId];
-        if (e) kanalFiyatiniYaz(e, fiyat, tarih);
+        if (!e) continue;
+        const u = urunler.get(urunId);
+        const d = kanalFiyatiniYaz(e, fiyat, tarih, alinan.has(urunId) && u ? { kanal: kanalAyari, urunId, hedef: kanalHedefFiyati(u, kanalAyari, simdi).hedef } : undefined);
+        if (d && u) alinanKayit.push({ urunId, ad: `${u.marka} ${u.kisaAd}`, kod: e.kod ?? '', kanalda: d.yeni, site: d.yeni, eski: d.eski });
       }
       for (const g of gonder) {
         const e = kanalAyari.urunler[g.urunId];
-        if (e?.kod === g.kod) { e.fiyat = g.fiyat; e.fiyatTarih = tarih; e.fiyatIstek = istekId; e.fiyatHata = undefined; e.fiyatOnay = undefined; }
+        if (e?.kod === g.kod) { e.fiyat = g.fiyat; e.fiyatTarih = tarih; e.fiyatIstek = istekId; e.fiyatHata = undefined; e.fiyatOnay = undefined; e.fiyatOnceki = g.onceki; }
         const ilan = kanalAyari.ilanlar[g.urunId];
         if (ilan?.barkod === g.kod) { ilan.sonFiyat = g.fiyat; ilan.sonFiyatTarih = tarih; }
       }
     });
   }
   sonuc.gonderilen = gonder.map(({ urunId, ad, kod, kanalda, site }) => ({ urunId, ad, kod, kanalda, site }));
+  if (alinanKayit.length) sonuc.alinan = alinanKayit;
   return sonuc;
 }
 
@@ -212,7 +251,7 @@ async function fiyatSonuclariniOku(kanal: Kanal, k: { urunler: Record<string, { 
  * (tamOku ise) bağlı tüm ilanların kanaldaki güncel fiyatını kaydeder. Yalnız canlı bağlantıda kanal fiyatı yazılır
  * (test/SIT hesabındaki fiyat gerçek mağazanın fiyatı değildir). Hata fırlatmaz; okunamayan kanalı mesajla döner.
  */
-export async function kanalFiyatlariniYenile(secenek: { kanallar?: Kanal[]; tamOku?: boolean; zamanAsimi?: number } = {}): Promise<{ kanal: Kanal; okunan: number; reddedilen: KanalFiyatSonucu['reddedilen']; hata?: string }[]> {
+export async function kanalFiyatlariniYenile(secenek: { kanallar?: Kanal[]; tamOku?: boolean; zamanAsimi?: number } = {}): Promise<{ kanal: Kanal; okunan: number; reddedilen: KanalFiyatSonucu['reddedilen']; alinan?: string[]; hata?: string }[]> {
   const kanallar = (secenek.kanallar ?? KANAL_LISTESI).filter((k) => bagliKanallar().includes(k));
   const zamanAsimi = secenek.zamanAsimi ?? 15_000;
   return Promise.all(kanallar.map(async (kanal) => {
@@ -225,18 +264,25 @@ export async function kanalFiyatlariniYenile(secenek: { kanallar?: Kanal[]; tamO
       const bagli = Object.entries(ayar.kanallar[kanal].urunler).filter(([, e]) => e.kod && e.satista !== false);
       if (!bagli.length) return { kanal, okunan: 0, reddedilen: bos.reddedilen };
       const ilanlar = await kanalStokOku(kanal, bagli.map(([, e]) => e.kod!), AbortSignal.timeout(zamanAsimi));
+      const urunler = new Map(magaza.urunler.map((u) => [u.id, u]));
       let okunan = 0;
+      const alinan: string[] = [];
       await envanterAyarlariGuncelle((a) => {
         okunan = 0;
+        alinan.length = 0;
         const tarih = new Date().toISOString();
-        for (const e of Object.values(a.kanallar[kanal].urunler)) {
+        const kanalAyari = a.kanallar[kanal];
+        for (const [urunId, e] of Object.entries(kanalAyari.urunler)) {
           const ilan = e.kod ? ilanlar.get(e.kod) : undefined;
           if (!ilan?.fiyat) continue;
-          kanalFiyatiniYaz(e, ilan.fiyat, tarih);
+          const u = urunler.get(urunId);
+          // Trendyol/HB panelinde elle değiştirilen fiyat panele kanala özel fiyat olarak alınır
+          const d = kanalFiyatiniYaz(e, ilan.fiyat, tarih, u && e.satista !== false ? { kanal: kanalAyari, urunId, hedef: kanalHedefFiyati(u, kanalAyari).hedef } : undefined);
+          if (d) alinan.push(disFiyatMesaji(kanal, d, adlar.get(urunId) ?? urunId));
           okunan++;
         }
       });
-      return { kanal, okunan, reddedilen: bos.reddedilen };
+      return { kanal, okunan, reddedilen: bos.reddedilen, alinan };
     } catch (e) {
       return { kanal, okunan: 0, reddedilen: bos.reddedilen, hata: e instanceof PazaryeriApiHatasi ? e.message : e instanceof Error ? e.message.slice(0, 200) : 'Kanal fiyatları okunamadı.' };
     }
@@ -261,6 +307,7 @@ export function fiyatOzeti(sonuclar: KanalFiyatSonucu[]): string[] {
     const ad = KANALLAR[s.kanal];
     if (s.hata) { satir.push(`${ad} fiyat: ${s.hata}`); continue; }
     const degisim = (g: FiyatFarki) => yakin(g.kanalda, g.site) ? `${g.ad} üstü çizili fiyat kaldırıldı` : `${g.ad} ${para(g.kanalda)} → ${para(g.site)}`;
+    for (const g of s.alinan ?? []) satir.push(disFiyatMesaji(s.kanal, { urunId: g.urunId, eski: g.eski, yeni: g.site }, g.ad));
     if (s.gonderilen.length) satir.push(`${ad}: ${s.gonderilen.length} ürünün fiyatı gönderildi (${s.gonderilen.slice(0, 3).map(degisim).join('; ')}${s.gonderilen.length > 3 ? '…' : ''})`);
     if (s.onayBekleyen.length) satir.push(`${ad}: ${s.onayBekleyen.length} üründe fiyat otomatik gönderilmedi (${s.onayBekleyen.slice(0, 3).map((g) => `${g.ad}: ${g.neden ?? 'onay gerekli'}`).join('; ')}). Kontrol edip Satış kanalları › Ürün eşleştirme'de “Fiyatı şimdi gönder” düğmesine basın.`);
     if (s.reddedilen.length) satir.push(`${ad} ${s.reddedilen.length} ürünün fiyatını kabul etmedi (${s.reddedilen.slice(0, 3).map((r) => `${r.ad}: ${r.sebep}`).join('; ')}).`);

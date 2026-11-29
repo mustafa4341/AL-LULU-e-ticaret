@@ -309,7 +309,8 @@ const KanalAyarSema = z.object({
   sonStokHata: z.string().optional(),
   bekleyenStok: z.object({
     id: z.string(), tarih: z.string(),
-    kalemler: z.array(z.object({ urunId: z.string(), kod: z.string(), stok: z.number().int().min(0) })),
+    /** onceki: gönderim anında kanalda okunan adet (gecikmeli ilan listesini kanal tarafı değişiklik sanmamak için) */
+    kalemler: z.array(z.object({ urunId: z.string(), kod: z.string(), stok: z.number().int().min(0), onceki: z.number().int().min(0).optional() })),
   }).optional(),
   /** Excel sütun eşleştirmesi: alan → başlığın normal() hali */
   sutunlar: z.record(z.string(), z.string()).default({}),
@@ -355,6 +356,16 @@ const KanalAyarSema = z.object({
     fiyatHata: z.string().max(300).optional(),
     /** Kanalın gönderilen fiyatı kabul ettiği an (toplu istek sonucu "başarılı"). İlan listesi birkaç dakika eski fiyatı döndürebilir. */
     fiyatOnay: z.string().optional(),
+    /** Fiyat gönderilirken kanalda okunan (eski) fiyat: onaydan sonra gecikmeli gelen bu değer kanal tarafı değişiklik sayılmaz */
+    fiyatOnceki: z.number().nonnegative().optional(),
+    /** Son stok gönderiminin kanalca onaylandığı an ve gönderim öncesi kanaldaki adet (gecikmeli okuma ayrımı) */
+    stokGonderimTarih: z.string().optional(),
+    stokOnceki: z.number().int().min(0).optional(),
+    /**
+     * Kanal panelinden (ör. Trendyol satıcı paneli) elle değiştirilmiş görünen stok (29.11.2026): ilk okumada aday olur,
+     * birkaç dakika sonra (aradaki siparişler aktarıldıktan sonra) aynı adet yine okunursa sitedeki ortak stoğa alınır.
+     */
+    disStok: z.object({ stok: z.number().int().min(0), tarih: z.string() }).optional(),
   })).default({}),
   /** Kanal genel fiyat kuralı: 0 bırakılırsa sitedeki son fiyat birebir kullanılır. */
   fiyatKurali: bosIseVarsayilan(z.object({

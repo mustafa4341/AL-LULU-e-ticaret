@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { arkaPlanda } from './arkaPlan';
-import { DogrulamaHatasi, magazaOku, siparisleriOku, supabaseIstemci, webAyrilanAdetleri } from './depo';
-import { eslesmeyenVar, fazlaSatisVar, KANALLAR, KANAL_LISTESI, kanalHedefStok, type EnvanterAyarlari, type Kanal, type KanalAyari } from './pazaryeri';
+import { DogrulamaHatasi, magazaGuncelle, magazaOku, siparisleriOku, supabaseIstemci, webAyrilanAdetleri } from './depo';
+import { eslesmeyenVar, fazlaSatisVar, KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kanalHedefStok, type EnvanterAyarlari, type Kanal, type KanalAyari } from './pazaryeri';
 import {
   kanalSiparisAl, kanalStokGonder, kanalStokOku, kanalStokSonucu, otomatikStokYazmaAcik, pazaryeriApiDurumu,
   PazaryeriApiHatasi, pazaryeriOrtam, type StokKalemi,
 } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriAktar, pazaryeriSiparisleriOku } from './pazaryeriDepo';
-import { otomatikIsler } from './otomasyon';
-import { kanalFiyatiniYaz } from './kanalFiyat';
+import { otomasyonOzetineEkle, otomatikIsler } from './otomasyon';
+import { disFiyatMesaji, kanalFiyatiniYaz } from './kanalFiyat';
+import { disStokPlani, disStokYeniToplam, type DisStokKarari } from './kanalDisDegisim';
 
 type KanalSonucu = { siparis?: number; stok?: number; hata?: string; stokHata?: string };
 type SenkronSonucu = { durum: 'tamam' | 'bekliyor' | 'kapali' | 'hata'; kanallar: Partial<Record<Kanal, KanalSonucu>>; otomasyon?: string[] };
@@ -61,6 +62,7 @@ async function katalogStogu() {
     surum: magaza.surum,
     satilabilir: new Map(magaza.urunler.map((u) => [u.id, Math.max(0, u.stok - (ayrilan.get(u.id) ?? 0))])),
     urunAdlari: new Map(magaza.urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`])),
+    urunler: new Map(magaza.urunler.map((u) => [u.id, u])),
   };
 }
 
@@ -137,6 +139,10 @@ async function stokSonuclandir(kanal: Kanal, bekleyen: BekleyenStok, sinyal: Abo
         urun.bildirilen = k.stok;
         urun.sonHedef = k.stok;
         urun.tarih = tarih;
+        // İlan listesi birkaç dakika eski adedi döndürebilir: o adet kanal panelinden elle değişiklik sayılmaz
+        urun.stokGonderimTarih = tarih;
+        urun.stokOnceki = k.onceki;
+        delete urun.disStok;
       }
     }
     delete a.bekleyenStok;
@@ -166,17 +172,24 @@ async function stokHazirla(kanal: Kanal, a: KanalAyari, katalog: Awaited<ReturnT
 
 async function stokYayimla(
   kanal: Kanal, a: KanalAyari, hazir: Awaited<ReturnType<typeof stokHazirla>>, artisEngeli: boolean, sinyal: AbortSignal,
-  artisiZorla = false,
+  artisiZorla = false, bekletilen: ReadonlySet<string> = new Set(), ozet: string[] = [],
 ) {
   const { katalog, hedefler, ilanlar, uyarilar, notlar } = hazir;
   const uyariMetni = uyarilar.length
     ? `Atlanan eşleşme (${uyarilar.length}): ${uyarilar.slice(0, 3).join('; ')}${uyarilar.length > 3 ? '…' : ''}. Servis Tanılama ekranından düzeltin.`
     : undefined;
-  const notMetni = notlar.length
-    ? `${KANALLAR[kanal]}’da henüz onaylı ilanı görünmeyen ${notlar.length} bağlı ürün: ${notlar.slice(0, 4).join('; ')}${notlar.length > 4 ? '…' : ''}. İlan onaylanınca stoğu kendiliğinden eşitlenir.`
-    : null;
+  const notMetni = [
+    notlar.length
+      ? `${KANALLAR[kanal]}’da henüz onaylı ilanı görünmeyen ${notlar.length} bağlı ürün: ${notlar.slice(0, 4).join('; ')}${notlar.length > 4 ? '…' : ''}. İlan onaylanınca stoğu kendiliğinden eşitlenir.`
+      : '',
+    bekletilen.size
+      ? `${KANALLAR[kanal]} panelinde stoğu değiştirilen ${bekletilen.size} ilan algılandı (${[...bekletilen].slice(0, 3).map((id) => katalog.urunAdlari.get(id) ?? id).join('; ')}${bekletilen.size > 3 ? '…' : ''}); aradaki siparişler aktarılınca birkaç dakika içinde sitedeki stoğa alınacak.`
+      : '',
+  ].filter(Boolean).join(' ') || null;
   const artisAcik = !artisEngeli && (artisiZorla || pazaryeriOrtam('PAZARYERI_STOK_ARTIR') === '1');
   const degisen = hedefler.filter((k) => {
+    // Kanal panelinde elle değiştirilen adet doğrulanıyor: geri ezilmez (doğrulanınca ortak stoğa alınır)
+    if (bekletilen.has(k.urunId)) return false;
     const gercek = ilanlar.get(k.kod)!.stok;
     const onceki = a.urunler[k.urunId]?.sonHedef;
     if (gercek > k.stok) return true;
@@ -185,7 +198,9 @@ async function stokYayimla(
   }).slice(0, 1000);
   if (hedefler.length) {
     const canliKanal = pazaryeriApiDurumu(kanal) === 'canli';
+    const fiyatMesajlari: string[] = [];
     await kanalAyariYaz(kanal, (taze) => {
+      fiyatMesajlari.length = 0; // güncelleme çakışınca yeniden çalışabilir
       const tarih = new Date().toISOString();
       for (const k of hedefler) {
         const urun = taze.urunler[k.urunId];
@@ -196,9 +211,15 @@ async function stokYayimla(
         if (urun.bildirilen === k.stok) urun.sonHedef = k.stok;
         // Aynı okumada gelen kanal fiyatı da saklanır: panelde "Trendyol'da / HB'de şu an" her 5 dakikada tazelenir.
         // Test (SIT/stage) hesabındaki fiyat gerçek mağazanın fiyatı olmadığı için yalnız canlı bağlantıda yazılır.
-        if (canliKanal) kanalFiyatiniYaz(urun, ilan.fiyat, tarih);
+        // Kanal panelinde elle değiştirilen fiyat panele (kanala özel fiyat olarak) alınır; takip açıksa da geri ezilmez.
+        if (canliKanal) {
+          const u = katalog.urunler.get(k.urunId);
+          const d = kanalFiyatiniYaz(urun, ilan.fiyat, tarih, u && urun.satista !== false ? { kanal: taze, urunId: k.urunId, hedef: kanalHedefFiyati(u, taze).hedef } : undefined);
+          if (d) fiyatMesajlari.push(disFiyatMesaji(kanal, d, katalog.urunAdlari.get(k.urunId) ?? k.urunId));
+        }
       }
     });
+    ozet.push(...fiyatMesajlari);
   }
   if (!degisen.length) {
     const farkVar = hedefler.some((k) => ilanlar.get(k.kod)!.stok < k.stok);
@@ -214,7 +235,7 @@ async function stokYayimla(
     || JSON.stringify(hedefler) !== JSON.stringify(tazeOnayliHedefler)) {
     throw new PazaryeriApiHatasi('Stok veya kanal ayarları güncellendi. Bir sonraki senkron bekleniyor.');
   }
-  const bekleyen = { id: GONDERIM_BEKLENIYOR, tarih: new Date().toISOString(), kalemler: degisen };
+  const bekleyen = { id: GONDERIM_BEKLENIYOR, tarih: new Date().toISOString(), kalemler: degisen.map((k) => ({ ...k, onceki: ilanlar.get(k.kod)?.stok })) };
   // Dış istek kesilirse işlem sonucunu tahmin edip aynı kanala yeni bir toplu istek gönderme.
   await bekleyenSatiriYaz(kanal, undefined, bekleyen);
   let id: string;
@@ -229,6 +250,96 @@ async function stokYayimla(
   await bekleyenSatiriYaz(kanal, bekleyen, { ...bekleyen, id });
   await stokHatasiYaz(kanal, uyariMetni, notMetni);
   return undefined;
+}
+
+type Hazir = Awaited<ReturnType<typeof stokHazirla>>;
+
+/**
+ * Kanal panelinde (ör. Trendyol satıcı paneli) elle değiştirilen stokları sitedeki ortak stoğa alır (29.11.2026).
+ * İlk görülen değişiklik aday olur ve o ilana stok gönderilmez; birkaç dakika sonra aynı adet yine okunursa (aradaki
+ * siparişler aktarılmışken) fark sitedeki stoğa yazılır. Diğer kanallar bu turda yeni ortak stokla eşitlenir.
+ * Döner: bu turda stok gönderilmeyecek (doğrulanan) ürünler.
+ */
+export async function disStoklariIsle(hazirlar: Map<Kanal, Hazir>, ozet: string[]): Promise<Map<Kanal, Set<string>>> {
+  const bekletilen = new Map<Kanal, Set<string>>();
+  if (!hazirlar.size) return bekletilen;
+  const simdi = Date.now();
+  const ayar = await envanterAyarlariOku();
+  const planlar = new Map<Kanal, DisStokKarari[]>();
+  for (const [kanal, h] of hazirlar) {
+    const plan = disStokPlani(ayar.kanallar[kanal], h.hedefler, h.ilanlar, simdi);
+    if (plan.length) planlar.set(kanal, plan);
+  }
+  if (!planlar.size) return bekletilen;
+  const katalog = [...hazirlar.values()][0]!.katalog;
+  // Aynı ürün iki kanalda birden değiştiyse bu turda yalnız biri alınır; diğeri sonraki turda yeniden değerlendirilir.
+  const alinacak = new Map<string, { kanal: Kanal; karar: DisStokKarari }>();
+  for (const [kanal, plan] of planlar) for (const k of plan) if (k.tur === 'al' && !alinacak.has(k.urunId)) alinacak.set(k.urunId, { kanal, karar: k });
+  const alinan: { kanal: Kanal; urunId: string; eski: number; yeni: number }[] = [];
+  /** Site stoğu zaten bu adede denk (alınacak fark yok) */
+  const esit = new Set<string>();
+  if (alinacak.size) {
+    const kanalAdlari = [...new Set([...alinacak.values()].map((x) => KANALLAR[x.kanal]))].join(' / ');
+    try {
+      await magazaGuncelle((m) => {
+        alinan.length = 0;
+        esit.clear();
+        // Okumadan sonra stok değiştiyse (web satışı, panel) hesap eskidir: sonraki turda yeniden denenir.
+        if (m.surum !== katalog.surum) throw new DogrulamaHatasi(['Mağaza bu sırada değişti.']);
+        for (const [urunId, { kanal, karar }] of alinacak) {
+          const u = m.urunler.find((x) => x.id === urunId);
+          if (!u) continue;
+          const yeni = disStokYeniToplam(u.stok, katalog.satilabilir.get(urunId) ?? 0, karar.kanalda, ayar.kanallar[kanal].guvenlikPayi);
+          if (yeni === u.stok) { esit.add(`${kanal}:${urunId}`); continue; }
+          alinan.push({ kanal, urunId, eski: u.stok, yeni });
+          u.stok = yeni;
+        }
+        if (!alinan.length) throw new DogrulamaHatasi(['Değişiklik yok.']);
+      }, `${kanalAdlari} panelinde elle değiştirilen stok siteye alındı`);
+    } catch (e) {
+      if (!(e instanceof DogrulamaHatasi)) throw e;
+      alinan.length = 0;
+      if (e.hatalar[0] !== 'Değişiklik yok.') esit.clear();
+    }
+  }
+  const tamam = new Set([...alinan.map((x) => `${x.kanal}:${x.urunId}`), ...esit]);
+  const tarih = new Date(simdi).toISOString();
+  await envanterAyarlariGuncelle((a) => {
+    for (const [kanal, plan] of planlar) {
+      const k = a.kanallar[kanal];
+      for (const karar of plan) {
+        const e = k.urunler[karar.urunId];
+        if (!e || e.kod !== karar.kod) continue;
+        if (karar.tur === 'temizle') delete e.disStok;
+        else if (karar.tur === 'aday') e.disStok = { stok: karar.kanalda, tarih };
+        else if (karar.tur === 'al' && tamam.has(`${kanal}:${karar.urunId}`)) {
+          // Alındı: kanal adedi artık ortak stokla aynı
+          delete e.disStok;
+          e.bildirilen = karar.kanalda;
+          e.sonHedef = karar.kanalda;
+        }
+      }
+    }
+  });
+  for (const [kanal, plan] of planlar) {
+    const set = new Set<string>();
+    for (const karar of plan) {
+      if (karar.tur === 'aday' || karar.tur === 'bekle' || (karar.tur === 'al' && !tamam.has(`${kanal}:${karar.urunId}`))) set.add(karar.urunId);
+    }
+    if (set.size) bekletilen.set(kanal, set);
+  }
+  for (const x of alinan) {
+    ozet.push(`${KANALLAR[x.kanal]} panelinde değiştirilen stok siteye alındı: ${katalog.urunAdlari.get(x.urunId) ?? x.urunId} ${x.eski} → ${x.yeni} adet`);
+  }
+  if (alinan.length) {
+    // Yeni ortak stokla tüm kanalların hedefleri yeniden hesaplanır (kanaldaki adetler aynı okumadan)
+    const [yeniKatalog, yeniAyar] = await Promise.all([katalogStogu(), envanterAyarlariOku()]);
+    for (const [kanal, h] of hazirlar) {
+      h.katalog = yeniKatalog;
+      h.hedefler = stokHedefleri(kanal, yeniAyar.kanallar[kanal], yeniKatalog.satilabilir, yeniKatalog.urunAdlari).hedefler.filter((k) => h.ilanlar.has(k.kod));
+    }
+  }
+  return bekletilen;
 }
 
 export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bildirim', gunlukZorla = false): Promise<SenkronSonucu> {
@@ -249,6 +360,8 @@ export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bi
   if (!kilit.data) return { durum: 'bekliyor', kanallar };
 
   const baslangic0 = Date.now();
+  /** Kanal panelinde elle değiştirilip siteye alınan fiyat/stok satırları (otomatik işler günlüğüne yazılır) */
+  const disOzet: string[] = [];
   const yeniIdler: string[] = [];
   const donenler: { id: string; eski: string; yeni: string }[] = [];
   try {
@@ -310,14 +423,26 @@ export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bi
             await stokHatasiniKaydet(kanal, e);
           }
         }));
-        const artisEngeli = !tumKanallarTamam || hazirlar.size !== canliBagli.length || [...hazirlar.values()].some((h) => !h.hedefler.length) || siparisler.some((s) =>
+        const siparisSorunu = siparisler.some((s) =>
           eslesmeyenVar(s) || fazlaSatisVar(s) || (!s.stokDisi && s.kalemler.some((k) => k.durum === 'bilinmiyor')));
+        // Kanal panelinde elle değiştirilen stok siteye alınır. Eşleşmemiş / stoğu belirsiz sipariş varken yapılmaz:
+        // o siparişin düşüşü kanalda görünür ama sitede yoktur, sonra eşleştirilince iki kez düşülürdü.
+        let bekletilen = new Map<Kanal, Set<string>>();
+        if (!siparisSorunu) {
+          try {
+            bekletilen = await disStoklariIsle(hazirlar, disOzet);
+          } catch (e) {
+            console.error('[pazaryeri] Kanalda değişen stok işlenemedi:', e instanceof Error ? e.message : e);
+          }
+        }
+        const artisEngeli = !tumKanallarTamam || hazirlar.size !== canliBagli.length || [...hazirlar.values()].some((h) => !h.hedefler.length) || siparisSorunu;
+        const guncelAyar = bekletilen.size || disOzet.length ? await envanterAyarlariOku() : ayar;
         for (const kanal of yazilacak) {
           try {
-            const a = ayar.kanallar[kanal];
+            const a = guncelAyar.kanallar[kanal];
             const hazir = hazirlar.get(kanal);
             const stok = a.bekleyenStok ? await stokSonuclandir(kanal, a.bekleyenStok, sinyal)
-              : hazir ? await stokYayimla(kanal, a, hazir, artisEngeli, sinyal, tetikleyen === 'panel') : undefined;
+              : hazir ? await stokYayimla(kanal, a, hazir, artisEngeli, sinyal, tetikleyen === 'panel', bekletilen.get(kanal), disOzet) : undefined;
             if (stok !== undefined) kanallar[kanal] = { ...kanallar[kanal], stok };
           } catch (e) {
             await stokHatasiniKaydet(kanal, e);
@@ -329,7 +454,8 @@ export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bi
     // Otomatik işler (bildirim, fatura iletimi, günlük hakediş…). Süre kalmadıysa bir sonraki çalışmaya kalır.
     let otomasyon: string[] | undefined;
     const kalan = 52_000 - (Date.now() - baslangic0);
-    if (kalan > 6000) otomasyon = await otomatikIsler({ yeniIdler, donenler, sureMs: kalan - 2000, gunlukZorla: tetikleyen === 'panel' && gunlukZorla }).catch(() => undefined);
+    if (kalan > 6000) otomasyon = await otomatikIsler({ yeniIdler, donenler, ekOzet: disOzet, sureMs: kalan - 2000, gunlukZorla: tetikleyen === 'panel' && gunlukZorla }).catch(() => undefined);
+    if (!otomasyon && disOzet.length) await otomasyonOzetineEkle(disOzet).catch(() => undefined);
     return { durum: hataVar ? 'hata' : 'tamam', kanallar, otomasyon };
   } finally {
     try {
