@@ -4,21 +4,24 @@
  * KVKK: Analitik çerezler kullanıcı "Kabul et" demeden ÇALIŞMAZ; GTM betiği hiç yüklenmez.
  * Kabul / Reddet eşit görünür. Tercih bu cihazda 12 ay saklanır; alt bilgideki "Çerez tercihleri"nden değiştirilir.
  * Yalnızca GTM_KIMLIGI (ör. GTM-ABC1234) tanımlıysa gösterilir; tanımlı değilse sitede hiçbir analitik çerez yoktur.
+ * Reklam (Google Ads, AW-…) ayrı izindir: yalnız "Reklam" onayı verilirse gtag.js yüklenir ve ad_* izinleri açılır.
  */
+const ADS_KIMLIGI = 'AW-18597878937';
 interface Props { gtm: string }
 const { gtm } = Astro.props;
 ---
-<div class="cerez" data-cerez data-gtm={gtm} hidden role="dialog" aria-modal="false" aria-labelledby="cerez-baslik">
+<div class="cerez" data-cerez data-gtm={gtm} data-ads={ADS_KIMLIGI} hidden role="dialog" aria-modal="false" aria-labelledby="cerez-baslik">
   <div class="cerez__kutu">
     <p class="cerez__baslik" id="cerez-baslik">Çerez tercihleri</p>
     <p class="cerez__metin">
-      Sitenin çalışması için gerekli olanlar dışında, yalnızca izin verirseniz <strong>analitik çerezler</strong> kullanırız.
-      Bunlar sitenin nasıl kullanıldığını anlamamıza yardımcı olur. Reklam çerezi kullanmıyoruz.
+      Sitenin çalışması için gerekli olanlar dışında, yalnızca izin verirseniz <strong>analitik</strong> ve <strong>reklam çerezleri</strong> kullanırız.
+      Bunlar sitenin nasıl kullanıldığını ve Google reklamlarımızın işe yarayıp yaramadığını ölçmemize yardımcı olur.
       <a href="/yasal/gizlilik-ve-cerez-politikasi">Ayrıntılar</a>
     </p>
     <div class="cerez__tercihler" data-cerez-tercihler hidden>
       <label class="cerez__secim"><input type="checkbox" checked disabled /> <span><strong>Zorunlu</strong> — sepet ve sipariş için gerekli, kapatılamaz</span></label>
       <label class="cerez__secim"><input type="checkbox" data-cerez-analitik /> <span><strong>Analitik</strong> — ziyaret istatistikleri (Google Analytics)</span></label>
+      <label class="cerez__secim"><input type="checkbox" data-cerez-reklam /> <span><strong>Reklam</strong> — Google reklamlarından gelen ziyaret ve siparişlerin ölçümü (Google Ads)</span></label>
     </div>
     <div class="cerez__butonlar">
       <button type="button" class="cerez__btn" data-cerez-red>Reddet</button>
@@ -34,7 +37,8 @@ const { gtm } = Astro.props;
   const SURE = 365 * 24 * 60 * 60 * 1000;
   const kutu = document.querySelector<HTMLElement>('[data-cerez]');
   const gtm = kutu?.dataset.gtm ?? '';
-  type Tercih = { analitik: boolean; t: number };
+  const ads = kutu?.dataset.ads ?? '';
+  type Tercih = { analitik: boolean; reklam?: boolean; t: number };
 
   function oku(): Tercih | null {
     try {
@@ -44,12 +48,28 @@ const { gtm } = Astro.props;
   }
   function gtag(..._a: unknown[]) { (window as unknown as { dataLayer: unknown[] }).dataLayer.push(arguments); }
 
+  let jsGonderildi = false;
+  function gtagBaslat() { if (!jsGonderildi) { jsGonderildi = true; gtag('js', new Date()); } }
+
+  let reklamYuklendi = false;
+  function reklamYukle() {
+    if (reklamYuklendi || !/^AW-\d{6,15}$/.test(ads)) return;
+    reklamYuklendi = true;
+    gtag('consent', 'update', { ad_storage: 'granted', ad_user_data: 'granted', ad_personalization: 'granted' });
+    gtagBaslat();
+    gtag('config', ads);
+    const s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(ads);
+    document.head.appendChild(s);
+  }
+
   let yuklendi = false;
   function gtmYukle() {
     if (yuklendi || !/^GTM-[A-Z0-9]{4,12}$/.test(gtm)) return;
     yuklendi = true;
     gtag('consent', 'update', { analytics_storage: 'granted' });
-    gtag('js', new Date());
+    gtagBaslat();
     window.dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' });
     const s = document.createElement('script');
     s.async = true;
@@ -57,10 +77,10 @@ const { gtm } = Astro.props;
     document.head.appendChild(s);
     document.dispatchEvent(new Event('allulu:analitik-izin'));
   }
-  function analitikCerezleriSil() {
+  function cerezleriSil(kalip: RegExp) {
     for (const c of document.cookie.split(';')) {
       const ad = c.split('=')[0].trim();
-      if (/^(_ga|_gid|_gat)/.test(ad)) {
+      if (kalip.test(ad)) {
         for (const alan of [location.hostname, '.' + location.hostname.replace(/^www\./, '')]) {
           document.cookie = `${ad}=; Max-Age=0; path=/; domain=${alan}`;
         }
@@ -68,17 +88,25 @@ const { gtm } = Astro.props;
       }
     }
   }
-  function kaydet(analitik: boolean) {
+  function kaydet(analitik: boolean, reklam: boolean) {
     const onceki = oku();
-    try { localStorage.setItem(ANAHTAR, JSON.stringify({ analitik, t: Date.now() })); } catch { /* gizli pencere */ }
+    try { localStorage.setItem(ANAHTAR, JSON.stringify({ analitik, reklam, t: Date.now() })); } catch { /* gizli pencere */ }
     if (kutu) kutu.hidden = true;
+    let yenile = false;
     if (analitik) gtmYukle();
     else {
       gtag('consent', 'update', { analytics_storage: 'denied' });
-      analitikCerezleriSil();
-      // GTM bu sayfada yüklendiyse durdurmanın kesin yolu sayfayı yenilemektir
-      if (yuklendi || onceki?.analitik) location.reload();
+      cerezleriSil(/^(_ga|_gid|_gat)/);
+      yenile ||= yuklendi || !!onceki?.analitik;
     }
+    if (reklam) reklamYukle();
+    else {
+      gtag('consent', 'update', { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' });
+      cerezleriSil(/^(_gcl|_gac)/);
+      yenile ||= reklamYuklendi || !!onceki?.reklam;
+    }
+    // Etiket bu sayfada yüklendiyse durdurmanın kesin yolu sayfayı yenilemektir
+    if (yenile) location.reload();
   }
   function ac(tercihlerle = false) {
     if (!kutu) return;
@@ -86,6 +114,8 @@ const { gtm } = Astro.props;
     const t = oku();
     const kutucuk = kutu.querySelector<HTMLInputElement>('[data-cerez-analitik]');
     if (kutucuk) kutucuk.checked = t?.analitik ?? false;
+    const reklamKutu = kutu.querySelector<HTMLInputElement>('[data-cerez-reklam]');
+    if (reklamKutu) reklamKutu.checked = t?.reklam ?? false;
     kutu.querySelector<HTMLElement>('[data-cerez-tercihler]')!.hidden = !tercihlerle;
     kutu.querySelector<HTMLElement>('[data-cerez-kaydet]')!.hidden = !tercihlerle;
     kutu.querySelector<HTMLElement>('[data-cerez-yonet]')!.hidden = tercihlerle;
@@ -102,12 +132,18 @@ const { gtm } = Astro.props;
 
   if (kutu && gtm) {
     const t = oku();
-    if (t) { if (t.analitik) gtmYukle(); } else ac();
-    kutu.querySelector('[data-cerez-kabul]')?.addEventListener('click', () => kaydet(true));
-    kutu.querySelector('[data-cerez-red]')?.addEventListener('click', () => kaydet(false));
+    if (t) {
+      if (t.analitik) gtmYukle();
+      if (t.reklam) reklamYukle();
+      // Reklam seçeneği eklenmeden önce karar verenlere bir kez daha sorulur
+      if (t.reklam === undefined) ac();
+    } else ac();
+    kutu.querySelector('[data-cerez-kabul]')?.addEventListener('click', () => kaydet(true, true));
+    kutu.querySelector('[data-cerez-red]')?.addEventListener('click', () => kaydet(false, false));
     kutu.querySelector('[data-cerez-yonet]')?.addEventListener('click', () => ac(true));
     kutu.querySelector('[data-cerez-kaydet]')?.addEventListener('click', () =>
-      kaydet(!!kutu.querySelector<HTMLInputElement>('[data-cerez-analitik]')?.checked));
+      kaydet(!!kutu.querySelector<HTMLInputElement>('[data-cerez-analitik]')?.checked,
+        !!kutu.querySelector<HTMLInputElement>('[data-cerez-reklam]')?.checked));
     document.querySelectorAll<HTMLElement>('[data-cerez-ac]').forEach((b) => {
       b.hidden = false;
       b.addEventListener('click', (e) => { e.preventDefault(); ac(true); });
