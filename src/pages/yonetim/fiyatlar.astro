@@ -6,9 +6,10 @@ import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { finansPara, paraOku } from '../../lib/finans';
 import { finansOku, hbUrunleriGuncelle } from '../../lib/finansDepo';
 import { metin } from '../../lib/form';
-import { fiyatGuvenlikKontrolu, fiyatOzeti, pazaryeriFiyatlariEsitle } from '../../lib/kanalFiyat';
+import { fiyatGuvenlikKontrolu, fiyatOzeti, kanalFiyatlariniYenile, pazaryeriFiyatlariEsitle } from '../../lib/kanalFiyat';
 import { KARGO_FIRMALARI, hbKategori, hedefFiyat, kargoUcreti, kategoriOnerisi, satisHesabi } from '../../lib/hepsiburadaTarife';
-import { bosAyarlar, kanalHedefFiyati } from '../../lib/pazaryeri';
+import { hbKomisyonlariniGuncelle } from '../../lib/hepsiburadaKomisyon';
+import { KANAL_LISTESI, KANALLAR, bosAyarlar, kanalHedefFiyati, type KanalAyari } from '../../lib/pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../lib/pazaryeriDepo';
 import { stokDegisimiKuyrugaAl } from '../../lib/pazaryeriSenkron';
@@ -52,6 +53,31 @@ if (Astro.request.method === 'POST') {
         ? `${degisen.length} ürünün Trendyol komisyon oranı güncellendi.`
         : 'Trendyol komisyon oranları kontrol edildi; tüm bağlı ürünlerin oranı güncel.';
       return Astro.redirect(`${yol}?gorunum=${donusGorunum}&ok=${encodeURIComponent(mesaj)}`, 303);
+    }
+
+    if (eylem === 'hb-komisyon-yenile') {
+      if (pazaryeriApiDurumu('hepsiburada') !== 'canli') {
+        throw new DogrulamaHatasi(['Hepsiburada komisyonları canlı Hepsiburada API bilgileri tanımlanınca çekilir (şu an test/SIT hesabı). O zamana kadar oranı tablodaki % kutusuna elle yazın.']);
+      }
+      const r = await hbKomisyonlariniGuncelle(40_000);
+      const degisen = r.guncellenen.filter((g) => g.eski !== g.yeni);
+      const mesaj = degisen.length
+        ? `${degisen.length} ürünün Hepsiburada komisyon oranı güncellendi.`
+        : `Hepsiburada komisyon oranları kontrol edildi (${r.guncellenen.length} ürün); hepsi güncel.`;
+      return Astro.redirect(`${yol}?gorunum=${donusGorunum}&ok=${encodeURIComponent(mesaj)}`, 303);
+    }
+
+    if (eylem === 'kanal-fiyat-cek') {
+      const sonuclar = await kanalFiyatlariniYenile({ tamOku: true });
+      if (!sonuclar.length) throw new DogrulamaHatasi(['Bu sunucuda pazaryeri API bağlantısı yok; kanal fiyatları canlı sitede okunur.']);
+      const parcalar = sonuclar.map((r) => {
+        const ad = KANALLAR[r.kanal];
+        if (r.hata) return `${ad}: fiyatlar okunamadı (${r.hata}).`;
+        if (pazaryeriApiDurumu(r.kanal) !== 'canli') return `${ad} test ortamında; gerçek mağaza fiyatı okunmaz.`;
+        const red = r.reddedilen.length ? ` ${r.reddedilen.length} fiyat gönderimi reddedildi (${r.reddedilen.slice(0, 2).map((x) => `${x.ad}: ${x.sebep}`).join('; ')}).` : '';
+        return `${ad}: ${r.okunan} ilanın güncel fiyatı okundu.${red}`;
+      });
+      return Astro.redirect(`${yol}?gorunum=${donusGorunum}&ok=${encodeURIComponent(parcalar.join(' ').slice(0, 900))}`, 303);
     }
 
     if (eylem === 'kaydet' || eylem === 'kaydet-ve-gonder' || eylem.startsWith('tek-gonder:')) {
@@ -362,6 +388,15 @@ if (Astro.request.method === 'POST') {
   }
 }
 
+// Az önce gönderilen fiyatların sonucu henüz okunmadıysa sayfa açılırken kanala sorulur (en fazla ~5 sn):
+// böylece "gönderdim ama Trendyol'da hâlâ eski fiyat görünüyor" durumu zamanlayıcıyı beklemeden düzelir.
+if (Astro.request.method === 'GET') {
+  const ilkAyar = await envanterAyarlariOku().catch(() => undefined);
+  const bekleyenGonderim = ilkAyar && KANAL_LISTESI.some((k) => Object.values(ilkAyar.kanallar[k].urunler)
+    .some((e) => e.fiyatIstek && Date.now() - Date.parse(e.fiyatTarih ?? '') > 20_000));
+  if (bekleyenGonderim) await kanalFiyatlariniYenile({ zamanAsimi: 5000 }).catch(() => undefined);
+}
+
 const [magaza, envanter, finans] = await Promise.all([
   magazaOku(),
   envanterAyarlariOku().catch(() => bosAyarlar()),
@@ -372,6 +407,32 @@ const kargoFirmasi = finans.hbAyar.kargoFirmasi || 'aras';
 const kargoSatiri = KARGO_FIRMALARI.find((k) => k.kod === kargoFirmasi);
 const tyApi = pazaryeriApiDurumu('trendyol');
 const hbApi = pazaryeriApiDurumu('hepsiburada');
+
+/* Kanal fiyatının durumu: Trendyol ve Hepsiburada için aynı kurallar (panelde yan yana aynı bilgiler görünsün) */
+const saatYaz = (t?: string) => {
+  const d = new Date(t ?? '');
+  return Number.isFinite(d.getTime())
+    ? new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(d)
+    : '';
+};
+const tlYaz = (n: number) => n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
+type KanalKaydi = KanalAyari['urunler'][string];
+type FiyatNotu = { renk: 'kirmizi' | 'turuncu' | 'yesil' | 'gri'; metin: string };
+function fiyatNotu(kanalAd: string, e: KanalKaydi | undefined, fiyatTL: number | undefined, api: string, bagli: boolean): FiyatNotu | undefined {
+  if (!bagli || !e) return undefined;
+  if (e.fiyatHata) return { renk: 'kirmizi', metin: `${kanalAd} reddetti: ${e.fiyatHata}` };
+  if (e.fiyatIstek) return { renk: 'turuncu', metin: `${kanalAd}’a gönderildi (${saatYaz(e.fiyatTarih)}) · onayı bekleniyor, sayfayı 1 dk sonra yenileyin` };
+  const kanalda = e.kanalFiyat && e.kanalFiyat > 0 ? e.kanalFiyat : undefined;
+  if (kanalda === undefined || fiyatTL === undefined) return undefined;
+  const okuma = e.kanalFiyatTarih ? ` · ${saatYaz(e.kanalFiyatTarih)}` : '';
+  if (Math.abs(kanalda - fiyatTL) < 0.5) return { renk: 'yesil', metin: `${kanalAd}’da bu fiyat geçerli ✓${okuma}` };
+  const gonderildi = e.fiyat !== undefined && Math.abs(e.fiyat - fiyatTL) < 0.5 && !!e.fiyatTarih;
+  if (gonderildi) return { renk: 'turuncu', metin: `${kanalAd} kabul etti; vitrinde birkaç dakika içinde güncellenir (şu an ${tlYaz(kanalda)}${okuma})` };
+  return {
+    renk: 'turuncu',
+    metin: `Yalnız panele kaydedildi · ${kanalAd}’da şu an ${tlYaz(kanalda)}${okuma}${api === 'canli' ? ' — göndermek için “Gönder”e basın' : ''}`,
+  };
+}
 
 const urunler = [...magaza.urunler]
   .filter((u) => u.durum !== 'gizli')
@@ -408,6 +469,8 @@ const satirlar = urunler.map((u) => {
   const tyHesap = tyGirdi && tyFiyatTL ? satisHesabi({ ...tyGirdi, fiyat: Math.round(tyFiyatTL * 100) }) : undefined;
   const tyBasaBas = tyGirdi ? hedefFiyat(tyGirdi, 0) : undefined;
   const tyFarkVar = Boolean(tyBagli && tyFiyatTL && tyKayit?.kanalFiyat && tyKayit.kanalFiyat > 0 && Math.abs(tyKayit.kanalFiyat - tyFiyatTL) >= 0.5);
+  // Panel fiyatı henüz Trendyol'da değilse, şu an Trendyol'daki fiyatla kâr da gösterilir (hangisinin geçerli olduğu karışmasın)
+  const tyKanaldakiKar = tyFarkVar && tyGirdi && tyKayit?.kanalFiyat ? satisHesabi({ ...tyGirdi, fiyat: Math.round(tyKayit.kanalFiyat * 100) }).netKar : undefined;
 
   // 3) Hepsiburada hesabı (+KDV komisyon)
   const hbBagli = Boolean(hbKayit?.kod && hbKayit.satista !== false);
@@ -420,6 +483,9 @@ const satirlar = urunler.map((u) => {
   } : undefined;
   const hbHesap = hbGirdi && hbFiyatTL ? satisHesabi({ ...hbGirdi, fiyat: Math.round(hbFiyatTL * 100) }) : undefined;
   const hbBasaBas = hbGirdi ? hedefFiyat(hbGirdi, 0) : undefined;
+  const hbFarkVar = Boolean(hbBagli && hbFiyatTL && hbKayit?.kanalFiyat && hbKayit.kanalFiyat > 0 && Math.abs(hbKayit.kanalFiyat - hbFiyatTL) >= 0.5);
+  const hbKanaldakiKar = hbFarkVar && hbGirdi && hbKayit?.kanalFiyat ? satisHesabi({ ...hbGirdi, fiyat: Math.round(hbKayit.kanalFiyat * 100) }).netKar : undefined;
+  const hbOranKaynak = hbBilgi?.oranKaynak === 'hepsiburada' ? 'HB’den okundu' : (hbBilgi?.oranKaynak === 'elle' || hbBilgi?.kategori === 'elle') ? 'elle girildi' : 'kategori tablosu';
 
   return {
     u, urunKdv, desi, maliyet, kargoNet,
@@ -429,13 +495,15 @@ const satirlar = urunler.map((u) => {
       bagli: tyBagli, disi: tyDisi, bekliyor: tyBekliyor, kod: tyKayit?.kod,
       ozelFiyat: tyKayit?.ozelFiyat, kanalFiyat: tyKayit?.kanalFiyat, fiyatTL: tyFiyatTL,
       fiyatIstek: tyKayit?.fiyatIstek, fiyatHata: tyKayit?.fiyatHata,
-      oranBp: tyOranBp, hesap: tyHesap, basaBas: tyBasaBas, farkVar: tyFarkVar,
+      oranBp: tyOranBp, hesap: tyHesap, basaBas: tyBasaBas, farkVar: tyFarkVar, kanaldakiKar: tyKanaldakiKar,
+      not: fiyatNotu('Trendyol', tyKayit, tyFiyatTL, tyApi, tyBagli),
     },
     hb: {
       bagli: hbBagli, disi: hbDisi, kod: hbKayit?.kod,
       ozelFiyat: hbKayit?.ozelFiyat, kanalFiyat: hbKayit?.kanalFiyat, fiyatTL: hbFiyatTL,
       fiyatIstek: hbKayit?.fiyatIstek, fiyatHata: hbKayit?.fiyatHata,
-      oranBp: hbOranBp, oranKaynak: hbBilgi?.oranKaynak, hesap: hbHesap, basaBas: hbBasaBas,
+      oranBp: hbOranBp, oranKaynak: hbOranKaynak, hesap: hbHesap, basaBas: hbBasaBas, farkVar: hbFarkVar, kanaldakiKar: hbKanaldakiKar,
+      not: hbApi === 'canli' ? fiyatNotu('Hepsiburada', hbKayit, hbFiyatTL, hbApi, hbBagli) : undefined,
     },
   };
 });
@@ -504,6 +572,14 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
       <a class="btn btn--cizgi btn--kucuk" href="/yonetim/siparisler/kanallar?gorunum=fiyatlar#fiyatlar">
         <PIkon ad="ayar" boyut={15} />Genel Kanal Fiyat Kuralları
       </a>
+      {(tyApi === 'canli' || hbApi === 'canli') && (
+        <form method="post">
+          <input type="hidden" name="gorunum" value={gorunum} />
+          <button type="submit" name="eylem" value="kanal-fiyat-cek" class="btn btn--cizgi btn--kucuk" title="Trendyol ve Hepsiburada'daki güncel satış fiyatlarını şimdi okur (her 5 dakikada bir kendiliğinden de okunur)">
+            <PIkon ad="yenile" boyut={15} />Kanallardaki fiyatları çek
+          </button>
+        </form>
+      )}
       {['canli', 'test'].includes(tyApi) && (
         <form method="post">
           <input type="hidden" name="gorunum" value={gorunum} />
@@ -512,6 +588,19 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
           </button>
         </form>
       )}
+      <form method="post">
+        <input type="hidden" name="gorunum" value={gorunum} />
+        <button
+          type="submit"
+          name="eylem"
+          value="hb-komisyon-yenile"
+          class="btn btn--cizgi btn--kucuk"
+          disabled={hbApi !== 'canli'}
+          title={hbApi === 'canli' ? 'Ürün başına Hepsiburada komisyon oranlarını şimdi okur' : 'Hepsiburada canlı API bilgileri gelince açılır; şimdilik oranı tablodaki % kutusuna yazın'}
+        >
+          <PIkon ad="yenile" boyut={15} />Hepsiburada komisyonlarını çek
+        </button>
+      </form>
     </div>
   </div>
 
@@ -673,8 +762,15 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             + Trendyol’da İlan Aç
                           </a>
                         )}
-                        {ty.bagli && ['canli', 'test'].includes(tyApi) && (
-                          <button type="submit" name="eylem" value={`tek-gonder:trendyol:${u.id}`} class="btn btn--cizgi btn--kucuk" title="Bu ürünün fiyatını şimdi Trendyol'a gönder">
+                        {ty.bagli && (
+                          <button
+                            type="submit"
+                            name="eylem"
+                            value={`tek-gonder:trendyol:${u.id}`}
+                            class="btn btn--cizgi btn--kucuk"
+                            disabled={!['canli', 'test'].includes(tyApi)}
+                            title={['canli', 'test'].includes(tyApi) ? "Bu ürünün fiyatını şimdi Trendyol'a gönder" : 'Trendyol API bağlantısı bu sunucuda yok'}
+                          >
                             Gönder
                           </button>
                         )}
@@ -695,15 +791,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             />
                             <span class="fkm-birim">TL</span>
                           </div>
-                          {ty.fiyatHata ? (
-                            <small class="y-table-note y-yazi-kirmizi">Trendyol reddetti: {ty.fiyatHata}</small>
-                          ) : ty.fiyatIstek ? (
-                            <small class="y-table-note y-yazi-turuncu">Trendyol onayı bekleniyor…</small>
-                          ) : ty.farkVar ? (
-                            <small class="y-table-note y-yazi-turuncu">Panele kaydedildi · Trendyol’da şu an: {ty.kanalFiyat?.toLocaleString('tr-TR')} TL</small>
-                          ) : ty.bagli && ty.kanalFiyat ? (
-                            <small class="y-table-note y-yazi-yesil">Trendyol’da doğrulandı ({ty.kanalFiyat.toLocaleString('tr-TR')} TL)</small>
-                          ) : null}
+                          {ty.not && <small class:list={['y-table-note', 'y-yazi-' + ty.not.renk]}>{ty.not.metin}</small>}
                           <div class="fkm-kar-satir" data-fkm-ty-ozet>
                             {ty.hesap ? (
                               <>
@@ -713,10 +801,13 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                                     · Kâr: <strong>{para(ty.hesap.netKar)}</strong>
                                   </span>
                                 )}
-                                {ty.basaBas !== undefined && <small class="y-table-note">Zararsız alt sınır: {para(ty.basaBas)}</small>}
                               </>
                             ) : ty.bagli ? <span class="muted">Komisyon/fiyat bekleniyor</span> : <span class="muted">Özel fiyat hazırlayabilirsiniz</span>}
                           </div>
+                          {ty.kanaldakiKar !== undefined && (
+                            <small class="y-table-note">Trendyol’daki {tlYaz(ty.kanalFiyat!)} ile kâr: <strong class:list={[ty.kanaldakiKar < 0 ? 'y-yazi-kirmizi' : '']}>{para(ty.kanaldakiKar)}</strong></small>
+                          )}
+                          {ty.basaBas !== undefined && <small class="y-table-note">Zararsız alt sınır: {para(ty.basaBas)}</small>}
                         </>
                       )}
                     </td>
@@ -726,28 +817,21 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                     <td data-etiket="Hepsiburada" class="fkm-kanal-hucre">
                       <div class="fkm-durum-satir">
                         {hb.bagli ? (
-                          <span class="y-chip y-chip--yesil" title={`Eşleşme kodu: ${hb.kod}`}>Eşleşti</span>
+                          <span class="y-chip y-chip--yesil" title={`Eşleşme kodu: ${hb.kod}`}>Eşleşti{hb.oranBp !== undefined ? ` · %${(hb.oranBp / 100).toLocaleString('tr-TR')} kom.` : ''}</span>
                         ) : hb.disi ? (
                           <span class="y-chip y-chip--gri">HB dışı</span>
                         ) : (
                           <a class="y-chip y-chip--turuncu" href={'/yonetim/siparisler/kanallar?eslestirme=hepsiburada#hepsiburada-' + encodeURIComponent(u.id)}>Kod bağla ›</a>
                         )}
-                        {!hb.disi && (
-                          <label class="fkm-oran-etiket" title="Hepsiburada komisyon oranı (+KDV)">
-                            <span>%</span>
-                            <input
-                              type="text"
-                              inputmode="decimal"
-                              name={'hbOran_' + u.id}
-                              value={hb.oranBp !== undefined ? sayiYazi(hb.oranBp / 100) : ''}
-                              data-fkm-hb-oran
-                              class="y-girdi fkm-kutu fkm-kutu--oran"
-                              aria-label={`${u.kisaAd} Hepsiburada komisyon yüzdesi`}
-                            />
-                          </label>
-                        )}
-                        {hb.bagli && hbApi === 'canli' && (
-                          <button type="submit" name="eylem" value={`tek-gonder:hepsiburada:${u.id}`} class="btn btn--cizgi btn--kucuk" title="Bu ürünün fiyatını şimdi Hepsiburada'ya gönder">
+                        {hb.bagli && (
+                          <button
+                            type="submit"
+                            name="eylem"
+                            value={`tek-gonder:hepsiburada:${u.id}`}
+                            class="btn btn--cizgi btn--kucuk"
+                            disabled={hbApi !== 'canli'}
+                            title={hbApi === 'canli' ? "Bu ürünün fiyatını şimdi Hepsiburada'ya gönder" : 'Hepsiburada canlı API bilgileri gelince açılır (şu an yalnız test/SIT hesabı var)'}
+                          >
                             Gönder
                           </button>
                         )}
@@ -768,14 +852,25 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             />
                             <span class="fkm-birim">TL</span>
                           </div>
+                          <label class="fkm-onceki-satir" title="Hepsiburada komisyon oranı (+KDV). Canlı API bağlanınca her gün Hepsiburada'dan kendiliğinden okunur.">
+                            <span>Komisyon %</span>
+                            <input
+                              type="text"
+                              inputmode="decimal"
+                              name={'hbOran_' + u.id}
+                              value={hb.oranBp !== undefined ? sayiYazi(hb.oranBp / 100) : ''}
+                              data-fkm-hb-oran
+                              class="y-girdi fkm-kutu fkm-kutu--oran"
+                              aria-label={`${u.kisaAd} Hepsiburada komisyon yüzdesi`}
+                            />
+                            <span class="muted">{hb.oranKaynak}</span>
+                          </label>
                           {hb.fiyatHata ? (
                             <small class="y-table-note y-yazi-kirmizi">HB reddetti: {hb.fiyatHata}</small>
-                          ) : hbApi === 'test' ? (
-                            <small class="y-table-note muted">Panele kaydedilir · HB şu an test (SIT) ortamında</small>
-                          ) : hb.fiyatIstek ? (
-                            <small class="y-table-note y-yazi-turuncu">Hepsiburada onayı bekleniyor…</small>
-                          ) : hb.bagli && hb.kanalFiyat ? (
-                            <small class="y-table-note y-yazi-yesil">HB’de doğrulandı ({hb.kanalFiyat.toLocaleString('tr-TR')} TL)</small>
+                          ) : hbApi !== 'canli' ? (
+                            <small class="y-table-note y-yazi-turuncu">Yalnız panele kaydedilir · HB canlı API henüz yok{hbApi === 'test' ? ' (test/SIT)' : ''}; HB’deki fiyatı satıcı panelinden değiştirin</small>
+                          ) : hb.not ? (
+                            <small class:list={['y-table-note', 'y-yazi-' + hb.not.renk]}>{hb.not.metin}</small>
                           ) : null}
                           <div class="fkm-kar-satir" data-fkm-hb-ozet>
                             {hb.hesap ? (
@@ -786,10 +881,13 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                                     · Kâr: <strong>{para(hb.hesap.netKar)}</strong>
                                   </span>
                                 )}
-                                {hb.basaBas !== undefined && <small class="y-table-note">Zararsız alt sınır: {para(hb.basaBas)}</small>}
                               </>
                             ) : <span class="muted">HB fiyatı girince hesaplanır</span>}
                           </div>
+                          {hb.kanaldakiKar !== undefined && (
+                            <small class="y-table-note">HB’deki {tlYaz(hb.kanalFiyat!)} ile kâr: <strong class:list={[hb.kanaldakiKar < 0 ? 'y-yazi-kirmizi' : '']}>{para(hb.kanaldakiKar)}</strong></small>
+                          )}
+                          {hb.basaBas !== undefined && <small class="y-table-note">Zararsız alt sınır: {para(hb.basaBas)}</small>}
                         </>
                       )}
                     </td>
@@ -989,4 +1087,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
     border-radius: 0 0 var(--r) var(--r);
   }
   .fkm-aksiyonlar { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* Durum notu renkleri (yeşil sınıfı genel stilde tanımlı değildi; "doğrulandı" notu siyah görünüyordu) */
+  .fkm-tablo :global(.y-yazi-yesil) { color: var(--y-yesil, #1d7543); font-weight: 650; }
+  .fkm-tablo .y-table-note { display: block; margin-top: 3px; line-height: 1.35; }
 </style>

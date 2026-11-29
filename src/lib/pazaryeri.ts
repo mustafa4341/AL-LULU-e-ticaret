@@ -157,6 +157,10 @@ export interface GelenKalem {
   adet: number;
   /** Kalemin satıcının faturalayacağı tutarı (kuruş, indirim sonrası) */
   tutar: number;
+  /** Kanalın kendi bütçesinden karşıladığı indirim (kuruş, kalem toplamı; ör. Trendyol kuponu / "Sepette %20"): satıcının gelirinden düşmez */
+  kanalIndirimi?: number;
+  /** Satıcının karşıladığı indirim (kuruş, kalem toplamı; satıcı panelinden tanımlanan kampanya) */
+  saticiIndirimi?: number;
   hamDurum?: string;
 }
 export interface GelenSiparis {
@@ -208,6 +212,10 @@ export const PazaryeriKalemSema = z.object({
   ad: z.string(),
   adet: z.number().int().min(1),
   tutar: z.number().int(),
+  /** Kanalın karşıladığı indirim (kuruş). Satıcının geliri = tutar + kanalIndirimi (kâr hesabı bunu kullanır). */
+  kanalIndirimi: z.number().int().min(0).optional(),
+  /** Satıcının karşıladığı indirim (kuruş); tutar zaten bu indirim düşülmüş hâlidir */
+  saticiIndirimi: z.number().int().min(0).optional(),
   durum: z.enum(PY_DURUMLAR),
   hamDurum: z.string().optional(),
   urunId: z.string().optional(),
@@ -345,6 +353,8 @@ const KanalAyarSema = z.object({
     /** Son fiyat gönderiminin kanal takip kimliği ve kanal reddettiyse sebebi (denetim AUD-014) */
     fiyatIstek: z.string().max(120).optional(),
     fiyatHata: z.string().max(300).optional(),
+    /** Kanalın gönderilen fiyatı kabul ettiği an (toplu istek sonucu "başarılı"). İlan listesi birkaç dakika eski fiyatı döndürebilir. */
+    fiyatOnay: z.string().optional(),
   })).default({}),
   /** Kanal genel fiyat kuralı: 0 bırakılırsa sitedeki son fiyat birebir kullanılır. */
   fiyatKurali: bosIseVarsayilan(z.object({
@@ -627,9 +637,18 @@ export function trendyolPaketi(p: Ham): GelenSiparis | undefined {
     if (adet === undefined || !Number.isSafeInteger(adet) || adet < 1) return undefined;
     const netBirim = paraKurus(l.lineUnitPrice)
       ?? ((paraKurus(l.lineGrossAmount, l.price) ?? 0) - (paraKurus(l.lineSellerDiscount, l.discount) ?? 0));
+    // İndirimin kimin bütçesinden olduğu (belge: "Sipariş Paketlerini Çekme Servisindeki İndirim Gösterimleri"):
+    // lineTyDiscount = Trendyol karşılar (satıcıya yansımaz), lineSellerDiscount = satıcı karşılar. Satır alanları birim başınadır;
+    // discountDetails her adet için ayrı satırdır (varsa toplamı kesin tutardır).
+    const detaylar = Array.isArray(l.discountDetails) ? l.discountDetails.map(nesne) : [];
+    const topla = (alan: string) => detaylar.reduce((t, d) => t + (paraKurus(d[alan]) ?? 0), 0);
+    const kanalIndirimi = detaylar.length ? topla('lineItemTyDiscount') : (paraKurus(l.lineTyDiscount) ?? 0) * adet;
+    const saticiIndirimi = detaylar.length ? topla('lineItemSellerDiscount') : (paraKurus(l.lineSellerDiscount) ?? 0) * adet;
     kalemler.push({
       barkod: yazi(l.barcode), stokKodu: yazi(l.stockCode, l.merchantSku), ad: yazi(l.productName) ?? 'Ürün',
       satirId: yazi(l.lineId, l.id), adet, tutar: Math.max(0, netBirim * adet), hamDurum: yazi(l.orderLineItemStatusName),
+      ...(kanalIndirimi > 0 ? { kanalIndirimi } : {}),
+      ...(saticiIndirimi > 0 ? { saticiIndirimi } : {}),
     });
   }
   if (!kalemler.length) return undefined;
@@ -908,7 +927,11 @@ export function birlestir(
       const anahtar = k.satirId ? `satir:${encodeURIComponent(k.satirId)}` : `${kalemKodu(k)}|${durum}`;
       const v = birlesik.get(anahtar);
       if (!v) birlesik.set(anahtar, { ...k, durum });
-      else if (!k.satirId) { v.adet += k.adet; v.tutar += k.tutar; }
+      else if (!k.satirId) {
+        v.adet += k.adet; v.tutar += k.tutar;
+        if (k.kanalIndirimi) v.kanalIndirimi = (v.kanalIndirimi ?? 0) + k.kanalIndirimi;
+        if (k.saticiIndirimi) v.saticiIndirimi = (v.saticiIndirimi ?? 0) + k.saticiIndirimi;
+      }
       else if (v.adet !== k.adet || v.durum !== durum || kalemKodu(v) !== kalemKodu(k) || v.tutar !== k.tutar) {
         throw new Error(`${g.siparisNo} numaralı siparişin satırları çelişiyor.`);
       }
@@ -940,6 +963,7 @@ export function birlestir(
       const kalem = PazaryeriKalemSema.parse({
         anahtar, satirId: k.satirId ?? e?.satirId, barkod: k.barkod ?? e?.barkod, stokKodu: k.stokKodu ?? e?.stokKodu,
         ad: k.ad.slice(0, 300), adet: k.adet, tutar: k.tutar, durum: k.durum, hamDurum: k.hamDurum,
+        kanalIndirimi: k.kanalIndirimi ?? e?.kanalIndirimi, saticiIndirimi: k.saticiIndirimi ?? e?.saticiIndirimi,
         urunId: (!degisti ? e?.urunId : undefined) ?? urunEsle(k, magaza, ayar, g.kanal)?.id,
         stok: e?.stok ?? 'yok', dusulen: e?.dusulen ?? 0, eksik: e?.eksik ?? 0, donusKontrolu,
       });

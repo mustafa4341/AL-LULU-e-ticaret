@@ -3,7 +3,7 @@
  * veritabanı şemasını veya ham kanal durumlarını bozmadan tek bir operasyonel
  * görünüm modelinde (lojistik aşama + 9 bağımsız iş boyutu + tek birincil işlem + kâr/hakediş) birleştirir.
  */
-import { belgeGecerli, hakEdis, hbIsaretli, type Belge, type FaturaKaydi, type Finans } from './finans';
+import { belgeGecerli, finansPara, hakEdis, hbIsaretli, type Belge, type FaturaKaydi, type Finans } from './finans';
 import { faturaAdaylari, kdvBulucu, type FaturaAdayi, type FaturaKanali } from './faturaMerkezi';
 import { hbKategori, kargoUcreti, kategoriOnerisi, satisHesabi } from './hepsiburadaTarife';
 import { KARGO_SABLONLARI, siparisKargoBaglantisi, takipBaglantisi } from './kargoTakip';
@@ -167,6 +167,10 @@ export type SiparisKazancOzeti = {
   /** KDV hariç tahmini/kesinleşen net kâr (maliyet veya kargo bilinmiyorsa undefined — sahte kâr üretilmez) */
   tahminiNetKar?: number;
   netMarj?: number;
+  /** Pazaryerinin kendi bütçesinden karşıladığı indirim (kuruş): müşteri daha az öder ama satıcının geliri düşmez */
+  kanalIndirimi?: number;
+  /** Satıcının karşıladığı kampanya indirimi (kuruş): müşterinin ödediği tutardan zaten düşülmüş */
+  saticiIndirimi?: number;
   /** Satıcıya yatması beklenen tutar (kuruş) */
   beklenenHakedis?: number;
   /** Ekstre / muhasebe servisinde kesinleşen tutar (kuruş) */
@@ -443,6 +447,14 @@ function pazaryeriKazancHesapla(
     return { musteriOdedigi: s.toplam, indirim: 0, maliyetEksik: false, kaynak: 'iptal-iade', not: 'İptal, iade veya henüz onaylanmamış sipariş.' };
   }
   const aktifKalemler = s.kalemler.filter((k) => SATIS_DURUMLARI.has(k.durum));
+  // Kanalın kendi bütçesinden yaptığı indirim (Trendyol kuponu, "Sepette %20" gibi) satıcının gelirini düşürmez:
+  // komisyon ve kâr, müşterinin ödediği + kanal indirimi üzerinden hesaplanır.
+  const kanalIndirimi = aktifKalemler.reduce((t, k) => t + (k.kanalIndirimi ?? 0), 0);
+  const saticiIndirimi = aktifKalemler.reduce((t, k) => t + (k.saticiIndirimi ?? 0), 0);
+  const saticiGeliri = musteriOdedigi + kanalIndirimi;
+  const indirimNotu = kanalIndirimi > 0
+    ? `Müşteri ${KANALLAR[s.kanal]} indirimiyle ödedi; ${finansPara(kanalIndirimi)} indirimi ${KANALLAR[s.kanal]} karşılar, kâr indirimsiz tutar üzerinden hesaplandı.`
+    : undefined;
   let urunMaliyeti = 0;
   let maliyetEksik = !finans || !aktifKalemler.length;
   let eksikNeden: string | undefined;
@@ -517,7 +529,7 @@ function pazaryeriKazancHesapla(
       };
     }
     const hesap = satisHesabi({
-      fiyat: musteriOdedigi,
+      fiyat: saticiGeliri,
       oranBp,
       komisyonKdvDahil: true,
       urunKdv: kdvBul(ilkUrunId),
@@ -541,8 +553,10 @@ function pazaryeriKazancHesapla(
       tahminiNetKar: hesap.netKar,
       netMarj: hesap.marj,
       beklenenHakedis: hesap.hesabaYatan,
+      ...(kanalIndirimi ? { kanalIndirimi } : {}),
+      ...(saticiIndirimi ? { saticiIndirimi } : {}),
       kaynak: 'tahmini-tarife',
-      not: 'Ekstre kesinleşene kadar kayıtlı komisyon ve kargo tarifesiyle tahmini hesaplandı.',
+      not: [indirimNotu, 'Ekstre kesinleşene kadar kayıtlı komisyon ve kargo tarifesiyle tahmini hesaplandı.'].filter(Boolean).join(' '),
     };
   }
 
@@ -570,7 +584,7 @@ function pazaryeriKazancHesapla(
   }
 
   const hesap = satisHesabi({
-    fiyat: musteriOdedigi,
+    fiyat: saticiGeliri,
     oranBp: hbOranBp,
     komisyonKdvDahil: false,
     urunKdv: kdvBul(ilkUrunId),
@@ -597,8 +611,10 @@ function pazaryeriKazancHesapla(
     beklenenHakedis: hesap.kargoBulunamadi ? undefined : hesap.hesabaYatan,
     kesinlesenHakedis: kesinlesenHb,
     mutabakatFarki: kesinlesenHb !== undefined && !hesap.kargoBulunamadi ? kesinlesenHb - hesap.hesabaYatan : undefined,
+    ...(kanalIndirimi ? { kanalIndirimi } : {}),
+    ...(saticiIndirimi ? { saticiIndirimi } : {}),
     kaynak: kesinlesenHb !== undefined ? 'kesinlesen-ekstre' : 'tahmini-tarife',
-    not: satiskdvNotu(satisKdvHaric, kesinlesenHb),
+    not: [indirimNotu, satiskdvNotu(satisKdvHaric, kesinlesenHb)].filter(Boolean).join(' '),
   };
 }
 

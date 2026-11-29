@@ -11,7 +11,7 @@ import { benzersizKod } from './form';
 import { kodNormal } from './pazaryeri';
 import { PazaryeriApiHatasi } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
-import { trendyolIlanlariniEsle, type IlanEslesmesi } from './kanalFiyat';
+import { kanalFiyatiniYaz, trendyolIlanlariniEsle, type IlanEslesmesi } from './kanalFiyat';
 import { BOS_URUN, yayinEksikleri } from './yonetimUrun';
 import { fiyatUygula } from './urunIslem';
 import { stokDegisimiKuyrugaAl } from './pazaryeriSenkron';
@@ -530,7 +530,7 @@ export async function kanalFiyatlariniKaydet(satirlar: TyKatalogSatiri[]): Promi
   await envanterAyarlariGuncelle((a) => {
     for (const s of okunan) {
       const e = a.kanallar.trendyol.urunler[s.urunId!];
-      if (e?.kod === s.barkod) { e.kanalFiyat = s.fiyat; e.kanalFiyatTarih = tarih; }
+      if (e?.kod === s.barkod) kanalFiyatiniYaz(e, s.fiyat, tarih);
     }
   });
 }

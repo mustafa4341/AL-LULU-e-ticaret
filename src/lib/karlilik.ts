@@ -64,9 +64,11 @@ export function trendyolKarlilik(
       } else {
         if (k.durum === 'iade') { satir.set(anahtar, r); continue; }
         r.adet += k.adet;
-        r.brut += k.tutar;
+        // Trendyol'un karşıladığı indirim (kupon, "Sepette %20") satıcı gelirinden düşmez
+        const saticiTutari = k.tutar + (k.kanalIndirimi ?? 0);
+        r.brut += saticiTutari;
         const oran = komisyonOrani(k.urunId) ?? ortalamaKomisyon;
-        if (oran !== undefined) r.komisyon += Math.round(k.tutar * oran);
+        if (oran !== undefined) r.komisyon += Math.round(saticiTutari * oran);
         r.tahmini++;
       }
       satir.set(anahtar, r);

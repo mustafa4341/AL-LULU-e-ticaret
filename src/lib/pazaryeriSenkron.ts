@@ -8,6 +8,7 @@ import {
 } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriAktar, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { otomatikIsler } from './otomasyon';
+import { kanalFiyatiniYaz } from './kanalFiyat';
 
 type KanalSonucu = { siparis?: number; stok?: number; hata?: string; stokHata?: string };
 type SenkronSonucu = { durum: 'tamam' | 'bekliyor' | 'kapali' | 'hata'; kanallar: Partial<Record<Kanal, KanalSonucu>>; otomasyon?: string[] };
@@ -183,14 +184,19 @@ async function stokYayimla(
     return gercek < k.stok && artisAcik && (artisiZorla || onceki === undefined || k.stok > onceki);
   }).slice(0, 1000);
   if (hedefler.length) {
+    const canliKanal = pazaryeriApiDurumu(kanal) === 'canli';
     await kanalAyariYaz(kanal, (taze) => {
       const tarih = new Date().toISOString();
       for (const k of hedefler) {
         const urun = taze.urunler[k.urunId];
         if (!urun || urun.kod !== k.kod) continue;
-        urun.bildirilen = ilanlar.get(k.kod)!.stok;
+        const ilan = ilanlar.get(k.kod)!;
+        urun.bildirilen = ilan.stok;
         urun.tarih = tarih;
         if (urun.bildirilen === k.stok) urun.sonHedef = k.stok;
+        // Aynı okumada gelen kanal fiyatı da saklanır: panelde "Trendyol'da / HB'de şu an" her 5 dakikada tazelenir.
+        // Test (SIT/stage) hesabındaki fiyat gerçek mağazanın fiyatı olmadığı için yalnız canlı bağlantıda yazılır.
+        if (canliKanal) kanalFiyatiniYaz(urun, ilan.fiyat, tarih);
       }
     });
   }
