@@ -2,7 +2,6 @@
 import Fiyat from '../Fiyat.astro';
 import Ikon from '../Ikon.astro';
 import { markaliUrunAdi } from '../../lib/urunKimlik';
-import { formatTL } from '../../lib/fiyat';
 import type { IkonAdi } from '../../lib/sema';
 
 const k = Astro.locals.katalog;
@@ -11,32 +10,19 @@ const teklifler: { id: string; ton: string; etiket?: string; ikon?: IkonAdi }[] 
   { id: heroId, ton: 'kil' },
   { id: 'fissler-buhar-aparati-22', etiket: 'Buharda pişirme', ton: 'zeytin', ikon: 'tencere' },
 ];
-const stoktakiUrunler = k.tumUrunler()
-  .filter((urun) => urun.durum === 'yayinda' && k.stoktaMi(urun) && k.anaGorsel(urun))
-  .slice(0, 4);
+/* Telefonda büyük tanıtımın hemen altında kategori kısayolları (ürünler aşağıdaki vitrinlerde; burada tekrar edilmez) */
+const kategoriler = k.gorunurKategoriler({ anaSayfa: true }).filter((kat) => k.kategoriUrunleri(kat.id).length > 0);
 ---
-{stoktakiUrunler.length > 0 && (
-  <section class="container mobil-urunler" aria-labelledby="mobil-urun-baslik">
-    <div class="mobil-urunler__bas">
-      <h2 id="mobil-urun-baslik">Stoktaki ürünler</h2>
-      <a href="/urunler">Tüm ürünler <Ikon ad="sag" boyut={14} /></a>
-    </div>
-    <ul class="mobil-urunler__ray">
-      {stoktakiUrunler.map((urun) => {
-        const gorsel = k.anaGorsel(urun)!;
-        const fiyat = k.fiyatBilgisi(urun);
-        return (
-          <li>
-            <a class="mobil-urun" href={`/urun/${urun.id}`}>
-              <img src={gorsel.src} alt="" width="150" height="120" loading="lazy" decoding="async" />
-              <span>{markaliUrunAdi({ marka: urun.marka, ad: urun.kisaAd })}</span>
-              <strong>{fiyat.sepette && <small>Sepette </small>}{formatTL(fiyat.sepette?.fiyat ?? fiyat.fiyat)}</strong>
-            </a>
-          </li>
-        );
-      })}
+{kategoriler.length >= 2 && (
+  <nav class="container mobil-kategoriler" aria-labelledby="mobil-kat-baslik">
+    <h2 id="mobil-kat-baslik" class="visually-hidden">Kategoriler</h2>
+    <ul class="mobil-kategoriler__ray">
+      {kategoriler.map((kat) => (
+        <li><a href={`/kategori/${kat.id}`}><Ikon ad={kat.ikon} boyut={18} /><span>{kat.ad}</span></a></li>
+      ))}
+      <li><a href="/urunler"><Ikon ad="grid" boyut={18} /><span>Tüm ürünler</span></a></li>
     </ul>
-  </section>
+  </nav>
 )}
 <div class="container urun-bannerlari" aria-label="Vitrindeki ürünler">
   {teklifler.map(({ id, ton, etiket, ikon }, i) => {
@@ -62,7 +48,7 @@ const stoktakiUrunler = k.tumUrunler()
 </div>
 
 <style>
-  .mobil-urunler { display: none; }
+  .mobil-kategoriler { display: none; }
   .urun-bannerlari { display: grid; gap: 12px; padding-block: 0 18px; }
   .urun-banner { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, 36%); align-items: center; gap: 4px; border: 1px solid #e7c9bb; border-radius: var(--r-lg); overflow: clip; color: #522518; background: #f9e7db; }
   .urun-banner--zeytin { color: #303b25; border-color: #d6ddc5; background: #edf1e4; }
@@ -79,52 +65,41 @@ const stoktakiUrunler = k.tumUrunler()
   .urun-banner:hover img { transform: scale(1.04); }
   @media (max-width: 699px) {
     .urun-bannerlari { display: none; }
-    .mobil-urunler { display: block; padding-block: 0 14px; }
-    .mobil-urunler__bas { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .mobil-urunler__bas h2 { margin: 0; font-size: clamp(1.35rem, 5vw, 1.75rem); }
-    .mobil-urunler__bas > a {
-      display: inline-flex;
+    .mobil-kategoriler { display: block; padding-block: 0 12px; }
+    /* İki sıralı, yana kayan kısayol şeridi: tek bakışta 5–6 kategori görünür */
+    .mobil-kategoriler__ray {
+      display: grid;
+      grid-auto-flow: column;
+      grid-template-rows: repeat(2, auto);
+      gap: 8px;
+      margin: 0 calc(-1 * var(--gutter));
+      padding: 2px var(--gutter) 6px;
+      overflow-x: auto;
+      scroll-snap-type: x proximity;
+      scroll-padding-inline: var(--gutter);
+      list-style: none;
+      scrollbar-width: none;
+    }
+    .mobil-kategoriler__ray::-webkit-scrollbar { display: none; }
+    .mobil-kategoriler__ray > li { scroll-snap-align: start; }
+    .mobil-kategoriler a {
+      display: flex;
       align-items: center;
-      gap: 3px;
+      gap: 7px;
       min-height: 44px;
-      color: var(--gold-ink);
-      font-size: .8125rem;
-      font-weight: 700;
+      padding: 0 14px 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: .875rem;
+      font-weight: 650;
       text-decoration: none;
       white-space: nowrap;
     }
-    .mobil-urunler__ray {
-      display: grid;
-      grid-auto-flow: column;
-      grid-auto-columns: 45%;
-      gap: 8px;
-      margin: 0 calc(-1 * var(--gutter));
-      padding: 2px var(--gutter) 5px;
-      overflow-x: auto;
-      scroll-snap-type: x mandatory;
-      scroll-padding-inline: var(--gutter);
-      list-style: none;
-      scrollbar-width: thin;
-      scrollbar-color: #d7c6ac transparent;
-    }
-    .mobil-urunler__ray > li { scroll-snap-align: start; }
-    .mobil-urun {
-      display: grid;
-      grid-template-rows: auto 1fr auto;
-      gap: 5px;
-      height: 100%;
-      padding: 7px 9px 9px;
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      background: var(--surface);
-      color: var(--ink);
-      text-decoration: none;
-    }
-    .mobil-urun img { display: block; width: 100%; height: clamp(82px, 24vw, 126px); object-fit: contain; background: #fff; }
-    .mobil-urun > span { font-size: .8125rem; font-weight: 650; line-height: 1.28; overflow-wrap: anywhere; }
-    .mobil-urun > strong { color: #a71931; font-size: 1rem; font-variant-numeric: tabular-nums; }
-    .mobil-urun > strong small { color: var(--ink-2); font-size: .6875rem; }
-    .mobil-urun:focus-visible { outline: 2px solid var(--gold-ink); outline-offset: -2px; }
+    .mobil-kategoriler a :global(svg) { color: var(--gold-ink); flex: none; }
+    .mobil-kategoriler a:active { background: var(--surface-2); }
+    .mobil-kategoriler a:focus-visible { outline: 2px solid var(--gold-ink); outline-offset: 2px; }
   }
   @media (min-width: 700px) {
     .urun-bannerlari { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-bottom: 12px; }

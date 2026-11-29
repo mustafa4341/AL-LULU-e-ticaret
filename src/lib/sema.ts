@@ -8,7 +8,7 @@ import { bosIseVarsayilan } from './zodUyum';
 export const IKONLAR = [
   'canta', 'menu', 'kapat', 'sol', 'sag', 'asagi', 'tik', 'arti', 'eksi', 'kargo', 'kalkan', 'iade', 'kilit', 'belge',
   'sohbet', 'telefon', 'konum', 'tencere', 'duduklu', 'tava', 'kase', 'kasik', 'kutu', 'ates', 'gosterge', 'yildiz',
-  'hediye', 'saat', 'kullanici', 'etiket', 'grid', 'ev', 'whatsapp', 'eposta', 'buyutec', 'trend', 'ayar', 'cop', 'yukari',
+  'hediye', 'saat', 'kullanici', 'etiket', 'grid', 'ev', 'whatsapp', 'eposta', 'buyutec', 'trend', 'ayar', 'cop', 'yukari', 'ara',
 ] as const;
 export const IkonSema = z.enum(IKONLAR);
 export type IkonAdi = z.infer<typeof IkonSema>;

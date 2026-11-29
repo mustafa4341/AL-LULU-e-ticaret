@@ -20,7 +20,7 @@ const kayar = setler.length > 1;
           <div class="set-vitrini__ray" id="set-vitrini-ray" tabindex="0" aria-label="Set kartları" data-set-ray>
             {setler.map((set, i) => (
               <div class="set-vitrini__slayt" role="group" aria-roledescription="slayt" aria-label={`${i + 1} / ${setler.length}: ${set.ad}`} data-set-slayt>
-                <SetListesi setler={[set]} baslikSeviyesi="h3" />
+                <SetListesi setler={[set]} baslikSeviyesi="h3" kompakt />
               </div>
             ))}
           </div>
@@ -29,7 +29,7 @@ const kayar = setler.length > 1;
           </button>
           <span class="set-vitrini__konum" data-set-konum hidden></span>
         </div>
-      ) : <SetListesi {setler} baslikSeviyesi="h3" />}
+      ) : <SetListesi {setler} baslikSeviyesi="h3" kompakt />}
     </div>
   </section>
 )}
@@ -139,6 +139,38 @@ const kayar = setler.length > 1;
     .set-vitrini :global(.birlikte__fiyat) { font-size: .8125rem; }
     .set-vitrini :global(.birlikte__alt) { margin: 8px; padding-top: 8px; gap: 6px; }
     .set-vitrini :global(.birlikte__fiyat-buyuk) { font-size: 1.25rem; }
+
+    /* Kompakt set kartı: kapalıyken tek sıra küçük fotoğraf; adlar ve tekil fiyatlar "Set içeriğini gör" ile açılır */
+    .set-vitrini :global(.birlikte--kompakt:not(.is-acik) .birlikte__urunler) {
+      --set-urun-araligi: 14px;
+      grid-template-columns: repeat(var(--set-adet, 4), minmax(0, 1fr));
+      gap: var(--set-urun-araligi);
+    }
+    .set-vitrini :global(.birlikte--kompakt:not(.is-acik) :is(.birlikte__ad, .birlikte__fiyat, .birlikte__oran, .birlikte__mevcut)) { display: none; }
+    .set-vitrini :global(.birlikte--kompakt:not(.is-acik) .birlikte__gorsel) { max-height: 76px; }
+    .set-vitrini :global(.birlikte--kompakt:not(.is-acik) .birlikte__arti) { width: 20px; font-size: .875rem; }
+    .set-vitrini :global(.birlikte__icerik-ac) {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: calc(100% - 16px);
+      min-height: 44px;
+      margin: 6px 8px 0;
+      padding: 0 10px;
+      border: 1px solid var(--set-kenar);
+      border-radius: 10px;
+      background: #fff;
+      color: #8d1930;
+      font-size: .8125rem;
+      font-weight: 700;
+    }
+    .set-vitrini :global(.birlikte__icerik-ac svg) { flex: none; transition: transform .2s var(--ease); }
+    .set-vitrini :global(.birlikte__icerik-ac[aria-expanded="true"] svg) { transform: rotate(180deg); }
+  }
+  .set-vitrini :global(.birlikte__icerik-ac) { display: none; }
+  @media (max-width: 699px) {
+    .set-vitrini :global(.birlikte--kompakt .birlikte__icerik-ac) { display: flex; }
   }
   @media (min-width: 1320px) {
     .set-vitrini__ok--sol { left: -24px; }
@@ -147,6 +179,18 @@ const kayar = setler.length > 1;
 </style>
 
 <script>
+  // Telefon: "Set içeriğini gör" — ürün adları ve tekil fiyatlar aynı kartta açılır/kapanır
+  document.addEventListener('click', (e) => {
+    const btn = (e.target as Element).closest<HTMLButtonElement>('[data-set-icerik-ac]');
+    const kutu = btn?.closest<HTMLElement>('.birlikte');
+    if (!btn || !kutu) return;
+    const acik = kutu.classList.toggle('is-acik');
+    btn.setAttribute('aria-expanded', String(acik));
+    const etiket = btn.querySelector('[data-set-icerik-etiket]');
+    const adet = kutu.querySelectorAll('.birlikte__urun').length;
+    if (etiket) etiket.textContent = acik ? 'Set içeriğini gizle' : `Set içeriğini gör (${adet} ürün)`;
+  });
+
   const azHareket = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const mobil = window.matchMedia('(max-width: 699px)');
   const OTOMATIK_SURE = 6_800;

@@ -80,6 +80,8 @@ export interface IstemciUrun {
   gorsel?: string;
   ikon: string;
   birlikte: string[];
+  /** Arama paneli için sadeleştirilmiş metin (bkz. lib/arama.ts) */
+  ara: string;
 }
 export interface IstemciSet {
   id: string;

@@ -5,6 +5,7 @@
 import type { Durum, Kategori, Magaza, Urun, UrunSeti } from './sema';
 import { YASAL_INDIRIM_GUN, gecerliSepetteIndirim, oncekiFiyat, sepetteFiyat, setToplamlari, sonGunlerinEnDusugu, type IstemciKatalog, type IstemciSet, type IstemciUrun } from './fiyat';
 import { TAKSIT_ACIK } from './taksit';
+import { urunAra, urunAramaMetni } from './arama';
 
 export interface FiyatBilgisi {
   fiyat: number;
@@ -194,6 +195,14 @@ export class Katalog {
     return { damga, damgaTon, damgaStil, serit, stokSeridi, kucuk };
   }
 
+  /** Ürün arama metni (ad, marka, model kodu, kategori adları) — sunucu ve tarayıcı aynısını kullanır */
+  aramaMetni(u: Urun): string {
+    return urunAramaMetni(u, u.kategoriler.map((id) => this.kategoriBul(id)?.ad ?? ''));
+  }
+  urunAra(sorgu: string): Urun[] {
+    return urunAra(this.urunListesi, sorgu, (u) => this.aramaMetni(u));
+  }
+
   /* ---------------- Kategoriler ---------------- */
   kategoriBul(id: string): Kategori | undefined { return this.magaza.kategoriler.find((k) => k.id === id); }
   kategoriUrunleri(id: string): Urun[] { return this.urunListesi.filter((u) => u.kategoriler.includes(id)); }
@@ -269,6 +278,7 @@ export class Katalog {
         maxAdet: this.maxAdet(u), sku: u.sku, gorsel: this.anaGorsel(u)?.src,
         ikon: this.kategoriBul(u.kategoriler[0]!)?.ikon ?? 'kutu',
         birlikte: this.birlikteIyiGiderler(u).map((x) => x.id),
+        ara: this.aramaMetni(u),
       };
     }
     const setler: Record<string, IstemciSet> = {};

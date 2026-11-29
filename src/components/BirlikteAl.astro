@@ -3,8 +3,13 @@ import Ikon from './Ikon.astro';
 import GorselYok from './GorselYok.astro';
 import type { UrunSeti } from '../lib/sema';
 import { formatTL } from '../lib/fiyat';
-interface Props { set: UrunSeti; mevcutUrunId?: string }
-const { set, mevcutUrunId } = Astro.props;
+interface Props {
+  set: UrunSeti;
+  mevcutUrunId?: string;
+  /** Ana sayfa (telefon): yalnız küçük fotoğraflar + toplam; adlar ve tekil fiyatlar "Set içeriğini gör" ile açılır */
+  kompakt?: boolean;
+}
+const { set, mevcutUrunId, kompakt = false } = Astro.props;
 const k = Astro.locals.katalog;
 const f = k.setFiyati(set);
 const indirimli = f.kazanc > 0;
@@ -14,7 +19,7 @@ const taslakUrunler = f.dokum.filter((d) => d.urun.durum === 'taslak').map((d) =
 const taslak = set.durum === 'taslak' || taslakUrunler.length > 0;
 const satista = k.setEngelleri(set, Boolean(Astro.locals.vitrinOnizleme)).length === 0;
 ---
-<section class="birlikte" aria-labelledby={`birlikte-${set.id}`} id={`set-${set.id}`} data-birlikte={set.id}>
+<section class:list={['birlikte', { 'birlikte--kompakt': kompakt }]} aria-labelledby={`birlikte-${set.id}`} id={`set-${set.id}`} data-birlikte={set.id}>
   <div class="birlikte__serit">
     <div class="birlikte__serit-ad"><Ikon ad="kutu" boyut={18} /><p id={`birlikte-${set.id}`}>{mevcutUrunId ? set.ad : 'Set içeriği'}</p></div>
     {indirimli && f.yuzde > 0 && <span class="birlikte__serit-yuzde"><Ikon ad="trend" boyut={14} />%{f.yuzde} set avantajı</span>}
@@ -26,7 +31,7 @@ const satista = k.setEngelleri(set, Boolean(Astro.locals.vitrinOnizleme)).length
       Gerçek fiyat ve fotoğrafı girip panelden <a href={`/yonetim/urunler/${taslakUrunler[0]?.id ?? ''}`}>ürünü</a> ve <a href="/yonetim/setler">seti</a> “Yayında” yapın.
     </p>
   )}
-  <ul class:list={['birlikte__urunler', { 'birlikte__urunler--ikili': ikili }]}>
+  <ul class:list={['birlikte__urunler', { 'birlikte__urunler--ikili': ikili }]} id={kompakt ? `set-icerik-${set.id}` : undefined} style={kompakt ? `--set-adet:${Math.min(f.dokum.length, 4)}` : undefined}>
     {f.dokum.map((d, i) => {
       const g = k.anaGorsel(d.urun);
       const mevcut = d.urun.id === mevcutUrunId;
@@ -54,6 +59,11 @@ const satista = k.setEngelleri(set, Boolean(Astro.locals.vitrinOnizleme)).length
       );
     })}
   </ul>
+  {kompakt && (
+    <button type="button" class="birlikte__icerik-ac" aria-expanded="false" aria-controls={`set-icerik-${set.id}`} data-set-icerik-ac>
+      <span data-set-icerik-etiket>Set içeriğini gör ({f.dokum.length} ürün)</span><Ikon ad="asagi" boyut={16} />
+    </button>
+  )}
   <div class="birlikte__alt">
     <div class="birlikte__toplam">
       {indirimli && <span class="birlikte__yerine">Bugün ayrı ayrı {formatTL(f.ayriAyri)}</span>}

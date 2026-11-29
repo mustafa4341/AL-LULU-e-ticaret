@@ -103,6 +103,33 @@ function baslat(): void {
   });
   const deger = (ad: string) => ((form.elements.namedItem(ad) as Alan | null)?.value ?? '').trim();
 
+  /* ---------- Taslak: sepete/ürüne bakıp geri dönünce yazılanlar kaybolmaz ----------
+     Yalnız bu sekmede (sessionStorage) tutulur, sekme kapanınca silinir; sözleşme onayı her seferinde yeniden istenir. */
+  const TASLAK = 'allulu_odeme_taslak';
+  const TASLAK_ALANLARI = ['tel', 'eposta', 'ad', 'soyad', 'il', 'ilce', 'adres', 'not', 'firma', 'vd', 'vno', 'fadres'];
+  try {
+    const t = JSON.parse(sessionStorage.getItem(TASLAK) || '{}') as Record<string, unknown>;
+    for (const ad of TASLAK_ALANLARI) {
+      const el = form.elements.namedItem(ad) as Alan | null;
+      if (el && typeof t[ad] === 'string' && !el.value) el.value = t[ad] as string;
+    }
+    if (t.fatura_tipi === 'kurumsal') {
+      const r = $<HTMLInputElement>('[data-fatura-tipi][value="kurumsal"]');
+      if (r) { r.checked = true; r.dispatchEvent(new Event('change')); }
+    }
+    if (t.ayni_adres === false) { ayni.checked = false; ayni.dispatchEvent(new Event('change')); }
+  } catch { /* taslak okunamazsa boş formla devam */ }
+  const taslakKaydet = () => {
+    try {
+      const t: Record<string, unknown> = Object.fromEntries(TASLAK_ALANLARI.map((ad) => [ad, deger(ad)]));
+      t.fatura_tipi = (form.elements.namedItem('fatura_tipi') as RadioNodeList).value;
+      t.ayni_adres = ayni.checked;
+      sessionStorage.setItem(TASLAK, JSON.stringify(t));
+    } catch { /* gizli sekme vb. */ }
+  };
+  form.addEventListener('input', taslakKaydet);
+  form.addEventListener('change', taslakKaydet);
+
   /* ---------- Ön bilgilendirme formu ve mesafeli satış sözleşmesi (siparişin güncel bilgileriyle) ---------- */
   const pencere = $<HTMLDialogElement>('[data-yasal-pencere]')!;
   const yasalVeri = (): YasalSiparis => {
@@ -206,6 +233,7 @@ function baslat(): void {
         ekran.scrollIntoView({ block: 'start' });
         return;
       }
+      try { sessionStorage.removeItem(TASLAK); } catch { /* yok say */ }
       location.href = takip;
     } catch (err) {
       if ((err as Error).message !== 'red') hataGoster('Bağlantı hatası. İnternetinizi kontrol edip tekrar deneyin.');

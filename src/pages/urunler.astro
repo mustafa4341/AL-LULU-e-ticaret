@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import UrunListesi from '../components/UrunListesi.astro';
+import Ikon from '../components/Ikon.astro';
 import { formatTL } from '../lib/fiyat';
 import { BUTCE_ESIGI } from '../lib/katalog';
 import { katalogSayfasiVerisi } from '../lib/seo';
@@ -14,18 +15,37 @@ const secimler = [
   { id: 'cok-satan', ad: 'Çok satanlar', urunler: k.cokSatanUrunler() },
   { id: 'butce', ad: `${formatTL(BUTCE_ESIGI)} ve altı`, urunler: k.butceUrunleri() },
 ];
-const secim = secimler.find(({ id }) => id === Astro.url.searchParams.get('secim'));
+/* Ürün arama: /urunler?q=… (arama panelinde Enter). Arama sayfaları dizine eklenmez. */
+const sorgu = (Astro.url.searchParams.get('q') ?? '').trim().slice(0, 80);
+const secim = sorgu ? undefined : secimler.find(({ id }) => id === Astro.url.searchParams.get('secim'));
 const aciklama = 'Fissler düdüklü tencereleri ve aksesuarları, Tefal tavaları, doğrayıcıları ve sofra gereçlerini inceleyin.';
-const baslik = secim?.ad ?? 'Tüm mutfak ve sofra ürünleri';
-const urunler = secim?.urunler ?? k.tumUrunler();
+const baslik = sorgu ? `“${sorgu}” için sonuçlar` : secim?.ad ?? 'Tüm mutfak ve sofra ürünleri';
+const urunler = sorgu ? k.urunAra(sorgu) : secim?.urunler ?? k.tumUrunler();
 const url = new URL('/urunler', Astro.site ?? k.site.url).href;
-const yapisalVeri = !secim && urunler.length ? katalogSayfasiVerisi(url, baslik, aciklama, urunler) : undefined;
-const filtreler = secimler.filter((s) => s === secim || (s.urunler.length > 0 && (s.id !== 'firsat' || firsatlar.length > indirimliler.length)));
+const yapisalVeri = !secim && !sorgu && urunler.length ? katalogSayfasiVerisi(url, baslik, aciklama, urunler) : undefined;
+const filtreler = sorgu ? [] : secimler.filter((s) => s === secim || (s.urunler.length > 0 && (s.id !== 'firsat' || firsatlar.length > indirimliler.length)));
+const kategoriler = k.gorunurKategoriler({ menu: true });
 ---
-<Base baslik={`${baslik} | ${k.site.ad}`} {aciklama} {yapisalVeri} aktif="urunler" indekslenmesin={Boolean(secim)} kirinti={[['Tüm ürünler', '/urunler']]}>
+<Base baslik={`${baslik} | ${k.site.ad}`} {aciklama} {yapisalVeri} aktif="urunler" indekslenmesin={Boolean(secim || sorgu)} kirinti={[['Tüm ürünler', '/urunler']]}>
   <div class="container">
     <nav aria-label="Konum"><ol class="kirinti"><li><a href="/">Ana sayfa</a></li><li aria-current="page">Tüm ürünler</li></ol></nav>
-    <header class="liste-bas"><h1>{baslik}</h1>{!secim && <p>{aciklama}</p>}</header>
+    <header class="liste-bas"><h1>{baslik}</h1>{!secim && !sorgu && <p>{aciklama}</p>}</header>
+    <form class="liste-ara" action="/urunler" method="get" role="search">
+      <label class="visually-hidden" for="liste-ara-girdi">Ürün, marka veya model kodu</label>
+      <Ikon ad="ara" boyut={18} />
+      <input id="liste-ara-girdi" name="q" type="search" value={sorgu} placeholder="Ürün, marka veya model ara" autocomplete="off" enterkeyhint="search" maxlength="80" />
+      <button type="submit" class="btn btn--sepet btn--kucuk">Ara</button>
+    </form>
+    {sorgu && !urunler.length && (
+      <div class="bos-durum arama-bos">
+        <p><strong>“{sorgu}”</strong> ile eşleşen ürün bulunamadı. Farklı bir kelime ya da marka deneyin.</p>
+        <div class="arama-bos__kategoriler">
+          {kategoriler.map((kat) => <a class="cat-pill" href={`/kategori/${kat.id}`}>{kat.ad}</a>)}
+        </div>
+        <p><a class="btn btn--sepet" href="/urunler">Tüm ürünleri gör</a></p>
+        <p><a href={k.whatsapp(`Merhaba, sitede şu ürünü bulamadım: ${sorgu}`)} target="_blank" rel="noopener">Aradığınızı WhatsApp'tan sorun</a></p>
+      </div>
+    )}
     {filtreler.length > 0 && (
       <nav class="secim-filtreleri" aria-label="Alışveriş seçimleri">
         <a class:list={['cat-pill', { 'is-active': !secim }]} aria-current={!secim ? 'page' : undefined} href="/urunler">Tüm ürünler</a>
@@ -36,10 +56,16 @@ const filtreler = secimler.filter((s) => s === secim || (s.urunler.length > 0 &&
     )}
     {secim && !urunler.length ? (
       <div class="bos-durum"><p>Bu seçimde şu anda ürün bulunmuyor.</p><a class="btn btn--sepet" href="/urunler">Tüm ürünleri gör</a></div>
-    ) : <UrunListesi {urunler} aktif={secim?.id ?? 'urunler'} />}
+    ) : sorgu && !urunler.length ? null : <UrunListesi {urunler} aktif={secim?.id ?? 'urunler'} />}
   </div>
 </Base>
 
 <style>
   .secim-filtreleri { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 0 16px; }
+  .liste-ara { display: flex; align-items: center; gap: 8px; max-width: 560px; height: 50px; margin-block: 0 14px; padding: 0 4px 0 14px; border: 1.5px solid #D9C48E; border-radius: 12px; background: #FFFCF4; color: var(--gold-ink); }
+  .liste-ara:focus-within { border-color: var(--gold-ink); box-shadow: 0 0 0 3px rgba(156, 118, 30, .16); }
+  .liste-ara input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 16px; }
+  .liste-ara .btn { flex: none; min-height: 40px; }
+  .arama-bos { display: grid; gap: 12px; justify-items: start; text-align: left; }
+  .arama-bos__kategoriler { display: flex; flex-wrap: wrap; gap: 8px; }
 </style>

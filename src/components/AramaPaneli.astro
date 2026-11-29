@@ -1,0 +1,76 @@
+---
+/* Ürün arama paneli — üst bilgideki büyüteç (ve kategori panelindeki arama kutusu) ile açılır.
+   Sonuçlar sayfaya gömülü katalogdan anında gelir (scripts/arama.ts); Enter → /urunler?q=… tam sonuç sayfası
+   (JavaScript kapalıyken de çalışır). */
+import Ikon from './Ikon.astro';
+const k = Astro.locals.katalog;
+const kategoriler = k.gorunurKategoriler({ menu: true });
+---
+<aside class="cekmece cekmece--arama" id="arama-paneli" role="dialog" aria-modal="true" aria-label="Ürün ara" data-cekmece tabindex="-1" hidden>
+  <form class="arama-form" action="/urunler" method="get" role="search" data-arama-form>
+    <label class="visually-hidden" for="arama-girdi">Ürün, marka veya model kodu</label>
+    <span class="arama-form__kutu">
+      <Ikon ad="ara" boyut={20} />
+      <input id="arama-girdi" name="q" type="search" placeholder="Ürün, marka veya model ara" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" maxlength="80" aria-controls="arama-sonuclar" aria-describedby="arama-durum" data-arama-girdi data-cekmece-odak />
+    </span>
+    <button type="button" class="arama-form__vazgec" data-cekmece-kapat>Vazgeç</button>
+  </form>
+  <div class="cekmece__govde arama-govde">
+    <p id="arama-durum" class="arama-durum" role="status" aria-live="polite" data-arama-durum></p>
+    <ul id="arama-sonuclar" class="arama-sonuclar" data-arama-sonuclar></ul>
+    <a class="arama-tumu" href="/urunler" data-arama-tumu hidden></a>
+    <a class="arama-wa" href={k.whatsapp('Merhaba, aradığım ürünü sitede bulamadım:')} target="_blank" rel="noopener" data-arama-wa hidden>
+      <Ikon ad="whatsapp" boyut={20} /><span>Bulamadınız mı? <strong>WhatsApp'tan sorun</strong></span>
+    </a>
+    <div class="arama-oneri" data-arama-oneri>
+      <p class="arama-oneri__baslik">Kategoriler</p>
+      <div class="arama-oneri__liste">
+        {kategoriler.map((kat) => <a class="cat-pill" href={`/kategori/${kat.id}`}><Ikon ad={kat.ikon} boyut={16} />{kat.ad}</a>)}
+        <a class="cat-pill" href="/urunler"><Ikon ad="grid" boyut={16} />Tüm ürünler</a>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<style>
+  .cekmece--arama {
+    top: 0;
+    bottom: auto;
+    max-height: min(100dvh, 720px);
+    border-radius: 0 0 18px 18px;
+    transform: translateY(-100%);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: 0;
+  }
+  .cekmece--arama.is-open { transform: translateY(0); }
+  @media (min-width: 700px) {
+    .cekmece--arama { width: min(680px, calc(100% - 32px)); margin-inline: auto; top: 12px; border-radius: 16px; max-height: calc(100dvh - 24px); transform: translateY(calc(-100% - 24px)); }
+  }
+  .arama-form { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--line); flex: none; }
+  .arama-form__kutu { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 12px; border: 1.5px solid #D9C48E; border-radius: 12px; background: #FFFCF4; color: var(--ink-2); }
+  .arama-form__kutu:focus-within { border-color: var(--gold-ink); box-shadow: 0 0 0 3px rgba(156, 118, 30, .16); }
+  .arama-form__kutu input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 16px; }
+  .arama-form__kutu input::-webkit-search-cancel-button { cursor: pointer; }
+  .arama-form__vazgec { flex: none; min-height: 44px; padding: 0 6px; border: 0; background: transparent; color: var(--ink-2); font-weight: 700; font-size: 14px; }
+  .arama-govde { padding: 10px 14px 16px; }
+  .arama-durum { margin: 0 0 6px; color: var(--ink-2); font-size: 13px; }
+  .arama-durum:empty { display: none; }
+  .arama-sonuclar { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+  .arama-sonuclar :global(.arama-sonuc) { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 64px; padding: 6px 8px; border-radius: 10px; color: var(--ink); text-decoration: none; }
+  .arama-sonuclar :global(.arama-sonuc:hover), .arama-sonuclar :global(.arama-sonuc:focus-visible) { background: var(--surface-2); }
+  .arama-sonuclar :global(.arama-sonuc img), .arama-sonuclar :global(.arama-sonuc__yok) { width: 56px; height: 56px; object-fit: contain; border-radius: 8px; background: #fff; border: 1px solid var(--line); }
+  .arama-sonuclar :global(.arama-sonuc__yok) { display: grid; place-items: center; color: var(--ink-3); }
+  .arama-sonuclar :global(.arama-sonuc__ad) { font-size: 14.5px; line-height: 1.3; overflow-wrap: anywhere; }
+  .arama-sonuclar :global(.arama-sonuc__ad mark) { background: #FBEFC9; color: inherit; border-radius: 2px; }
+  .arama-sonuclar :global(.arama-sonuc__fiyat) { font-weight: 800; font-size: 14.5px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+  .arama-sonuclar :global(.arama-sonuc__fiyat small) { display: block; color: var(--ink-3); font-size: 11.5px; font-weight: 600; }
+  .arama-tumu { display: flex; justify-content: center; align-items: center; min-height: 46px; margin-top: 8px; border-radius: 10px; background: var(--surface-2); color: var(--ink); font-weight: 700; text-decoration: none; }
+  .arama-tumu[hidden], .arama-wa[hidden] { display: none; }
+  .arama-wa { display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 8px 0 4px; padding: 10px 12px; border-radius: 10px; background: var(--yesil-soft); color: var(--wa-koyu); text-decoration: none; font-size: 14px; }
+  .arama-wa svg { color: var(--wa); flex: none; }
+  .arama-oneri { margin-top: 12px; }
+  .arama-oneri__baslik { margin: 0 0 8px; color: var(--ink-2); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .arama-oneri__liste { display: flex; flex-wrap: wrap; gap: 8px; }
+  .arama-oneri__liste .cat-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; }
+  .arama-oneri__liste .cat-pill svg { color: var(--gold-ink); }
+</style>

@@ -65,7 +65,8 @@ export function cekmeceAc(id: string, odak?: HTMLElement | null): void {
   $$(`[data-cekmece-ac="${id}"]`).forEach((b) => b.setAttribute('aria-expanded', 'true'));
   acik = el;
   arkaPlaniKapat(el);
-  const hedef: HTMLElement = odak ?? $<HTMLElement>('[data-cekmece-kapat]', el) ?? el;
+  // [data-cekmece-odak]: panel açılınca odaklanacak alan (ör. arama kutusu — telefonda klavye hemen açılır)
+  const hedef: HTMLElement = odak ?? $<HTMLElement>('[data-cekmece-odak]', el) ?? $<HTMLElement>('[data-cekmece-kapat]', el) ?? el;
   hedef.focus({ preventScroll: true });
   el.dispatchEvent(new CustomEvent('cekmece:acildi'));
 }

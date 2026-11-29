@@ -113,7 +113,7 @@ export function satirHtml(s: HesapSatiri, duzenlenebilir = true): string {
             <button type="button" data-kalem-arti="${esc(anah)}" aria-label="Adedi artır"${eklenir ? '' : ' disabled'}>${ikonSvg('arti', 16)}</button>
           </div>` : `<span class="muted small">${s.adet} adet</span>`}
           <div class="kalem__fiyat">${once && s.tip === 'urun' ? `<s>${formatTL(once)}</s>` : ''}<span class="${once ? 'fiyat--indirimli' : ''}">${formatTL(s.toplam)}</span></div>
-        </div>`;
+        </div>${duzenlenebilir && !eklenir ? `<p class="kalem__sinir">${s.tip === 'set' ? 'Bu setten' : 'Bu üründen'} sipariş başına daha fazla eklenemiyor.</p>` : ''}`;
   if (s.tip === 'set') return setSatirHtml(s, altSatir, once);
   return `
     <div class="kalem">
