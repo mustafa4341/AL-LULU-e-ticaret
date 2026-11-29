@@ -75,6 +75,12 @@ const { gtm } = Astro.props;
     s.async = true;
     s.src = 'https://www.googletagmanager.com/gtm.js?id=' + encodeURIComponent(gtm);
     document.head.appendChild(s);
+  }
+  /* Analitik veya reklam etiketi yüklendiğinde sayfadaki bekleyen olaylara (ör. sipariş sayfasındaki purchase) haber verilir */
+  let izinDuyuruldu = false;
+  function izinDuyur() {
+    if (izinDuyuruldu || !(yuklendi || reklamYuklendi)) return;
+    izinDuyuruldu = true;
     document.dispatchEvent(new Event('allulu:analitik-izin'));
   }
   function cerezleriSil(kalip: RegExp) {
@@ -93,20 +99,22 @@ const { gtm } = Astro.props;
     try { localStorage.setItem(ANAHTAR, JSON.stringify({ analitik, reklam, t: Date.now() })); } catch { /* gizli pencere */ }
     if (kutu) kutu.hidden = true;
     let yenile = false;
+    // Önce reklam: gtag('config', AW-…) purchase olayından önce kuyruğa girmeli ki olay Google Ads'e de gitsin
+    if (reklam) reklamYukle();
     if (analitik) gtmYukle();
     else {
       gtag('consent', 'update', { analytics_storage: 'denied' });
       cerezleriSil(/^(_ga|_gid|_gat)/);
       yenile ||= yuklendi || !!onceki?.analitik;
     }
-    if (reklam) reklamYukle();
-    else {
+    if (!reklam) {
       gtag('consent', 'update', { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' });
       cerezleriSil(/^(_gcl|_gac)/);
       yenile ||= reklamYuklendi || !!onceki?.reklam;
     }
     // Etiket bu sayfada yüklendiyse durdurmanın kesin yolu sayfayı yenilemektir
     if (yenile) location.reload();
+    else izinDuyur();
   }
   function ac(tercihlerle = false) {
     if (!kutu) return;
@@ -133,8 +141,9 @@ const { gtm } = Astro.props;
   if (kutu && gtm) {
     const t = oku();
     if (t) {
-      if (t.analitik) gtmYukle();
       if (t.reklam) reklamYukle();
+      if (t.analitik) gtmYukle();
+      izinDuyur();
       // Reklam seçeneği eklenmeden önce karar verenlere bir kez daha sorulur
       if (t.reklam === undefined) ac();
     } else ac();
