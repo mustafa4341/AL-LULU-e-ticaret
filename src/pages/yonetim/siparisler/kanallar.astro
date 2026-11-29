@@ -68,7 +68,9 @@ if (Astro.request.method === 'POST' && depoHazir) {
       return Astro.redirect(`${yol}?ilanlar=1&m=${encodeURIComponent(r.baglanan ? `${r.baglanan} Trendyol ilanı sitedeki ürünüyle bağlandı. Stok artık ortak depodan gider; Trendyol’daki fiyatlara dokunulmadı (fiyatı istediğiniz ürün için “Fiyatı şimdi gönder”le eşitleyin).` : 'Bağlanacak yeni ilan bulunamadı.')}#ty-ilanlar`, 303);
     }
     if (eylem === 'hb-oto-bagla') {
-      if (!['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada'))) throw new DogrulamaHatasi(['Hepsiburada otomatik eşleştirme için Hepsiburada API anahtarları tanımlı olmalıdır.']);
+      if (pazaryeriApiDurumu('hepsiburada') !== 'canli') throw new DogrulamaHatasi([pazaryeriApiDurumu('hepsiburada') === 'test'
+        ? 'Hepsiburada şu an yalnız test (SIT) hesabıyla bağlı; test ilanları gerçek ürün kayıtlarına bağlanmaz. Otomatik eşleştirme canlı API bilgileri gelince açılır.'
+        : 'Hepsiburada otomatik eşleştirme için Hepsiburada API anahtarları tanımlı olmalıdır.']);
       const r = await hepsiburadaIlanlariniEsle(true);
       const metin = [
         r.baglanan ? `${r.baglanan} Hepsiburada ilanı sitedeki ürünüyle otomatik bağlandı (stok ortak, fiyat değişmedi).` : 'Bağlanacak yeni Hepsiburada ilanı bulunamadı.',
@@ -602,6 +604,8 @@ const gosterilecekEslesmeKanallari = aktifGorunum === 'trendyol' ? (['trendyol']
           ) : (
             <>
               <a class="btn btn--sepet" href="/yonetim/siparisler?kanal=hepsiburada&durum=islem"><PIkon ad="sepet" boyut={18} />Hepsiburada Siparişleri</a>
+              <a class="btn btn--cizgi" href="/yonetim/siparisler/hepsiburada-ilanlar"><PIkon ad="indir" boyut={18} />Hepsiburada İlanları (Bağla / Çift İlan)</a>
+              <a class="btn btn--cizgi" href="/yonetim/siparisler/hepsiburada-iade-soru"><PIkon ad="iade" boyut={18} />Hepsiburada İadeleri &amp; Sorular</a>
               <a class="btn btn--cizgi" href="/yonetim/fiyatlar?gorunum=hepsiburada"><PIkon ad="etiket" boyut={18} />Hepsiburada Fiyat &amp; Kâr</a>
               <a class="btn btn--cizgi" href="/yonetim/finans/hepsiburada"><PIkon ad="grafik" boyut={18} />Hepsiburada Hakedişler</a>
               <a class="btn btn--cizgi" href="?gorunum=fiyatlar"><PIkon ad="ayar" boyut={18} />Genel Fiyat Kuralı</a>
@@ -614,7 +618,7 @@ const gosterilecekEslesmeKanallari = aktifGorunum === 'trendyol' ? (['trendyol']
             <PIkon ad="bilgi" boyut={18} />
             <p>
               <strong>Hepsiburada ürünleri nasıl yönetilir?</strong>
-              Hepsiburada’da ürün kartları önce Hepsiburada Satıcı Paneli’nde açılır; ardından aşağıdaki <strong>Hepsiburada Ürün Eşleştirme</strong> tablosunda ürünün <em>Satıcı Stok Kodu (merchantSku)</em> eşleştirildiğinde stok ve fiyatlar bu panelden otomatik yönetilir.
+              Hepsiburada’da ürün kartları önce Hepsiburada Satıcı Paneli’nde açılır; ardından <a class="y-link" href="/yonetim/siparisler/hepsiburada-ilanlar">Hepsiburada İlanları</a> ekranında (ya da aşağıdaki <strong>Hepsiburada Ürün Eşleştirme</strong> tablosunda) ürünün <em>Satıcı Stok Kodu (merchantSku)</em> sitedeki ürüne bağlandığında stok ve fiyatlar bu panelden yönetilir.
             </p>
           </div>
         )}
@@ -628,7 +632,7 @@ const gosterilecekEslesmeKanallari = aktifGorunum === 'trendyol' ? (['trendyol']
         {k.sonApiHata && <p class="y-uyari-satir" role="alert">Siparişler alınamadı: {k.sonApiHata}</p>}
         {k.sonStokHata && <p class="y-uyari-satir" role="alert">Stok gönderilemedi: {k.sonStokHata}</p>}
         {k.sonStokNot && <p class="y-help" role="status">Bilgi: {k.sonStokNot}</p>}
-        {kanal === 'trendyol' && (k.ciftIlanlar?.length ?? 0) > 0 && <p class="y-uyari-satir" role="alert">Trendyol’da {k.ciftIlanlar.length} ürün birden fazla ilanla satışta (çift ilan). <a class="y-link" href="/yonetim/siparisler/trendyol-ilanlar#cift">Kalacak ilanı seçin</a>.</p>}
+        {(k.ciftIlanlar?.length ?? 0) > 0 && <p class="y-uyari-satir" role="alert">{KANALLAR[kanal]}’da {k.ciftIlanlar.length} ürün birden fazla ilanla satışta (çift ilan). <a class="y-link" href={`/yonetim/siparisler/${kanal}-ilanlar#cift`}>Kalacak ilanı seçin</a>.</p>}
 
         <details style="margin-top:10px;padding:12px;border:1px solid var(--y-border,#e5dec9);border-radius:12px;background:var(--y-surface-2,#faf7f2)" open={!k.stokBaslangic || Boolean(k.bekleyenStok && senkronZamani(k.bekleyenStok))}>
           <summary style="cursor:pointer;font-weight:650;font-size:14px">Gelişmiş Kurulum Ayarları (Başlangıç Sayımı, Güvenlik Payı ve API Rehberi)</summary>
@@ -779,9 +783,15 @@ const gosterilecekEslesmeKanallari = aktifGorunum === 'trendyol' ? (['trendyol']
                     <PIkon ad="zincir" boyut={15} /> Trendyol İlanları (Bağla / Siteye Çek)
                   </a>
                 )}
+                {kanal === 'hepsiburada' && (
+                  <a class="btn btn--sepet btn--kucuk" href="/yonetim/siparisler/hepsiburada-ilanlar">
+                    <PIkon ad="zincir" boyut={15} /> Hepsiburada İlanları (Bağla / Çift İlan)
+                  </a>
+                )}
                 {kanal === 'hepsiburada' && ['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada')) && (
                   <form method="post">
-                    <button class="btn btn--sepet btn--kucuk" type="submit" name="eylem" value="hb-oto-bagla">
+                    <button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="hb-oto-bagla" disabled={pazaryeriApiDurumu('hepsiburada') !== 'canli'}
+                      title={pazaryeriApiDurumu('hepsiburada') === 'canli' ? 'Satıcı stok kodu sitedeki SKU/barkoda uyan ilanları bağlar' : 'Hepsiburada canlı API bilgileri gelince açılır (şu an yalnız test/SIT hesabı var)'}>
                       <PIkon ad="zincir" boyut={15} /> HB İlanlarını Otomatik Eşleştir
                     </button>
                   </form>

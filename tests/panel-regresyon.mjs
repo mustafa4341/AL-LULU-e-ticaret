@@ -451,6 +451,47 @@ try {
     assert(sepetKaynak.includes('return id && buton && etiket && not ? [{ id, buton, etiket, not }] : [];'), 'Yalnızca aktif sepete-ekle butonu olan set kutuları izlenmeli');
   });
 
+  // 14. Hepsiburada sipariş indirimi: kimin bütçesinden olduğu ayrı saklanır (Trendyol lineTyDiscount ile aynı anlam)
+  await test('HB sipariş: hbDiscount → kanalIndirimi, merchantDiscount → saticiIndirimi; tutar müşterinin ödediği', () => {
+    const satir = (ek) => ({
+      orderNumber: '1111111111', orderDate: '2026-11-22T10:31:35Z', lineItemId: 'L1', quantity: 2, merchantSku: 'TESTSKU',
+      productName: 'Test ürünü', status: 'Open', totalPrice: { currency: 'TRY', amount: 1400 }, unitPrice: { currency: 'TRY', amount: 700 }, ...ek,
+    });
+    // Belgedeki örnek: HB indirimi 0, satıcı indirimi 25 TL (toplam) — totalPriceWithoutDiscount = totalPrice + hbDiscount.totalPrice
+    const [a] = pazaryeri.hepsiburadaSatirlari([satir({
+      hbDiscount: { totalPrice: { currency: 'TRY', amount: 120 }, unitPrice: { currency: 'TRY', amount: 60 } },
+      merchantDiscount: { totalPrice: { currency: 'TRY', amount: 25 }, unitPrice: { currency: 'TRY', amount: 12.5 } },
+    })]);
+    assert.equal(a.kalemler[0].tutar, 140000);
+    assert.equal(a.kalemler[0].kanalIndirimi, 12000);
+    assert.equal(a.kalemler[0].saticiIndirimi, 2500);
+    // Paket listesi biçimi (totalHBDiscount) ve yalnız birim tutar verilmişse adetle çarpılır; sıfır indirim alan bırakmaz
+    const [b] = pazaryeri.hepsiburadaSatirlari([satir({ unitHBDiscount: { amount: 10 }, totalMerchantDiscount: { amount: 0 } })]);
+    assert.equal(b.kalemler[0].kanalIndirimi, 2000);
+    assert.equal(b.kalemler[0].saticiIndirimi, undefined);
+    const [c] = pazaryeri.hepsiburadaSatirlari([satir({ hbDiscount: { totalPrice: { amount: 0 }, unitPrice: { amount: 0 } } })]);
+    assert.equal(c.kalemler[0].kanalIndirimi, undefined);
+  });
+
+  // 15. Hepsiburada talebi (claim) okuma: belge alan adları, büyük/küçük harf farkı ve satır alt nesnesi
+  await test('HB talep okuma: numara, durum, tür, sipariş, stok kodu ve son yanıt tarihi', () => {
+    const t = hbApiMod.hbTalepOku({
+      number: '680117125', status: 'AwaitingAction', claimType: 'Return', claimDate: '2026-11-28T09:00:00', quantity: 1,
+      explanation: 'Beğenmedim', orderNumber: '5535657657', priceAmount: 1399.9, totalPriceAmount: 1399.9, Reason: 'ChangedMindOrUnlikedIt',
+      AwaitingActionExpireDate: '2026-11-30T09:00:00', line: { merchantSku: '8682344069282', lineItemId: 'abc', productName: 'Tava' },
+    });
+    assert.equal(t.no, '680117125');
+    assert.equal(t.durum, 'AwaitingAction');
+    assert.equal(t.siparisNo, '5535657657');
+    assert.equal(t.merchantSku, '8682344069282');
+    assert.equal(t.urun, 'Tava');
+    assert.equal(t.sebep, 'ChangedMindOrUnlikedIt');
+    assert.ok(t.sonTarih > t.tarih);
+    assert.equal(hbApiMod.hbTalepOku({ status: 'NewRequest' }), undefined, 'Numarasız talep atlanmalı');
+    assert.ok(hbApiMod.hbRetNedenleri('MissingPart').ProductSentComplete, 'Eksik parça talebinde eksik ürün ret nedenleri listelenmeli');
+    assert.ok(hbApiMod.hbRetNedenleri('Return').ProductIsDamaged);
+  });
+
   console.log(`\nSonuç: ${gecen} geçti, ${kalan} başarısız.`);
   if (kalan > 0) process.exitCode = 1;
 } finally {

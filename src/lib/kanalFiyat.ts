@@ -12,7 +12,7 @@
  */
 import { magazaOku } from './depo';
 import { KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kodNormal, type Kanal, type KanalAyari } from './pazaryeri';
-import { PazaryeriApiHatasi, hbTumIlanlar, kanalFiyatGonder, kanalFiyatSonucu, kanalStokOku, pazaryeriApiDurumu, trendyolTumIlanlar, type FiyatKalemi } from './pazaryeriApi';
+import { PazaryeriApiHatasi, hbTumIlanlar, kanalFiyatGonder, kanalFiyatSonucu, kanalStokOku, pazaryeriApiDurumu, trendyolTumIlanlar, type FiyatKalemi, type HbIlani } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
 import { finansOku } from './finansDepo';
 import { hbKategori, hedefFiyat, kategoriOnerisi } from './hepsiburadaTarife';
@@ -378,11 +378,31 @@ export async function trendyolIlanlariniEsle(bagla: boolean, yalniz?: string[]):
   return { satirlar, baglanan: baglananlar.size };
 }
 
+/** Bir Hepsiburada ilanının sitedeki karşılığı (Hepsiburada ilanları ekranı ve otomatik eşleştirme kullanır). */
+export type HbIlanEslesmesi = {
+  /** Kanaldaki ilan (fiyat, stok, kilit ve satış durumu) */
+  ilan: HbIlani;
+  urunId?: string; urunAdi?: string; siteFiyat?: number;
+  /**
+   * bagli: stok ortak · yeni: sitede aynı SKU/barkod var, bağlanabilir · cakisma: ürün başka HB ilanına bağlı ya da birden çok ilan
+   * aynı ürüne düştü (çift ilan) · kapali: ürün "Hepsiburada'da satılmaz" işaretli · yok: sitede karşılığı yok
+   */
+  durum: 'bagli' | 'yeni' | 'cakisma' | 'kapali' | 'yok';
+  not?: string;
+  cift?: boolean;
+  /** Stoğu 0 yapılarak kapatılmış fazla ilan */
+  fazlaKapali?: boolean;
+  /** Çift ilanda ürünün şu an bağlı olduğu HB kodu */
+  bagliKod?: string;
+};
+
 /**
- * Hepsiburada'daki aktif ilanları okur; satıcı stok kodu (merchantSku), barkod (GTIN) veya eşleştirme tablosu üzerinden
+ * Hepsiburada'daki ilanları okur; satıcı stok kodu (merchantSku), barkod (GTIN) veya eşleştirme tablosu üzerinden
  * sitedeki ürünlerle (satista === false işaretliler hariç) eşleştirir. Fiyata dokunmaz; yalnız ortak stok bağlantısını kurar.
+ * `bagla` ise yalnız tek anlamlı yeni eşleşmeler kaydedilir; `yalniz` verilirse yalnız o kodlar (merchantSku ya da HB SKU) bağlanır.
+ * Çift ilan listesi yalnız canlı HB bağlantısında kaydedilir (test/SIT verisi gerçek kayıtlara yazılmaz).
  */
-export async function hepsiburadaIlanlariniEsle(bagla = false): Promise<{ ilanSayisi: number; baglanan: number; eslesmeyenIlanlar: string[] }> {
+export async function hepsiburadaIlanlariniEsle(bagla = false, yalniz?: string[]): Promise<{ satirlar: HbIlanEslesmesi[]; ilanSayisi: number; baglanan: number; eslesmeyenIlanlar: string[] }> {
   const sinyal = AbortSignal.timeout(35_000);
   const [ilanlar, ayar, magaza] = await Promise.all([hbTumIlanlar(sinyal), envanterAyarlariOku(), magazaOku(true)]);
   const k = ayar.kanallar.hepsiburada;
@@ -394,51 +414,90 @@ export async function hepsiburadaIlanlariniEsle(bagla = false): Promise<{ ilanSa
     if (g) gtin.set(kodNormal(g), u.id);
     if (u.sku) sku.set(kodNormal(u.sku), u.id);
   }
-  const bagliKodlar = new Set(Object.values(k.urunler).map((e) => kodNormal(e.kod)).filter(Boolean));
-  const adaylar = new Map<string, { kod: string; hbSku: string; fiyat?: number }[]>();
-  const eslesmeyenIlanlar: string[] = [];
+  const koduBagli = new Map<string, string>();
+  for (const [id, e] of Object.entries(k.urunler)) if (e.kod) koduBagli.set(kodNormal(e.kod), id);
+  const kapatilan = new Set((k.kapatilanFazlaBarkodlar ?? []).map(kodNormal));
 
-  for (const i of ilanlar) {
+  const satirlar: HbIlanEslesmesi[] = ilanlar.map((i) => {
     const mNorm = kodNormal(i.merchantSku);
     const hNorm = kodNormal(i.hbSku);
-    if (bagliKodlar.has(mNorm) || bagliKodlar.has(hNorm)) continue;
+    const satir: HbIlanEslesmesi = { ilan: i, durum: 'yok' };
+    const bagliId = koduBagli.get(mNorm) ?? koduBagli.get(hNorm);
     const elle = ayar.eslesmeler[mNorm] ?? ayar.eslesmeler[hNorm];
-    const urunId = (elle && urunler.has(elle) ? elle : undefined) ?? sku.get(mNorm) ?? gtin.get(mNorm);
-    if (!urunId) {
-      eslesmeyenIlanlar.push(i.merchantSku || i.hbSku);
-      continue;
-    }
-    if (k.urunler[urunId]?.satista === false || k.urunler[urunId]?.kod) continue;
-    const liste = adaylar.get(urunId) ?? [];
-    liste.push({ kod: i.merchantSku, hbSku: i.hbSku, fiyat: i.fiyat });
-    adaylar.set(urunId, liste);
+    const urunId = (bagliId && urunler.has(bagliId) ? bagliId : undefined)
+      ?? (elle && urunler.has(elle) ? elle : undefined) ?? sku.get(mNorm) ?? gtin.get(mNorm);
+    if (!urunId) return satir;
+    const u = urunler.get(urunId)!;
+    Object.assign(satir, { urunId, urunAdi: `${u.marka} ${u.kisaAd}`, siteFiyat: kanalHedefFiyati(u, k).hedef });
+    const e = k.urunler[urunId];
+    if (bagliId === urunId) satir.durum = 'bagli';
+    else if (e?.kod) {
+      satir.bagliKod = e.kod;
+      satir.durum = 'cakisma';
+      if ((i.stok ?? 0) === 0 || kapatilan.has(mNorm)) {
+        satir.fazlaKapali = true;
+        satir.not = `Fazla ilan (stoğu 0). Bu ürünün ana Hepsiburada ilanı: ${e.kod}.`;
+      } else {
+        satir.cift = true;
+        satir.not = `Çift ilan: bu ürün Hepsiburada’da ${e.kod} kodlu ilana bağlı. Aynı ürün iki ilanla satılırsa tek stok iki kez satılabilir; hangisinin kalacağını seçin.`;
+      }
+    } else if (e?.satista === false) {
+      satir.durum = 'kapali';
+      satir.not = 'Bu ürün “Hepsiburada’da satılmaz” olarak işaretli (Satış kanalları › Ürün eşleştirme). Bağlamak için önce işareti kaldırın.';
+    } else satir.durum = 'yeni';
+    return satir;
+  });
+  // Aynı ürüne birden çok yeni ilan düştüyse hiçbiri otomatik bağlanmaz (bunlar da çift ilandır)
+  const sayac = new Map<string, number>();
+  for (const s of satirlar) if (s.durum === 'yeni') sayac.set(s.urunId!, (sayac.get(s.urunId!) ?? 0) + 1);
+  for (const s of satirlar) if (s.durum === 'yeni' && sayac.get(s.urunId!)! > 1) {
+    s.durum = 'cakisma'; s.cift = true;
+    s.not = 'Çift ilan: birden çok Hepsiburada ilanı bu ürüne uyuyor. Hangisinin kalacağını seçin; diğerinin stoğu 0 yapılır.';
   }
+  if (pazaryeriApiDurumu('hepsiburada') === 'canli') {
+    const ciftler = new Map<string, Set<string>>();
+    for (const s of satirlar) if (s.cift && s.urunId) {
+      const g = ciftler.get(s.urunId) ?? new Set<string>();
+      if (s.bagliKod) g.add(s.bagliKod);
+      g.add(s.ilan.merchantSku);
+      ciftler.set(s.urunId, g);
+    }
+    const ciftListe = [...ciftler].map(([urunId, b]) => ({ urunId, barkodlar: [...b].sort().slice(0, 20) })).sort((a, b) => a.urunId.localeCompare(b.urunId));
+    if (JSON.stringify(ciftListe) !== JSON.stringify(k.ciftIlanlar ?? [])) {
+      await envanterAyarlariGuncelle((a) => { a.kanallar.hepsiburada.ciftIlanlar = ciftListe; }).catch(() => undefined);
+    }
+  }
+  const sira = { yeni: 0, cakisma: 1, kapali: 2, yok: 3, bagli: 4 } as const;
+  satirlar.sort((a, b) => sira[a.durum] - sira[b.durum] || (a.urunAdi ?? a.ilan.merchantSku).localeCompare(b.urunAdi ?? b.ilan.merchantSku, 'tr'));
 
-  let baglanan = 0;
-  const tekilAdaylar = [...adaylar.entries()].filter(([, liste]) => liste.length === 1);
-  if (bagla && tekilAdaylar.length) {
+  const istenen = yalniz ? new Set(yalniz.map(kodNormal)) : undefined;
+  const yeniler = satirlar.filter((s) => s.durum === 'yeni' && (!istenen || istenen.has(kodNormal(s.ilan.merchantSku)) || istenen.has(kodNormal(s.ilan.hbSku))));
+  const baglananlar = new Set<HbIlanEslesmesi>();
+  if (bagla && yeniler.length) {
     const tarih = new Date().toISOString();
     await envanterAyarlariGuncelle((a) => {
-      baglanan = 0;
+      baglananlar.clear(); // güncelleme çakışınca yeniden çalışabilir
       const kanal = a.kanallar.hepsiburada;
+      if (kanal.bekleyenStok) throw new PazaryeriApiHatasi('Hepsiburada’nın önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).');
       const kullanilan = new Set(Object.values(kanal.urunler).map((e) => kodNormal(e.kod)).filter(Boolean));
-      for (const [urunId, [secim]] of tekilAdaylar) {
-        if (!secim || kanal.urunler[urunId]?.satista === false || kanal.urunler[urunId]?.kod) continue;
-        const mNorm = kodNormal(secim.kod);
-        if (kullanilan.has(mNorm)) continue;
+      for (const s of yeniler) {
+        const urunId = s.urunId!;
+        if (kanal.urunler[urunId]?.satista === false || kanal.urunler[urunId]?.kod) continue;
+        const mNorm = kodNormal(s.ilan.merchantSku);
+        if (kullanilan.has(mNorm) || kullanilan.has(kodNormal(s.ilan.hbSku))) continue;
+        // Yalnız bağlantı: fiyat takibi kapalı başlar, Hepsiburada'daki fiyat olduğu gibi kalır.
         kanal.urunler[urunId] = {
-          ...kanal.urunler[urunId],
-          kod: secim.kod,
-          satista: true,
-          fiyatTakip: false,
-          ...(secim.fiyat !== undefined ? { kanalFiyat: secim.fiyat, kanalFiyatTarih: tarih } : {}),
+          ...kanal.urunler[urunId], kod: s.ilan.merchantSku, satista: true, fiyatTakip: false,
+          ...(s.ilan.fiyat !== undefined ? { kanalFiyat: s.ilan.fiyat, kanalFiyatTarih: tarih } : {}),
         };
         a.eslesmeler[mNorm] = urunId;
-        a.eslesmeler[kodNormal(secim.hbSku)] = urunId;
+        a.eslesmeler[kodNormal(s.ilan.hbSku)] = urunId;
         kullanilan.add(mNorm);
-        baglanan++;
+        baglananlar.add(s);
       }
     });
+    for (const s of baglananlar) s.durum = 'bagli';
   }
-  return { ilanSayisi: ilanlar.length, baglanan, eslesmeyenIlanlar };
+  const eslesmeyenIlanlar = satirlar.filter((s) => s.durum === 'yok').map((s) => s.ilan.merchantSku || s.ilan.hbSku);
+  return { satirlar, ilanSayisi: ilanlar.length, baglanan: baglananlar.size, eslesmeyenIlanlar };
 }

@@ -749,11 +749,20 @@ export function hepsiburadaSatirlari(satirlar: Ham[]): GelenSiparis[] {
     if (guncelleme && (!g.guncelleme || guncelleme > g.guncelleme)) g.guncelleme = guncelleme;
     const sonKargo = tarihOku(yazi(l.dueDate));
     if (sonKargo && (!g.sonKargoTarihi || sonKargo < g.sonKargoTarihi)) g.sonKargoTarihi = sonKargo;
+    // İndirimin kimin bütçesinden olduğu (HB "Sipariş Entegrasyonu" belgesi, 29.11.2026'da SIT sipariş detayında doğrulandı):
+    // hbDiscount = Hepsiburada karşılar (totalPriceWithoutDiscount = totalPrice + hbDiscount.totalPrice; satıcı bu tutarı HB'ye faturalar),
+    // merchantDiscount = satıcı karşılar (totalPrice'tan zaten düşülmüş). Paket listelerinde aynısı totalHBDiscount / totalMerchantDiscount.
+    const hbIndirim = nesne(l.hbDiscount);
+    const saticiInd = nesne(l.merchantDiscount);
+    const kanalIndirimi = Math.max(0, paraKurus(hbIndirim.totalPrice, l.totalHBDiscount) ?? (paraKurus(hbIndirim.unitPrice, l.unitHBDiscount) ?? 0) * adet);
+    const saticiIndirimi = Math.max(0, paraKurus(saticiInd.totalPrice, l.totalMerchantDiscount) ?? (paraKurus(saticiInd.unitPrice, l.unitMerchantDiscount) ?? 0) * adet);
     g.kalemler.push({
       stokKodu: yazi(l.merchantSKU, l.merchantSku), barkod: yazi(l.productBarcode, l.ean),
       satirId: yazi(l.lineItemId, l.id),
       ad: yazi(l.productName, l.name) ?? yazi(l.merchantSKU, l.merchantSku, l.sku) ?? 'Ürün',
       adet, tutar: Math.max(0, tutar), hamDurum: yazi(l.status),
+      ...(kanalIndirimi > 0 ? { kanalIndirimi } : {}),
+      ...(saticiIndirimi > 0 ? { saticiIndirimi } : {}),
     });
   }
   for (const siparis of gruplar.values()) {

@@ -56,8 +56,14 @@ function baglanti(kanal: Kanal): Baglanti {
 }
 
 const trendyolAdres = (a: Baglanti) => a.canli ? 'https://apigw.trendyol.com' : 'https://stageapigw.trendyol.com';
-const hbAdres = (a: Baglanti, servis: 'oms' | 'listing' | 'mpfinance') =>
-  `https://${servis}-external${a.canli ? '' : '-sit'}.hepsiburada.com`;
+/** HB servisleri: canlı adres, test (SIT) adresinden "-sit" kaldırılarak oluşur (HB belgesi). mpop = katalog, asktoseller = Satıcıya Sor. */
+type HbServis = 'oms' | 'listing' | 'mpfinance' | 'mpop' | 'asktoseller';
+const hbAdres = (a: Baglanti, servis: HbServis) => {
+  const sit = a.canli ? '' : '-sit';
+  if (servis === 'mpop') return `https://mpop${sit}.hepsiburada.com`;
+  if (servis === 'asktoseller') return `https://api-asktoseller-merchant${sit}.hepsiburada.com`;
+  return `https://${servis}-external${sit}.hepsiburada.com`;
+};
 const nesne = (v: unknown): Ham => v && typeof v === 'object' && !Array.isArray(v) ? v as Ham : {};
 const alan = (o: Ham, ad: string) => o[ad] ?? o[Object.keys(o).find((k) => k.toLowerCase() === ad.toLowerCase()) ?? ''];
 const metin = (v: unknown) => typeof v === 'string' && v.trim() ? v.trim()
@@ -171,6 +177,10 @@ function hbAcikSatir(satir: Ham, durum: string): Ham {
     dueDate: alan(satir, 'dueDate'), sku: alan(satir, 'sku'), merchantSku: alan(satir, 'merchantSku'),
     productName: alan(satir, 'productName') ?? alan(satir, 'name'), productBarcode: alan(satir, 'productBarcode'),
     quantity: alan(satir, 'quantity'), unitPrice: para(alan(satir, 'unitPrice') ?? alan(satir, 'price')), totalPrice: para(alan(satir, 'totalPrice')),
+    // İndirimin kimin bütçesinden olduğu (sipariş detayı: hbDiscount / merchantDiscount; paket listeleri: total…Discount) — hepsiburadaSatirlari okur
+    hbDiscount: alan(satir, 'hbDiscount'), merchantDiscount: alan(satir, 'merchantDiscount'),
+    totalHBDiscount: alan(satir, 'totalHBDiscount'), unitHBDiscount: alan(satir, 'unitHBDiscount'),
+    totalMerchantDiscount: alan(satir, 'totalMerchantDiscount'), unitMerchantDiscount: alan(satir, 'unitMerchantDiscount'),
     customerName: alan(satir, 'customerName'),
     shippingAddress: { city: alan(adres, 'city'), town: alan(adres, 'town'), district: alan(adres, 'district'), name: alan(adres, 'name') },
     cargoCompanyModel: { name: alan(kargo, 'name'), shortName: alan(kargo, 'shortName') }, cargoCompany: alan(satir, 'cargoCompany'),
@@ -325,7 +335,12 @@ export async function kanalStokOku(kanal: Kanal, kodlar: string[], sinyal: Abort
   return sonuc;
 }
 
-export type HbIlani = { hbSku: string; merchantSku: string; fiyat?: number; stok?: number; satista: boolean };
+export type HbIlani = {
+  hbSku: string; merchantSku: string; fiyat?: number; stok?: number; satista: boolean;
+  /** HB'nin ilanı kilitlemesi (ör. fiyat aralığı MinLock/MaxLock), pasife alma ve dondurma nedenleri (listing API) */
+  kilitli?: boolean; kilitNedeni?: string[]; pasifNedeni?: string[]; donduruldu?: boolean;
+};
+const metinler = (v: unknown) => Array.isArray(v) ? v.map((x) => metin(x)).filter((x): x is string => !!x).slice(0, 5) : [];
 
 /** Hepsiburada'daki tüm ilanlar (listing API, sayfa başına 100, en fazla 5.000). */
 export async function hbTumIlanlar(sinyal: AbortSignal): Promise<HbIlani[]> {
@@ -342,7 +357,11 @@ export async function hbTumIlanlar(sinyal: AbortSignal): Promise<HbIlani[]> {
       const hbSku = metin(alan(x, 'hepsiburadaSku'));
       const merchantSku = metin(alan(x, 'merchantSku'));
       if (!hbSku || !merchantSku) continue;
-      sonuc.push({ hbSku, merchantSku, fiyat: tutar(alan(x, 'price')), stok: tamsayi(alan(x, 'availableStock')), satista: alan(x, 'isSalable') !== false });
+      sonuc.push({
+        hbSku, merchantSku, fiyat: tutar(alan(x, 'price')), stok: tamsayi(alan(x, 'availableStock')), satista: alan(x, 'isSalable') !== false,
+        kilitli: alan(x, 'isLocked') === true, kilitNedeni: metinler(alan(x, 'lockReasons')),
+        pasifNedeni: [...metinler(alan(x, 'deactivationReasons')), ...metinler(alan(x, 'freezeReasons'))], donduruldu: alan(x, 'isFrozen') === true,
+      });
     }
     const toplam = tamsayi(alan(nesne(yanit), 'totalCount'));
     if (sayfa.length < 100 || (toplam !== undefined && offset + 100 >= toplam)) break;
@@ -666,21 +685,23 @@ export async function trendyolDosyaIndir(link: string, sinyal: AbortSignal): Pro
 }
 
 /**
- * Hepsiburada'ya tek bir istek (paketleme, etiket, fatura bağlantısı, iptal; bkz. hepsiburadaApi.ts).
+ * Hepsiburada'ya tek bir istek (paketleme, etiket, fatura bağlantısı, iptal, talep, katalog, Satıcıya Sor; bkz. hepsiburadaApi.ts).
  * `yol` içindeki {M} satıcı kimliğiyle değiştirilir. Yazma istekleri otomatik tekrar edilmez.
+ * Satıcıya Sor servisi satıcı kimliğini ayrıca "merchantId" başlığında ister. `form` = multipart/form-data gövde.
  * Hata gövdesi: { message | defaultMessage | messageTR | errors } (SIT ortamında görüldü).
  */
 export async function hepsiburadaCagir(
-  servis: 'oms' | 'listing', yol: string, islem: string, sinyal: AbortSignal,
-  secenek: { yontem?: 'GET' | 'POST' | 'PUT'; json?: unknown } = {},
+  servis: 'oms' | 'listing' | 'mpop' | 'asktoseller', yol: string, islem: string, sinyal: AbortSignal,
+  secenek: { yontem?: 'GET' | 'POST' | 'PUT'; json?: unknown; form?: FormData } = {},
 ): Promise<{ status: number; govde: unknown }> {
   const a = baglanti('hepsiburada');
   const url = new URL(yol.replaceAll('{M}', encodeURIComponent(a.kimlik)), hbAdres(a, servis));
-  const yontem = secenek.yontem ?? (secenek.json !== undefined ? 'POST' : 'GET');
+  const yontem = secenek.yontem ?? (secenek.json !== undefined || secenek.form ? 'POST' : 'GET');
   const headers: Record<string, string> = {
     Accept: 'application/json', 'User-Agent': a.temsilci,
     Authorization: `Basic ${Buffer.from(`${a.kullanici}:${a.sifre}`).toString('base64')}`,
   };
+  if (servis === 'asktoseller') headers.merchantId = a.kimlik;
   if (secenek.json !== undefined) headers['Content-Type'] = 'application/json';
   for (let deneme = 0; ; deneme++) {
     if (sinyal.aborted) throw new PazaryeriApiHatasi(`${islem} zaman sınırını aştı.`);
@@ -688,7 +709,7 @@ export async function hepsiburadaCagir(
     try {
       yanit = await fetch(url, {
         method: yontem, headers, redirect: 'error', cache: 'no-store',
-        body: secenek.json === undefined ? undefined : JSON.stringify(secenek.json),
+        body: secenek.form ?? (secenek.json === undefined ? undefined : JSON.stringify(secenek.json)),
         signal: AbortSignal.any([sinyal, AbortSignal.timeout(15_000)]),
       });
     } catch {
