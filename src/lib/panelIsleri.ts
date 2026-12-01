@@ -3,7 +3,9 @@ import { Katalog } from './katalog';
 import { iadeEdildi } from './siparisAkisi';
 import { onayliSatis } from './yonetimRapor';
 import { finansOku } from './finansDepo';
-import { belgeGecerli, finansPara, hakEdis } from './finans';
+import { belgeGecerli, finansGunu, finansPara } from './finans';
+import { satisDefteri } from './satisDefteri';
+import { bekleyenHakedis, gorevler, sonTrendyolEkstresi, type Gorev, type HakedisKanali } from './onMuhasebe';
 import { YEDEK_ARALIGI_GUN, sonYedekTarihi } from './yedek';
 import { tumYorumlar } from './yorum';
 import { KANALLAR, KANAL_LISTESI, bosAyarlar, pazaryerindeYanlisStokKanallari, rutinStokUyarisiVarMi, type Kanal } from './pazaryeri';
@@ -31,7 +33,24 @@ export async function panelIsleriniOku() {
   const stokUyusmazligi = siparisler.filter((s) => s.paytr?.stokEksik && s.durum !== 'iptal' && !iadeEdildi(s));
   const iptalKargo = siparisler.filter((s) => s.durum === 'iptal' && s.kargoTakip);
   const belgeHatasi = finans.belgeler.filter((b) => b.durum === 'hata');
-  const trendyolBekleyen = finans.trendyol.filter((x) => x.banka === undefined);
+  // Satış defteri bir kez okunur: İş Merkezi'nin bu ay kârı, bekleyen hakediş ve finans görevleri aynı satırlardan (denetim T-A1)
+  const bugun = finansGunu();
+  const ayBaslangici = bugun.slice(0, 7) + '-01';
+  const defter = satisDefteri({ webSiparisleri: tum, pazaryeriSiparisleri: pazar, magaza: m, finans, envanter, son: bugun });
+  // Finans Özeti "Pazaryerinde bekleyen hakediş" ile aynı hesap ve aynı dönem
+  const hakedis = bekleyenHakedis(finans, defter, ayBaslangici, bugun, bugun);
+  const HAKEDIS_ADLARI: Record<HakedisKanali, string> = { trendyol: 'Trendyol', hepsiburada: 'Hepsiburada', web: 'Web (PayTR)' };
+  // Finans görevleri Finans Özeti'ndekiyle aynı fonksiyondan; fatura sayısı aşağıdaki fatura işiyle aynı liste (faturaAdaylari)
+  const finansGorevleri = gorevler(finans, defter, m, bugun, sonTrendyolEkstresi(finans), faturasiz.length)
+    .filter((g) => g.kod !== 'fatura'); // İş Merkezi'nde fatura işi zaten 1/3–3/3 adımlarıyla ayrı satırda
+  const GOREV_EYLEMI: Record<string, string> = {
+    maliyet: 'Maliyet Gir', 'eksik-satis': 'Satışları Gör', zarar: 'Kârlılığı Aç', hedef: 'Kârlılığı Aç', 'alis-taslak': 'Faturaları Onayla',
+    'vade-gecti': 'Cariyi Aç', vade: 'Cariyi Aç', pos: 'Oranı Gir', gun: 'Günü Kapat', ekstre: 'Hakedişi Aç',
+  };
+  const gorevIsi = (g: Gorev) => ({
+    ad: g.metin, aciklama: 'Finans', eylem: GOREV_EYLEMI[g.kod.split(':')[0]!],
+    sayi: g.sayi ?? '!', url: g.href, ton: g.seviye === 'bilgi' ? 'gri' as const : g.seviye,
+  });
   const negatifVeyaYanlisStok = m.urunler.filter((u) => u.stok < 0 || pazaryerindeYanlisStokKanallari(u, envanter).length > 0);
   const tukenen = m.urunler.filter((u) => u.durum === 'yayinda' && u.stok === 0 && !envanter.bilerekStoktaYok[u.id]);
   const bilerekSifirSayisi = m.urunler.filter((u) => u.durum === 'yayinda' && u.stok === 0 && envanter.bilerekStoktaYok[u.id] && pazaryerindeYanlisStokKanallari(u, envanter).length === 0).length;
@@ -65,7 +84,12 @@ export async function panelIsleriniOku() {
     { ad: 'İç sipariş belgesi hazırlanmamış web siparişleri', aciklama: 'İsteğe bağlı koli içi fiş veya sipariş özeti oluşturun.', eylem: 'Siparişleri Gör', kanal: 'web', sayi: belgesiz.length, url: '/yonetim/siparisler?durum=islem&kanal=web', ton: 'gri' },
     { ad: 'Hata veren belgeler (yeniden dene)', aciklama: 'Belge oluşturma hatasını kontrol edin.', eylem: 'Belgeleri Aç', sayi: belgeHatasi.length, url: '/yonetim/finans?sekme=belgeler', ton: 'kirmizi' },
     { ad: 'Ödemesi kontrol edilecek (havale/EFT)', aciklama: 'Banka hesabını kontrol edip ödemeyi onaylayın.', eylem: 'Ödemeyi Onayla', kanal: 'web', sayi: odemeKontrol.length, url: '/yonetim/siparisler?durum=odeme-bekleyen&kanal=web', ton: 'turuncu' },
-    { ad: 'Ödemesi beklenen Trendyol hakedişi', aciklama: 'Vadesi gelen Trendyol hakediş kayıtlarını inceleyin.', eylem: 'Hakedişleri Aç', kanal: 'trendyol', sayi: trendyolBekleyen.length ? finansPara(trendyolBekleyen.reduce((t, x) => t + hakEdis(x), 0)) : 0, url: '/yonetim/finans?sekme=trendyol', ton: 'gri' },
+    {
+      ad: 'Bankaya geçmesi beklenen hakediş', eylem: 'Hakedişleri Aç', url: '/yonetim/finans/hakedis', ton: 'gri',
+      aciklama: hakedis.kanallar.filter((k) => k.tutar !== 0).map((k) => `${HAKEDIS_ADLARI[k.kanal]} ${finansPara(k.tutar)}`).join(' · '),
+      sayi: hakedis.toplam > 0 ? finansPara(hakedis.toplam) : 0,
+    },
+    ...finansGorevleri.map(gorevIsi),
     ...kanalHatasi.map((k) => ({ ad: `${KANALLAR[k]} bağlantısında / stok eşitlemesinde sorun var`, aciklama: envanter.kanallar[k].sonApiHata || envanter.kanallar[k].sonStokHata, eylem: 'Tanıla ve Onar', kanal: k, sayi: '!', url: '/yonetim/servis-kontrol#' + k, ton: 'kirmizi' as const })),
     { ad: 'Trendyol’da çift ilan (aynı ürün iki ilanla satışta)', aciklama: 'Depodaki tek adet iki ilandan satılabilir. Kalacak ilanı seçin; fazlasının stoğu 0 yapılır.', eylem: 'Çift İlanları Çöz', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.ciftIlanlar?.length ?? 0, url: '/yonetim/siparisler/trendyol-ilanlar#cift', ton: 'kirmizi' },
     { ad: 'Hepsiburada’da çift ilan (aynı ürün iki ilanla satışta)', aciklama: 'Depodaki tek adet iki ilandan satılabilir. Kalacak ilanı seçin; fazlasının stoğu 0 yapılır.', eylem: 'Çift İlanları Çöz', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.ciftIlanlar?.length ?? 0, url: '/yonetim/siparisler/hepsiburada-ilanlar#cift', ton: 'kirmizi' },
@@ -91,5 +115,5 @@ export async function panelIsleriniOku() {
   ] satisfies Is[]).filter((x) => x.sayi !== 0);
   const oncelik = { kirmizi: 0, turuncu: 1, gri: 2 };
   isler.sort((a, b) => oncelik[a.ton] - oncelik[b.ton]);
-  return { magaza: m, siparisler, finans, pazar, envanter, yedekGun, hazirlanacak, kargolanacak, faturasiz, kanalHatasi, kanalGecikti, tukenen, kritikStok, bilerekSifirSayisi, negatifVeyaYanlisStok, isler, pazarHazirlanacak };
+  return { magaza: m, siparisler, finans, pazar, envanter, defter, yedekGun, hazirlanacak, kargolanacak, faturasiz, kanalHatasi, kanalGecikti, tukenen, kritikStok, bilerekSifirSayisi, negatifVeyaYanlisStok, isler, pazarHazirlanacak };
 }

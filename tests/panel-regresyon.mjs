@@ -45,7 +45,7 @@ try {
   const pazaryeri = await vite.ssrLoadModule('/src/lib/pazaryeri.ts');
   const pazaryeriSenkron = await vite.ssrLoadModule('/src/lib/pazaryeriSenkron.ts');
   const kanalFiyat = await vite.ssrLoadModule('/src/lib/kanalFiyat.ts');
-  const karlilikMod = await vite.ssrLoadModule('/src/lib/karlilik.ts');
+  const satisDefteriMod = await vite.ssrLoadModule('/src/lib/satisDefteri.ts');
   const hbTarife = await vite.ssrLoadModule('/src/lib/hepsiburadaTarife.ts');
   const finansMod = await vite.ssrLoadModule('/src/lib/finans.ts');
   const finansDisari = await vite.ssrLoadModule('/src/lib/finansDisari.ts');
@@ -148,8 +148,9 @@ try {
     // KDV hariç satış = 1200 / 1.2 = 1000 TL (100000 kr)
     // Kesintiler KDV dahil: komisyon 120 + kargo 120 + hizmet 12 = 252 TL -> KDV hariç = 252 / 1.2 = 210 TL (21000 kr)
     // Maliyet KDV hariç = 250 TL (25000 kr) -> Gerçek KDV hariç net kâr = 1000 - 210 - 250 = 540 TL (54000 kr)
-    const kar = karlilikMod.trendyolKarlilik(pySip, finans, magazaHam, 30, () => 20);
-    assert.equal(kar.satirlar[0].netKar, 54000);
+    // Trendyol kârı tek kaynaktan: satış defteri (eski lib/karlilik.ts kaldırıldı — denetim F-02)
+    const defter = satisDefteriMod.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: pySip, magaza: { urunler: [], setler: [] }, finans, kanal: 'trendyol', kanalDurumuBul: () => 'canli' });
+    assert.equal(satisDefteriMod.defterToplami(defter).netKar, 54000);
 
     // Hepsiburada kargoFirmasi boş ('') olduğunda kargoBulunamadi=true ve netKar=undefined olmalı:
     const eksikKargoHesap = hbTarife.satisHesabi({

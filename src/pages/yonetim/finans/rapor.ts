@@ -37,8 +37,10 @@ export const GET: APIRoute = async ({ url }) => {
       { ad: 'Kâr (KDV hariç, 3 kanal — ' + kar.siparis + ' sipariş, ' + kar.adet + ' adet)', tur: 'baslik' },
       { ad: 'Satışlar (müşterinin ödediği, KDV dahil)', tutar: finansPara(kar.musteriOdedigi), tur: 'alt' },
       { ad: 'KDV hariç satış geliri', tutar: finansPara(kar.kdvHaricGelir) },
-      { ad: 'Satılan ürün maliyeti (satış anındaki maliyet)', tutar: '−' + finansPara(kar.maliyet), tur: 'alt' },
-      { ad: 'Komisyon, kargo, hizmet (KDV hariç)', tutar: '−' + finansPara(kar.kesintiKdvHaric), tur: 'alt' },
+      // Döküm toplamı tutsun (denetim F-04): eksik bilgili satışların geliri ayrı, maliyet ve kesinti yalnız kârı hesaplananlardan
+      ...(kar.eksikSatir ? [{ ad: 'Maliyeti/komisyonu eksik satışlar (' + kar.eksikSatir + ' satır, kâra katılmadı)', tutar: '−' + finansPara(kar.eksikGelir), tur: 'alt' } as OzetSatiri] : []),
+      { ad: 'Satılan ürün maliyeti (satış anındaki maliyet)', tutar: '−' + finansPara(kar.karliMaliyet), tur: 'alt' },
+      { ad: 'Komisyon, kargo, hizmet (KDV hariç)', tutar: '−' + finansPara(kar.karliKesinti), tur: 'alt' },
       { ad: 'Ürün satış kârı', tutar: finansPara(kar.netKar), tur: 'ara' },
       ...giderSatirlari,
       { ad: 'Net kâr (faaliyet kârı)', tutar: finansPara(kar.faaliyetKari), tur: 'sonuc' },

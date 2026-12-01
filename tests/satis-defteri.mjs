@@ -129,6 +129,31 @@ try {
     assert.equal(u.adetBasiKar, undefined);
   });
 
+  await test('Döküm toplamı = net kâr: eksik satışlar ayrı satır, maliyet/kesinti yalnız kârı hesaplananlardan (F-04; ekran toplamı ve Excel)', () => {
+    const finans = finansYap({ giderler: [{ id: '00000000-0000-4000-8000-000000000009', tarih: '2026-11-13', tutar: 12000, kdv: 2000, not: '', kategori: 'reklam', olusturma: '' }] });
+    delete finans.hbUrunler.u2.maliyet;
+    const d = satisDefteri(girdi({ finans, bas: '2026-11-01', son: '2026-11-30',
+      webSiparisleri: [
+        webSiparis('W9', '2026-11-13T10:00:00Z', [{ id: 'u2', ad: 'Tava', adet: 1, toplam: 3000 }], 60), // maliyet yok, kargo kesintisi var
+        webSiparis('W10', '2026-11-13T11:00:00Z', [{ id: 'u1', ad: 'Tencere', adet: 1, toplam: 13500 }]),
+      ],
+      // Ekstresi gelmemiş, komisyon oranı okunmamış Trendyol satışı: maliyet biliniyor ama kesinti bilinmiyor
+      pazaryeriSiparisleri: [tySiparis('5005', '2026-11-14T09:00:00Z', [{ urunId: 'u1', ad: 'Tencere', adet: 1, tutar: 1350000 }])] }));
+    assert.equal(d.filter((x) => x.durum === 'eksik').length, 2, 'senaryoda iki eksik satır olmalı');
+    const t = defterToplami(d);
+    assert.equal(t.kdvHaricGelir - t.eksikGelir - t.karliMaliyet - t.karliKesinti, t.netKar, 'adım adım döküm net kâra eşit');
+    assert.equal(t.kdvHaricGelir - t.eksikGelir, t.karliGelir);
+    assert.notEqual(t.kdvHaricGelir - t.eksikGelir - t.maliyet - t.kesintiKdvHaric, t.netKar, 'eski sütun toplamlarıyla tutmuyordu (senaryo hatayı yakalıyor)');
+    const o = faaliyetOzeti(d, finans.giderler, '2026-11-01', '2026-11-30');
+    assert.equal(o.kdvHaricGelir - o.eksikGelir - o.karliMaliyet - o.karliKesinti - o.faaliyetGideri, o.faaliyetKari);
+    // Excel "Aylık özet" satırı kendi içinde tutar
+    const aylik = disari.muhasebeTablolari(finans, [], '2026-11-01', '2026-11-30', [], d).find((x) => x.kod === 'aylik');
+    const [bas, satir] = aylik.satirlar;
+    const sut = (ad) => { const i = bas.findIndex((x) => x.startsWith(ad)); assert.ok(i >= 0, ad + ' sütunu yok'); return Math.round(satir[i] * 100); };
+    assert.equal(sut('KDV hariç satış geliri') - sut('Maliyeti/komisyonu eksik') - sut('Satılan ürün maliyeti') - sut('Komisyon + kargo + hizmet'), sut('Ürün satış kârı'));
+    assert.equal(sut('Ürün satış kârı') - sut('Reklam, paketleme'), sut('Faaliyet kârı'));
+  });
+
   await test('Platformun karşıladığı kupon satıcı gelirini düşürmez (tahmini tarife)', () => {
     const finans = finansYap();
     const envanter = { kanallar: { trendyol: { urunler: { u1: { komisyonBp: 360 } }, ilanlar: {} } } };

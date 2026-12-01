@@ -212,6 +212,12 @@ export function hakedisler(f: Finans, defter: DefterSatiri[], bas: string, son: 
   ];
 }
 
+/** Bankaya geçmesi beklenen hakediş (kesin + tahmini). İş Merkezi ve Finans Özeti aynı sayıyı gösterir (denetim T-A1). */
+export function bekleyenHakedis(f: Finans, defter: DefterSatiri[], bas: string, son: string, bugun = finansGunu()) {
+  const kanallar = hakedisler(f, defter, bas, son, bugun).map((k) => ({ kanal: k.kanal, tutar: k.bekleyenKesin + k.bekleyenTahmini }));
+  return { toplam: kanallar.reduce((t, k) => t + k.tutar, 0), kanallar };
+}
+
 /** Banka CSV satırını (tarih;açıklama;tutar) tahsilat adayına çevirir. Açıklamadan kanal tahmin edilir; eksi tutarlar alınmaz. */
 export function bankaCsvOku(satirlar: string[][]) {
   const sonuc: { tarih: string; tutar: number; aciklama: string; kanal: 'trendyol' | 'hepsiburada' | 'web' | 'diger' }[] = [];
@@ -377,25 +383,32 @@ export function kdvTablosu(f: Finans, defter: DefterSatiri[], aylar: string[]): 
 
 /* ─────────────────────────── Yapılacak işler ─────────────────────────── */
 
-export type Gorev = { kod: string; seviye: 'kirmizi' | 'turuncu' | 'bilgi'; metin: string; href: string };
+export type Gorev = { kod: string; seviye: 'kirmizi' | 'turuncu' | 'bilgi'; metin: string; href: string; /** Sayılabilir işte kayıt sayısı (İş Merkezi rozeti) */ sayi?: number };
 
-/** Panelin sabah gösterdiği yapılacaklar. Çözülünce kendiliğinden kaybolur (kayıtlı görev yok, her açılışta hesaplanır). */
-export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'urunler'>, bugun = finansGunu(), sonEkstre?: string): Gorev[] {
+/** Son Trendyol finans (ekstre) aktarımının zamanı; hiç ekstre yoksa undefined (görevde "veri eski" uyarısı için) */
+export const sonTrendyolEkstresi = (f: Finans) =>
+  f.trendyol.length ? f.olaylar.filter((x) => x.islem.startsWith('trendyol-ice-aktar')).at(-1)?.tarih ?? '2000-01-01' : undefined;
+
+/**
+ * Panelin sabah gösterdiği finans yapılacakları. Çözülünce kendiliğinden kaybolur (kayıtlı görev yok, her açılışta hesaplanır).
+ * Tek görev kaynağı (denetim T-A1): Finans Özeti "Bugün yapılacaklar" ve İş Merkezi aynı listeyi gösterir.
+ * `kesilecekFatura`: Fatura Merkezi'nin saydığı faturası kesilecek satış sayısı (`faturaAdaylari(...).filter(!fatura)`);
+ * fatura sayımı yalnız oradan yapılır, burada ikinci bir yöntemle sayılmaz.
+ */
+export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'urunler'>, bugun = finansGunu(), sonEkstre?: string, kesilecekFatura = 0): Gorev[] {
   const g: Gorev[] = [];
   const satistaMaliyetsiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.maliyet === undefined);
-  if (satistaMaliyetsiz.length) g.push({ kod: 'maliyet', seviye: 'kirmizi', metin: `${satistaMaliyetsiz.length} yayındaki ürünün alış maliyeti girilmemiş`, href: '/yonetim/fiyatlar' });
+  if (satistaMaliyetsiz.length) g.push({ kod: 'maliyet', seviye: 'kirmizi', metin: `${satistaMaliyetsiz.length} yayındaki ürünün alış maliyeti girilmemiş`, href: '/yonetim/fiyatlar', sayi: satistaMaliyetsiz.length });
   const eksik = defter.filter((r) => r.durum === 'eksik');
-  if (eksik.length) g.push({ kod: 'eksik-satis', seviye: 'turuncu', metin: `${eksik.length} satışta maliyet/komisyon eksik; kârı hesaplanamadı`, href: '/yonetim/finans/karlilik?gorunum=defter' });
+  if (eksik.length) g.push({ kod: 'eksik-satis', seviye: 'turuncu', metin: `${eksik.length} satışta maliyet/komisyon eksik; kârı hesaplanamadı`, href: '/yonetim/finans/karlilik?gorunum=defter', sayi: eksik.length });
   const zarar = urunKarliligi(defter.filter((r) => r.gun >= finansGunu(Date.now() - 30 * GUN_MS))).filter((u) => u.netKar < 0 && u.eksikSatir === 0);
-  if (zarar.length) g.push({ kod: 'zarar', seviye: 'kirmizi', metin: `Son 30 günde zararına satılan ürün: ${zarar.slice(0, 3).map((u) => u.urunAdi).join(', ')}${zarar.length > 3 ? '…' : ''}`, href: '/yonetim/finans/karlilik?baslangic=' + finansGunu(Date.now() - 29 * GUN_MS) + '&bitis=' + bugun });
+  if (zarar.length) g.push({ kod: 'zarar', seviye: 'kirmizi', metin: `Son 30 günde zararına satılan ürün: ${zarar.slice(0, 3).map((u) => u.urunAdi).join(', ')}${zarar.length > 3 ? '…' : ''}`, href: '/yonetim/finans/karlilik?baslangic=' + finansGunu(Date.now() - 29 * GUN_MS) + '&bitis=' + bugun, sayi: zarar.length });
   const hedef = (f.onMuhasebe.hedefMarjBp ?? 1000) / 10_000;
   const dusuk = urunKarliligi(defter.filter((r) => r.gun >= finansGunu(Date.now() - 30 * GUN_MS))).filter((u) => u.netKar >= 0 && u.marj !== undefined && u.marj < hedef);
-  if (dusuk.length) g.push({ kod: 'hedef', seviye: 'turuncu', metin: `${dusuk.length} ürün hedef kâr marjının (%${(hedef * 100).toLocaleString('tr-TR')}) altında satıldı`, href: '/yonetim/finans/karlilik' });
-  const faturasiz = new Set(defter.filter((r) => r.tur === 'satis' && r.gun >= finansGunu(Date.now() - 30 * GUN_MS)).map((r) => r.kanal + ':' + r.siparisNo));
-  for (const x of f.faturalar) if (!x.iptal) faturasiz.delete(x.kanal + ':' + x.siparisNo);
-  if (faturasiz.size) g.push({ kod: 'fatura', seviye: 'turuncu', metin: `Son 30 günde faturası kaydedilmemiş ${faturasiz.size} satış`, href: '/yonetim/finans/faturalar' });
+  if (dusuk.length) g.push({ kod: 'hedef', seviye: 'turuncu', metin: `${dusuk.length} ürün hedef kâr marjının (%${(hedef * 100).toLocaleString('tr-TR')}) altında satıldı`, href: '/yonetim/finans/karlilik', sayi: dusuk.length });
+  if (kesilecekFatura > 0) g.push({ kod: 'fatura', seviye: 'turuncu', metin: `Faturası kesilecek ${kesilecekFatura} satış`, href: '/yonetim/finans/faturalar', sayi: kesilecekFatura });
   const taslak = f.alisFaturalari.filter((x) => x.durum === 'taslak');
-  if (taslak.length) g.push({ kod: 'alis-taslak', seviye: 'turuncu', metin: `${taslak.length} alış faturası onay bekliyor (stok maliyetine işlenmedi)`, href: '/yonetim/finans/alis' });
+  if (taslak.length) g.push({ kod: 'alis-taslak', seviye: 'turuncu', metin: `${taslak.length} alış faturası onay bekliyor (stok maliyetine işlenmedi)`, href: '/yonetim/finans/alis', sayi: taslak.length });
   const yedi = finansGunu(Date.now() + 7 * GUN_MS);
   for (const c of cariHesaplar(f, bugun)) {
     if (c.vadesiGecen > 0) g.push({ kod: 'vade-gecti:' + c.tedarikciId, seviye: 'kirmizi', metin: `${c.ad}: vadesi geçmiş borç`, href: '/yonetim/finans/alis?sekme=cari' });

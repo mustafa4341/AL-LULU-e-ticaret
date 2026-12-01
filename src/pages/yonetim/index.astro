@@ -5,7 +5,7 @@ import PIkon from '../../components/yonetim/PIkon.astro';
 import { finansGunu } from '../../lib/finans';
 import { kanalToplamlari } from '../../lib/kanalOzeti';
 import { panelIsleriniOku } from '../../lib/panelIsleri';
-import { faaliyetOzeti, satisDefteri } from '../../lib/satisDefteri';
+import { faaliyetOzeti } from '../../lib/satisDefteri';
 import { KANALLAR, KANAL_LISTESI, kurusTL } from '../../lib/pazaryeri';
 import { pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
 import { yTarih } from '../../lib/yonetimRapor';
@@ -16,6 +16,7 @@ const {
   finans,
   pazar,
   envanter,
+  defter,
   yedekGun,
   hazirlanacak,
   kargolanacak,
@@ -31,11 +32,9 @@ const {
 
 const bugun = finansGunu();
 const ayBaslangici = bugun.slice(0, 7) + '-01';
-// Kâr tek kaynaktan: Satış ve Kârlılık, Finans Özeti ve Excel ile aynı satış defteri (KDV hariç, satış anındaki maliyet)
-const ayKar = faaliyetOzeti(
-  satisDefteri({ webSiparisleri: siparisler, pazaryeriSiparisleri: pazar, magaza, finans, envanter, bas: ayBaslangici, son: bugun }),
-  finans.giderler, ayBaslangici, bugun,
-);
+// Kâr tek kaynaktan: Satış ve Kârlılık, Finans Özeti ve Excel ile aynı satış defteri (KDV hariç, satış anındaki maliyet).
+// Defter panelIsleri'nde bir kez okunur (görevler ve hakediş de aynı satırlardan); burada yalnız bu ay süzülür.
+const ayKar = faaliyetOzeti(defter.filter((r) => r.gun >= ayBaslangici && r.gun <= bugun), finans.giderler, ayBaslangici, bugun);
 const ayKarYazi = 'Net kâr: ' + (ayKar.faaliyetKari < 0 ? '−' : '') + kurusTL(Math.abs(ayKar.faaliyetKari))
   + (ayKar.eksikSatir > 0 ? ' (' + ayKar.eksikSatir + ' satışın maliyeti eksik, katılmadı)' : '');
 const ayOzeti = kanalToplamlari(siparisler, pazar, ayBaslangici, bugun);

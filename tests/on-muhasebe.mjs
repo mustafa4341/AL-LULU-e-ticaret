@@ -336,6 +336,23 @@ try {
     assert.ok(sonra.includes('vade-gecti:' + U1));
   });
 
+  await test('Tek görev kaynağı (T-A1): fatura görevi Fatura Merkezi sayısını kullanır; bekleyen hakediş tek hesaptan', () => {
+    const f = finansYap({ trendyol: [{ id: 'TY-77', tarih: '2026-11-10', brut: 1350000, indirim: 0, iade: 0, komisyon: 48600, hizmet: 1200, kargo: 12000, diger: 0, stopaj: 11250 }] });
+    // Fatura: 30 günlük ikinci bir sayım yok; çağıran Fatura Merkezi'nin (faturaAdaylari) sayısını verir
+    const yok = O.gorevler(f, [], magaza, '2026-11-10');
+    assert.ok(!yok.some((g) => g.kod === 'fatura'));
+    const fatura = O.gorevler(f, [], magaza, '2026-11-10', undefined, 4).find((g) => g.kod === 'fatura');
+    assert.equal(fatura.sayi, 4);
+    assert.match(fatura.metin, /4 satış/);
+    // Bekleyen hakediş: İş Merkezi ve Finans Özeti aynı yardımcıyı kullanır, toplam = kanalların kesin + tahmini toplamı
+    const s = ty('77', '2026-11-10T09:00:00Z', [{ urunId: 'u1', ad: 'T', adet: 1, tutar: 1350000 }]);
+    const d = defter(f, { pazaryeriSiparisleri: [s] });
+    const b = O.bekleyenHakedis(f, d, '2026-11-01', '2026-11-30', '2026-11-30');
+    const liste = O.hakedisler(f, d, '2026-11-01', '2026-11-30', '2026-11-30');
+    assert.equal(b.toplam, liste.reduce((t, k) => t + k.bekleyenKesin + k.bekleyenTahmini, 0));
+    assert.equal(b.kanallar.find((k) => k.kanal === 'trendyol').tutar, 1276950, 'bankası boş ekstre satırı kesin bekleyen hakediştir');
+  });
+
   // ───────── Yetki ─────────
   await test('T23 Muhasebeci yalnız finansı görür; rol imzalı çerezde değiştirilemez; yönetici parolası muhasebeci sayılmaz', async () => {
     const cerez = () => { const c = { deger: '', set(_a, v) { c.deger = v; } }; return c; };

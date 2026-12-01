@@ -51,15 +51,17 @@ export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string,
   const yuzde = (x?: number) => x === undefined ? '' : Math.round(x * 1000) / 10;
   const aylik = aylar(bas, son).map((a) => {
     const x = faaliyetOzeti(defter.filter((r) => r.gun >= a.bas && r.gun <= a.son), f.giderler, a.bas, a.son);
-    return [a.ad, a.bas, a.son, x.siparis, x.adet, tl(x.musteriOdedigi), tl(x.kdvHaricGelir), tl(x.maliyet), tl(x.kesintiKdvHaric), tl(x.netKar), yuzde(x.marj),
+    // Döküm satırda tutsun (denetim F-04): KDV hariç gelir − eksik bilgili satışlar − maliyet − kesinti = ürün satış kârı
+    return [a.ad, a.bas, a.son, x.siparis, x.adet, tl(x.musteriOdedigi), tl(x.kdvHaricGelir), tl(x.eksikGelir), tl(x.karliMaliyet), tl(x.karliKesinti), tl(x.netKar), yuzde(x.marj),
       tl(x.faaliyetGideri), tl(x.faaliyetKari), tl(x.stopaj), x.eksikSatir, x.tahminiSatir,
       x.eksikSatir ? x.eksikSatir + ' satırda maliyet/komisyon eksik: kâr bu satırlar olmadan' : x.tahminiSatir ? 'Ekstresi gelmeyen satışlar tahmini' : ''];
   });
   const urunler = urunKarliligi(defter);
   return [
     { ad: 'Aylık özet', kod: 'aylik', satirlar: [
-      ['Ay', 'Başlangıç', 'Bitiş', 'Sipariş', 'Satılan adet', 'Müşterinin ödediği (TL, KDV dahil)', 'KDV hariç satış geliri (TL)', 'Satılan ürün maliyeti (TL, KDV hariç)',
-        'Komisyon + kargo + hizmet (TL, KDV hariç)', 'Ürün satış kârı (TL)', 'Kâr marjı (%)', 'Reklam, paketleme ve diğer giderler (TL)', 'Faaliyet kârı (TL)',
+      ['Ay', 'Başlangıç', 'Bitiş', 'Sipariş', 'Satılan adet', 'Müşterinin ödediği (TL, KDV dahil)', 'KDV hariç satış geliri (TL)',
+        'Maliyeti/komisyonu eksik satışların geliri (TL, kâra katılmadı)', 'Satılan ürün maliyeti (TL, KDV hariç, eksik satırlar hariç)',
+        'Komisyon + kargo + hizmet (TL, KDV hariç, eksik satırlar hariç)', 'Ürün satış kârı (TL)', 'Kâr marjı (%)', 'Reklam, paketleme ve diğer giderler (TL)', 'Faaliyet kârı (TL)',
         'Stopaj (TL, kârdan düşülmez, vergiden mahsup)', 'Eksik bilgili satır', 'Tahmini satır', 'Not'],
       ...aylik,
     ] },

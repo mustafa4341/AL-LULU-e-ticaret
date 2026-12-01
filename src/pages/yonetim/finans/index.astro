@@ -5,7 +5,8 @@ import Ikon from '../../../components/Ikon.astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import KarDokumu, { type KarDokumuVerisi } from '../../../components/yonetim/KarDokumu.astro';
 import { FAALIYET_GIDERLERI, faaliyetOzeti, satisDefteri, type DefterSatiri } from '../../../lib/satisDefteri';
-import { cariHesaplar, gorevler, hakedisler, kdvTablosu } from '../../../lib/onMuhasebe';
+import { bekleyenHakedis as bekleyenHakedisHesapla, cariHesaplar, gorevler, kdvTablosu, sonTrendyolEkstresi } from '../../../lib/onMuhasebe';
+import { faturaAdaylari } from '../../../lib/faturaMerkezi';
 import { BELGE_DURUMLARI, BELGE_TURLERI, GIDER_KATEGORILERI, MANUEL_GIDER_KATEGORILERI, TRENDYOL_TUTARLARI, belgeGecerli, donem, finansGunu, finansPara, gecerliGun, hakEdis, paraOku, raporla, type BelgeTuru, type Gider } from '../../../lib/finans';
 import { finansOku, giderEkle, giderGuncelle, giderSil, trendyolKaydet } from '../../../lib/finansDepo';
 import { aylar } from '../../../lib/finansDisari';
@@ -132,12 +133,8 @@ const donemKari = (satirlar: DefterSatiri[], b: string, s: string): KarDokumuVer
   const giderKategori = FAALIYET_GIDERLERI
     .map((k): [Gider['kategori'], number] => [k, finans.giderler.filter((g) => g.kategori === k && g.tarih >= b && g.tarih <= s).reduce((t, g) => t + g.tutar - (g.kdv ?? 0), 0)])
     .filter(([, n]) => n !== 0);
-  // Adım adım döküm toplamı tutsun diye: maliyeti/komisyonu eksik satırların geliri ayrı satır, maliyet ve kesinti yalnız kârı hesaplanan satırlardan
-  const karli = icinde.filter((x) => x.netKar !== undefined);
-  const eksikGelir = icinde.filter((x) => x.netKar === undefined).reduce((t, x) => t + x.kdvHaricGelir, 0);
-  const karliMaliyet = karli.reduce((t, x) => t + (x.maliyet ?? 0), 0);
-  const karliKesinti = karli.reduce((t, x) => t + (x.kesintiKdvHaric ?? 0), 0);
-  return { ...faaliyetOzeti(icinde, finans.giderler, b, s), kanallar, giderKategori, eksikGelir, karliMaliyet, karliKesinti };
+  // Döküm alanları (eksikGelir, karliMaliyet, karliKesinti) satış defterinin toplamından gelir (denetim F-04)
+  return { ...faaliyetOzeti(icinde, finans.giderler, b, s), kanallar, giderKategori };
 };
 const ayKari = donemKari(tumDefter, ayDonemi.bas, ayDonemi.son);
 // Kâr tek kaynaktan: Satış ve Kârlılık ekranı, İş Merkezi ve Excel ile aynı satış defteri
@@ -148,9 +145,10 @@ const urunMaliyetNotu = ayKari.eksikSatir > 0
     + ((ayRaporu.kategori.urun ?? 0) > 0 ? ' · ürün alımı fişleri (' + finansPara(ayRaporu.kategori.urun ?? 0) + ') stok alımıdır, kâra ayrıca yazılmaz' : '');
 const karlilikAdresi = (b: string, s: string) => '/yonetim/finans/karlilik?baslangic=' + b + '&bitis=' + s;
 // Finansal durum ve yapılacaklar (dönemden bağımsız, şu an)
-const yapilacaklar = sekme === 'ozet' ? gorevler(finans, tumDefter, magaza, bugun, finans.trendyol.length ? finans.olaylar.filter((x) => x.islem.startsWith('trendyol-ice-aktar')).at(-1)?.tarih ?? '2000-01-01' : undefined) : [];
-const hakedisDurumu = sekme === 'ozet' ? hakedisler(finans, tumDefter, bugun.slice(0, 7) + '-01', bugun, bugun) : [];
-const bekleyenHakedis = hakedisDurumu.reduce((t, k) => t + k.bekleyenKesin + k.bekleyenTahmini, 0);
+// Tek görev kaynağı (denetim T-A1): İş Merkezi de aynı gorevler() listesini ve aynı fatura/hakediş sayımını kullanır
+const kesilecekFatura = sekme === 'ozet' ? faturaAdaylari(finans, siparisler, pySiparisler, envAyar).filter((x) => !x.fatura).length : 0;
+const yapilacaklar = sekme === 'ozet' ? gorevler(finans, tumDefter, magaza, bugun, sonTrendyolEkstresi(finans), kesilecekFatura) : [];
+const bekleyenHakedis = sekme === 'ozet' ? bekleyenHakedisHesapla(finans, tumDefter, bugun.slice(0, 7) + '-01', bugun, bugun).toplam : 0;
 const tedarikciBorcu = sekme === 'ozet' ? cariHesaplar(finans, bugun).reduce((t, c) => t + c.kalan, 0) : 0;
 const buAyKdv = sekme === 'ozet' ? kdvTablosu(finans, tumDefter, [...new Set([...tumDefter.map((r) => r.gun.slice(0, 7)), bugun.slice(0, 7)])]).find((x) => x.ay === bugun.slice(0, 7)) : undefined;
 const son6 = sekme === 'ozet' ? aylar(ayKaydir(-5) + '-01', ayDonemi.son).map((a) => ({ ...a, k: donemKari(tumDefter, a.bas, a.son) })).reverse() : [];
@@ -218,7 +216,7 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
     <a href={'?sekme=giderler&ay=' + ay} aria-current={sekme === 'giderler' ? 'page' : undefined}>Dış Giderler</a>
     <a href="?sekme=belgeler" aria-current={sekme === 'belgeler' ? 'page' : undefined}>Koli Belgeleri</a>
     <a href="?sekme=trendyol" aria-current={sekme === 'trendyol' ? 'page' : undefined}>Trendyol Hakediş</a>
-    <a href="/yonetim/finans/trendyol-karlilik">Trendyol Kârlılık</a>
+    <a href="/yonetim/finans/karlilik?kanal=trendyol">Trendyol Kârlılık</a>
     <a href="/yonetim/finans/hepsiburada">Hepsiburada</a>
     <a href="?sekme=raporlar" aria-current={sekme === 'raporlar' ? 'page' : undefined}>Muhasebe Raporu</a>
   </nav>
@@ -796,7 +794,7 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
       </form>
       <div class="y-ust-aksiyonlar">
         {donemTySiparis.adet > 0 && <span class="y-chip y-chip--altin">Dönem siparişi: {donemTySiparis.adet} adet · {finansPara(donemTySiparis.toplam)}</span>}
-        <a class="btn btn--cizgi" href="/yonetim/finans/trendyol-karlilik"><PIkon ad="grafik" boyut={16} />Ürün Bazlı Kârlılık</a>
+        <a class="btn btn--cizgi" href="/yonetim/finans/karlilik?kanal=trendyol"><PIkon ad="grafik" boyut={16} />Ürün Bazlı Kârlılık</a>
       </div>
     </div>
 
@@ -1061,7 +1059,7 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
       </div>
       <div class="y-ust-aksiyonlar" style="margin-top:12px">
         <a class="btn btn--cizgi btn--kucuk" href={disari('faturalar')}><PIkon ad="fatura" boyut={16} />Resmî e-Arşiv Fatura Listesi (CSV)</a>
-        <a class="btn btn--cizgi btn--kucuk" href="/yonetim/finans/trendyol-karlilik"><PIkon ad="grafik" boyut={16} />Trendyol Ürün Kârlılığı Tablosu</a>
+        <a class="btn btn--cizgi btn--kucuk" href="/yonetim/finans/karlilik?kanal=trendyol"><PIkon ad="grafik" boyut={16} />Trendyol Ürün Kârlılığı Tablosu</a>
         <a class="btn btn--cizgi btn--kucuk" href="/yonetim/finans/hepsiburada"><PIkon ad="grafik" boyut={16} />Hepsiburada Kârlılık Tablosu</a>
       </div>
     </section>

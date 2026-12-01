@@ -77,6 +77,13 @@ export type UrunKarlilik = {
 
 export type DefterToplami = Omit<UrunKarlilik, 'anahtar' | 'urunId' | 'urunAdi' | 'kanallar' | 'ortalamaFiyat' | 'adetBasiKar'> & {
   satir: number; kesinKar: number; tahminiKar: number;
+  // Adım adım döküm (denetim F-04): kdvHaricGelir − eksikGelir − karliMaliyet − karliKesinti = netKar.
+  // `maliyet` / `kesintiKdvHaric` sütun toplamıdır (eksik satırlar dahil); kâr dökümünde aşağıdaki üçü kullanılır.
+  /** Maliyeti/komisyonu eksik satırların KDV hariç geliri (kâra katılmaz) */
+  eksikGelir: number;
+  /** Yalnız kârı hesaplanan satırların maliyeti ve kesintisi */
+  karliMaliyet: number;
+  karliKesinti: number;
 };
 
 export type DefterGirdisi = {
@@ -281,6 +288,7 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
     satir: satirlar.length, adet: 0, siparis: new Set(satirlar.filter((r) => r.tur === 'satis').map((r) => r.kanal + r.siparisNo)).size,
     musteriOdedigi: 0, saticiGeliri: 0, kdvHaricGelir: 0, maliyet: 0, kesintiKdvHaric: 0, komisyon: 0, kargo: 0, hizmet: 0, stopaj: 0,
     netKar: 0, karliGelir: 0, eksikSatir: 0, tahminiSatir: 0, kesinKar: 0, tahminiKar: 0,
+    eksikGelir: 0, karliMaliyet: 0, karliKesinti: 0,
   };
   for (const r of satirlar) {
     t.adet += r.adet; t.musteriOdedigi += r.musteriOdedigi; t.saticiGeliri += r.saticiGeliri; t.kdvHaricGelir += r.kdvHaricGelir;
@@ -288,7 +296,10 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
     t.komisyon += r.komisyon; t.kargo += r.kargo; t.hizmet += r.hizmet; t.stopaj += r.stopaj;
     if (r.netKar !== undefined) {
       t.netKar += r.netKar; t.karliGelir += r.kdvHaricGelir;
+      t.karliMaliyet += r.maliyet ?? 0; t.karliKesinti += r.kesintiKdvHaric ?? 0;
       if (r.durum === 'kesin') t.kesinKar += r.netKar; else t.tahminiKar += r.netKar;
+    } else {
+      t.eksikGelir += r.kdvHaricGelir;
     }
     if (r.durum === 'eksik') t.eksikSatir++;
     if (r.durum === 'tahmini') t.tahminiSatir++;

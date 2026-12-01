@@ -500,6 +500,10 @@ const satirlar = urunler.map((u) => {
       ozelFiyat: tyKayit?.ozelFiyat, kanalFiyat: tyKayit?.kanalFiyat, fiyatTL: tyFiyatTL,
       fiyatIstek: tyKayit?.fiyatIstek, fiyatHata: tyKayit?.fiyatHata,
       oranBp: tyOranBp, hesap: tyHesap, basaBas: tyBasaBas, farkVar: tyFarkVar, kanaldakiKar: tyKanaldakiKar,
+      // Eski "Trendyol Ürün Kârlılığı" ekranındaki birim döküm buraya taşındı (denetim F-02): marj, komisyon ve kargo tutarı
+      marjYuzde: tyHesap?.marj === undefined ? undefined : Math.round(tyHesap.marj * 100),
+      komisyonTutar: tyHesap ? tyHesap.kalemler[0]!.net + tyHesap.kalemler[0]!.kdv : undefined,
+      kargoTutar: tyHesap && !tyHesap.kargoBulunamadi ? tyHesap.kalemler[1]!.net + tyHesap.kalemler[1]!.kdv : undefined,
       not: fiyatNotu('Trendyol', tyKayit, tyFiyatTL, tyApi, tyBagli),
     },
     hb: {
@@ -805,8 +809,11 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                                 <span>Yatan: <strong>{para(ty.hesap.hesabaYatan)}</strong></span>
                                 {ty.hesap.netKar !== undefined && (
                                   <span class:list={[ty.hesap.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil']}>
-                                    · Kâr: <strong>{para(ty.hesap.netKar)}</strong>
+                                    · Kâr: <strong>{para(ty.hesap.netKar)}</strong>{ty.marjYuzde !== undefined && <> (%{ty.marjYuzde})</>}
                                   </span>
+                                )}
+                                {ty.komisyonTutar !== undefined && (
+                                  <small class="fkm-kesinti">Komisyon {para(ty.komisyonTutar)}{ty.kargoTutar !== undefined && <> · Kargo {para(ty.kargoTutar)} ({s.desi} desi)</>}</small>
                                 )}
                               </>
                             ) : ty.bagli ? <span class="muted">Komisyon/fiyat bekleniyor</span> : <span class="muted">Özel fiyat hazırlayabilirsiniz</span>}
@@ -998,8 +1005,10 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
           const stopaj = Math.round(satisNet * 0.01);
           const yatan = f - komToplam - kargoNet - kargoKdv - stopaj;
           const kar = maliyet !== undefined ? satisNet - komNet - kargoNet - maliyet : undefined;
+          const marj = kar !== undefined && satisNet > 0 ? Math.round((kar / satisNet) * 100) : undefined;
           tyOzet.innerHTML = `<span>Yatan: <strong>${para(yatan)}</strong></span>` +
-            (kar !== undefined ? ` <span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">· Kâr: <strong>${para(kar)}</strong></span>` : '');
+            (kar !== undefined ? ` <span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">· Kâr: <strong>${para(kar)}</strong>${marj !== undefined ? ` (%${marj})` : ''}</span>` : '') +
+            `<small class="fkm-kesinti">Komisyon ${para(komToplam)} · Kargo ${para(kargoNet + kargoKdv)}</small>`;
         }
       }
 
@@ -1087,6 +1096,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   .fkm-birim { font-size: 13px; font-weight: 700; color: var(--ink-2); }
   .fkm-oran-etiket { display: inline-flex; align-items: center; gap: 3px; font-size: 12.5px; font-weight: 650; color: var(--ink-2); }
   .fkm-kar-satir { margin-top: 6px; font-size: 13px; line-height: 1.42; }
+  .fkm-kar-satir :global(.fkm-kesinti) { display: block; color: var(--y-soluk, #6b665e); font-size: 13px; }
   .fkm-sutun-web, .fkm-sutun-ty, .fkm-sutun-hb { white-space: nowrap; }
   .fkm-alt-cubuk {
     position: sticky;
