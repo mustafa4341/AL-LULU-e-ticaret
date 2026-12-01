@@ -1,0 +1,248 @@
+---
+import Yonetim from '../../../layouts/Yonetim.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import { magazaOku, siparisleriOku } from '../../../lib/depo';
+import { finansGunu, finansPara, gecerliGun } from '../../../lib/finans';
+import { finansOku } from '../../../lib/finansDepo';
+import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
+import {
+  DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, faaliyetOzeti, satisDefteri, urunKarliligi, type DefterKanali,
+} from '../../../lib/satisDefteri';
+
+/**
+ * Satış & Kârlılık: üç kanalın bugüne kadarki bütün satışları tek çetelede, ürün başına adet / kâr / marj.
+ * Excel'deki "Satış defteri" ve "Ürün kârlılığı" sayfalarıyla aynı hesaptır (lib/satisDefteri.ts).
+ */
+const q = Astro.url.searchParams;
+const bugun = finansGunu();
+const gunOnce = (n: number) => finansGunu(Date.now() - n * 86_400_000);
+const hazir: [string, string, string][] = [
+  ['Bugün', bugun, bugun],
+  ['Son 7 gün', gunOnce(6), bugun],
+  ['Bu ay', bugun.slice(0, 7) + '-01', bugun],
+  ['Son 30 gün', gunOnce(29), bugun],
+  ['Son 90 gün', gunOnce(89), bugun],
+  ['Bu yıl', bugun.slice(0, 4) + '-01-01', bugun],
+  ['Tüm zamanlar', '2020-01-01', bugun],
+];
+const basHam = q.get('baslangic') ?? '2020-01-01';
+const sonHam = q.get('bitis') ?? bugun;
+const [bas, son] = gecerliGun(basHam) && gecerliGun(sonHam) && basHam <= sonHam ? [basHam, sonHam] : ['2020-01-01', bugun];
+const kanal = (['web', 'trendyol', 'hepsiburada'] as const).find((k) => k === q.get('kanal')) as DefterKanali | undefined;
+const gorunum = q.get('gorunum') === 'defter' ? 'defter' : 'urun';
+
+const hatalar: string[] = [];
+const [magaza, finans, web, py, envanter] = await Promise.all([
+  magazaOku(),
+  finansOku().catch(() => { hatalar.push('Finans kayıtları okunamadı.'); return undefined; }),
+  siparisleriOku().catch(() => { hatalar.push('Web siparişleri okunamadı.'); return []; }),
+  pazaryeriSiparisleriOku().catch(() => { hatalar.push('Pazaryeri siparişleri okunamadı; yalnız web satışları gösteriliyor.'); return []; }),
+  envanterAyarlariOku().catch(() => undefined),
+]);
+const defter = finans ? satisDefteri({ webSiparisleri: web, pazaryeriSiparisleri: py, magaza, finans, envanter, bas, son, kanal }) : [];
+const ozet = faaliyetOzeti(defter, finans?.giderler ?? [], bas, son);
+const urunler = urunKarliligi(defter);
+const yuzde = (x?: number) => x === undefined ? '—' : '%' + (Math.round(x * 1000) / 10).toLocaleString('tr-TR');
+const isaretli = (k?: number) => k === undefined ? '—' : (k < 0 ? '−' : '') + finansPara(Math.abs(k));
+const tarih = (g: string) => g.split('-').reverse().join('.');
+const link = (ek: Record<string, string | undefined>) => {
+  const p = new URLSearchParams({ baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}), ...(gorunum === 'defter' ? { gorunum } : {}) });
+  for (const [a, d] of Object.entries(ek)) d === undefined ? p.delete(a) : p.set(a, d);
+  return '?' + p.toString();
+};
+const DEFTER_SINIRI = 500;
+---
+<Yonetim baslik="Satış ve Kârlılık" altBaslik="Bugüne kadar satılan her ürün tek çetelede: satış fiyatı, adet, maliyet, komisyon ve kargo düşülmüş net kâr." aktif="finans" genis {hatalar}>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <a class="btn btn--cizgi" href={'/yonetim/finans/rapor?tur=excel&baslangic=' + bas + '&bitis=' + son}><PIkon ad="indir" boyut={17} />Excel indir</a>
+    <a class="btn btn--cizgi" href="/yonetim/fiyatlar"><PIkon ad="etiket" boyut={17} />Maliyet gir</a>
+  </div>
+
+  <nav class="y-sekmeler y-finans-nav" aria-label="Finans bölümleri" style="margin-bottom:16px">
+    <a href="/yonetim/finans?sekme=ozet">Finans Özeti</a>
+    <a href="/yonetim/finans/karlilik" aria-current="page">Satış ve Kârlılık</a>
+    <a href="/yonetim/finans/faturalar">Faturalar (e-Arşiv)</a>
+    <a href="/yonetim/finans?sekme=giderler">Dış Giderler</a>
+    <a href="/yonetim/finans/trendyol-karlilik">Trendyol</a>
+    <a href="/yonetim/finans/hepsiburada">Hepsiburada</a>
+    <a href="/yonetim/finans?sekme=raporlar">Muhasebe Raporu</a>
+  </nav>
+
+  <div class="sk-filtre">
+    <div class="sk-cipler" role="group" aria-label="Tarih aralığı">
+      {hazir.map(([ad, b, s]) => <a class="y-chip y-chip--gri" aria-current={b === bas && s === son ? 'true' : undefined} href={link({ baslangic: b, bitis: s })}>{ad}</a>)}
+    </div>
+    <div class="sk-cipler" role="group" aria-label="Kanal">
+      <a class="y-chip y-chip--gri" aria-current={!kanal ? 'true' : undefined} href={link({ kanal: undefined })}>Tüm kanallar</a>
+      {(['web', 'trendyol', 'hepsiburada'] as const).map((k) => <a class="y-chip y-chip--gri" aria-current={kanal === k ? 'true' : undefined} href={link({ kanal: k })}>{DEFTER_KANAL_ADLARI[k]}</a>)}
+    </div>
+    <form class="sk-ozel" method="get">
+      {kanal && <input type="hidden" name="kanal" value={kanal} />}
+      {gorunum === 'defter' && <input type="hidden" name="gorunum" value="defter" />}
+      <label>Başlangıç <input type="date" name="baslangic" value={bas} max={bugun} /></label>
+      <label>Bitiş <input type="date" name="bitis" value={son} max={bugun} /></label>
+      <button class="btn btn--cizgi btn--kucuk" type="submit">Göster</button>
+    </form>
+  </div>
+
+  <section class="sk-kartlar" aria-label="Dönem özeti">
+    <div class="sk-kart"><span>Satış (müşterinin ödediği)</span><strong>{finansPara(ozet.musteriOdedigi)}</strong><small>{ozet.siparis} sipariş · {ozet.adet} adet</small></div>
+    <div class="sk-kart"><span>KDV hariç satış geliri</span><strong>{finansPara(ozet.kdvHaricGelir)}</strong><small>Pazaryeri kuponu satıcı gelirine dahil</small></div>
+    <div class="sk-kart"><span>Ürün maliyeti</span><strong>−{finansPara(ozet.maliyet)}</strong><small>Satış anındaki alış maliyeti (KDV hariç)</small></div>
+    <div class="sk-kart"><span>Komisyon, kargo, hizmet</span><strong>−{finansPara(ozet.kesintiKdvHaric)}</strong><small>KDV hariç</small></div>
+    <div class:list={['sk-kart', 'sk-kart--vurgu', { 'sk-kart--zarar': ozet.netKar < 0 }]}><span>Ürün satış kârı</span><strong>{isaretli(ozet.netKar)}</strong><small>Marj {yuzde(ozet.marj)} · kesin {isaretli(ozet.kesinKar)} · tahmini {isaretli(ozet.tahminiKar)}</small></div>
+    <div class:list={['sk-kart', { 'sk-kart--zarar': ozet.faaliyetKari < 0 }]}><span>Faaliyet kârı</span><strong>{isaretli(ozet.faaliyetKari)}</strong><small>Reklam, paketleme ve diğer giderler (−{finansPara(ozet.faaliyetGideri)}) sonrası</small></div>
+  </section>
+
+  {ozet.eksikSatir > 0 && (
+    <p class="y-uyari">
+      {ozet.eksikSatir} satış satırında alış maliyeti veya komisyon/kargo bilgisi eksik. Bu satırların kârı <strong>uydurulmadı</strong>, toplam kâra katılmadı.
+      <a class="y-link" href="/yonetim/fiyatlar">Fiyat, Stok ve Kâr Tablosu</a>’ndan maliyetleri tamamlayın.
+    </p>
+  )}
+  {ozet.stopaj > 0 && <p class="y-help">Bu dönemde pazaryerlerinin kestiği %1 stopaj: {finansPara(ozet.stopaj)}. Stopaj gider değildir, gelir vergisinden mahsup edilir; kâra değil yalnız bankaya geçen paraya etki eder.</p>}
+
+  <nav class="y-sekmeler" aria-label="Görünüm" style="margin:18px 0 12px">
+    <a href={link({ gorunum: undefined })} aria-current={gorunum === 'urun' ? 'page' : undefined}>Ürün bazlı kâr ({urunler.length})</a>
+    <a href={link({ gorunum: 'defter' })} aria-current={gorunum === 'defter' ? 'page' : undefined}>Satış defteri ({defter.length} satır)</a>
+  </nav>
+
+  {gorunum === 'urun' ? (
+    urunler.length ? (
+      <div class="y-tablo-kap">
+        <table class="y-tablo sk-tablo">
+          <thead>
+            <tr>
+              <th>Ürün</th>
+              <th class="y-sayi">Satılan adet</th>
+              <th class="y-sayi">Ort. satış fiyatı</th>
+              <th class="y-sayi">Toplam satış</th>
+              <th class="y-sayi">Maliyet</th>
+              <th class="y-sayi">Komisyon + kargo</th>
+              <th class="y-sayi">Net kâr</th>
+              <th class="y-sayi">Marj</th>
+              <th class="y-sayi">Adet başı kâr</th>
+            </tr>
+          </thead>
+          <tbody>
+            {urunler.map((u) => (
+              <tr class:list={{ 'sk-zarar': u.netKar < 0 }}>
+                <td data-etiket="Ürün">
+                  {u.urunId ? <a class="y-link" href={'/yonetim/urunler/' + encodeURIComponent(u.urunId)}>{u.urunAdi}</a> : u.urunAdi}
+                  <small class="sk-alt">
+                    {(['web', 'trendyol', 'hepsiburada'] as const).filter((k) => u.kanallar[k]).map((k) => `${DEFTER_KANAL_ADLARI[k]} ${u.kanallar[k]}`).join(' · ')}
+                    {u.eksikSatir > 0 && <span class="sk-eksik"> · {u.eksikSatir} satırda bilgi eksik</span>}
+                    {u.tahminiSatir > 0 && <span> · {u.tahminiSatir} tahmini</span>}
+                  </small>
+                </td>
+                <td data-etiket="Satılan adet" class="y-sayi">{u.adet}</td>
+                <td data-etiket="Ort. satış fiyatı" class="y-sayi">{finansPara(u.ortalamaFiyat)}</td>
+                <td data-etiket="Toplam satış" class="y-sayi">{finansPara(u.musteriOdedigi)}</td>
+                <td data-etiket="Maliyet" class="y-sayi">{u.eksikSatir && !u.maliyet ? '—' : finansPara(u.maliyet)}</td>
+                <td data-etiket="Komisyon + kargo" class="y-sayi">{finansPara(u.kesintiKdvHaric)}</td>
+                <td data-etiket="Net kâr" class="y-sayi"><strong>{u.karliGelir || u.netKar ? isaretli(u.netKar) : '—'}</strong></td>
+                <td data-etiket="Marj" class="y-sayi">{yuzde(u.marj)}</td>
+                <td data-etiket="Adet başı kâr" class="y-sayi">{isaretli(u.adetBasiKar)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th>Toplam</th>
+              <th class="y-sayi">{ozet.adet}</th>
+              <th class="y-sayi">{ozet.adet ? finansPara(Math.round(ozet.musteriOdedigi / ozet.adet)) : '—'}</th>
+              <th class="y-sayi">{finansPara(ozet.musteriOdedigi)}</th>
+              <th class="y-sayi">{finansPara(ozet.maliyet)}</th>
+              <th class="y-sayi">{finansPara(ozet.kesintiKdvHaric)}</th>
+              <th class="y-sayi">{isaretli(ozet.netKar)}</th>
+              <th class="y-sayi">{yuzde(ozet.marj)}</th>
+              <th class="y-sayi"></th>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    ) : <p class="y-bos">Bu aralıkta satış yok.</p>
+  ) : (
+    defter.length ? (
+      <>
+        <div class="y-tablo-kap">
+          <table class="y-tablo sk-tablo">
+            <thead>
+              <tr>
+                <th>Gün</th>
+                <th>Kanal · Sipariş</th>
+                <th>Ürün</th>
+                <th class="y-sayi">Adet</th>
+                <th class="y-sayi">Satış fiyatı</th>
+                <th class="y-sayi">Maliyet</th>
+                <th class="y-sayi">Komisyon</th>
+                <th class="y-sayi">Kargo + hizmet</th>
+                <th class="y-sayi">Net kâr</th>
+                <th>Durum</th>
+              </tr>
+            </thead>
+            <tbody>
+              {defter.slice(0, DEFTER_SINIRI).map((r) => (
+                <tr class:list={{ 'sk-zarar': (r.netKar ?? 0) < 0 }}>
+                  <td data-etiket="Gün">{tarih(r.gun)}</td>
+                  <td data-etiket="Sipariş">{DEFTER_KANAL_ADLARI[r.kanal]}<small class="sk-alt">{r.siparisNo}</small></td>
+                  <td data-etiket="Ürün">{r.urunAdi}{r.tur === 'iade-kaybi' && <small class="sk-alt sk-eksik">İade/iptal kaybı</small>}</td>
+                  <td data-etiket="Adet" class="y-sayi">{r.adet}</td>
+                  <td data-etiket="Satış fiyatı" class="y-sayi">{finansPara(r.musteriOdedigi)}{r.kanalIndirimi > 0 && <small class="sk-alt">+{finansPara(r.kanalIndirimi)} pazaryeri kuponu</small>}</td>
+                  <td data-etiket="Maliyet" class="y-sayi">{r.maliyet === undefined ? '—' : finansPara(r.maliyet)}</td>
+                  <td data-etiket="Komisyon" class="y-sayi">{finansPara(r.komisyon)}</td>
+                  <td data-etiket="Kargo + hizmet" class="y-sayi">{finansPara(r.kargo + r.hizmet)}</td>
+                  <td data-etiket="Net kâr" class="y-sayi"><strong>{isaretli(r.netKar)}</strong>{r.marj !== undefined && <small class="sk-alt">{yuzde(r.marj)}</small>}</td>
+                  <td data-etiket="Durum"><span class:list={['y-chip', r.durum === 'kesin' ? 'y-chip--yesil' : r.durum === 'tahmini' ? 'y-chip--gri' : 'y-chip--kirmizi']} title={r.not}>{DEFTER_DURUM_ADLARI[r.durum]}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {defter.length > DEFTER_SINIRI && <p class="y-help">İlk {DEFTER_SINIRI} satır gösteriliyor; tamamı için Excel indirin.</p>}
+      </>
+    ) : <p class="y-bos">Bu aralıkta satış yok.</p>
+  )}
+
+  <details class="y-kart sk-nasil">
+    <summary>Kâr nasıl hesaplanıyor?</summary>
+    <ul>
+      <li><strong>Satış fiyatı</strong> siparişin kendi kaydından gelir. Ürünün fiyatını sonradan değiştirmeniz geçmiş satışları etkilemez.</li>
+      <li><strong>Alış maliyeti</strong> satışın yapıldığı andaki maliyettir. Maliyeti güncellediğinizde yalnız sonraki satışlar yeni maliyetle hesaplanır.</li>
+      <li><strong>Net kâr</strong> = KDV hariç satış geliri − ürün maliyeti − komisyon, kargo ve hizmet bedeli (KDV hariç; bu KDV'ler indirilebilir).</li>
+      <li>Trendyol/Hepsiburada'nın kendi bütçesinden verdiği kupon sizin gelirinizi düşürmez; satıcı indirimi düşürür.</li>
+      <li><strong>Kesinleşti</strong>: pazaryeri ekstresindeki gerçek kesintiler. <strong>Tahmini</strong>: ekstre gelene kadar kayıtlı komisyon oranı ve kargo tarifesi. <strong>Eksik bilgi</strong>: maliyet veya komisyon girilmemiş; kâr gösterilmez.</li>
+      <li>Ürün alım faturaları stok sayılır, ürün satılınca maliyet olarak düşülür. Web kargo faturaları satırlardaki tahmini kargoyla karşılandığı için faaliyet kârından ikinci kez düşülmez.</li>
+      <li>Web siparişlerinde sanal POS (PayTR) komisyonu henüz dahil değildir.</li>
+    </ul>
+  </details>
+</Yonetim>
+
+<style>
+  .sk-filtre { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 16px; }
+  .sk-cipler { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sk-cipler a[aria-current='true'] { background: var(--y-metin, #1f1d1a); color: #fff; }
+  .sk-ozel { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; font-size: 13px; }
+  .sk-ozel label { display: grid; gap: 2px; }
+  .sk-kartlar { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .sk-kart { background: var(--y-kart, #fff); border: 1px solid var(--y-cizgi, #e6e1d8); border-radius: 12px; padding: 12px 14px; display: grid; gap: 4px; }
+  .sk-kart span { font-size: 12.5px; color: var(--y-soluk, #6b665e); }
+  .sk-kart strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .sk-kart small { font-size: 11.5px; color: var(--y-soluk, #6b665e); }
+  .sk-kart--vurgu { border-color: #2f7a4f; background: #f1f8f3; }
+  .sk-kart--zarar { border-color: #b3261e; background: #fdf1f0; }
+  .sk-kart--zarar strong { color: #b3261e; }
+  .sk-tablo td, .sk-tablo th { white-space: nowrap; }
+  .sk-tablo td:first-child, .sk-tablo td:nth-child(3) { white-space: normal; min-width: 180px; }
+  .sk-alt { display: block; font-size: 11.5px; color: var(--y-soluk, #6b665e); }
+  .sk-eksik { color: #b3261e; }
+  .sk-zarar td strong { color: #b3261e; }
+  .sk-tablo tfoot th { border-top: 2px solid var(--y-cizgi, #e6e1d8); }
+  .sk-nasil { margin-top: 18px; padding: 14px 16px; }
+  .sk-nasil summary { cursor: pointer; font-weight: 600; }
+  .sk-nasil ul { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; }
+  @media (max-width: 720px) {
+    .sk-kart strong { font-size: 17px; }
+    .sk-tablo td, .sk-tablo th { white-space: normal; }
+  }
+</style>

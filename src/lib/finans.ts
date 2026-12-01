@@ -171,8 +171,33 @@ export const FinansSema = z.object({
   ayarlar: bosIseVarsayilan(BelgeAyarSema),
   /** Belge türü ve yıla göre son verilen sıra numarası, ör. { "ozet-2026": 12 } */
   sayaclar: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  /**
+   * Ürün alış maliyeti geçmişi (KDV hariç kuruş). Her kayıt "bu andan itibaren geçerli" maliyettir; null = maliyet silindi.
+   * Satışın kârı satış anındaki maliyetle hesaplanır: bugün maliyet değişse geçmiş satışların kârı değişmez.
+   */
+  maliyetGecmisi: z.record(z.string(), z.array(z.object({ an: z.string(), maliyet: k.nullable() })).max(500)).default({}),
 });
 export type Finans = z.infer<typeof FinansSema>;
+/** Geçmişin "en baştan beri" kaydının anı (ilk maliyet değişikliğinden önceki tüm satışları kapsar) */
+export const MALIYET_BASLANGICI = '2000-01-01T00:00:00.000Z';
+export type MaliyetSonucu = { maliyet?: number; kaynak: 'satis-ani' | 'guncel' | 'eksik' };
+/**
+ * Ürünün verilen andaki (satış anındaki) KDV hariç birim alış maliyeti.
+ * Geçmiş kaydı varsa o andaki değer ("satis-ani"); yoksa şu anki kayıtlı maliyet ("guncel"; ilk değişiklikte geçmişe sabitlenir).
+ */
+export function maliyetBul(f: Pick<Finans, 'hbUrunler' | 'maliyetGecmisi'>, urunId: string | undefined, anMs: number): MaliyetSonucu {
+  if (!urunId) return { kaynak: 'eksik' };
+  const g = f.maliyetGecmisi?.[urunId];
+  if (g?.length) {
+    let secilen: number | null | undefined;
+    for (const x of g) if (Date.parse(x.an) <= anMs) secilen = x.maliyet;
+    if (secilen === undefined) secilen = g[0]!.maliyet;
+    return secilen === null ? { kaynak: 'eksik' } : { maliyet: secilen, kaynak: 'satis-ani' };
+  }
+  const m = f.hbUrunler[urunId]?.maliyet;
+  return m === undefined ? { kaynak: 'eksik' } : { maliyet: m, kaynak: 'guncel' };
+}
+
 export type Gider = z.infer<typeof gider>;
 export type Belge = z.infer<typeof belge>;
 export type TrendyolSatiri = z.infer<typeof trendyol>;

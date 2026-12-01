@@ -2,7 +2,8 @@
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import Ikon from '../../../components/Ikon.astro';
-import { siparisleriOku } from '../../../lib/depo';
+import { magazaOku, siparisleriOku } from '../../../lib/depo';
+import { faaliyetOzeti, satisDefteri } from '../../../lib/satisDefteri';
 import { BELGE_DURUMLARI, BELGE_TURLERI, GIDER_KATEGORILERI, MANUEL_GIDER_KATEGORILERI, TRENDYOL_TUTARLARI, belgeGecerli, donem, finansGunu, finansPara, gecerliGun, hakEdis, kalanTutar, paraOku, raporla, type BelgeTuru, type Gider } from '../../../lib/finans';
 import { finansOku, giderEkle, giderGuncelle, giderSil, trendyolKaydet } from '../../../lib/finansDepo';
 import { aylar } from '../../../lib/finansDisari';
@@ -80,11 +81,12 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const [finans, tum, pySiparisler, envAyar] = await Promise.all([
+const [finans, tum, pySiparisler, envAyar, magaza] = await Promise.all([
   finansOku(),
   siparisleriOku(),
   pazaryeriSiparisleriOku().catch(() => []),
   envanterAyarlariOku().catch(() => undefined),
+  magazaOku(),
 ]);
 const siparisler = tum.filter((s) => !s.paytr?.test).sort((a, b) => Date.parse(b.tarih) - Date.parse(a.tarih));
 const aktifPySiparisler = pySiparisler.filter((s) => SATIS_DURUMLARI.has(s.durum));
@@ -115,6 +117,11 @@ const kalan = (r: ReturnType<typeof raporla>) => kalanTutar(r);
 const bugunSatis = raporla(finans, siparisler, bugun, bugun, pySiparisler);
 const buAy = raporla(finans, siparisler, bugun.slice(0, 7) + '-01', bugun, pySiparisler);
 const buAyPySiparis = pyDonemOzet(bugun.slice(0, 7) + '-01', bugun);
+// Kâr tek kaynaktan: Satış ve Kârlılık ekranı ve Excel ile aynı satış defteri
+const buAyKar = faaliyetOzeti(
+  satisDefteri({ webSiparisleri: tum, pazaryeriSiparisleri: pySiparisler, magaza, finans, envanter: envAyar, bas: bugun.slice(0, 7) + '-01', son: bugun }),
+  finans.giderler, bugun.slice(0, 7) + '-01', bugun,
+);
 const son6 = aylar(ayKaydir(-5) + '-01', ayDonemi.son).map((a) => ({
   ...a,
   r: raporla(finans, siparisler, a.bas, a.son, pySiparisler),
@@ -174,6 +181,7 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
 
   <nav class="y-sekmeler y-finans-nav" aria-label="Finans bölümleri">
     <a href={'?sekme=ozet&ay=' + ay} aria-current={sekme === 'ozet' ? 'page' : undefined}>Finans Özeti</a>
+    <a href="/yonetim/finans/karlilik">Satış ve Kârlılık</a>
     <a href="/yonetim/finans/faturalar">Faturalar (e-Arşiv)</a>
     <a href={'?sekme=giderler&ay=' + ay} aria-current={sekme === 'giderler' ? 'page' : undefined}>Dış Giderler</a>
     <a href="?sekme=belgeler" aria-current={sekme === 'belgeler' ? 'page' : undefined}>Koli Belgeleri</a>
@@ -225,11 +233,13 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
         <strong>−{finansPara(buAy.gider + buAy.otoUrunMaliyeti)}</strong>
         <small>Ürün alış: {finansPara(buAy.otoUrunMaliyeti)} · Dış gider: {finansPara(buAy.gider)}</small>
       </a>
-      <a class="y-metric y-metric--yesil" href={'?sekme=ozet&ay=' + bugun.slice(0, 7) + '#ay-hesabi'}>
+      <a class="y-metric y-metric--yesil" href={'/yonetim/finans/karlilik?baslangic=' + bugun.slice(0, 7) + '-01&bitis=' + bugun}>
         <PIkon ad="para" />
-        <span>Cebe kalan tahmini net · bu ay</span>
-        <strong>{finansPara(kalan(buAy))}</strong>
-        {buAy.tahmini === undefined ? <small class="y-uyari-kucuk">Bazı ürünlerin alış maliyeti eksik</small> : <small>Web + kesinleşen hakediş − maliyet ve gider</small>}
+        <span>Net kâr · bu ay (3 kanal)</span>
+        <strong>{(buAyKar.faaliyetKari < 0 ? '−' : '') + finansPara(Math.abs(buAyKar.faaliyetKari))}</strong>
+        {buAyKar.eksikSatir
+          ? <small class="y-uyari-kucuk">{buAyKar.eksikSatir} satışta maliyet/komisyon eksik; kâra katılmadı</small>
+          : <small>Ürün kârı {finansPara(buAyKar.netKar)} − giderler · KDV hariç</small>}
       </a>
     </div>
 

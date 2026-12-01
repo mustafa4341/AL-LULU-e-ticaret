@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { cakismaHatasi, magazaOku, siparisleriOku, supabaseIstemci, VERI_KOKU } from './depo';
-import { BELGE_SABLON_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolSatiri } from './finans';
+import { BELGE_SABLON_SURUMU, MALIYET_BASLANGICI, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolSatiri } from './finans';
 import { logoDataUri, svgdenPdf, svgdenPng } from './finansPdf';
 import { A4, siparisBelgesiSvg, type SaticiBilgisi } from './belgeSablon';
 import type { Siparis } from './sema';
@@ -395,11 +395,30 @@ export function hbAyarKaydet(ayar: HbAyar) {
     await kaydet(f);
   });
 }
+/**
+ * Alış maliyeti değişen ürünlerin geçmişine "bu andan itibaren" kaydı ekler. İlk değişiklikte eski maliyet
+ * başlangıç kaydı olarak yazılır; böylece o güne kadarki satışlar eski maliyetle kalır (satış anı sabitlemesi).
+ */
+function maliyetGecmisiniIsle(f: Finans, eski: Record<string, number | undefined>) {
+  const an = simdi();
+  const idler = new Set([...Object.keys(eski), ...Object.keys(f.hbUrunler)]);
+  for (const id of idler) {
+    const once = eski[id];
+    const sonra = f.hbUrunler[id]?.maliyet;
+    if (once === sonra) continue;
+    const g = (f.maliyetGecmisi[id] ??= []);
+    if (!g.length && once !== undefined) g.push({ an: MALIYET_BASLANGICI, maliyet: once });
+    g.push({ an, maliyet: sonra ?? null });
+    if (g.length > 500) g.splice(1, g.length - 500);
+  }
+}
 export function hbUrunKaydet(urunId: string, ayar: HbUrunAyar) {
   if (!/^[a-z0-9-]{1,80}$/.test(urunId)) throw new Error('Ürün bulunamadı.');
   return sirala(async () => {
     const f = await finansOku();
+    const eski = { [urunId]: f.hbUrunler[urunId]?.maliyet };
     f.hbUrunler[urunId] = HbUrunAyarSema.parse(ayar);
+    maliyetGecmisiniIsle(f, eski);
     await kaydet(f);
   });
 }
@@ -408,8 +427,10 @@ export function hbUrunKaydet(urunId: string, ayar: HbUrunAyar) {
 export function hbUrunleriGuncelle(degistir: (h: Record<string, HbUrunAyar>) => void) {
   return sirala(async () => {
     const f = await finansOku();
+    const eski = Object.fromEntries(Object.entries(f.hbUrunler).map(([id, a]) => [id, a.maliyet]));
     degistir(f.hbUrunler);
     for (const [id, a] of Object.entries(f.hbUrunler)) f.hbUrunler[id] = HbUrunAyarSema.parse(a);
+    maliyetGecmisiniIsle(f, eski);
     await kaydet(f);
   });
 }

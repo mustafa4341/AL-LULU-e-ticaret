@@ -105,7 +105,7 @@ try {
   });
 
   // 2. FAZ 1.1: Finans ekranı === Muhasebe Excel Aylık Özet tutarlılığı
-  await test('Faz 1.1: Finans ekranı kalanTutar ile Muhasebe Excel Aylık Özet birebir aynı olmalı', () => {
+  await test('Faz 1.1: Finans ekranı net kâr ile Muhasebe Excel Aylık Özet birebir aynı olmalı (tek satış defteri)', async () => {
     const finans = finansMod.FinansSema.parse({
       belgeler: [], giderler: [], olaylar: [],
       hbUrunler: { 'fissler-vitaquick-buhar-aparati': { kategori: 'elle', desi: 2, kdv: 20, maliyet: 25000, oranBp: 900 } },
@@ -117,13 +117,19 @@ try {
       ilkAktarim: '2026-11-20T10:05:00.000Z', sonAktarim: '2026-11-20T10:05:00.000Z', kaynak: 'api', gecmis: [],
       kalemler: [{ anahtar: 'K1', ad: 'Buhar Aparatı', adet: 1, urunId: 'fissler-vitaquick-buhar-aparati', tutar: 110000, durum: 'teslim-edildi', stok: 'dusuldu', dusulen: 1, eksik: 0 }],
     }];
-    const ekran = finansMod.kalanTutar(finansMod.raporla(finans, [], '2026-11-01', '2026-11-30', pySip)) / 100;
-    const tablolar = finansDisari.muhasebeTablolari(finans, [], '2026-11-01', '2026-11-30', pySip);
+    const defterMod = await vite.ssrLoadModule('/src/lib/satisDefteri.ts');
+    const magaza = { urunler: [], setler: [] };
+    const defter = defterMod.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: pySip, magaza, finans, bas: '2026-11-01', son: '2026-11-30', kanalDurumuBul: () => 'canli' });
+    const ekran = defterMod.faaliyetOzeti(defter, finans.giderler, '2026-11-01', '2026-11-30');
+    const tablolar = finansDisari.muhasebeTablolari(finans, [], '2026-11-01', '2026-11-30', pySip, defter);
     const basliklar = tablolar[0].satirlar[0];
-    const kalanIdx = basliklar.indexOf('Tahmini kalan (TL)');
-    assert(kalanIdx >= 0, 'Tahmini kalan sütunu bulunmalı');
-    const excelKalan = tablolar[0].satirlar[1][kalanIdx];
-    assert.equal(excelKalan, ekran, `Excel (${excelKalan}) ve Ekran (${ekran}) kalan tutarı eşit olmalı`);
+    const karIdx = basliklar.indexOf('Ürün satış kârı (TL)');
+    const faaliyetIdx = basliklar.indexOf('Faaliyet kârı (TL)');
+    assert(karIdx >= 0 && faaliyetIdx >= 0, 'Kâr sütunları bulunmalı');
+    // 1.100 TL satış: 916,67 KDV hariç − 130,91 kesinti (KDV hariç) − 250 maliyet = 535,76; stopaj kârdan düşülmez
+    assert.equal(ekran.netKar, 53576);
+    assert.equal(tablolar[0].satirlar[1][karIdx], ekran.netKar / 100);
+    assert.equal(tablolar[0].satirlar[1][faaliyetIdx], ekran.faaliyetKari / 100);
   });
 
   // 3. FAZ 1.2: Trendyol hizmet bedeli KDV ayrımı & Hepsiburada bilinmeyen kargo firmasında sahte net kâr göstermeme

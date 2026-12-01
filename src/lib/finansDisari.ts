@@ -1,4 +1,4 @@
-import { aralikta, belgeGecerli, finansGunu, hakEdis, hbIsaretli, hbKayitGunu, kalanTutar, raporla, type Finans, type Gider } from './finans';
+import { aralikta, belgeGecerli, finansGunu, hakEdis, hbIsaretli, hbKayitGunu, raporla, type Finans, type Gider } from './finans';
 import { KANALLAR, PY_DURUM_ADLARI, satisMi, satisTutari, type PazaryeriSiparisi } from './pazaryeri';
 import { HB_GRUPLAR, hbGrubu, odendi } from './hepsiburadaFinans';
 import { BELGE_DURUMLARI, BELGE_TURLERI, GIDER_KATEGORILERI } from './finans';
@@ -9,6 +9,7 @@ import type { Siparis } from './sema';
 import { iadeEdildi } from './siparisAkisi';
 import { odemeEtiketi } from './yonetimRapor';
 import { TRENDYOL_BASLIK } from './trendyolDosya';
+import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, faaliyetOzeti, urunKarliligi, type DefterSatiri } from './satisDefteri';
 
 type Satirlar = (string | number)[][];
 const tl = (kurus: number) => kurus / 100;
@@ -33,7 +34,7 @@ export function aylar(bas: string, son: string) {
  * Muhasebeci tabloları. Satışlar ÖDEME tarihine, iade/iptaller GERİ ÖDEME tarihine göre listelenir;
  * böylece "Satışlar − İadeler" panelde görünen net satışla aynı çıkar.
  */
-export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string, son: string, pazaryeri: PazaryeriSiparisi[] = []) => {
+export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string, son: string, pazaryeri: PazaryeriSiparisi[] = [], defter: DefterSatiri[] = []) => {
   const r = raporla(f, siparisler, bas, son, pazaryeri);
   const pySatirlari = pazaryeri
     .filter((s) => !Number.isNaN(Date.parse(s.tarih)) && aralikta(finansGunu(Date.parse(s.tarih)), bas, son))
@@ -44,15 +45,36 @@ export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string,
   const belgeNo = (no: string) => f.belgeler.filter((b) => b.siparisNo === no && belgeGecerli(b)).map((b) => b.belgeNo ?? '').filter(Boolean).join(' ');
   const durum = (s: Siparis) => iadeEdildi(s) ? 'İade tamamlandı' : SIPARIS_DURUM_ADLARI[s.durum];
   const odemeTarihi = (s: Siparis) => s.gecmis.find((e) => e.durum === 'odendi')?.tarih;
+  const yuzde = (x?: number) => x === undefined ? '' : Math.round(x * 1000) / 10;
   const aylik = aylar(bas, son).map((a) => {
-    const x = raporla(f, siparisler, a.bas, a.son, pazaryeri);
-    return [a.ad, a.bas, a.son, x.satislar.length, tl(x.webSatis), tl(x.webIade), tl(x.webSatis - x.webIade), tl(x.trendyolBeklenen), tl(x.hepsiburadaBeklenen), tl(x.gider),
-      tl(x.otoUrunMaliyeti ?? 0), tl(kalanTutar(x)), x.tahmini === undefined ? 'Ürün alış maliyeti girilmedi; kalan kesin değil' : ''];
+    const x = faaliyetOzeti(defter.filter((r) => r.gun >= a.bas && r.gun <= a.son), f.giderler, a.bas, a.son);
+    return [a.ad, a.bas, a.son, x.siparis, x.adet, tl(x.musteriOdedigi), tl(x.kdvHaricGelir), tl(x.maliyet), tl(x.kesintiKdvHaric), tl(x.netKar), yuzde(x.marj),
+      tl(x.faaliyetGideri), tl(x.faaliyetKari), tl(x.stopaj), x.eksikSatir, x.tahminiSatir,
+      x.eksikSatir ? x.eksikSatir + ' satırda maliyet/komisyon eksik: kâr bu satırlar olmadan' : x.tahminiSatir ? 'Ekstresi gelmeyen satışlar tahmini' : ''];
   });
+  const urunler = urunKarliligi(defter);
   return [
     { ad: 'Aylık özet', kod: 'aylik', satirlar: [
-      ['Ay', 'Başlangıç', 'Bitiş', 'Satış adedi', 'Onaylı satış (TL)', 'İade/iptal (TL)', 'Net satış (TL)', 'Trendyol beklenen hakediş (TL)', 'Hepsiburada hakediş (TL)', 'Giderler (TL)', 'Satılan ürün maliyeti (TL)', 'Tahmini kalan (TL)', 'Not'],
+      ['Ay', 'Başlangıç', 'Bitiş', 'Sipariş', 'Satılan adet', 'Müşterinin ödediği (TL, KDV dahil)', 'KDV hariç satış geliri (TL)', 'Satılan ürün maliyeti (TL, KDV hariç)',
+        'Komisyon + kargo + hizmet (TL, KDV hariç)', 'Ürün satış kârı (TL)', 'Kâr marjı (%)', 'Reklam, paketleme ve diğer giderler (TL)', 'Faaliyet kârı (TL)',
+        'Stopaj (TL, kârdan düşülmez, vergiden mahsup)', 'Eksik bilgili satır', 'Tahmini satır', 'Not'],
       ...aylik,
+    ] },
+    { ad: 'Satış defteri', kod: 'satis-defteri', satirlar: [
+      ['Satış günü', 'Kanal', 'Sipariş no', 'Tür', 'Ürün', 'Adet', 'Müşterinin ödediği (TL)', 'Pazaryeri indirimi (TL, platform karşılar)', 'Satıcı satış bedeli (TL)',
+        'KDV %', 'KDV hariç gelir (TL)', 'Birim alış maliyeti (TL, satış anı)', 'Ürün maliyeti (TL)', 'Komisyon (TL, KDV dahil)', 'Kargo (TL, KDV dahil)', 'Hizmet/diğer (TL, KDV dahil)',
+        'Kesintiler KDV hariç (TL)', 'Net kâr (TL, KDV hariç)', 'Kâr marjı (%)', 'Stopaj (TL)', 'Beklenen hakediş (TL)', 'Durum', 'Not'],
+      ...defter.slice().sort((a, b) => a.zamanMs - b.zamanMs).map((r) => [r.gun, DEFTER_KANAL_ADLARI[r.kanal], r.siparisNo, r.tur === 'satis' ? 'Satış' : 'İade/iptal kaybı',
+        r.urunAdi, r.adet, tl(r.musteriOdedigi), tl(r.kanalIndirimi), tl(r.saticiGeliri), r.kdvOrani, tl(r.kdvHaricGelir),
+        r.birimMaliyet === undefined ? '' : tl(r.birimMaliyet), r.maliyet === undefined ? '' : tl(r.maliyet), tl(r.komisyon), tl(r.kargo), tl(r.hizmet),
+        r.kesintiKdvHaric === undefined ? '' : tl(r.kesintiKdvHaric), r.netKar === undefined ? '' : tl(r.netKar), yuzde(r.marj), tl(r.stopaj),
+        r.hakedis === undefined ? '' : tl(r.hakedis), DEFTER_DURUM_ADLARI[r.durum], r.not ?? '']),
+    ] },
+    { ad: 'Ürün kârlılığı', kod: 'urun-karliligi', satirlar: [
+      ['Ürün', 'Satılan adet', 'Sipariş', 'Web adet', 'Trendyol adet', 'Hepsiburada adet', 'Ortalama satış fiyatı (TL)', 'Müşterinin ödediği (TL)', 'KDV hariç gelir (TL)',
+        'Ürün maliyeti (TL)', 'Komisyon + kargo + hizmet KDV hariç (TL)', 'Net kâr (TL)', 'Kâr marjı (%)', 'Adet başı kâr (TL)', 'Eksik bilgili satır', 'Tahmini satır'],
+      ...urunler.map((u) => [u.urunAdi, u.adet, u.siparis, u.kanallar.web ?? 0, u.kanallar.trendyol ?? 0, u.kanallar.hepsiburada ?? 0, tl(u.ortalamaFiyat), tl(u.musteriOdedigi),
+        tl(u.kdvHaricGelir), tl(u.maliyet), tl(u.kesintiKdvHaric), tl(u.netKar), yuzde(u.marj), u.adetBasiKar === undefined ? '' : tl(u.adetBasiKar), u.eksikSatir, u.tahminiSatir]),
     ] },
     { ad: 'Satışlar', kod: 'satislar', satirlar: [
       ['Sipariş no', 'Kanal', 'Sipariş tarihi', 'Ödeme tarihi', 'Satış günü', 'Müşteri', 'Fatura tipi', 'Firma / VKN', 'Ödeme yöntemi', 'Güncel durum',
@@ -96,6 +118,9 @@ export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string,
   ];
 };
 
+/** 0 → A, 25 → Z, 26 → AA (eskiden 26. sütundan sonra bozuk hücre adresi üretiyordu) */
+const sutunAdi = (j: number): string => (j >= 26 ? sutunAdi(Math.floor(j / 26) - 1) : '') + String.fromCharCode(65 + (j % 26));
+
 export function xlsxOlustur(tablolar: { ad: string; satirlar: Satirlar }[]) {
   const xmlns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const ns = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -110,7 +135,7 @@ export function xlsxOlustur(tablolar: { ad: string; satirlar: Satirlar }[]) {
   ekle('xl/workbook.xml', '<workbook xmlns="' + xmlns + '" xmlns:r="' + ns + '"><sheets>' + sayfalar.map((s) => '<sheet name="' + htmlKacis(s.ad) + '" sheetId="' + s.no + '" r:id="rId' + s.no + '"/>').join('') + '</sheets></workbook>');
   sayfalar.forEach((s) => ekle('xl/' + s.yol, '<worksheet xmlns="' + xmlns + '"><sheetData>' + s.satirlar.map((r, i) =>
     '<row r="' + (i + 1) + '">' + r.map((v, j) => {
-      const a = String.fromCharCode(65 + j) + (i + 1);
+      const a = sutunAdi(j) + (i + 1);
       if (typeof v === 'number') return '<c r="' + a + '"><v>' + v + '</v></c>';
       const temiz = v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
       return '<c r="' + a + '" t="inlineStr"><is><t xml:space="preserve">' + htmlKacis(temiz) + '</t></is></c>';
