@@ -27,6 +27,8 @@ function apiAyari(kanal: Kanal): ApiAyari {
 }
 
 export const pazaryeriApiDurumu = (kanal: Kanal) => apiAyari(kanal).durum;
+/** Hepsiburada satıcı (merchant) kimliği — ürün yükleme dosyasında her ürüne yazılır. Ayar yoksa hata. */
+export const hbSaticiKimligi = () => baglanti('hepsiburada').kimlik;
 export const otomatikStokYazmaAcik = () => pazaryeriOrtam('PAZARYERI_STOK_YAZ') === '1';
 
 /**
@@ -671,12 +673,16 @@ export async function trendyolDosyaIndir(link: string, sinyal: AbortSignal): Pro
  * Hata gövdesi: { message | defaultMessage | messageTR | errors } (SIT ortamında görüldü).
  */
 export async function hepsiburadaCagir(
-  servis: 'oms' | 'listing', yol: string, islem: string, sinyal: AbortSignal,
-  secenek: { yontem?: 'GET' | 'POST' | 'PUT'; json?: unknown } = {},
+  servis: 'oms' | 'listing' | 'mpop', yol: string, islem: string, sinyal: AbortSignal,
+  secenek: { yontem?: 'GET' | 'POST' | 'PUT'; json?: unknown; form?: FormData } = {},
 ): Promise<{ status: number; govde: unknown }> {
   const a = baglanti('hepsiburada');
-  const url = new URL(yol.replaceAll('{M}', encodeURIComponent(a.kimlik)), hbAdres(a, servis));
-  const yontem = secenek.yontem ?? (secenek.json !== undefined ? 'POST' : 'GET');
+  const yolTam = yol.replaceAll('{M}', encodeURIComponent(a.kimlik));
+  // Katalog (ürün yükleme) servisi: https://mpop[-sit].hepsiburada.com/product/api/... (24.11.2026 SIT'te denendi)
+  const url = servis === 'mpop'
+    ? new URL('/product' + yolTam, `https://mpop${a.canli ? '' : '-sit'}.hepsiburada.com`)
+    : new URL(yolTam, hbAdres(a, servis));
+  const yontem = secenek.yontem ?? (secenek.json !== undefined || secenek.form ? 'POST' : 'GET');
   const headers: Record<string, string> = {
     Accept: 'application/json', 'User-Agent': a.temsilci,
     Authorization: `Basic ${Buffer.from(`${a.kullanici}:${a.sifre}`).toString('base64')}`,
@@ -688,7 +694,7 @@ export async function hepsiburadaCagir(
     try {
       yanit = await fetch(url, {
         method: yontem, headers, redirect: 'error', cache: 'no-store',
-        body: secenek.json === undefined ? undefined : JSON.stringify(secenek.json),
+        body: secenek.form ?? (secenek.json === undefined ? undefined : JSON.stringify(secenek.json)),
         signal: AbortSignal.any([sinyal, AbortSignal.timeout(15_000)]),
       });
     } catch {

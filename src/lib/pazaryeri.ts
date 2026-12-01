@@ -298,6 +298,42 @@ const IlanSema = z.object({
   sonFiyatTarih: z.string().optional(),
   fiyatBatchId: z.string().max(200).optional(),
 });
+/**
+ * Hepsiburada'ya API ile yüklenen ürün (katalog "import") taslağı (01.12.2026). Trendyol taslağından ayrıdır:
+ * HB özellik kimlikleri metin, değerleri de seçenek metnidir. Anahtar = barkod (kimlikParcasi).
+ *  taslak · gonderildi: HB işliyor · incelemede: HB kontrol ediyor · eslesen: HB katalogdaki ürünle eşledi, onay bekliyor
+ *  · onaylandi: satışa hazır · reddedildi · hata: yükleme reddedildi (eksik/yanlış alan)
+ */
+export const HB_ILAN_DURUMLARI = ['taslak', 'gonderildi', 'incelemede', 'eslesen', 'onaylandi', 'reddedildi', 'hata'] as const;
+const HbIlanSema = z.object({
+  durum: z.enum(HB_ILAN_DURUMLARI).default('taslak'),
+  /** Taslağın nereden oluşturulduğu: site ürün kartı ya da Trendyol'daki onaylı ilan */
+  kaynak: z.enum(['site', 'trendyol']).default('site'),
+  urunId: z.string().max(120).optional(),
+  baslik: z.string().trim().max(200).default(''),
+  aciklama: z.string().max(30_000).default(''),
+  barkod: z.string().trim().max(60).default(''),
+  stokKodu: z.string().trim().max(100).default(''),
+  varyantGrup: z.string().trim().max(100).default(''),
+  marka: z.string().trim().max(120).default(''),
+  garanti: z.number().int().min(0).max(240).default(24),
+  kdv: z.number().int().min(0).max(20).default(20),
+  desi: z.number().min(0).max(10_000).optional(),
+  gorseller: z.array(z.string().max(1000)).max(10).default([]),
+  fiyat: z.number().positive().max(10_000_000).optional(),
+  stok: z.number().int().min(0).max(100_000).optional(),
+  kategoriId: z.number().int().positive().optional(),
+  kategoriAdi: z.string().max(300).optional(),
+  /** HB kategori özelliği kimliği → değer (seçenek metni ya da serbest metin/bağlantı) */
+  ozellikler: z.record(z.string().max(80), z.string().max(2000)).default({}),
+  trackingId: z.string().max(120).optional(),
+  gonderim: z.string().optional(),
+  kontrol: z.string().optional(),
+  hbDurum: z.string().max(120).optional(),
+  hbSku: z.string().max(60).optional(),
+  mesajlar: z.array(z.string().max(600)).max(20).default([]),
+});
+export type HbIlanTaslagi = z.infer<typeof HbIlanSema>;
 const KanalAyarSema = z.object({
   /** Kanalın siparişlerinin stoğu etkilemeye başladığı an (ISO). Boşsa ilk aktarımda "şimdi" yazılır. */
   stokBaslangic: z.string().optional(),
@@ -375,6 +411,8 @@ const KanalAyarSema = z.object({
   })),
   /** API ile kanala gönderilen ilanlar (ürün kimliği → taslak ve onay durumu) */
   ilanlar: z.record(z.string(), IlanSema).default({}),
+  /** Yalnız Hepsiburada: API ile yüklenen ürün taslakları (barkod anahtarı → taslak ve onay durumu) */
+  hbIlanlar: z.record(z.string(), HbIlanSema).default({}),
   /** Cevap bekleyen müşteri sorusu sayısı (otomatik işler 30 dakikada bir tazeler; İş Merkezi'nde görünür) */
   soru: bosIseVarsayilan(z.object({ bekleyen: z.number().int().min(0).default(0), tarih: z.string().optional() })),
   /**

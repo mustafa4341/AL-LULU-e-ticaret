@@ -1,0 +1,428 @@
+---
+/**
+ * Hepsiburada'ya ürün yükleme (01.12.2026): site ürün kartından ya da Trendyol'daki onaylı ilandan taslak oluşturulur,
+ * HB kategorisi ve zorunlu özellikleri seçilir, katalog API'siyle gönderilir; HB'nin kontrol/onay durumu burada izlenir.
+ * Aynı model kodundaki renk seçenekleri (ör. 4 renk sehpa) tek seferde aynı kategori/özelliklerle gönderilebilir.
+ */
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
+import { finansOku } from '../../../lib/finansDepo';
+import { liste, metin } from '../../../lib/form';
+import { bosAyarlar, kanalHedefFiyati, kanalHedefStok, type HbIlanTaslagi } from '../../../lib/pazaryeri';
+import { PazaryeriApiHatasi, hbSaticiKimligi, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
+import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
+import {
+  hbEksikler, hbEslesmeKarari, hbIlanAnahtari, hbIlanDurumlariniYenile, hbKategoriAra, hbKategoriOzellikleri, hbOzellikleriOner,
+  hbTaslakBul, hbTaslakSitedenOlustur, hbTaslakTrendyoldanOlustur, hbUrunleriGonder, type HbKategori, type HbOzellik,
+} from '../../../lib/hepsiburadaKatalog';
+import { trendyolKatalogu, type TyKatalogSatiri } from '../../../lib/trendyolIceAktar';
+import { tyOnayliIcerikler } from '../../../lib/trendyolApi';
+import { yTarih } from '../../../lib/yonetimRapor';
+
+const yol = '/yonetim/siparisler/hepsiburada-urunler';
+const q = Astro.url.searchParams;
+const hatalar: string[] = [];
+const api = pazaryeriApiDurumu('hepsiburada');
+const apiHazir = api === 'canli' || api === 'test';
+const tyApi = pazaryeriApiDurumu('trendyol');
+const tyHazir = tyApi === 'canli' || tyApi === 'test';
+const depoHazir = await pazaryeriHazirMi();
+const [magaza, webSiparisleri] = await Promise.all([magazaOku(true), siparisleriOku(true).catch(() => [])]);
+const ayrilanMap = webAyrilanAdetleri(webSiparisleri, Date.now(), magaza.paytrStokIslemleri);
+const urunler = [...magaza.urunler].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
+const geri = (ek: Record<string, string>, capa = '') => Astro.redirect(yol + '?' + new URLSearchParams(ek) + capa, 303);
+const ondalik = (v: string) => { const s = v.trim().replace(/\./g, '').replace(',', '.'); if (!s) return undefined; const n = Number(s); return Number.isFinite(n) ? n : NaN; };
+const hataMetni = (e: unknown) => e instanceof DogrulamaHatasi ? e.hatalar : e instanceof PazaryeriApiHatasi ? [e.message] : [e instanceof Error && e.message ? e.message : 'İşlem tamamlanamadı. Bağlantıyı kontrol edip tekrar deneyin.'];
+
+let ayar = bosAyarlar();
+try { ayar = await envanterAyarlariOku(); } catch { hatalar.push('Kanal ayarları okunamadı.'); }
+let k = ayar.kanallar.hepsiburada;
+
+/** Site ürününe bağlı taslakta gönderilecek stok = depodaki satılabilir − güvenlik payı (ortak stok) */
+const siteStogu = (urunId?: string) => {
+  const u = urunId ? urunler.find((x) => x.id === urunId) : undefined;
+  return u ? kanalHedefStok(Math.max(0, u.stok - (ayrilanMap.get(u.id) ?? 0)), k) : undefined;
+};
+const ozellikOku = async (kategoriId?: number) => {
+  if (!kategoriId || !apiHazir) return undefined;
+  try { return await hbKategoriOzellikleri(kategoriId); } catch (e) { hatalar.push(...hataMetni(e)); return undefined; }
+};
+/** Göndermeden önce son hali: bağlı site ürününün stoğu kullanılır */
+const gonderimHali = (t: HbIlanTaslagi): HbIlanTaslagi => ({ ...t, stok: siteStogu(t.urunId) ?? t.stok });
+
+function formdanTaslak(f: FormData, t: HbIlanTaslagi, oz: HbOzellik[] | undefined): HbIlanTaslagi {
+  const desi = ondalik(metin(f, 'desi'));
+  if (desi !== undefined && (Number.isNaN(desi) || desi <= 0 || desi > 10_000)) throw new DogrulamaHatasi(['Desi 0’dan büyük bir sayı olmalı (ör. 4 veya 4,5).']);
+  const fiyat = ondalik(metin(f, 'fiyat'));
+  if (fiyat !== undefined && (Number.isNaN(fiyat) || fiyat <= 0 || fiyat > 10_000_000)) throw new DogrulamaHatasi(['Satış fiyatı geçerli bir TL tutarı olmalı (ör. 4000 veya 4.000,00).']);
+  const stokMetni = metin(f, 'stok');
+  const stok = stokMetni === '' ? undefined : Number(stokMetni);
+  if (stok !== undefined && (!Number.isSafeInteger(stok) || stok < 0 || stok > 100_000)) throw new DogrulamaHatasi(['Stok 0 veya daha büyük bir tam sayı olmalı.']);
+  const kdv = Number(metin(f, 'kdv'));
+  if (![0, 1, 10, 20].includes(kdv)) throw new DogrulamaHatasi(['KDV oranını seçin.']);
+  const garanti = Number(metin(f, 'garanti') || '0');
+  if (!Number.isSafeInteger(garanti) || garanti < 0 || garanti > 240) throw new DogrulamaHatasi(['Garanti süresi ay olarak 0–240 arasında olmalı.']);
+  const gorseller = metin(f, 'gorseller').split(/\s+/).map((x) => x.trim()).filter(Boolean).slice(0, 10);
+  const yeni: HbIlanTaslagi = {
+    ...t,
+    baslik: metin(f, 'baslik').replace(/\s+/g, ' ').slice(0, 200), marka: metin(f, 'marka').slice(0, 120),
+    barkod: metin(f, 'barkod').replace(/\s/g, '').slice(0, 60), stokKodu: metin(f, 'stokKodu').slice(0, 100),
+    varyantGrup: metin(f, 'varyantGrup').slice(0, 100), aciklama: String(f.get('aciklama') ?? '').trim().slice(0, 30_000),
+    desi, fiyat, stok, kdv, garanti, gorseller,
+  };
+  if (oz) {
+    const ozellikler: Record<string, string> = {};
+    for (const o of oz) {
+      const d = metin(f, 'oz-' + o.id).slice(0, 2000);
+      if (!d) continue;
+      if (o.tur === 'enum' && o.degerler?.length && !o.degerler.includes(d)) continue;
+      ozellikler[o.id] = d;
+    }
+    yeni.ozellikler = ozellikler;
+  }
+  return yeni;
+}
+
+if (Astro.request.method === 'POST') {
+  try {
+    if (!depoHazir) throw new DogrulamaHatasi(['Kanal ayarları kullanılamıyor. Veritabanı bağlantısını kontrol edin.']);
+    const f = await Astro.request.formData();
+    const eylem = metin(f, 'eylem');
+    if (!['kaydet', 'sil', 'site-taslak', 'ty-taslak'].includes(eylem) && !apiHazir) throw new DogrulamaHatasi(['Bu işlem için bu sunucuda Hepsiburada API bilgilerinin tanımlı olması gerekir.']);
+
+    if (eylem === 'durum-yenile') {
+      const notlar = await hbIlanDurumlariniYenile(12);
+      return geri(notlar.length ? { hata: notlar.join(' ') } : { ok: 'Durumlar Hepsiburada’dan güncellendi.' });
+    }
+    if (eylem === 'site-taslak') {
+      const u = urunler.find((x) => x.id === metin(f, 'urun'));
+      if (!u) throw new DogrulamaHatasi(['Ürün seçin.']);
+      const finans = await finansOku().catch(() => undefined);
+      const t = hbTaslakSitedenOlustur(u, kanalHedefFiyati(u, k).hedef, siteStogu(u.id) ?? 0, finans?.hbUrunler[u.id]?.desi);
+      const anahtar = hbIlanAnahtari(t.barkod);
+      if (k.hbIlanlar[anahtar]) return geri({ t: anahtar, ok: 'Bu barkodla zaten bir taslak var; açıldı.' }, '#ilan');
+      await envanterAyarlariGuncelle((a) => { a.kanallar.hepsiburada.hbIlanlar[anahtar] = t; });
+      return geri({ t: anahtar, ok: 'Taslak oluşturuldu. Şimdi Hepsiburada kategorisini seçin.' }, '#kategori');
+    }
+    if (eylem === 'ty-taslak') {
+      if (!tyHazir) throw new DogrulamaHatasi(['Trendyol ilanlarını okumak için bu sunucuda Trendyol API bilgileri gerekir.']);
+      const barkodlar = new Set(liste(f, 'barkod').filter(Boolean));
+      if (!barkodlar.size) throw new DogrulamaHatasi(['Aktarılacak Trendyol ilanını işaretleyin.']);
+      const [icerikler, katalog] = await Promise.all([tyOnayliIcerikler(), trendyolKatalogu().catch(() => [] as TyKatalogSatiri[])]);
+      const bagli = new Map(katalog.map((s) => [s.barkod, s.durum === 'bagli' ? s.urunId : undefined]));
+      const secilen = icerikler.filter((c) => barkodlar.has(c.barkod));
+      if (!secilen.length) throw new DogrulamaHatasi(['Seçilen ilanlar Trendyol’da bulunamadı.']);
+      let eklenen = 0, var_ = 0;
+      await envanterAyarlariGuncelle((a) => {
+        for (const c of secilen) {
+          const anahtar = hbIlanAnahtari(c.barkod);
+          if (a.kanallar.hepsiburada.hbIlanlar[anahtar]) { var_++; continue; }
+          const urunId = bagli.get(c.barkod);
+          a.kanallar.hepsiburada.hbIlanlar[anahtar] = hbTaslakTrendyoldanOlustur(c, { urunId, stok: siteStogu(urunId) });
+          eklenen++;
+        }
+      });
+      const ilk = hbIlanAnahtari(secilen[0]!.barkod);
+      return geri({ t: ilk, ok: `${eklenen} Trendyol ilanı Hepsiburada taslağına aktarıldı${var_ ? ` (${var_} tanesinin taslağı zaten vardı)` : ''}. Başlık, açıklama, görseller, barkod ve fiyat Trendyol’dan geldi. Şimdi kategori seçin; aynı model kodlu diğer renklere tek tuşla kopyalayabilirsiniz.` }, '#kategori');
+    }
+
+    const anahtar = metin(f, 't');
+    const t = hbTaslakBul(k.hbIlanlar, anahtar);
+
+    if (eylem === 'kategori-sec') {
+      const id = Number(metin(f, 'kategoriId'));
+      if (!Number.isSafeInteger(id) || id <= 0) throw new DogrulamaHatasi(['Kategori seçin.']);
+      const oz = await hbKategoriOzellikleri(id);
+      const yeni: HbIlanTaslagi = { ...t, kategoriId: id, kategoriAdi: metin(f, 'kategoriAdi').slice(0, 300), ozellikler: t.kategoriId === id ? t.ozellikler : {} };
+      // Kaynak bilgilerden öneri: Trendyol özellikleri ya da sitedeki teknik tablo
+      let kaynak: { ad: string; deger: string }[] = [];
+      if (t.kaynak === 'trendyol' && tyHazir) kaynak = (await tyOnayliIcerikler(t.barkod).catch(() => []))[0]?.ozellikler ?? [];
+      const u = t.urunId ? urunler.find((x) => x.id === t.urunId) : undefined;
+      if (u) kaynak.push(...u.teknik.map(([ad, deger]) => ({ ad, deger })));
+      const n = hbOzellikleriOner(yeni, oz, kaynak);
+      await envanterAyarlariGuncelle((a) => { a.kanallar.hepsiburada.hbIlanlar[anahtar] = yeni; });
+      return geri({ t: anahtar, ok: `Kategori seçildi${n ? `; ${n} özellik ${t.kaynak === 'trendyol' ? 'Trendyol ilanından' : 'ürün kartından'} otomatik dolduruldu` : ''}. Zorunlu (*) özellikleri tamamlayıp kaydedin.` }, '#ozellikler');
+    }
+    if (eylem === 'sil') {
+      if (['gonderildi', 'incelemede', 'eslesen'].includes(t.durum)) throw new DogrulamaHatasi(['Hepsiburada’nın yanıtını bekleyen taslak silinemez.']);
+      await envanterAyarlariGuncelle((a) => { delete a.kanallar.hepsiburada.hbIlanlar[anahtar]; });
+      return geri({ ok: 'Taslak silindi.' });
+    }
+    if (eylem === 'eslesme-onay' || eylem === 'eslesme-red') {
+      await hbEslesmeKarari([t.stokKodu], hbSaticiKimligi(), eylem === 'eslesme-onay');
+      await envanterAyarlariGuncelle((a) => { const x = a.kanallar.hepsiburada.hbIlanlar[anahtar]; if (x) { x.durum = 'incelemede'; x.kontrol = undefined; } });
+      return geri({ t: anahtar, ok: eylem === 'eslesme-onay' ? 'Eşleşme onaylandı. Hepsiburada ürünü kataloğundaki ürünle birleştirir.' : 'Eşleşme reddedildi; ürün ayrı ürün olarak incelenecek.' }, '#ilan');
+    }
+
+    // kaydet · gonder · grup-kopyala · grup-gonder
+    const oz = await ozellikOku(t.kategoriId);
+    const yeni = formdanTaslak(f, t, oz);
+    if (k.hbIlanlar[hbIlanAnahtari(yeni.barkod)] && hbIlanAnahtari(yeni.barkod) !== anahtar) throw new DogrulamaHatasi(['Bu barkodla başka bir taslak var.']);
+    await envanterAyarlariGuncelle((a) => { a.kanallar.hepsiburada.hbIlanlar[anahtar] = yeni; });
+    if (eylem === 'kaydet') return geri({ t: anahtar, ok: 'Taslak kaydedildi.' }, '#ilan');
+
+    const grup = yeni.varyantGrup
+      ? Object.entries({ ...k.hbIlanlar, [anahtar]: yeni }).filter(([, x]) => x.varyantGrup === yeni.varyantGrup && !['gonderildi', 'incelemede', 'eslesen', 'onaylandi'].includes(x.durum))
+      : [[anahtar, yeni] as const];
+    if (eylem === 'grup-kopyala') {
+      // Kategori, marka, garanti, KDV, desi ve renk dışındaki özellikler aynı model kodlu taslaklara kopyalanır
+      const renkMi = (o?: HbOzellik) => !!o && (o.grup === 'varyant' || /renk/i.test(o.ad));
+      const ortak = Object.fromEntries(Object.entries(yeni.ozellikler).filter(([id]) => !renkMi(oz?.find((o) => o.id === id))));
+      let n = 0;
+      await envanterAyarlariGuncelle((a) => {
+        for (const [ad] of grup) {
+          if (ad === anahtar) continue;
+          const x = a.kanallar.hepsiburada.hbIlanlar[ad];
+          if (!x) continue;
+          const renkler = Object.fromEntries(Object.entries(x.ozellikler).filter(([id]) => renkMi(oz?.find((o) => o.id === id))));
+          Object.assign(x, { kategoriId: yeni.kategoriId, kategoriAdi: yeni.kategoriAdi, marka: yeni.marka, garanti: yeni.garanti, kdv: yeni.kdv, desi: yeni.desi, ozellikler: { ...ortak, ...renkler } });
+          if (yeni.marka && !x.baslik.toLocaleLowerCase('tr').startsWith(yeni.marka.toLocaleLowerCase('tr'))) x.baslik = `${yeni.marka} ${x.baslik}`.slice(0, 200);
+          n++;
+        }
+      });
+      return geri({ t: anahtar, ok: n ? `Kategori ve ortak özellikler aynı model kodlu ${n} taslağa kopyalandı. Her birinin rengini kontrol edin.` : 'Aynı model kodlu başka taslak yok.' }, '#ozellikler');
+    }
+    if (eylem === 'gonder' || eylem === 'grup-gonder') {
+      const gidecek = eylem === 'grup-gonder' ? grup.map(([ad, x]) => [ad, ad === anahtar ? yeni : x] as const) : [[anahtar, yeni] as const];
+      if (['gonderildi', 'incelemede', 'eslesen'].includes(yeni.durum)) throw new DogrulamaHatasi(['Bu ürün zaten gönderildi; Hepsiburada’nın yanıtını bekleyin (“Durumları yenile”).']);
+      if (yeni.durum === 'onaylandi') throw new DogrulamaHatasi(['Ürün Hepsiburada’da satışa hazır. Bilgilerini Hepsiburada satıcı panelinden değiştirin; stok ve fiyat buradan eşitlenir.']);
+      const eksikler: string[] = [];
+      for (const [, x] of gidecek) {
+        const xOz = x.kategoriId === yeni.kategoriId ? oz : await ozellikOku(x.kategoriId);
+        const e = hbEksikler(gonderimHali(x), xOz);
+        if (e.length) eksikler.push(`${x.baslik.slice(0, 60)}: ${e.join(' ')}`);
+      }
+      if (eksikler.length) throw new DogrulamaHatasi(['Gönderilmedi, eksik bilgi var:', ...eksikler]);
+      const trackingId = await hbUrunleriGonder(gidecek.map(([, x]) => gonderimHali(x)), hbSaticiKimligi());
+      const tarih = new Date().toISOString();
+      await envanterAyarlariGuncelle((a) => {
+        for (const [ad, x] of gidecek) a.kanallar.hepsiburada.hbIlanlar[ad] = { ...gonderimHali(x), durum: 'gonderildi', trackingId, gonderim: tarih, kontrol: undefined, mesajlar: [], hbDurum: undefined };
+      });
+      return geri({ t: anahtar, ok: `${gidecek.length} ürün Hepsiburada’ya gönderildi (takip no ${trackingId}). Hepsiburada önce dosyayı işler, sonra ürünü inceler; durum bu sayfada kendiliğinden güncellenir.` }, '#ilan');
+    }
+    throw new DogrulamaHatasi(['Geçersiz işlem.']);
+  } catch (e) {
+    hatalar.push(...hataMetni(e));
+  }
+}
+
+/* Açılışta bekleyen gönderimlerin durumunu sessizce yenile (1 dk'dan eskiyse) */
+if (Astro.request.method === 'GET' && depoHazir && apiHazir) {
+  const eski = Object.values(k.hbIlanlar).some((t) => t.trackingId && ['gonderildi', 'incelemede', 'eslesen'].includes(t.durum)
+    && Date.now() - Date.parse(t.kontrol ?? t.gonderim ?? '') > 60_000);
+  if (eski) {
+    hatalar.push(...await hbIlanDurumlariniYenile(6).catch((e) => hataMetni(e)));
+    ayar = await envanterAyarlariOku().catch(() => ayar);
+    k = ayar.kanallar.hepsiburada;
+  }
+}
+
+const anahtar = q.get('t') ?? '';
+const taslak = anahtar ? k.hbIlanlar[anahtar] : undefined;
+let ozellikler: HbOzellik[] | undefined;
+let kategoriSonuclari: HbKategori[] = [];
+const kategoriAra = q.get('kara')?.trim() ?? '';
+/** Kategori seçilmemiş taslakta başlıktan öneri: "3'lü Zigon Sehpa Takımı, …" → "Zigon Sehpa Takımı", "Zigon Sehpa", "Sehpa" */
+async function otoKategoriAra(baslik: string): Promise<HbKategori[]> {
+  const kelimeler = baslik.split(/[,–(]/)[0]!.split(/\s+/).filter((w) => w.length > 2 && !/\d/.test(w)).slice(0, 6);
+  const denenecek = new Set<string>();
+  for (let n = Math.min(3, kelimeler.length); n > 0; n--) for (let i = 0; i + n < kelimeler.length + 1; i++) denenecek.add(kelimeler.slice(i, i + n).join(' '));
+  for (const terim of [...denenecek].slice(0, 12)) {
+    const r = await hbKategoriAra(terim);
+    if (r.length) return r;
+  }
+  return [];
+}
+const markasizBaslik = (t: HbIlanTaslagi) => t.marka && t.baslik.toLocaleLowerCase('tr').startsWith(t.marka.toLocaleLowerCase('tr')) ? t.baslik.slice(t.marka.length).trim() : t.baslik;
+if (taslak && apiHazir) {
+  [ozellikler, kategoriSonuclari] = await Promise.all([
+    ozellikOku(taslak.kategoriId),
+    (kategoriAra ? hbKategoriAra(kategoriAra) : !taslak.kategoriId ? otoKategoriAra(markasizBaslik(taslak)) : Promise.resolve([]))
+      .catch((e) => { hatalar.push(...hataMetni(e)); return [] as HbKategori[]; }),
+  ]);
+}
+const eksikler = taslak ? hbEksikler(gonderimHali(taslak), ozellikler) : [];
+const grupTaslaklari = taslak?.varyantGrup ? Object.entries(k.hbIlanlar).filter(([ad, x]) => ad !== anahtar && x.varyantGrup === taslak.varyantGrup) : [];
+
+/* Trendyol'dan aktarım listesi (isteğe bağlı, ?ty=1) */
+let tyListe: TyKatalogSatiri[] | undefined;
+if (q.get('ty') === '1' && tyHazir) {
+  try { tyListe = await trendyolKatalogu(); } catch (e) { hatalar.push(...hataMetni(e)); }
+}
+
+const DURUM: Record<HbIlanTaslagi['durum'], [string, 'yesil' | 'turuncu' | 'kirmizi' | 'gri']> = {
+  taslak: ['Taslak', 'gri'], gonderildi: ['HB dosyayı işliyor', 'turuncu'], incelemede: ['HB inceliyor', 'turuncu'],
+  eslesen: ['Eşleşme onayınızı bekliyor', 'turuncu'], onaylandi: ['Satışa hazır', 'yesil'], reddedildi: ['Reddedildi', 'kirmizi'], hata: ['Yükleme hatası', 'kirmizi'],
+};
+const para = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' TL';
+const taslaklar = Object.entries(k.hbIlanlar).sort(([, a], [, b]) => (a.varyantGrup + a.baslik).localeCompare(b.varyantGrup + b.baslik, 'tr'));
+const bekliyor = taslak ? ['gonderildi', 'incelemede', 'eslesen'].includes(taslak.durum) : false;
+---
+<Yonetim baslik={taslak ? 'Hepsiburada İlan Düzenleyici' : 'Hepsiburada’ya Ürün Yükle'} altBaslik="Trendyol ilanlarınızı ya da site ürünlerinizi Hepsiburada’da satışa açın." aktif="siparisler" basari={q.get('ok')} hatalar={[...hatalar, ...(q.get('hata') ? [q.get('hata')!] : [])]}>
+  <KanalLogo slot="baslik-onu" kanal="hepsiburada" boyut="buyuk" />
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <a class="btn btn--cizgi" href="/yonetim/siparisler/kanallar?gorunum=hepsiburada"><PIkon ad="zincir" boyut={18} />Satış kanalları</a>
+    {apiHazir && depoHazir && <form method="post"><button class="btn btn--cizgi" name="eylem" value="durum-yenile" type="submit"><PIkon ad="yenile" boyut={18} />Durumları yenile</button></form>}
+  </div>
+
+  {!apiHazir && <div class="y-veri-not" role="status" style="margin-bottom:14px">
+    <PIkon ad="bilgi" boyut={18} />
+    <p><strong>Hepsiburada bağlantısı bu sunucuda kapalı.</strong> Taslak hazırlayıp kaydedebilirsiniz; kategori seçimi ve gönderim için Hepsiburada’nın canlı API bilgileri (Merchant ID, servis anahtarı) gerekir. Bilgiler gelince Vercel’e eklenir, bu sayfa hemen çalışır.</p>
+  </div>}
+  {api === 'test' && <p class="y-uyari-satir" role="status">Hepsiburada TEST ortamına bağlısınız. Gönderilen ürünler canlı mağazada görünmez.</p>}
+
+  {!taslak && <div class="y-metrics y-metrics--finans">
+    <div class="y-metric y-metric--altin"><PIkon ad="kutu" /><span>Taslak</span><strong>{taslaklar.filter(([, t]) => t.durum === 'taslak').length}</strong></div>
+    <div class="y-metric y-metric--turuncu"><PIkon ad="saat" /><span>HB inceliyor</span><strong>{taslaklar.filter(([, t]) => ['gonderildi', 'incelemede', 'eslesen'].includes(t.durum)).length}</strong></div>
+    <div class="y-metric y-metric--yesil"><PIkon ad="tik-daire" /><span>Satışa hazır</span><strong>{taslaklar.filter(([, t]) => t.durum === 'onaylandi').length}</strong></div>
+    <div class="y-metric y-metric--kirmizi"><PIkon ad="carpi-daire" /><span>Reddedilen / hatalı</span><strong>{taslaklar.filter(([, t]) => t.durum === 'reddedildi' || t.durum === 'hata').length}</strong></div>
+  </div>}
+
+  {taslak && <section class="y-kart" id="ilan">
+    <div class="y-kart__bas"><h2><PIkon ad="kalem" /> {taslak.baslik || taslak.barkod}</h2><span class:list={['y-chip', 'y-chip--' + DURUM[taslak.durum][1]]}>{DURUM[taslak.durum][0]}</span></div>
+    <p class="y-help">Kaynak: {taslak.kaynak === 'trendyol' ? 'Trendyol ilanı' : 'Site ürün kartı'}{taslak.urunId ? ' · stok sitedeki ürünle ortak' : ' · sitede bağlı ürün yok, stok aşağıdaki sayıdır'}{taslak.gonderim ? ' · Son gönderim: ' + yTarih.format(new Date(taslak.gonderim)) : ''}{taslak.kontrol ? ' · Son kontrol: ' + yTarih.format(new Date(taslak.kontrol)) : ''}{taslak.hbDurum ? ' · HB durumu: ' + taslak.hbDurum : ''}{taslak.hbSku ? ' · HB SKU: ' + taslak.hbSku : ''}</p>
+    {taslak.mesajlar.length > 0 && <div class="y-uyari hb-ret" role="alert"><strong>Hepsiburada’nın notu:</strong><ul>{taslak.mesajlar.map((m) => <li>{m}</li>)}</ul></div>}
+    {taslak.durum === 'eslesen' && <form method="post" class="y-uyari" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+      <input type="hidden" name="t" value={anahtar} />
+      <span>Hepsiburada bu ürünü kataloğundaki aynı ürünle eşledi. Aynı ürünse onaylayın; değilse reddedin.</span>
+      <button class="btn btn--sepet btn--kucuk" name="eylem" value="eslesme-onay" type="submit">Eşleşmeyi onayla</button>
+      <button class="btn btn--cizgi btn--kucuk" name="eylem" value="eslesme-red" type="submit">Reddet</button>
+    </form>}
+    {!bekliyor && taslak.durum !== 'onaylandi' && eksikler.length > 0 && <div class="y-uyari" role="status"><strong>Göndermeden önce tamamlanacak ({eksikler.length}):</strong> {eksikler.join(' · ')}</div>}
+
+    <div class="hb-adim" id="kategori">
+      <h3>1. Hepsiburada kategorisi</h3>
+      <p>{taslak.kategoriAdi ? <strong>{taslak.kategoriAdi}</strong> : <span class="muted">Seçilmedi</span>}</p>
+      <form method="get" action="#kategori" class="y-toolbar">
+        <input type="hidden" name="t" value={anahtar} />
+        <label class="y-alan">Kategori ara<input name="kara" value={kategoriAra} placeholder="ör. Zigon Sehpa, Düdüklü Tencere" minlength="2" /></label>
+        <button class="btn btn--cizgi" type="submit" disabled={!apiHazir}>Ara</button>
+      </form>
+      {kategoriAra && !kategoriSonuclari.length && apiHazir && <p class="y-help">Sonuç yok. Daha genel bir kelime deneyin (ör. “Sehpa”).</p>}
+      {kategoriSonuclari.length > 0 && <ul class="hb-secenekler">{kategoriSonuclari.map((c) => <li>
+        <form method="post"><input type="hidden" name="t" value={anahtar} /><input type="hidden" name="kategoriId" value={c.id} /><input type="hidden" name="kategoriAdi" value={[...c.yol.slice(0, -1), c.ad].join(' › ')} />
+          <button class="hb-secenek" type="submit" name="eylem" value="kategori-sec" disabled={bekliyor}><strong>{c.ad}</strong><small>{c.yol.join(' › ')}</small></button></form>
+      </li>)}</ul>}
+    </div>
+
+    <form method="post" class="hb-adim" id="ozellikler">
+      <input type="hidden" name="t" value={anahtar} />
+      <h3>2. İlan bilgileri</h3>
+      <div class="y-izgara y-izgara--2">
+        <label class="y-alan">Ürün adı (markayla başlamalı)<input name="baslik" value={taslak.baslik} maxlength="200" required /></label>
+        <label class="y-alan">Marka<input name="marka" value={taslak.marka} maxlength="120" placeholder="Hepsiburada’da kayıtlı marka" /><small class="muted">HB marka listesinde olmalı. Yoksa HB satıcı panelinden marka başvurusu gerekir.</small></label>
+        <label class="y-alan">Barkod<input name="barkod" value={taslak.barkod} maxlength="60" required autocomplete="off" /><small class="muted">Trendyol’la aynı barkod kalırsa stok iki kanalda ortak eşleşir.</small></label>
+        <label class="y-alan">Satıcı stok kodu<input name="stokKodu" value={taslak.stokKodu} maxlength="100" required /></label>
+        <label class="y-alan">Model (varyant grup) kodu<input name="varyantGrup" value={taslak.varyantGrup} maxlength="100" /><small class="muted">Renk seçenekleri aynı kodla HB’de tek sayfada birleşir.</small></label>
+        <label class="y-alan">Satış fiyatı (TL)<input name="fiyat" inputmode="decimal" value={taslak.fiyat === undefined ? '' : String(taslak.fiyat).replace('.', ',')} placeholder="ör. 4000" required /></label>
+        <label class="y-alan">Stok{taslak.urunId ? ' (sitedeki ürünle ortak)' : ''}<input name="stok" inputmode="numeric" value={taslak.urunId ? String(siteStogu(taslak.urunId) ?? '') : taslak.stok ?? ''} readonly={!!taslak.urunId} /></label>
+        <label class="y-alan">Desi<input name="desi" inputmode="decimal" value={taslak.desi === undefined ? '' : String(taslak.desi).replace('.', ',')} placeholder="ör. 12" /><small class="muted">Koli en × boy × yükseklik (cm) ÷ 3000.</small></label>
+        <label class="y-alan">KDV<select name="kdv">{[20, 10, 1, 0].map((o) => <option value={o} selected={o === taslak.kdv}>%{o}</option>)}</select></label>
+        <label class="y-alan">Garanti (ay)<input name="garanti" inputmode="numeric" value={taslak.garanti} /></label>
+      </div>
+      <label class="y-alan">Görsel adresleri (her satıra bir tane, en fazla 10)<textarea name="gorseller" rows="4">{taslak.gorseller.join('\n')}</textarea></label>
+      {taslak.gorseller.length > 0 && <div class="hb-gorseller">{taslak.gorseller.map((g) => <img src={g} alt="" loading="lazy" width="80" height="80" />)}</div>}
+      <details class="hb-acilir"><summary>Açıklama (HTML kullanılabilir)</summary><textarea name="aciklama" rows="10">{taslak.aciklama}</textarea></details>
+
+      <h3 style="margin-top:16px">3. Kategori özellikleri</h3>
+      {!taslak.kategoriId && <p class="y-help">Özellikleri görmek için önce kategori seçin.</p>}
+      {taslak.kategoriId && !ozellikler && apiHazir && <p class="y-uyari">Kategori özellikleri Hepsiburada’dan okunamadı. Sayfayı yenileyin.</p>}
+      {ozellikler && [{ ad: 'Zorunlu özellikler', l: ozellikler.filter((o) => o.zorunlu), acik: true }, { ad: 'İsteğe bağlı özellikler', l: ozellikler.filter((o) => !o.zorunlu), acik: false }].map((g) => g.l.length > 0 && <details class="hb-acilir" open={g.acik}>
+        <summary>{g.ad} ({g.l.length})</summary>
+        <div class="y-izgara y-izgara--2">{g.l.map((o) => <label class="y-alan">
+          <span>{o.ad}{o.zorunlu && <b class="hb-zorunlu"> *</b>}{o.grup === 'varyant' && <small class="muted"> (renk/seçenek)</small>}</span>
+          {o.tur === 'enum' && o.degerler?.length
+            ? <select name={'oz-' + o.id}><option value="">— Seçin —</option>{o.degerler.map((d) => <option value={d} selected={taslak.ozellikler[o.id] === d}>{d}</option>)}</select>
+            : <input name={'oz-' + o.id} value={taslak.ozellikler[o.id] ?? ''} maxlength="2000" placeholder={o.tur === 'media' ? 'Görsel adresi (https://…)' : 'Değer yazın'} />}
+        </label>)}</div>
+      </details>)}
+
+      {taslak.durum === 'onaylandi'
+        ? <p class="y-help">Ürün Hepsiburada’da satışa hazır. Kanallar sayfasındaki “Hepsiburada eşleştirme” ile site ürününe bağlanınca stok ortak eşitlenir. Başlık ve görselleri Hepsiburada satıcı panelinden değiştirin.</p>
+        : <div class="y-modal__alt">
+            <button class="btn btn--cizgi" type="submit" name="eylem" value="kaydet" disabled={!depoHazir || bekliyor}>Kaydet</button>
+            {grupTaslaklari.length > 0 && <button class="btn btn--cizgi" type="submit" name="eylem" value="grup-kopyala" disabled={!depoHazir || bekliyor || !taslak.kategoriId}>Kategori ve özellikleri {grupTaslaklari.length} renge kopyala</button>}
+            <button class="btn btn--sepet" type="submit" name="eylem" value="gonder" disabled={!depoHazir || !apiHazir || bekliyor}>{taslak.durum === 'reddedildi' || taslak.durum === 'hata' ? 'Düzeltip yeniden gönder' : 'Kaydet ve Hepsiburada’ya gönder'}</button>
+            {grupTaslaklari.length > 0 && <button class="btn btn--sepet" type="submit" name="eylem" value="grup-gonder" disabled={!depoHazir || !apiHazir || bekliyor}>Tüm renkleri birlikte gönder ({grupTaslaklari.length + 1})</button>}
+            {!bekliyor && <button class="btn btn--cizgi" type="submit" name="eylem" value="sil" formnovalidate data-onayla="Bu Hepsiburada taslağı silinsin mi?">Taslağı sil</button>}
+          </div>}
+    </form>
+    {grupTaslaklari.length > 0 && <div class="hb-adim">
+      <h3>Aynı modelin diğer renkleri</h3>
+      <ul class="hb-grup">{grupTaslaklari.map(([ad, x]) => <li><a href={`${yol}?t=${encodeURIComponent(ad)}#ilan`}>{x.baslik}</a> <span class:list={['y-chip', 'y-chip--' + DURUM[x.durum][1]]}>{DURUM[x.durum][0]}</span></li>)}</ul>
+    </div>}
+    <a class="btn btn--cizgi" href={yol + '#liste'}>Tüm taslaklara dön</a>
+  </section>}
+
+  {!taslak && <section class="y-kart" id="yeni">
+    <div class="y-kart__bas"><h2><PIkon ad="indir" /> Yeni Hepsiburada ilanı</h2></div>
+    <div class="y-izgara y-izgara--2">
+      <div>
+        <h3>Trendyol’daki ilanlardan aktar</h3>
+        <p class="y-help">Başlık, açıklama, görseller, barkod, model kodu ve fiyat Trendyol’daki ilandan aynen gelir. Siz yalnız HB kategorisini ve özelliklerini seçersiniz.</p>
+        {tyHazir
+          ? (tyListe ? null : <a class="btn btn--sepet" href={yol + '?ty=1#yeni'}>Trendyol ilanlarını listele</a>)
+          : <p class="y-uyari-satir">Bu sunucuda Trendyol bağlantısı yok (canlı sitede çalışır).</p>}
+      </div>
+      <form method="post">
+        <h3>Sitedeki üründen oluştur</h3>
+        <p class="y-help">Ad, açıklama, görseller ve fiyat sitedeki ürün kartından gelir.</p>
+        <div class="y-toolbar">
+          <select class="y-girdi" name="urun" required aria-label="Site ürünü"><option value="">— Ürün seçin —</option>{urunler.map((u) => <option value={u.id}>{u.marka} {u.kisaAd}</option>)}</select>
+          <button class="btn btn--cizgi" name="eylem" value="site-taslak" type="submit" disabled={!depoHazir}>Taslak oluştur</button>
+        </div>
+      </form>
+    </div>
+    {tyListe && <form method="post" style="margin-top:14px">
+      <div class="y-tablo-kap"><table class="y-tablo">
+        <thead><tr><th></th><th>Trendyol ilanı</th><th>Barkod / model</th><th class="y-sayi">Fiyat</th><th class="y-sayi">Stok</th><th>HB taslağı</th></tr></thead>
+        <tbody>{tyListe.filter((s) => !s.arsiv).map((s) => {
+          const var_ = !!k.hbIlanlar[hbIlanAnahtari(s.barkod)];
+          return <tr>
+            <td><input type="checkbox" name="barkod" value={s.barkod} disabled={var_} aria-label={'Seç: ' + s.baslik} /></td>
+            <td><div class="y-tablo-urun"><span class="y-tablo-urun__gorsel">{s.gorseller[0] && <img src={s.gorseller[0]} alt="" loading="lazy" />}</span><span>{s.baslik}</span></div></td>
+            <td><small>{s.barkod}{s.anaKod ? ' · ' + s.anaKod : ''}</small></td>
+            <td class="y-sayi">{para(s.fiyat)}</td>
+            <td class="y-sayi">{s.stok ?? '—'}</td>
+            <td>{var_ ? <a href={`${yol}?t=${encodeURIComponent(hbIlanAnahtari(s.barkod))}#ilan`}>Var</a> : <span class="muted">Yok</span>}</td>
+          </tr>;
+        })}</tbody>
+      </table></div>
+      <div class="y-modal__alt"><button class="btn btn--sepet" name="eylem" value="ty-taslak" type="submit" disabled={!depoHazir}>Seçilenleri Hepsiburada taslağına aktar</button></div>
+    </form>}
+  </section>}
+
+  {!taslak && <section class="y-kart" id="liste">
+    <div class="y-kart__bas"><h2><PIkon ad="liste" /> Hepsiburada taslakları ve gönderimler</h2><span class="y-help">{taslaklar.length} kayıt</span></div>
+    {!taslaklar.length && <p class="y-help">Henüz taslak yok. Yukarıdan Trendyol ilanlarını aktarın ya da site ürününden oluşturun.</p>}
+    {taslaklar.length > 0 && <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+      <thead><tr><th>Ürün</th><th>Kategori</th><th class="y-sayi">Fiyat</th><th class="y-sayi">Stok</th><th>Durum</th><th class="y-islem">İşlem</th></tr></thead>
+      <tbody>{taslaklar.map(([ad, t]) => <tr>
+        <td data-etiket="Ürün"><div class="y-tablo-urun"><span class="y-tablo-urun__gorsel">{t.gorseller[0] && <img src={t.gorseller[0]} alt="" loading="lazy" />}</span><span><strong>{t.baslik || t.barkod}</strong><small class="y-table-note">{t.barkod}{t.varyantGrup ? ' · model ' + t.varyantGrup : ''}</small></span></div></td>
+        <td data-etiket="Kategori">{t.kategoriAdi ?? <span class="muted">Seçilmedi</span>}</td>
+        <td data-etiket="Fiyat" class="y-sayi y-nowrap">{para(t.fiyat)}</td>
+        <td data-etiket="Stok" class="y-sayi">{t.urunId ? siteStogu(t.urunId) : t.stok ?? '—'}</td>
+        <td data-etiket="Durum"><span class:list={['y-chip', 'y-chip--' + DURUM[t.durum][1]]}>{DURUM[t.durum][0]}</span>{t.mesajlar[0] && <small class="y-table-note y-yazi-kirmizi">{t.mesajlar[0]}</small>}</td>
+        <td data-etiket="İşlem" class="y-islem"><a class="btn btn--cizgi btn--kucuk" href={`${yol}?t=${encodeURIComponent(ad)}#ilan`}>{t.durum === 'taslak' ? 'Hazırla' : 'Aç'}</a></td>
+      </tr>)}</tbody>
+    </table></div>}
+  </section>}
+</Yonetim>
+<style>
+  h3 { font-size: 15px; margin: 0 0 6px; }
+  .hb-adim { border-top: 1px solid var(--y-border); padding-block: 14px; scroll-margin-top: 5rem; }
+  .hb-secenekler { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; max-height: 340px; overflow: auto; }
+  .hb-secenek { width: 100%; display: grid; gap: 2px; text-align: left; padding: 10px 12px; min-height: 44px; border: 1px solid var(--y-border); border-radius: 8px; background: var(--y-bg); cursor: pointer; font: inherit; }
+  .hb-secenek small { color: var(--y-muted); font-size: 12px; }
+  .hb-secenek:hover, .hb-secenek:focus-visible { border-color: #ff6000; }
+  .hb-acilir { margin-top: 12px; }
+  .hb-acilir > summary { cursor: pointer; font-weight: 700; min-height: 44px; padding-block: 10px; }
+  .hb-acilir textarea, .y-alan textarea { width: 100%; font: inherit; font-size: 13.5px; }
+  .hb-zorunlu { color: #8a2d22; }
+  .hb-gorseller { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .hb-gorseller img { width: 80px; height: 80px; object-fit: contain; border: 1px solid var(--y-border); border-radius: 8px; background: #fff; }
+  .hb-ret { border-color: #f1c4be !important; background: #fdf1ef !important; color: #7b1d14 !important; margin-bottom: 12px; }
+  .hb-grup { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }
+</style>

@@ -1,0 +1,146 @@
+---
+/**
+ * Hepsiburada ilanları ve iade talepleri (01.12.2026) — Trendyol ilanları + iade sayfalarının HB karşılığı:
+ * ilanların sitedeki karşılığı, çift ilan çözümü, istek üzerine buybox sırası ve açık iade/iptal talepleri.
+ */
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import { DogrulamaHatasi } from '../../../lib/depo';
+import { metin } from '../../../lib/form';
+import { bosAyarlar } from '../../../lib/pazaryeri';
+import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
+import { envanterAyarlariOku, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
+import { hepsiburadaIlanlariniEsle } from '../../../lib/kanalFiyat';
+import {
+  HB_TALEP_ADLARI, hbAcikTalepler, hbAnaIlaniSec, hbBuybox, hbTalepleriTakipEt, hepsiburadaKatalogu,
+  type HbBuybox, type HbIlanSatiri, type HbTalep,
+} from '../../../lib/hepsiburadaIlanIslem';
+import { yTarih } from '../../../lib/yonetimRapor';
+
+const yol = '/yonetim/siparisler/hepsiburada-ilanlar';
+const q = Astro.url.searchParams;
+const hatalar: string[] = [];
+const api = pazaryeriApiDurumu('hepsiburada');
+const apiHazir = api === 'canli' || api === 'test';
+const depoHazir = await pazaryeriHazirMi();
+const geri = (ek: Record<string, string>, capa = '') => Astro.redirect(yol + '?' + new URLSearchParams(ek) + capa, 303);
+const hataMetni = (e: unknown) => e instanceof DogrulamaHatasi ? e.hatalar : e instanceof PazaryeriApiHatasi ? [e.message] : [e instanceof Error && e.message ? e.message : 'İşlem tamamlanamadı.'];
+
+if (Astro.request.method === 'POST') {
+  try {
+    if (!apiHazir || !depoHazir) throw new DogrulamaHatasi(['Bu işlem için bu sunucuda Hepsiburada API bilgileri ve veritabanı bağlantısı gerekir.']);
+    const f = await Astro.request.formData();
+    const eylem = metin(f, 'eylem');
+    if (eylem === 'ana-ilan') {
+      const r = await hbAnaIlaniSec(metin(f, 'urun'), metin(f, 'kod'));
+      return geri({ ok: `İlan ana ilan yapıldı; ortak stok artık buna yazılır.${r.kapatilan.length ? ` ${r.kapatilan.join(', ')} ilanının stoğu 0 yapıldı.` : ''}` }, '#cift');
+    }
+    if (eylem === 'bagla') {
+      const r = await hepsiburadaIlanlariniEsle(true);
+      return geri({ ok: r.baglanan ? `${r.baglanan} ilan sitedeki ürünüyle bağlandı (stok ortak, fiyata dokunulmadı).` : 'Otomatik bağlanabilecek yeni ilan yok (aynı ürüne birden çok ilan düşüyorsa önce çift ilanı çözün).' }, '#liste');
+    }
+    if (eylem === 'talep-yenile') {
+      const r = await hbTalepleriTakipEt();
+      return geri({ ok: `İade talepleri güncellendi: ${r.bekleyen} işlem bekleyen, ${r.acik} açık talep.` }, '#iade');
+    }
+    throw new DogrulamaHatasi(['Geçersiz işlem.']);
+  } catch (e) { hatalar.push(...hataMetni(e)); }
+}
+
+let ayar = bosAyarlar();
+try { ayar = await envanterAyarlariOku(); } catch { hatalar.push('Kanal ayarları okunamadı.'); }
+const k = ayar.kanallar.hepsiburada;
+
+let satirlar: HbIlanSatiri[] = [];
+let talepler: HbTalep[] = [];
+let buybox: Map<string, HbBuybox> | undefined;
+if (apiHazir) {
+  const [s, t] = await Promise.all([
+    hepsiburadaKatalogu().catch((e) => { hatalar.push(...hataMetni(e)); return [] as HbIlanSatiri[]; }),
+    hbAcikTalepler().catch((e) => { hatalar.push(...hataMetni(e)); return [] as HbTalep[]; }),
+  ]);
+  satirlar = s; talepler = t;
+  if (q.has('buybox') && satirlar.length) {
+    try { buybox = await hbBuybox(satirlar.filter((x) => x.satista).map((x) => x.hbSku)); } catch (e) { hatalar.push(...hataMetni(e)); }
+  }
+}
+const ciftGruplar = [...new Set(satirlar.filter((s) => s.durum === 'cift' || (s.urunId && satirlar.some((x) => x !== s && x.urunId === s.urunId && x.durum === 'cift'))).map((s) => s.urunId!))]
+  .map((urunId) => ({ urunId, ad: satirlar.find((s) => s.urunId === urunId)?.urunAdi ?? urunId, ilanlar: satirlar.filter((s) => s.urunId === urunId) }));
+const DURUM: Record<HbIlanSatiri['durum'], [string, 'yesil' | 'turuncu' | 'kirmizi' | 'gri']> = {
+  bagli: ['Bağlı (stok ortak)', 'yesil'], eslesir: ['Bağlanabilir', 'turuncu'], cift: ['Çift ilan', 'kirmizi'], yok: ['Sitede karşılığı yok', 'gri'],
+};
+const para = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' TL';
+const panel = 'https://merchant.hepsiburada.com/';
+---
+<Yonetim baslik="Hepsiburada İlanları ve İadeler" altBaslik="HB ilanlarınızın sitedeki karşılığı, çift ilanlar, buybox sırası ve açık iade talepleri." aktif="siparisler" basari={q.get('ok')} hatalar={[...hatalar, ...(q.get('hata') ? [q.get('hata')!] : [])]}>
+  <KanalLogo slot="baslik-onu" kanal="hepsiburada" boyut="buyuk" />
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <a class="btn btn--cizgi" href="/yonetim/siparisler/hepsiburada-urunler"><PIkon ad="gonder" boyut={18} />Hepsiburada’ya ürün yükle</a>
+    {apiHazir && <a class="btn btn--cizgi" href={yol + '?buybox=1#liste'} data-astro-prefetch="false"><PIkon ad="hedef" boyut={18} />Buybox</a>}
+  </div>
+
+  {!apiHazir && <div class="y-veri-not" role="status"><PIkon ad="bilgi" boyut={18} /><p><strong>Hepsiburada bağlantısı bu sunucuda kapalı.</strong> Canlı API bilgileri gelince ilanlar, buybox ve iade talepleri burada görünür.</p></div>}
+  {api === 'test' && <p class="y-uyari-satir" role="status">Hepsiburada TEST ortamına bağlısınız.</p>}
+
+  {apiHazir && <div class="y-metrics y-metrics--finans">
+    <div class="y-metric y-metric--altin"><PIkon ad="kutu" /><span>HB ilanı</span><strong>{satirlar.length}</strong></div>
+    <div class="y-metric y-metric--yesil"><PIkon ad="tik-daire" /><span>Bağlı</span><strong>{satirlar.filter((s) => s.durum === 'bagli').length}</strong></div>
+    <div class="y-metric y-metric--kirmizi"><PIkon ad="carpi-daire" /><span>Çift ilanlı ürün</span><strong>{ciftGruplar.length}</strong></div>
+    <div class="y-metric y-metric--turuncu"><PIkon ad="saat" /><span>Açık iade talebi</span><strong>{talepler.length}</strong></div>
+  </div>}
+
+  {ciftGruplar.length > 0 && <section class="y-kart" id="cift">
+    <div class="y-kart__bas"><h2><PIkon ad="uyari" /> Çift ilanlar</h2></div>
+    <p class="y-help">Aynı ürün Hepsiburada’da birden fazla ilanla satışta: depodaki tek adet iki ilandan birden satılabilir. Kalacak ilanı seçin; diğerlerinin stoğu 0 yapılır.</p>
+    {ciftGruplar.map((g) => <div class="hb-cift">
+      <strong>{g.ad}</strong>
+      <ul>{g.ilanlar.map((s) => <li>
+        <span>{s.merchantSku} <small class="muted">({s.hbSku} · {s.stok ?? 0} adet · {para(s.fiyat)})</small></span>
+        {s.durum === 'bagli' ? <span class="y-chip y-chip--yesil">Ana ilan</span>
+          : <form method="post"><input type="hidden" name="urun" value={g.urunId} /><input type="hidden" name="kod" value={s.merchantSku} />
+              <button class="btn btn--cizgi btn--kucuk" name="eylem" value="ana-ilan" type="submit" data-onayla="Bu ilan kalsın, aynı ürünün diğer HB ilanlarının stoğu 0 yapılsın mı?">Bu ilan kalsın</button></form>}
+      </li>)}</ul>
+    </div>)}
+  </section>}
+
+  {apiHazir && <section class="y-kart" id="iade">
+    <div class="y-kart__bas"><h2><PIkon ad="gecmis" /> Açık iade ve iptal talepleri</h2>
+      <form method="post"><button class="btn btn--cizgi btn--kucuk" name="eylem" value="talep-yenile" type="submit" disabled={!depoHazir}>Yenile</button></form></div>
+    <p class="y-help">Talebi onaylama ya da reddetme Hepsiburada satıcı panelinden yapılır (<a class="y-link" href={panel} target="_blank" rel="noopener">merchant.hepsiburada.com</a> › Siparişler › Talepler). Yeni talepler “Bugünkü işler”e de yazılır. Son kontrol: {k.iade.tarih ? yTarih.format(new Date(k.iade.tarih)) : '—'}</p>
+    {!talepler.length ? <p class="y-help">Açık talep yok.</p> : <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+      <thead><tr><th>Talep / sipariş</th><th>Ürün (HB SKU)</th><th>Tür</th><th>Durum</th><th>Müşteri notu</th><th class="y-sayi">Tutar</th></tr></thead>
+      <tbody>{talepler.map((t) => <tr>
+        <td data-etiket="Talep"><strong>{t.no}</strong><small class="y-table-note">Sipariş {t.siparisNo ?? '—'}{t.tarih ? ' · ' + yTarih.format(new Date(t.tarih)) : ''}</small></td>
+        <td data-etiket="Ürün">{t.sku ?? '—'}{t.adet ? ` × ${t.adet}` : ''}{(() => { const s = satirlar.find((x) => x.hbSku === t.sku); return s?.urunAdi && <small class="y-table-note">{s.urunAdi}</small>; })()}</td>
+        <td data-etiket="Tür">{t.tur ?? '—'}</td>
+        <td data-etiket="Durum"><span class:list={['y-chip', t.durum === 'AwaitingAction' || t.durum === 'AwaitingPreApproval' ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{HB_TALEP_ADLARI[t.durum] ?? t.durum}</span>{t.sonTarih && <small class="y-table-note">Son gün: {yTarih.format(new Date(t.sonTarih))}</small>}</td>
+        <td data-etiket="Not" class="hb-not">{t.aciklama ?? '—'}</td>
+        <td data-etiket="Tutar" class="y-sayi">{para(t.tutar)}</td>
+      </tr>)}</tbody>
+    </table></div>}
+  </section>}
+
+  {apiHazir && <section class="y-kart" id="liste">
+    <div class="y-kart__bas"><h2><PIkon ad="liste" /> Hepsiburada ilanları</h2>
+      <form method="post"><button class="btn btn--cizgi btn--kucuk" name="eylem" value="bagla" type="submit" disabled={!depoHazir}>Bağlanabilenleri bağla</button></form></div>
+    {buybox && <p class="y-help">Buybox: 1. sıra = “Sepete ekle” sizde. Başka mağaza öndeyse fiyatı siz karar verip değiştirirsiniz (otomatik düşürme yok).{buybox.size === 0 ? ' Hepsiburada bu ilanlar için buybox bilgisi döndürmedi (tek satıcılı ilanlarda boş gelebilir).' : ''}</p>}
+    {!satirlar.length ? <p class="y-help">Hepsiburada’da ilan yok.</p> : <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+      <thead><tr><th>Satıcı stok kodu / HB SKU</th><th>Sitedeki ürün</th><th class="y-sayi">Fiyat</th><th class="y-sayi">Stok</th><th>Durum</th>{buybox && <th>Buybox</th>}</tr></thead>
+      <tbody>{satirlar.map((s) => { const b = buybox?.get(s.hbSku); return <tr>
+        <td data-etiket="Kod"><strong>{s.merchantSku}</strong><small class="y-table-note">{s.hbSku}{!s.satista ? ' · satışta değil' : ''}</small></td>
+        <td data-etiket="Ürün">{s.urunAdi ?? <span class="muted">—</span>}</td>
+        <td data-etiket="Fiyat" class="y-sayi y-nowrap">{para(s.fiyat)}</td>
+        <td data-etiket="Stok" class="y-sayi">{s.stok ?? '—'}</td>
+        <td data-etiket="Durum"><span class:list={['y-chip', 'y-chip--' + DURUM[s.durum][1]]}>{DURUM[s.durum][0]}</span></td>
+        {buybox && <td data-etiket="Buybox">{!b ? <span class="muted">—</span> : b.sira === 1 ? <span class="y-chip y-chip--yesil">1. sıra</span> : <span class="y-chip y-chip--kirmizi">{b.sira ?? '?'}. sıra{b.enIyiFiyat ? ' · en iyi ' + para(b.enIyiFiyat) : ''}</span>}</td>}
+      </tr>; })}</tbody>
+    </table></div>}
+  </section>}
+</Yonetim>
+<style>
+  .hb-cift { border-top: 1px solid var(--y-border); padding-block: 10px; }
+  .hb-cift ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+  .hb-cift li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .hb-not { max-width: 280px; white-space: normal; overflow-wrap: anywhere; font-size: 13px; }
+</style>

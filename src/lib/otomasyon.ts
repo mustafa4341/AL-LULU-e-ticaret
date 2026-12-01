@@ -23,6 +23,8 @@ import { ilanDurumlariniYenile } from './trendyolIlanIslem';
 import { fiyatOzeti, hepsiburadaIlanlariniEsle, pazaryeriFiyatlariEsitle, trendyolIlanlariniEsle } from './kanalFiyat';
 import { trendyolFaturalariniAl } from './faturaKanaldan';
 import { hbKomisyonlariniGuncelle } from './hepsiburadaKomisyon';
+import { hbIlanDurumlariniYenile } from './hepsiburadaKatalog';
+import { HB_TALEP_ADLARI, hbBuybox, hbTalepleriTakipEt, hepsiburadaKatalogu } from './hepsiburadaIlanIslem';
 import { tyKomisyonlariniGuncelle } from './trendyolIceAktar';
 
 const SITE = 'https://alluluhome.com';
@@ -195,6 +197,42 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
     } catch (e) { const m = `Trendyol komisyonları: ${mesaj(e)}`; if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m); }
   }
 
+  // 4c2. Hepsiburada'ya yüklenen ürünlerin (katalog) durumu: bekleyen varsa her turda; satışa hazır olan ilan site ürününe bağlanır.
+  const hbYukleme = Object.values(ayar.kanallar.hepsiburada.hbIlanlar ?? {}).filter((t) => t.trackingId && ['gonderildi', 'incelemede', 'eslesen'].includes(t.durum));
+  if (hbYukleme.length && ['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada')) && kaldi() > 6_000) {
+    try {
+      const onceki = new Set(hbYukleme.map((t) => t.stokKodu));
+      await hbIlanDurumlariniYenile(4);
+      const son = (await envanterAyarlariOku()).kanallar.hepsiburada.hbIlanlar;
+      const biten = Object.values(son).filter((t) => onceki.has(t.stokKodu) && !['gonderildi', 'incelemede'].includes(t.durum));
+      for (const t of biten) {
+        const durum = t.durum === 'onaylandi' ? 'satışa hazır' : t.durum === 'eslesen' ? 'eşleşme onayınızı bekliyor' : t.durum === 'reddedildi' ? 'reddedildi' : 'yükleme hatası';
+        ozet.push(`Hepsiburada ürün yükleme: ${t.baslik.slice(0, 60)} — ${durum}${t.mesajlar[0] ? ' (' + t.mesajlar[0].slice(0, 120) + ')' : ''}`);
+      }
+      if (biten.some((t) => t.durum === 'onaylandi') && pazaryeriApiDurumu('hepsiburada') === 'canli') {
+        const hbEs = await hepsiburadaIlanlariniEsle(true);
+        if (hbEs.baglanan) ozet.push(`${hbEs.baglanan} yeni Hepsiburada ilanı sitedeki ürünüyle bağlandı (stok ortak)`);
+      }
+    } catch (e) { ozet.push(`Hepsiburada ürün yükleme durumu: ${mesaj(e)}`); }
+  }
+
+  // 4c3. Hepsiburada iade/iptal talepleri: 30 dakikada bir; yeni talep siparişin geçmişine ve günlüğe yazılır.
+  const hbBagli = ['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada'));
+  if (hbBagli && kaldi() > 8000 && (o.gunlukZorla || eskiMi(ayar.kanallar.hepsiburada.iade.tarih, 30 * 60_000))) {
+    try {
+      const [r, pySip] = await Promise.all([hbTalepleriTakipEt(), pazaryeriSiparisleriOku().catch(() => [])]);
+      for (const t of r.yeni.slice(0, 10)) {
+        const not = `İade/iptal talebi ${t.no}: ${HB_TALEP_ADLARI[t.durum] ?? t.durum}${t.tur ? ` (${t.tur})` : ''}${t.aciklama ? ` — ${t.aciklama.slice(0, 80)}` : ''}`;
+        const s = pySip.find((x) => x.kanal === 'hepsiburada' && x.siparisNo === t.siparisNo);
+        if (s && kaldi() > 4000) await pazaryeriGecmiseEkle(s.id, not).catch(() => undefined);
+        ozet.push(`Hepsiburada ${t.siparisNo ?? ''}: ${not}`);
+      }
+    } catch (e) {
+      const m = `Hepsiburada iadeleri: ${mesaj(e)}`;
+      if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
+    }
+  }
+
   // 4d. Hepsiburada otomatik ilan eşleştirme + ürün başına komisyon oranları: günde bir (canlı bağlantıda).
   const hbKom = ayar.kanallar.hepsiburada.komisyonTarih;
   if (pazaryeriApiDurumu('hepsiburada') === 'canli' && kaldi() > 5_000 && (o.gunlukZorla || eskiMi(hbKom, 24 * 3600_000))) {
@@ -203,6 +241,22 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
         const hbEs = await hepsiburadaIlanlariniEsle(true);
         if (hbEs.baglanan) ozet.push(`${hbEs.baglanan} Hepsiburada ilanı sitedeki ürünüyle otomatik bağlandı (stok ortak)`);
       } catch (e) { ozet.push(`Hepsiburada ilan bağlama: ${mesaj(e)}`); }
+    }
+    // Çift ilan (aynı ürüne birden çok satıştaki HB ilanı) ve buybox: günde bir
+    if (kaldi() > 12_000) {
+      try {
+        const satirlar = await hepsiburadaKatalogu();
+        const cift = new Set(satirlar.filter((x) => x.durum === 'cift').map((x) => x.urunId)).size;
+        if (cift) {
+          const m = `Hepsiburada’da ${cift} ürün birden fazla ilanla satışta (çift ilan): Satış kanalları › Hepsiburada ilanları`;
+          if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
+        }
+        if (kaldi() > 10_000) {
+          const bb = await hbBuybox(satirlar.filter((x) => x.satista && x.durum === 'bagli').map((x) => x.hbSku));
+          const kayip = [...bb.values()].filter((b) => b.sira !== undefined && b.sira > 1);
+          if (kayip.length) ozet.push(`Hepsiburada buybox: ${kayip.length} üründe başka mağaza önde (${kayip.slice(0, 3).map((b) => `${b.hbSku} ${b.sira}. sıra${b.enIyiFiyat ? `, en iyi ${b.enIyiFiyat.toLocaleString('tr-TR')} TL` : ''}`).join('; ')}). Satış kanalları › Hepsiburada ilanları › Buybox`);
+        }
+      } catch (e) { ozet.push(`Hepsiburada ilan kontrolü: ${mesaj(e)}`); }
     }
     try {
       const r = await hbKomisyonlariniGuncelle(Math.min(20_000, kaldi() - 4000));
