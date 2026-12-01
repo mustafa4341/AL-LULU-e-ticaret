@@ -25,7 +25,7 @@ import { trendyolFaturalariniAl } from './faturaKanaldan';
 import { hbKomisyonlariniGuncelle } from './hepsiburadaKomisyon';
 import { hbIlanDurumlariniYenile } from './hepsiburadaKatalog';
 import { HB_TALEP_ADLARI, hbBuybox, hbSoruSayisi, hbTalepleriTakipEt, hepsiburadaKatalogu } from './hepsiburadaIlanIslem';
-import { tyKomisyonlariniGuncelle } from './trendyolIceAktar';
+import { tyKomisyonlariniGuncelle, yeniTrendyolIlanlariniTaslakYap } from './trendyolIceAktar';
 
 const SITE = 'https://alluluhome.com';
 const mesaj = (e: unknown) => e instanceof PazaryeriApiHatasi ? e.message : e instanceof Error ? e.message.slice(0, 200) : 'bilinmeyen hata';
@@ -356,12 +356,27 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
     }
   }
 
+  // 6. Trendyol'a yeni eklenen ilan sitede yoksa saatte bir TASLAK ürün olarak eklenir (görseller indirildiği için süre ister)
+  let taslakKontrolEdildi = false;
+  if (ot.otoTaslak && tyBagli && pazaryeriApiDurumu('trendyol') === 'canli' && kaldi() > 25_000 && (o.gunlukZorla || eskiMi(ot.sonTaslakKontrol, 3600_000))) {
+    try {
+      const r = await yeniTrendyolIlanlariniTaslakYap(bitis - 3000);
+      taslakKontrolEdildi = true;
+      if (r.eklenen.length) ozet.push(`Trendyol’daki yeni ilan siteye taslak eklendi: ${r.eklenen.map((x) => x.ad).join(', ')}. Ürünler’den kategori, fiyat ve maliyeti kontrol edip yayına alın`);
+      if (r.kalan) {
+        const m = `Siteye taslak olarak eklenmeyi bekleyen ${r.kalan} Trendyol ilanı var (saatte bir eklenir)`;
+        if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
+      }
+    } catch (e) { ozet.push(`Trendyol yeni ilan taslağı: ${mesaj(e)}`); }
+  }
+
   const simdi = new Date().toISOString();
   const saat = new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' });
   try {
     await envanterAyarlariGuncelle((a) => {
       a.otomasyon.sonCalisma = simdi;
       if (gunlukBitti) a.otomasyon.sonGunluk = bugun;
+      if (taslakKontrolEdildi) a.otomasyon.sonTaslakKontrol = simdi;
       if (ozet.length) a.otomasyon.sonOzet = [...ozet.map((x) => `${saat} · ${x}`.slice(0, 300)), ...a.otomasyon.sonOzet].slice(0, 20);
     });
   } catch { /* özet kaydedilemedi; işler yine yapıldı */ }

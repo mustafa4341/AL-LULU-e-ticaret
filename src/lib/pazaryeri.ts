@@ -358,6 +358,8 @@ const KanalAyarSema = z.object({
   guvenlikPayi: z.number().int().min(0).max(1000).default(0),
   /** Ürün başına komisyon oranlarının kanaldan en son çekildiği an (Hepsiburada Komisyon Bilgisi Sorgulama) */
   komisyonTarih: z.string().optional(),
+  /** Otomatik taslak için bir kez denenmiş ilan barkodları: taslağı silinen ilan tekrar eklenmez */
+  otoCekilen: z.array(z.string().max(120)).max(2000).default([]),
   /** Stok eşitlemesinde engel olmayan notlar (ör. bağlı barkod kanalda henüz onaylı değil) — kırmızı uyarı sayılmaz */
   sonStokNot: z.string().max(1000).optional(),
   /** Aynı site ürününe düşen birden çok kanal ilanı (çift ilan). Trendyol ilanları ekranı ve günlük kontrol yazar. */
@@ -496,6 +498,9 @@ export const EnvanterAyarSema = z.object({
     otoBagla: z.boolean().default(true),
     /** Ana anahtar: "otomatik fiyat takibi" açık ürünlerin kanal fiyatını hedef fiyatla kendiliğinden aynı tut */
     otoFiyat: z.boolean().default(true),
+    /** Saatte bir: Trendyol'da açılan, sitede karşılığı olmayan yeni ilanı siteye TASLAK ürün olarak ekle (yayına kendiliğinden girmez) */
+    otoTaslak: z.boolean().default(true),
+    sonTaslakKontrol: z.string().optional(),
     sonGunluk: z.string().optional(),
     sonCalisma: z.string().optional(),
     /** Son çalışmanın kısa özeti (panelde gösterilir) */

@@ -374,6 +374,18 @@ try {
     assert.equal(cetele.length - 1, O.ceteleHareketleri(f, d, '2026-11-01', '2026-11-30').length);
   });
 
+  await test('Trendyol yeni ilan taslağı: site kategorisi Trendyol kategorisi/başlıktan doğru tahmin edilir', async () => {
+    const ty = await vite.ssrLoadModule('/src/lib/trendyolIceAktar.ts');
+    const k = ['duduklu-tencere', 'tencere', 'tava', 'aksesuar', 'saklama', 'sofra', 'mutfak-aletleri', 'temizlik'].map((id) => ({ id }));
+    assert.equal(ty.kategoriTahmini(k, 'Ev › Pişirme › Düdüklü Tencere', 'Fissler Vitaquick 6 L'), 'duduklu-tencere');
+    assert.equal(ty.kategoriTahmini(k, 'Ev › Pişirme › Tava', 'Tefal Hard Titanium Tava 24 cm'), 'tava');
+    assert.equal(ty.kategoriTahmini(k, 'Kavanoz', 'ERATEC Cam Kavanoz'), 'saklama');
+    assert.equal(ty.kategoriTahmini(k, 'Sehpa', 'Zigon Sehpa Siyah'), 'sofra');
+    assert.equal(ty.kategoriTahmini(k, undefined, 'Tefal 5 Second Chopper'), 'mutfak-aletleri');
+    assert.equal(ty.kategoriTahmini(k, 'Bilinmeyen', 'Gizemli Ürün'), 'aksesuar');
+    assert.equal(ty.kategoriTahmini([{ id: 'x' }], 'Tava'), 'x', 'sitede olmayan kategori seçilmez');
+  });
+
   console.log(`\nSonuç: ${gecen} geçti, ${kalan} başarısız.`);
   if (kalan > 0) process.exitCode = 1;
 } finally {

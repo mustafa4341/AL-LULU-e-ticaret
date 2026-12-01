@@ -9,6 +9,7 @@ import { magazaOku } from './depo';
 import { hbUrunleriGuncelle, finansOku } from './finansDepo';
 import { hbKomisyonlari, hbTumIlanlar, pazaryeriApiDurumu, type HbIlani } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
+import { kanalFiyatiniYaz } from './kanalFiyat';
 
 export type KomisyonSonucu = {
   guncellenen: { urunId: string; ad: string; eski?: number; yeni: number; vadeGun?: number }[];
@@ -31,6 +32,8 @@ export async function hbKomisyonlariniGuncelle(sureMs = 30_000): Promise<Komisyo
   const kullanilan = new Set<string>();
   const tarih = new Date().toISOString();
   const yeniOranlar = new Map<string, { oranBp: number; vadeGun?: number }>();
+  // HB'de şu an görünen fiyat (ilan listesi): fiyat tablosunda "HB'de şu an" ve "HB'deki fiyatla kâr" için
+  const hbFiyatlari = new Map<string, number>();
   for (const [urunId, e] of Object.entries(ayar.kanallar.hepsiburada.urunler)) {
     if (!e.kod || !urunler.has(urunId)) continue;
     const ilan = ilanKod.get(norm(e.kod));
@@ -38,6 +41,7 @@ export async function hbKomisyonlariniGuncelle(sureMs = 30_000): Promise<Komisyo
     if (!ilan || !k) continue;
     kullanilan.add(ilan.hbSku);
     yeniOranlar.set(urunId, k);
+    if (ilan.fiyat && ilan.fiyat > 0) hbFiyatlari.set(urunId, ilan.fiyat);
     const u = urunler.get(urunId)!;
     sonuc.guncellenen.push({ urunId, ad: `${u.marka} ${u.kisaAd}`, eski: finans.hbUrunler[urunId]?.oranBp, yeni: k.oranBp, vadeGun: k.vadeGun });
   }
@@ -46,14 +50,29 @@ export async function hbKomisyonlariniGuncelle(sureMs = 30_000): Promise<Komisyo
     await hbUrunleriGuncelle((h) => {
       for (const [urunId, k] of yeniOranlar) {
         const eski = h[urunId];
+        // Yeni kayıtta desi ve KDV varsayılan (3 desi, %20) yerine ürünün Trendyol ilanındaki değerden alınır
+        const tyIlan = ayar.kanallar.trendyol.ilanlar[urunId];
         // "elle" kategori: hesaplayıcı kategori tablosu yerine bu ilanın gerçek oranını kullanır
         h[urunId] = {
-          kategori: 'elle', desi: eski?.desi ?? 3, kdv: eski?.kdv ?? 20, ...(eski?.maliyet !== undefined ? { maliyet: eski.maliyet } : {}),
+          kategori: 'elle', desi: eski?.desi ?? tyIlan?.desi ?? 3, kdv: eski?.kdv ?? tyIlan?.kdv ?? 20, ...(eski?.maliyet !== undefined ? { maliyet: eski.maliyet } : {}),
           oranBp: k.oranBp, oranKaynak: 'hepsiburada', oranTarih: tarih, ...(k.vadeGun !== undefined ? { vadeGun: k.vadeGun } : {}),
         };
       }
     });
   }
-  await envanterAyarlariGuncelle((a) => { a.kanallar.hepsiburada.komisyonTarih = tarih; }).catch(() => undefined);
+  // Trendyol kaydıyla aynı alanlar: ürün başına komisyon + tarih ve (canlıda) HB'deki güncel fiyat
+  const canli = pazaryeriApiDurumu('hepsiburada') === 'canli';
+  await envanterAyarlariGuncelle((a) => {
+    const hb = a.kanallar.hepsiburada;
+    hb.komisyonTarih = tarih;
+    for (const [urunId, k] of yeniOranlar) {
+      const e = hb.urunler[urunId];
+      if (!e) continue;
+      e.komisyonBp = k.oranBp;
+      e.komisyonTarih = tarih;
+      const fiyat = hbFiyatlari.get(urunId);
+      if (canli && fiyat !== undefined) kanalFiyatiniYaz(e, fiyat, tarih);
+    }
+  }).catch(() => undefined);
   return sonuc;
 }

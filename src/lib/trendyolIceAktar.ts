@@ -329,14 +329,65 @@ async function gorselIndir(url: string, klasor: string): Promise<string | undefi
 }
 
 export type CekmeSecimi = { barkod: string; stok?: number; kategori: string; fiyat?: number; hemenYayinla?: boolean; hbKapat?: boolean };
+/** `kategori` olarak verilirse site kategorisi Trendyol kategorisi ve başlıktan tahmin edilir */
+export const OTOMATIK_KATEGORI = 'otomatik';
+const KATEGORI_IPUCLARI: [RegExp, string][] = [
+  [/düdüklü|duduklu|basınçlı/, 'duduklu-tencere'],
+  [/tava|wok|krep|ızgara/, 'tava'],
+  [/tencere|güveç|sos ?tava|cezve|çaydanlık|demlik/, 'tencere'],
+  [/kavanoz|saklama|erzak|kap\b|vakum|düzenleyici|organizer/, 'saklama'],
+  [/çatal|bıçak|kaşık|tabak|bardak|servis|sofra|sunum|fincan|sehpa/, 'sofra'],
+  [/doğrayıcı|dograyici|chopper|rondo|blender|mikser|rende|soyacak|mutfak alet/, 'mutfak-aletleri'],
+  [/havlu|temizlik|bez|sünger|deterjan|hijyen/, 'temizlik'],
+  [/kapak|conta|sap|yedek|aparat|aksesuar|süzgeç|buhar/, 'aksesuar'],
+];
+/** Trendyol kategori yolu + başlıktan site kategorisi (yalnız sitede var olan kategori; bulunamazsa Aksesuar ya da ilk kategori). */
+export function kategoriTahmini(kategoriler: { id: string }[], ...metinler: (string | undefined)[]): string {
+  const var_ = new Set(kategoriler.map((k) => k.id));
+  const m = TR_KUCUK(metinler.filter(Boolean).join(' '));
+  for (const [ifade, id] of KATEGORI_IPUCLARI) if (var_.has(id) && ifade.test(m)) return id;
+  return var_.has('aksesuar') ? 'aksesuar' : kategoriler[0]?.id ?? '';
+}
 export type CekmeSonucu = { eklenen: { urunId: string; ad: string; gorsel: number; durum: 'yayinda' | 'taslak' }[]; atlanan: string[] };
+
+/**
+ * Trendyol'da açılan ve sitede karşılığı olmayan yeni ilanları siteye TASLAK ürün olarak ekler (zamanlayıcıdan saatte bir).
+ * Ürün yayına kendiliğinden girmez; kategori tahmin edilir ve "kontrol edin" notu taşır. Her ilan yalnız bir kez denenir:
+ * taslağı silinen ya da bilerek sitede tutulmayan ilan tekrar eklenmez. Çift ilan (sitedeki ürünün ikinci ilanı) eklenmez.
+ */
+export async function yeniTrendyolIlanlariniTaslakYap(bitis: number): Promise<CekmeSonucu & { kalan: number }> {
+  const [ayar, eslesme] = await Promise.all([envanterAyarlariOku(), trendyolIlanlariniEsle(false)]);
+  const denenen = new Set(ayar.kanallar.trendyol.otoCekilen);
+  const adaylar = eslesme.satirlar.filter((s) => s.durum === 'yok' && !s.cift && !s.fazlaKapali && !denenen.has(s.barkod));
+  // Her turda tek ilan: görsel indirme süre ister, zamanlayıcının süresi kısıtlı
+  const secilen = adaylar[0];
+  if (!secilen || bitis - Date.now() < 20_000) return { eklenen: [], atlanan: [], kalan: adaylar.length };
+  // ÖNCE "denendi" işaretlenir: işlem yarıda kesilse bile aynı ilan ikinci kez ürün olarak eklenmez
+  // (en kötü durumda ilan sitede karşılıksız kalır ve günlük uyarıda görünür; elle "Siteye çek" yapılabilir)
+  const isaretle = (ekle: boolean) => envanterAyarlariGuncelle((a) => {
+    const liste = new Set(a.kanallar.trendyol.otoCekilen);
+    if (ekle) liste.add(secilen.barkod); else liste.delete(secilen.barkod);
+    a.kanallar.trendyol.otoCekilen = [...liste].slice(-2000);
+  });
+  await isaretle(true);
+  let sonuc: CekmeSonucu;
+  try {
+    sonuc = await trendyoldanUrunCek([{ barkod: secilen.barkod, kategori: OTOMATIK_KATEGORI, hemenYayinla: false }], { bitis, gorselSiniri: 5 });
+  } catch (e) {
+    await isaretle(false).catch(() => undefined); // ürün oluşmadı: sonraki turda yeniden denenir
+    throw e;
+  }
+  // Süre ya da geçici Trendyol hatası yüzünden atlandıysa işaret kaldırılır, sonraki turda tekrar denenir
+  if (!sonuc.eklenen.length && sonuc.atlanan.some((x) => /süre doldu|okunamad/.test(x))) await isaretle(false).catch(() => undefined);
+  return { ...sonuc, kalan: adaylar.length - 1 };
+}
 
 /**
  * Seçilen Trendyol ilanlarını sitede ürün olarak oluşturur ve ilanı ürüne bağlar.
  * `hemenYayinla` seçiliyse ve zorunlu alanlar (ad, kategori, fiyat > 1, en az 1 görsel) tamsa doğrudan yayına alır.
  * Zaman sınırı için bir seferde en fazla 6 ilan (her biri en fazla 8 görsel).
  */
-export async function trendyoldanUrunCek(secimler: CekmeSecimi[]): Promise<CekmeSonucu> {
+export async function trendyoldanUrunCek(secimler: CekmeSecimi[], secenek: { bitis?: number; gorselSiniri?: number } = {}): Promise<CekmeSonucu> {
   if (!secimler.length) throw new DogrulamaHatasi(['Siteye çekilecek ilan seçin.']);
   if (secimler.length > 6) throw new DogrulamaHatasi(['Bir seferde en fazla 6 ilan çekilebilir (görseller indiriliyor). Kalanları ikinci turda seçin.']);
   const [m, ayar, eslesme] = await Promise.all([
@@ -352,11 +403,14 @@ export async function trendyoldanUrunCek(secimler: CekmeSecimi[]): Promise<Cekme
   const kullanilanId = new Set(m.urunler.map((u) => u.id));
   const yeniUrunler: { urun: Urun; c: TyIcerik; kanalFiyati?: number; hbKapat: boolean }[] = [];
   const baslangic = Date.now();
+  // Zamanlayıcıdan çağrılınca kalan süreye göre sınır: kayıt için birkaç saniye bırakılır
+  const ilanSiniri = Math.min(baslangic + 35_000, (secenek.bitis ?? Infinity) - 12_000);
+  const gorselBitis = Math.min(baslangic + 40_000, (secenek.bitis ?? Infinity) - 6_000);
 
   for (const s of secimler) {
-    if (Date.now() - baslangic > 35_000) { sonuc.atlanan.push(`${s.barkod}: süre doldu, tekrar seçin`); continue; }
+    if (Date.now() > ilanSiniri) { sonuc.atlanan.push(`${s.barkod}: süre doldu, tekrar seçin`); continue; }
     if (bagliKodlar.has(s.barkod)) { sonuc.atlanan.push(`${s.barkod}: zaten bir site ürününe bağlı`); continue; }
-    if (!kategoriler.has(s.kategori)) { sonuc.atlanan.push(`${s.barkod}: site kategorisi seçilmedi`); continue; }
+    if (s.kategori !== OTOMATIK_KATEGORI && !kategoriler.has(s.kategori)) { sonuc.atlanan.push(`${s.barkod}: site kategorisi seçilmedi`); continue; }
     const eslesenSatir = eslesmeMap.get(s.barkod);
     let c: TyIcerik | undefined;
     try { [c] = await tyOnayliIcerikler(s.barkod, 5); } catch (e) {
@@ -373,6 +427,8 @@ export async function trendyoldanUrunCek(secimler: CekmeSecimi[]): Promise<Cekme
       };
     }
     if (!c) { sonuc.atlanan.push(`${s.barkod}: Trendyol’da onaylı ilan bulunamadı`); continue; }
+    if (s.kategori === OTOMATIK_KATEGORI) s.kategori = kategoriTahmini(m.kategoriler, c.kategori?.ad, c.baslik);
+    if (!kategoriler.has(s.kategori)) { sonuc.atlanan.push(`${s.barkod}: site kategorisi bulunamadı`); continue; }
     const marka = (c.marka?.ad ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'AL LULU HOME';
     const ad = (c.baslik || c.barkod).replace(/\s+/g, ' ').trim().slice(0, 160) || c.barkod;
     const markasiz = TR_KUCUK(ad).startsWith(TR_KUCUK(marka) + ' ') ? ad.slice(marka.length).trim() : ad;
@@ -381,8 +437,8 @@ export async function trendyoldanUrunCek(secimler: CekmeSecimi[]): Promise<Cekme
     kullanilanId.add(id);
     const gorseller: { src: string; alt: string }[] = [];
     let gorselSira = 0;
-    for (const g of c.gorseller.slice(0, 8)) {
-      if (Date.now() - baslangic > 40_000) break;
+    for (const g of c.gorseller.slice(0, secenek.gorselSiniri ?? 8)) {
+      if (Date.now() > gorselBitis) break;
       const src = await gorselIndir(g, id);
       if (src) {
         gorselSira++;
