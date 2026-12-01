@@ -75,6 +75,11 @@ const tyEtiketBasilir = Boolean(
   py && py.kanal === 'trendyol' && py.kargoTakip && !s.entegrasyon.testSiparisi
   && !['Cancelled', 'UnSupplied', 'Returned'].includes(py.hamDurum),
 );
+/** Hepsiburada kargo fişi (yazdırılabilir sayfa, Trendyol fişiyle aynı düzen) */
+const hbEtiketBasilir = Boolean(
+  py && py.kanal === 'hepsiburada' && py.kargoTakip && !s.entegrasyon.testSiparisi
+  && !['Cancelled', 'Returned', 'Delivered'].includes(py.hamDurum),
+);
 const hbIslemAcik = Boolean(
   py && py.kanal === 'hepsiburada' && !s.entegrasyon.testSiparisi && hbBagli
   && !['iptal', 'iade', 'teslim-edilemedi', 'onay-bekliyor'].includes(py.durum),
@@ -196,7 +201,7 @@ const varsayilanSekme = s.birincilIslem.sekme;
     </div>
 
     <div class="sp-birincil__aksiyon">
-      {tyEtiketBasilir && s.asama === 'kargoya-hazir' && (
+      {(tyEtiketBasilir || hbEtiketBasilir) && s.asama === 'kargoya-hazir' && (
         <a
           class="btn btn--sepet"
           href={`/yonetim/siparisler/pazaryeri/${encodeURIComponent(py!.id)}/etiket?kagit=a4`}
@@ -465,10 +470,20 @@ const varsayilanSekme = s.birincilIslem.sekme;
             </form>
           )}
           <div class="sp-buton-grup">
+            {hbEtiketBasilir && (
+              <>
+                <a class="btn btn--sepet btn--kucuk" href={'/yonetim/siparisler/pazaryeri/' + encodeURIComponent(py.id) + '/etiket?kagit=a4'} target="_blank" rel="noopener">
+                  <PIkon ad="yazici" boyut={15} /> Hepsiburada Kargo Etiketi Yazdır (A4)
+                </a>
+                <a class="btn btn--cizgi btn--kucuk" href={'/yonetim/siparisler/pazaryeri/' + encodeURIComponent(py.id) + '/etiket?kagit=10x15'} target="_blank" rel="noopener">
+                  <PIkon ad="barkod" boyut={15} /> 10×15 Etiket
+                </a>
+              </>
+            )}
             {hbIslemAcik && hbOrtakEtiketVar(py.kargoFirma) && (
-              <form method="post" action={s.detayHref}>
-                <button class="btn btn--sepet btn--kucuk" type="submit" name="eylem" value="hb-etiket">
-                  <PIkon ad="yazici" boyut={15} /> HB Kargo Etiketi (PDF) İndir
+              <form method="post" action={s.detayHref} target="_blank">
+                <button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="hb-etiket" title="Hepsiburada’nın kendi ortak barkodlu etiketi; yeni sekmede açılır, oradan yazdırın">
+                  HB’nin PDF etiketi
                 </button>
               </form>
             )}

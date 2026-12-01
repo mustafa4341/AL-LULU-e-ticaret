@@ -113,3 +113,36 @@ export async function hbKilitKaldir(hbSkular: string[]) {
   if (!hbSkular.length) return;
   await hepsiburadaCagir('listing', '/listings/merchantid/{M}/bulk-unlock', 'Hepsiburada kilit kaldırma', sinyal(), { json: { hbSkuList: hbSkular.slice(0, 100) } });
 }
+
+export type HbEtiketBilgisi = {
+  siparisNo: string; paketNo: string; kargoFirma?: string; kargoTakip?: string; durum?: string;
+  alici: { ad?: string; adres?: string; mahalle?: string; ilce?: string; il?: string; postaKodu?: string };
+  kalemler: { ad: string; adet: number; barkod?: string; stokKodu?: string }[];
+};
+
+/**
+ * Yazdırılabilir kargo fişi için siparişin anlık teslimat adresi ve kalemleri (sipariş detayı uç noktası).
+ * Teslimat adresi sitede saklanmaz; fiş her açıldığında Hepsiburada'dan okunur. Kargo barkodu kayıtlı siparişten gelir
+ * (HB "barcode"/"trackingInfoCode" = kargo barkodu), detayda farklıysa detaydaki kullanılır.
+ */
+export async function hbEtiketBilgisi(siparisNo: string, paketNo?: string, kayitliTakip?: string): Promise<HbEtiketBilgisi> {
+  if (!/^\d{1,20}$/.test(siparisNo)) throw new PazaryeriApiHatasi('Sipariş numarası geçersiz.');
+  const { govde } = await hepsiburadaCagir('oms', `/orders/merchantid/{M}/ordernumber/${kod(siparisNo)}`, 'Hepsiburada sipariş detayı', sinyal());
+  const g = nesne(govde);
+  const adres = nesne(g.deliveryAddress ?? g.shippingAddress);
+  const tum = Array.isArray(g.items) ? g.items.map(nesne) : [];
+  const paketli = paketNo ? tum.filter((k) => yazi(k.packageNumber) === paketNo) : tum;
+  const kalemler = (paketli.length ? paketli : tum).filter((k) => !/^Cancel/i.test(yazi(k.status) ?? ''));
+  const ilk = kalemler[0] ?? paketli[0] ?? tum[0] ?? {};
+  return {
+    siparisNo, paketNo: paketNo ?? yazi(ilk.packageNumber) ?? '',
+    kargoFirma: yazi(ilk.cargoCompany) ?? yazi(nesne(ilk.cargoCompanyModel).name),
+    kargoTakip: kayitliTakip ?? yazi(ilk.barcode) ?? yazi(ilk.trackingInfoCode),
+    durum: yazi(ilk.status),
+    alici: {
+      ad: yazi(adres.name), adres: yazi(adres.address), ilce: yazi(adres.district) ?? yazi(adres.town),
+      il: yazi(adres.city), postaKodu: yazi(adres.postalCode),
+    },
+    kalemler: kalemler.map((k) => ({ ad: yazi(k.name) ?? 'Ürün', adet: Number(k.quantity) || 1, stokKodu: yazi(k.merchantSku), barkod: yazi(k.sku) })),
+  };
+}
