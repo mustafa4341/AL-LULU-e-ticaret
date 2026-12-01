@@ -219,6 +219,13 @@ if (Astro.request.method === 'GET' && depoHazir && apiHazir) {
   }
 }
 
+/* Ürün sayfası / fiyat tablosundan ?urun=<id> ile gelindiyse: o ürünün taslağı varsa açılır, yoksa seçili gelir */
+const urunParam = q.get('urun');
+if (Astro.request.method === 'GET' && urunParam && !q.get('t')) {
+  const var_ = Object.entries(k.hbIlanlar).find(([, t]) => t.urunId === urunParam);
+  if (var_) return Astro.redirect(`${yol}?t=${encodeURIComponent(var_[0])}#ilan`, 302);
+}
+const seciliUrun = urunParam && urunler.some((u) => u.id === urunParam) ? urunParam : '';
 const anahtar = q.get('t') ?? '';
 const taslak = anahtar ? k.hbIlanlar[anahtar] : undefined;
 let ozellikler: HbOzellik[] | undefined;
@@ -370,7 +377,7 @@ const bekliyor = taslak ? ['gonderildi', 'incelemede', 'eslesen'].includes(tasla
         <h3>Sitedeki üründen oluştur</h3>
         <p class="y-help">Ad, açıklama, görseller ve fiyat sitedeki ürün kartından gelir.</p>
         <div class="y-toolbar">
-          <select class="y-girdi" name="urun" required aria-label="Site ürünü"><option value="">— Ürün seçin —</option>{urunler.map((u) => <option value={u.id}>{u.marka} {u.kisaAd}</option>)}</select>
+          <select class="y-girdi" name="urun" required aria-label="Site ürünü"><option value="">— Ürün seçin —</option>{urunler.map((u) => <option value={u.id} selected={u.id === seciliUrun}>{u.marka} {u.kisaAd}</option>)}</select>
           <button class="btn btn--cizgi" name="eylem" value="site-taslak" type="submit" disabled={!depoHazir}>Taslak oluştur</button>
         </div>
       </form>

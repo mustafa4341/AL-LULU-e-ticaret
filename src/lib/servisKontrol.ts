@@ -640,6 +640,25 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
     }
 
     bulgular.push(...eslestirmeBulgulari('hepsiburada', envanter, urunHaritasi));
+    if (k.ciftIlanlar?.length) {
+      bulgular.push({
+        siddet: 'hata',
+        baslik: `Hepsiburada’da ${k.ciftIlanlar.length} ürün birden fazla ilanla satışta (çift ilan)`,
+        detay: k.ciftIlanlar.slice(0, 5).map((c) => { const u = urunHaritasi.get(c.urunId); return `${u ? `${u.marka} ${u.kisaAd}` : c.urunId}: ${c.barkodlar.join(' + ')}`; }).join(' · '),
+        cozum: 'Depodaki adet yalnız ana ilana gider; fazla ilan da stoklu kalırsa aynı ürün iki kez satılabilir. Kalacak ilanı seçin, diğerinin stoğu 0 yapılır.',
+        aksiyon: { ad: 'Çift İlanları Çöz', url: '/yonetim/siparisler/hepsiburada-ilanlar#cift' },
+      });
+    }
+    // Hepsiburada'ya yüklenip reddedilen veya yükleme hatası alan ürünler
+    for (const [anahtar, ilan] of Object.entries(k.hbIlanlar ?? {})) {
+      if (ilan.durum !== 'reddedildi' && ilan.durum !== 'hata') continue;
+      bulgular.push({
+        siddet: 'uyari',
+        baslik: `Hepsiburada ürün yüklemesi ${ilan.durum === 'reddedildi' ? 'reddedildi' : 'hatalı'}: ${ilan.baslik.slice(0, 80)}`,
+        detay: ilan.mesajlar.join(' · ') || 'Hepsiburada ret/hata detayı için ilan düzenleyiciyi açın.',
+        aksiyon: { ad: 'İlan Düzenleyicide Düzelt', url: `/yonetim/siparisler/hepsiburada-urunler?t=${encodeURIComponent(anahtar)}#ilan` },
+      });
+    }
     if (hbDurum === 'test') {
       bulgular.push({
         siddet: 'bilgi',
