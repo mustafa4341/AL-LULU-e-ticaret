@@ -5,7 +5,7 @@
  */
 import { belgeGecerli, finansPara, hakEdis, hbIsaretli, maliyetBul, type Belge, type FaturaKaydi, type Finans } from './finans';
 import { faturaAdaylari, kdvBulucu, type FaturaAdayi, type FaturaKanali } from './faturaMerkezi';
-import { hbKategori, kargoUcreti, kategoriOnerisi, satisHesabi } from './hepsiburadaTarife';
+import { KARGO_FIRMALARI, hbKategori, kargoUcreti, kategoriOnerisi, satisHesabi } from './hepsiburadaTarife';
 import { KARGO_SABLONLARI, siparisKargoBaglantisi, takipBaglantisi } from './kargoTakip';
 import {
   KANALLAR,
@@ -590,7 +590,9 @@ export function pazaryeriKazancHesapla(
   const hbOranBp = hbBilgi
     ? (hbBilgi.kategori === 'elle' ? hbBilgi.oranBp : hbKategori(hbBilgi.kategori)?.oranBp)
     : urun ? hbKategori(kategoriOnerisi(urun.kategoriler))?.oranBp : undefined;
-  const kargoFirmasi = finans?.hbAyar.kargoFirmasi ?? '';
+  // Siparişin gerçek kargo firması tarifede varsa o kullanılır (ör. hepsiJET); yoksa Hepsiburada ayarındaki firma
+  const siparisKargosu = (s.kargoFirma ?? '').toLocaleLowerCase('tr').replace(/[^a-z]/g, '');
+  const kargoFirmasi = KARGO_FIRMALARI.some((k) => k.kod === siparisKargosu) ? siparisKargosu : finans?.hbAyar.kargoFirmasi ?? '';
 
   if (hbOranBp === undefined || !finans) {
     return {
