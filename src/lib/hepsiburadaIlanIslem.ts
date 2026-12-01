@@ -176,3 +176,20 @@ export async function hbAnaIlaniSec(urunId: string, merchantSku: string): Promis
   await hbIlanStokSifirla(digerleri);
   return { kapatilan: digerleri.map((d) => d.merchantSku) };
 }
+
+/* ---------------- Müşteri soruları (Satıcıya Sor) ---------------- */
+
+/**
+ * Cevap bekleyen müşteri sorusu sayısı: GET /api/v1.0/issues/count?merchantId=… → { waitingForAnswer, answered, reported, autoClosedInLastWeek }
+ * (belge "Satıcıya Sor Entegrasyonu"). Sorular Hepsiburada satıcı panelinden cevaplanır; burada yalnız sayı İş Merkezi'ne yazılır.
+ * Bu servis için ayrı yetki gerekebilir (SIT hesabımızda 401 döndü): 401/403'te `undefined` döner, hata sayılmaz.
+ */
+export async function hbSoruSayisi(): Promise<number | undefined> {
+  try {
+    const { govde } = await hepsiburadaCagir('soru', '/api/v1.0/issues/count?merchantId={M}', 'Hepsiburada müşteri soruları', AbortSignal.timeout(15_000));
+    return sayi(ilk(nesne(govde), 'waitingForAnswer'));
+  } catch (e) {
+    if (e instanceof PazaryeriApiHatasi && (e.status === 401 || e.status === 403)) return undefined;
+    throw e;
+  }
+}

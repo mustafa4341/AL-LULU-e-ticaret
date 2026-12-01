@@ -673,15 +673,18 @@ export async function trendyolDosyaIndir(link: string, sinyal: AbortSignal): Pro
  * Hata gövdesi: { message | defaultMessage | messageTR | errors } (SIT ortamında görüldü).
  */
 export async function hepsiburadaCagir(
-  servis: 'oms' | 'listing' | 'mpop', yol: string, islem: string, sinyal: AbortSignal,
+  servis: 'oms' | 'listing' | 'mpop' | 'soru', yol: string, islem: string, sinyal: AbortSignal,
   secenek: { yontem?: 'GET' | 'POST' | 'PUT'; json?: unknown; form?: FormData } = {},
 ): Promise<{ status: number; govde: unknown }> {
   const a = baglanti('hepsiburada');
   const yolTam = yol.replaceAll('{M}', encodeURIComponent(a.kimlik));
   // Katalog (ürün yükleme) servisi: https://mpop[-sit].hepsiburada.com/product/api/... (24.11.2026 SIT'te denendi)
+  // Satıcıya sor (müşteri soruları): https://api-asktoseller-merchant[-sit].hepsiburada.com/api/v1.0/... (belge, 01.12.2026)
   const url = servis === 'mpop'
     ? new URL('/product' + yolTam, `https://mpop${a.canli ? '' : '-sit'}.hepsiburada.com`)
-    : new URL(yolTam, hbAdres(a, servis));
+    : servis === 'soru'
+      ? new URL(yolTam, `https://api-asktoseller-merchant${a.canli ? '' : '-sit'}.hepsiburada.com`)
+      : new URL(yolTam, hbAdres(a, servis));
   const yontem = secenek.yontem ?? (secenek.json !== undefined || secenek.form ? 'POST' : 'GET');
   const headers: Record<string, string> = {
     Accept: 'application/json', 'User-Agent': a.temsilci,

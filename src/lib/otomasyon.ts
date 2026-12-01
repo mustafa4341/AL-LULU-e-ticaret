@@ -24,7 +24,7 @@ import { fiyatOzeti, hepsiburadaIlanlariniEsle, pazaryeriFiyatlariEsitle, trendy
 import { trendyolFaturalariniAl } from './faturaKanaldan';
 import { hbKomisyonlariniGuncelle } from './hepsiburadaKomisyon';
 import { hbIlanDurumlariniYenile } from './hepsiburadaKatalog';
-import { HB_TALEP_ADLARI, hbBuybox, hbTalepleriTakipEt, hepsiburadaKatalogu } from './hepsiburadaIlanIslem';
+import { HB_TALEP_ADLARI, hbBuybox, hbSoruSayisi, hbTalepleriTakipEt, hepsiburadaKatalogu } from './hepsiburadaIlanIslem';
 import { tyKomisyonlariniGuncelle } from './trendyolIceAktar';
 
 const SITE = 'https://alluluhome.com';
@@ -229,6 +229,18 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       }
     } catch (e) {
       const m = `Hepsiburada iadeleri: ${mesaj(e)}`;
+      if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
+    }
+    // Cevap bekleyen HB müşteri sorusu sayısı (İş Merkezi'nde görünür; cevap HB satıcı panelinden)
+    try {
+      const bekleyen = await hbSoruSayisi();
+      if (bekleyen !== undefined) {
+        const onceki = ayar.kanallar.hepsiburada.soru.bekleyen;
+        await envanterAyarlariGuncelle((a) => { a.kanallar.hepsiburada.soru = { bekleyen, tarih: new Date().toISOString() }; });
+        if (bekleyen > onceki) ozet.push(`Hepsiburada’da cevap bekleyen ${bekleyen} müşteri sorusu var (Hepsiburada satıcı paneli › Satıcıya Sor)`);
+      }
+    } catch (e) {
+      const m = `Hepsiburada soruları: ${mesaj(e)}`;
       if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
     }
   }
