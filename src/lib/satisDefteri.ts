@@ -148,10 +148,17 @@ function satirlaraBol(
       komisyon: komisyon[i]!, kargo: kargo[i]!, hizmet: hizmet[i]!, kesintiKdvHaric: kesintiH, stopaj: stopaj[i]!,
       hakedis: hakedis?.[i], netKar, marj: netKar !== undefined && gelir[i]! > 0 ? netKar / gelir[i]! : undefined,
       durum,
-      not: [durum === 'eksik' ? (kz.eksikNeden ?? 'Eksik bilgi') : undefined, kaynak === 'guncel' ? 'Maliyet geçmişi yok; kayıtlı maliyet kullanıldı' : undefined, kz.kaynak === 'tahmini-tarife' ? 'Ekstre gelene kadar tarife ile tahmini' : undefined]
+      not: [durum === 'eksik' ? (kz.eksikNeden ?? 'Eksik bilgi') : undefined, kaynak === 'guncel' ? 'Maliyet geçmişi yok; kayıtlı maliyet kullanıldı' : undefined, kz.kaynak === 'tahmini-tarife' ? 'Ekstre gelene kadar tarife ile tahmini' : undefined, kz.kaynak === 'web-hesabi' ? kz.not : undefined]
         .filter(Boolean).join(' · ') || undefined,
     } satisfies DefterSatiri;
   });
+}
+
+/** Sipariş geneli kesinleşen tutarları bir paketin payına indirir */
+function olcekle(kz: SiparisKazancOzeti, oran: number): SiparisKazancOzeti {
+  const o = (x?: number) => (x === undefined ? undefined : Math.round(x * oran));
+  return { ...kz, kdvHaricGelir: o(kz.kdvHaricGelir), kesintiKdvHaric: o(kz.kesintiKdvHaric), komisyon: o(kz.komisyon), kargoKesintisi: o(kz.kargoKesintisi),
+    hizmetKesintisi: o(kz.hizmetKesintisi), stopaj: o(kz.stopaj), beklenenHakedis: o(kz.beklenenHakedis), kesinlesenHakedis: o(kz.kesinlesenHakedis) };
 }
 
 /** Bütün kanalların satış satırları (seçilen tarih aralığı ve kanal; satış gününe göre). En yeni üstte. */
@@ -162,10 +169,13 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
   const kargoFirmasi = f.hbAyar.kargoFirmasi || 'aras';
   const aralikta = (gun: string) => (!g.bas || gun >= g.bas) && (!g.son || gun <= g.son);
   const satirlar: DefterSatiri[] = [];
+  // Aynı sipariş listede birden çok kez gelse de (tekrar eşitleme, çift kayıt) bir kez yazılır
+  const gorulen = new Set<string>();
+  const ilkKez = (anahtar: string) => !gorulen.has(anahtar) && Boolean(gorulen.add(anahtar));
 
   if (!g.kanal || g.kanal === 'web') {
     for (const s of g.webSiparisleri) {
-      if (s.paytr?.test || s.durum === 'iptal' || iadeEdildi(s)) continue;
+      if (s.paytr?.test || s.durum === 'iptal' || iadeEdildi(s) || !ilkKez('web:' + s.no)) continue;
       const odeme = s.gecmis.find((x) => x.durum === 'odendi');
       const odendi = s.paytr ? s.paytr.sonuc === 'odendi' : Boolean(odeme || s.durum !== 'odeme-bekliyor');
       if (!odendi) continue;
@@ -182,13 +192,27 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
     }
   }
 
+  // Bir sipariş birden çok pakete bölündüyse ekstre (sipariş geneli) paketlere satış payıyla bölünür; iki kez yazılmaz
+  const paketToplami = new Map<string, number>();
+  const paketler = new Set<string>();
+  for (const s of g.pazaryeriSiparisleri) {
+    const a = `${s.kanal}:${s.siparisNo}:${s.paketNo ?? s.id}`;
+    if (!satisMi(s) || paketler.has(a)) continue;
+    paketler.add(a);
+    const tutar = s.kalemler.filter((k) => SATIS_DURUMLARI.has(k.durum)).reduce((t, k) => t + k.tutar + (k.kanalIndirimi ?? 0), 0);
+    paketToplami.set(s.kanal + ':' + s.siparisNo, (paketToplami.get(s.kanal + ':' + s.siparisNo) ?? 0) + tutar);
+  }
+
   for (const s of g.pazaryeriSiparisleri) {
     if (g.kanal && g.kanal !== s.kanal) continue;
-    if (s.stokDisi || durumBul(s.kanal) === 'test') continue;
+    if (s.stokDisi || durumBul(s.kanal) === 'test' || !ilkKez(`${s.kanal}:${s.siparisNo}:${s.paketNo ?? s.id}`)) continue;
     const zaman = Date.parse(s.tarih);
     if (Number.isNaN(zaman) || !aralikta(finansGunu(zaman))) continue;
     if (satisMi(s)) {
-      const kz = pazaryeriKazancHesapla(s, magaza, f, envanter, kdvBul, false);
+      let kz = pazaryeriKazancHesapla(s, magaza, f, envanter, kdvBul, false);
+      const buPaket = s.kalemler.filter((k) => SATIS_DURUMLARI.has(k.durum)).reduce((t, k) => t + k.tutar + (k.kanalIndirimi ?? 0), 0);
+      const tumPaketler = paketToplami.get(s.kanal + ':' + s.siparisNo) ?? buPaket;
+      if (kz.kaynak === 'kesinlesen-ekstre' && tumPaketler > buPaket && tumPaketler > 0) kz = olcekle(kz, buPaket / tumPaketler);
       const kalemler: HamKalem[] = s.kalemler.filter((k) => SATIS_DURUMLARI.has(k.durum)).map((k) => {
         const u = k.urunId ? magaza.urunler.find((x) => x.id === k.urunId) : undefined;
         return {
@@ -272,13 +296,15 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
   return { ...t, marj: t.karliGelir > 0 ? t.netKar / t.karliGelir : undefined } as DefterToplami;
 }
 
-/** Ürün satış kârından düşülen dönem giderleri. Ürün alımı (stok), komisyon/hizmet (ekstreden satırlarda) ve
- *  web kargo faturası (satırlarda tahmini kargo olarak) zaten satış defterinde olduğundan burada ikinci kez düşülmez. */
+/** Ürün satış kârından düşülen dönem giderleri. Ürün alımı (stok), komisyon/hizmet (ekstreden satırlarda),
+ *  web kargo faturası (satırlarda tahmini kargo olarak) zaten satış defterinde olduğundan burada ikinci kez düşülmez.
+ *  Reklam bakiyesi yüklemesi ön ödemedir: yalnız "Reklam (harcanan)" kâr düşürür. */
 export const FAALIYET_GIDERLERI = ['reklam', 'paket', 'iade', 'diger'] as const;
 export function faaliyetOzeti(satirlar: DefterSatiri[], giderler: Finans['giderler'], bas: string, son: string) {
   const toplam = defterToplami(satirlar);
   const donemGider = giderler.filter((x) => x.tarih >= bas && x.tarih <= son);
-  const faaliyetGideri = donemGider.filter((x) => (FAALIYET_GIDERLERI as readonly string[]).includes(x.kategori)).reduce((t, x) => t + x.tutar, 0);
+  // Gider belgesinde indirilebilir KDV girildiyse KDV hariç tutar; KDV girilmediyse tutarın tamamı (KDV kendiliğinden ayrıştırılmaz)
+  const faaliyetGideri = donemGider.filter((x) => (FAALIYET_GIDERLERI as readonly string[]).includes(x.kategori)).reduce((t, x) => t + x.tutar - (x.kdv ?? 0), 0);
   const haricGider = donemGider.filter((x) => !(FAALIYET_GIDERLERI as readonly string[]).includes(x.kategori)).reduce((t, x) => t + x.tutar, 0);
   return { ...toplam, faaliyetGideri, haricGider, faaliyetKari: toplam.netKar - faaliyetGideri };
 }

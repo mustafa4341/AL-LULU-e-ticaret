@@ -26,6 +26,23 @@ export function parolaDogruMu(girilen: string): boolean {
   return crypto.timingSafeEqual(ozet(girilen), ozet(dogru));
 }
 
+/**
+ * Muhasebeci girişi (isteğe bağlı): MUHASEBECI_PAROLA tanımlıysa (en az 12 karakter) bu parolayla giren kişi
+ * yalnız Finans bölümünü GÖRÜR ve rapor/belge İNDİRİR; hiçbir kaydı değiştiremez, başka panel sayfası açamaz.
+ */
+export type PanelRolu = 'yonetici' | 'muhasebeci';
+export function muhasebeciParolaDogruMu(girilen: string): boolean {
+  const dogru = ortam('MUHASEBECI_PAROLA');
+  if (!dogru || dogru.length < 12 || dogru === ortam('YONETIM_PAROLA')) return false;
+  return crypto.timingSafeEqual(ozet(girilen), ozet(dogru));
+}
+/** Muhasebecinin açabileceği adresler: yalnız GET/HEAD ile finans sayfaları ve indirmeler; çıkış (POST) serbest. */
+export function muhasebeciIzinli(yol: string, yontem: string): boolean {
+  if (yol === '/yonetim/cikis') return yontem === 'POST';
+  if (yontem !== 'GET' && yontem !== 'HEAD') return false;
+  return yol === '/yonetim/finans' || yol.startsWith('/yonetim/finans/');
+}
+
 /* ---------- Çıkışta oturumu sunucuda da kapatma (denetim AUD-019) ----------
  * Her girişin kendine ait rastgele kimliği (jti) vardır. Çıkış yapılınca bu kimlik iptal listesine yazılır;
  * böylece kopyalanmış/çalınmış bir çerez, çıkıştan sonra 12 saat dolmadan da geçersiz olur.
@@ -60,21 +77,21 @@ async function oturumuIptalEt(jti: string, bitis: number): Promise<void> {
   if (error) console.error('[oturum] Çıkış kaydı yazılamadı:', error.message);
 }
 
-/** Çerez: y.<bitiş>.<oturum kimliği>.<imza> */
-function cozumle(deger: string | undefined): { bitis: number; jti: string } | undefined {
+/** Çerez: <rol: y yönetici | m muhasebeci>.<bitiş>.<oturum kimliği>.<imza> — rol harfi imzanın içinde, değiştirilemez */
+function cozumle(deger: string | undefined): { bitis: number; jti: string; rol: PanelRolu } | undefined {
   if (!deger || !yonetimHazirMi()) return undefined;
   const p = deger.split('.');
-  if (p.length !== 4 || p[0] !== 'y' || !/^[A-Za-z0-9_-]{16,32}$/.test(p[2]!)) return undefined;
+  if (p.length !== 4 || (p[0] !== 'y' && p[0] !== 'm') || !/^[A-Za-z0-9_-]{16,32}$/.test(p[2]!)) return undefined;
   const veri = `${p[0]}.${p[1]}.${p[2]}`;
   const a = Buffer.from(p[3]!), b = Buffer.from(imza(veri));
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return undefined;
   const bitis = Number(p[1]);
-  return bitis > Date.now() / 1000 ? { bitis, jti: p[2]! } : undefined;
+  return bitis > Date.now() / 1000 ? { bitis, jti: p[2]!, rol: p[0] === 'm' ? 'muhasebeci' : 'yonetici' } : undefined;
 }
 
-export function oturumAc(cerezler: AstroCookies, guvenli: boolean): void {
+export function oturumAc(cerezler: AstroCookies, guvenli: boolean, rol: PanelRolu = 'yonetici'): void {
   const bitis = Math.floor(Date.now() / 1000) + SURE_SN;
-  const veri = `y.${bitis}.${crypto.randomBytes(16).toString('base64url')}`;
+  const veri = `${rol === 'muhasebeci' ? 'm' : 'y'}.${bitis}.${crypto.randomBytes(16).toString('base64url')}`;
   cerezler.set(CEREZ, `${veri}.${imza(veri)}`, {
     httpOnly: true, sameSite: 'strict', secure: guvenli, path: '/', maxAge: SURE_SN,
   });
@@ -87,9 +104,13 @@ export async function oturumKapat(cerezler: AstroCookies): Promise<void> {
 }
 
 export async function oturumGecerli(deger: string | undefined): Promise<boolean> {
+  return (await oturumRolu(deger)) !== undefined;
+}
+/** Geçerli oturumun rolü (yoksa undefined) */
+export async function oturumRolu(deger: string | undefined): Promise<PanelRolu | undefined> {
   const o = cozumle(deger);
-  if (!o) return false;
-  return !(o.jti in (await iptalListesi()));
+  if (!o) return undefined;
+  return o.jti in (await iptalListesi()) ? undefined : o.rol;
 }
 
 /**

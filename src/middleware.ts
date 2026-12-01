@@ -1,7 +1,7 @@
 import { defineMiddleware } from 'astro:middleware';
 import { Katalog } from './lib/katalog';
 import { magazaOku, magazaYedektenMi, satisAdetleri } from './lib/depo';
-import { CEREZ, girisYolu, oturumGecerli } from './lib/oturum';
+import { CEREZ, girisYolu, muhasebeciIzinli, oturumRolu } from './lib/oturum';
 import { PAYTR_BILDIRIM, PAYTR_ORIGIN } from './lib/paytr';
 import { panelRozetiOku } from './lib/panelRozet';
 
@@ -33,8 +33,11 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     }
   }
 
-  const yonetici = await oturumGecerli(ctx.cookies.get(CEREZ)?.value);
-  ctx.locals.yonetici = yonetici;
+  const rol = await oturumRolu(ctx.cookies.get(CEREZ)?.value);
+  const yonetici = rol !== undefined;
+  // Muhasebeci yalnız finansı görür: taslak ürün önizlemesi gibi yönetici ayrıcalıkları ona açılmaz
+  ctx.locals.yonetici = rol === 'yonetici';
+  ctx.locals.rol = rol;
 
   // Gizli giriş adresi (YONETIM_GIRIS_YOLU): giriş sayfası yalnızca bu adreste açılır.
   const gizliGiris = girisYolu();
@@ -54,6 +57,13 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     return ctx.redirect(`/yonetim/giris?d=${encodeURIComponent(yol)}`);
   }
 
+  if (panel && rol === 'muhasebeci' && !muhasebeciIzinli(yol, ctx.request.method)) {
+    if (yol.startsWith('/api/') || ctx.request.method !== 'GET') return new Response('Muhasebeci hesabı yalnız finans kayıtlarını görüntüleyebilir.', { status: 403 });
+    return ctx.redirect('/yonetim/finans');
+  }
+  // Buradan sonra yönetici ayrıcalıkları (taslak ürün, bakım modu atlama, ölçüm dışı) yalnız işletme sahibine
+  const sahip = rol === 'yonetici';
+
   if (!yol.startsWith('/medya/') && !yol.startsWith('/jpg/') && !yol.startsWith('/_')) {
     // Taslak ürünler: yalnızca yönetici giriş yapmışken görünür (canlıda önizleme)
     // "Müşteri gibi gör" açıkken örnek (taslak) ürünler yönetici için de gizlenir
@@ -66,7 +76,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       || yol === '/urun-akisi.xml' || yol === '/urun-akisi-jpg.xml';
     const vitrin = yol === '/' || yol === '/urunler' || yol === '/setler'
       || yol.startsWith('/urun/') || yol.startsWith('/kategori/');
-    const guncelKatalogGerekli = katalogDosyasi || (vitrin && (!yonetici || musteriGorunumu));
+    const guncelKatalogGerekli = katalogDosyasi || (vitrin && (!sahip || musteriGorunumu));
     const [magaza, satislar] = await Promise.all([
       magazaOku().catch((hata: unknown) => {
         if (!guncelKatalogGerekli) throw hata;
@@ -83,14 +93,14 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       ortakBasliklar(yanit);
       return yanit;
     }
-    const katalog = new Katalog(magaza, satislar, !musteriGorunumu && yonetici);
+    const katalog = new Katalog(magaza, satislar, !musteriGorunumu && sahip);
     ctx.locals.katalog = katalog;
 
     // Tadilat (bakım) modu: müşterilere bakım sayfasını gösterir; yönetici siteyi gezmeye ve düzenlemeye devam edebilir
     const t = katalog.site.tadilat;
     if (t.aktif && !panel && yol !== '/tadilat' && !yol.startsWith('/img/') && !yol.startsWith('/favicon')) {
       const takipIzinli = t.siparisTakipAcik && (yol === '/siparis-takip' || yol.startsWith('/siparis/'));
-      const yoneticiSerbest = yonetici && !musteriGorunumu;
+      const yoneticiSerbest = sahip && !musteriGorunumu;
       if (!takipIzinli && !yoneticiSerbest) {
         if (yol.startsWith('/api/')) {
           return Response.json(

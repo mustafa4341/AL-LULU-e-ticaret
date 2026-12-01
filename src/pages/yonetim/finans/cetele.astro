@@ -1,0 +1,182 @@
+---
+import Yonetim from '../../../layouts/Yonetim.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import FinansNav from '../../../components/yonetim/FinansNav.astro';
+import { magazaOku, siparisleriOku } from '../../../lib/depo';
+import { finansGunu, finansPara, gecerliGun } from '../../../lib/finans';
+import { finansOku, gunKapat, gunRevizeOnayla } from '../../../lib/finansDepo';
+import { metin } from '../../../lib/form';
+import { CETELE_TUR_ADLARI, ceteleHareketleri, gunSonu, revizyon, type GunSonu } from '../../../lib/onMuhasebe';
+import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
+import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, satisDefteri, type DefterKanali } from '../../../lib/satisDefteri';
+
+/**
+ * Günlük çetele: o günün bütün finans hareketleri (satış, gider, alış faturası, ödeme, tahsilat) tek listede,
+ * gün sonu özeti ve günü kapatma. Kapanıştan sonra gelen kayıtlar kaybolmaz; gün "revize edildi" görünür.
+ */
+const q = Astro.url.searchParams;
+const bugun = finansGunu();
+const gun = gecerliGun(q.get('gun') ?? '') && q.get('gun')! <= bugun ? q.get('gun')! : bugun;
+const kaydir = (g: string, n: number) => new Date(Date.parse(g + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
+const LISTE_GUN = 14;
+const listeBas = kaydir(gun, -(LISTE_GUN - 1));
+let hatalar: string[] = [];
+
+const [magaza, web, py, envanter] = await Promise.all([
+  magazaOku(), siparisleriOku(), pazaryeriSiparisleriOku().catch(() => { hatalar.push('Pazaryeri siparişleri okunamadı; yalnız web gösteriliyor.'); return []; }),
+  envanterAyarlariOku().catch(() => undefined),
+]);
+const hesapla = async () => {
+  const finans = await finansOku();
+  const defter = satisDefteri({ webSiparisleri: web, pazaryeriSiparisleri: py, magaza, finans, envanter, bas: listeBas, son: gun });
+  const gunHesabi = (g: string) => {
+    const d = defter.filter((r) => r.gun === g);
+    const h = ceteleHareketleri(finans, d, g, g);
+    return { defter: d, hareketler: h, ozet: gunSonu(h, d) };
+  };
+  return { finans, gunHesabi };
+};
+
+if (Astro.request.method === 'POST') {
+  const f = await Astro.request.formData();
+  try {
+    const hedef = metin(f, 'gun');
+    if (!gecerliGun(hedef) || hedef > bugun) throw new Error('Geçersiz gün.');
+    const { gunHesabi } = await hesapla();
+    const ozet = gunHesabi(hedef).ozet as unknown as Record<string, number>;
+    if (metin(f, 'eylem') === 'kapat') await gunKapat(hedef, ozet, metin(f, 'not'));
+    else if (metin(f, 'eylem') === 'revize') await gunRevizeOnayla(hedef, ozet);
+    else throw new Error('Geçersiz işlem.');
+    return Astro.redirect('/yonetim/finans/cetele?gun=' + hedef + '&ok=' + encodeURIComponent(metin(f, 'eylem') === 'kapat' ? 'Gün kapatıldı.' : 'Yeni rakamlar onaylandı.'), 303);
+  } catch (e) {
+    hatalar = [e instanceof Error ? e.message : 'İşlem yapılamadı.'];
+  }
+}
+
+const { finans, gunHesabi } = await hesapla();
+const secili = gunHesabi(gun);
+const kapanis = finans.kapaliGunler.find((k) => k.gun === gun);
+const farklar = kapanis ? revizyon(kapanis, secili.ozet) : [];
+const gecmis = Array.from({ length: LISTE_GUN }, (_, i) => kaydir(gun, -i)).map((g) => {
+  const o = gunHesabi(g).ozet;
+  const k = finans.kapaliGunler.find((x) => x.gun === g);
+  return { gun: g, ozet: o, kapanis: k, revize: k ? revizyon(k, o).length > 0 : false };
+});
+const ALAN_ADI: Record<keyof GunSonu, string> = {
+  siparis: 'Sipariş', adet: 'Satılan adet', satis: 'Satış', urunKari: 'Ürün satış kârı', gider: 'Giderler', faaliyetKari: 'Faaliyet kârı',
+  nakitGiris: 'Nakit girişi', nakitCikis: 'Nakit çıkışı', alis: 'Ürün alışı', eksikSatir: 'Eksik bilgili satış', belgesizGider: 'Belgesiz gider',
+};
+const PARA_ALANI = new Set<keyof GunSonu>(['satis', 'urunKari', 'gider', 'faaliyetKari', 'nakitGiris', 'nakitCikis', 'alis']);
+const deger = (a: keyof GunSonu, n: number) => PARA_ALANI.has(a) ? isaretli(n) : String(n);
+const isaretli = (n?: number) => n === undefined ? '—' : (n < 0 ? '−' : '') + finansPara(Math.abs(n));
+const yaz = (g: string) => new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(g + 'T00:00:00Z'));
+const o = secili.ozet;
+---
+<Yonetim baslik="Günlük Çetele" altBaslik="Günün bütün para hareketleri, gün sonu özeti ve gün kapanışı." aktif="finans" genis basari={q.get('ok')} {hatalar}>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <a class="btn btn--cizgi" href={'/yonetim/finans?sekme=giderler&yeni=reklam#gider-form-kart'}><PIkon ad="arti" boyut={16} />Gider</a>
+    <a class="btn btn--cizgi" href="/yonetim/finans/alis?yeni=1#fatura-form"><PIkon ad="fatura" boyut={16} />Alış faturası</a>
+    <a class="btn btn--cizgi" href="/yonetim/finans/hakedis"><PIkon ad="banka" boyut={16} />Tahsilat</a>
+    <a class="btn btn--cizgi" href="/yonetim/finans/alis?sekme=cari"><PIkon ad="cuzdan" boyut={16} />Tedarikçi ödemesi</a>
+  </div>
+  <FinansNav aktif="cetele" />
+
+  <div class="ct-gun">
+    <a class="y-icon-button" href={'?gun=' + kaydir(gun, -1)} aria-label="Önceki gün">‹</a>
+    <h2>{yaz(gun)}</h2>
+    {gun < bugun ? <a class="y-icon-button" href={'?gun=' + kaydir(gun, 1)} aria-label="Sonraki gün">›</a> : <span class="y-icon-button" aria-hidden="true" style="opacity:.3">›</span>}
+    <form method="get" class="ct-tarih"><input type="date" name="gun" value={gun} max={bugun} /><button class="btn btn--cizgi btn--kucuk">Git</button></form>
+    {kapanis
+      ? <span class:list={['y-chip', farklar.length ? 'y-chip--turuncu' : 'y-chip--yesil']}>{farklar.length ? 'Kapandı · sonradan değişti' : 'Gün kapalı'}</span>
+      : <span class="y-chip y-chip--gri">Açık</span>}
+  </div>
+
+  <section class="ct-kartlar">
+    <div class="ct-kart"><span>Satış</span><strong>{finansPara(o.satis)}</strong><small>{o.siparis} sipariş · {o.adet} adet</small></div>
+    <div class:list={['ct-kart', { 'ct-kart--zarar': o.urunKari < 0 }]}><span>Ürün satış kârı</span><strong>{isaretli(o.urunKari)}</strong><small>KDV hariç{o.eksikSatir ? ` · ${o.eksikSatir} satış eksik bilgili` : ''}</small></div>
+    <div class="ct-kart"><span>Giderler</span><strong>{isaretli(-o.gider)}</strong><small>Reklam, paket, diğer (KDV hariç)</small></div>
+    <div class:list={['ct-kart', 'ct-kart--vurgu', { 'ct-kart--zarar': o.faaliyetKari < 0 }]}><span>Günün faaliyet kârı</span><strong>{isaretli(o.faaliyetKari)}</strong><small>Tahmini; ekstreler gelince kesinleşir</small></div>
+    <div class="ct-kart"><span>Nakit girişi / çıkışı</span><strong>{finansPara(o.nakitGiris)} / {finansPara(o.nakitCikis)}</strong><small>Tahsilat · gider ve tedarikçi ödemeleri</small></div>
+    {o.alis > 0 && <div class="ct-kart"><span>Ürün alışı (stok, borç)</span><strong>{finansPara(o.alis)}</strong><small>Gider değil</small></div>}
+  </section>
+
+  {kapanis && farklar.length > 0 && (
+    <section class="y-uyari ct-revize">
+      <strong>Bu gün {new Date(kapanis.kapanis).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })} tarihinde kapatıldı; sonra gelen kayıtlarla rakamlar değişti:</strong>
+      <ul>{farklar.map((x) => <li>{ALAN_ADI[x.alan]}: {deger(x.alan, x.kapanis)} → <strong>{deger(x.alan, x.simdi)}</strong></li>)}</ul>
+      <p>Eski kayıtlar silinmedi; geç gelen ekstre, iade veya gider bu günü düzeltti.</p>
+      <form method="post"><input type="hidden" name="eylem" value="revize" /><input type="hidden" name="gun" value={gun} /><button class="btn btn--cizgi btn--kucuk">Yeni rakamları onayla</button></form>
+    </section>
+  )}
+
+  <section class="y-kart">
+    <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> Hareketler ({secili.hareketler.length})</h2><p class="y-kart__alt">Kâr sütunu KDV hariçtir; nakit sütunu paranın hesaba girip çıktığı tutardır. Alış faturası borç olarak görünür, gider değildir.</p></div></div>
+    {secili.hareketler.length ? (
+      <div class="y-tablo-kap">
+        <table class="y-tablo ct-tablo">
+          <thead><tr><th>Tür</th><th>Kanal · Belge</th><th>Açıklama</th><th class="y-sayi">Kâra etkisi</th><th class="y-sayi">Nakit</th><th class="y-sayi">Borç</th><th>Durum</th></tr></thead>
+          <tbody>
+            {secili.hareketler.map((h) => (
+              <tr>
+                <td data-etiket="Tür">{CETELE_TUR_ADLARI[h.tur]}</td>
+                <td data-etiket="Kanal">{h.kanal ? (DEFTER_KANAL_ADLARI[h.kanal as DefterKanali] ?? h.kanal) : ''}{h.siparisNo && <small class="ct-alt">{h.siparisNo}</small>}{h.belge && <small class="ct-alt">📎 {h.belge}</small>}</td>
+                <td data-etiket="Açıklama">{h.href ? <a class="y-link" href={h.href}>{h.aciklama}</a> : h.aciklama}</td>
+                <td data-etiket="Kâr" class:list={['y-sayi', { 'ct-eksi': (h.kar ?? 0) < 0 }]}>{h.kar === undefined ? (h.tur === 'satis' ? 'Eksik' : '—') : isaretli(h.kar)}</td>
+                <td data-etiket="Nakit" class="y-sayi">{h.nakit === undefined ? '—' : isaretli(h.nakit)}</td>
+                <td data-etiket="Borç" class="y-sayi">{h.borc === undefined ? '—' : isaretli(h.borc)}</td>
+                <td data-etiket="Durum">{h.durum ? <span class:list={['y-chip', h.durum === 'kesin' ? 'y-chip--yesil' : h.durum === 'eksik' ? 'y-chip--kirmizi' : 'y-chip--gri']}>{DEFTER_DURUM_ADLARI[h.durum as 'kesin']}</span> : ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ) : <p class="y-bos">Bu gün için finans hareketi yok.</p>}
+  </section>
+
+  {!kapanis && (
+    <form method="post" class="y-kart ct-kapat">
+      <input type="hidden" name="eylem" value="kapat" /><input type="hidden" name="gun" value={gun} />
+      <div><strong>Günü kapat</strong><p class="y-kart__alt">Gün sonu rakamları saklanır. Sonradan gelen kayıtlar (ekstre, iade) silinmez; gün “sonradan değişti” olarak işaretlenir ve farkı görürsünüz.</p></div>
+      <input name="not" maxlength="300" placeholder="Not (isteğe bağlı)" />
+      <button class="btn btn--sepet" type="submit" data-onayla={yaz(gun) + ' kapatılsın mı?'}><PIkon ad="takvim-tik" boyut={17} />Günü kapat</button>
+    </form>
+  )}
+
+  <section class="y-kart">
+    <div class="y-kart__bas"><div><h2><PIkon ad="takvim" /> Son {LISTE_GUN} gün</h2></div></div>
+    <div class="y-tablo-kap">
+      <table class="y-tablo">
+        <thead><tr><th>Gün</th><th class="y-sayi">Satış</th><th class="y-sayi">Ürün kârı</th><th class="y-sayi">Faaliyet kârı</th><th class="y-sayi">Nakit giriş</th><th class="y-sayi">Nakit çıkış</th><th>Durum</th></tr></thead>
+        <tbody>{gecmis.map((g) => (
+          <tr>
+            <td data-etiket="Gün"><a class="y-link" href={'?gun=' + g.gun}>{g.gun.split('-').reverse().join('.')}</a></td>
+            <td data-etiket="Satış" class="y-sayi">{finansPara(g.ozet.satis)}</td>
+            <td data-etiket="Ürün kârı" class="y-sayi">{isaretli(g.ozet.urunKari)}</td>
+            <td data-etiket="Faaliyet kârı" class="y-sayi">{isaretli(g.ozet.faaliyetKari)}</td>
+            <td data-etiket="Nakit giriş" class="y-sayi">{finansPara(g.ozet.nakitGiris)}</td>
+            <td data-etiket="Nakit çıkış" class="y-sayi">{finansPara(g.ozet.nakitCikis)}</td>
+            <td data-etiket="Durum">{g.kapanis ? <span class:list={['y-chip', g.revize ? 'y-chip--turuncu' : 'y-chip--yesil']}>{g.revize ? 'Sonradan değişti' : 'Kapalı'}</span> : <span class="muted">Açık</span>}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  </section>
+</Yonetim>
+
+<style>
+  .ct-gun { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .ct-gun h2 { margin: 0; font-size: 18px; }
+  .ct-tarih { display: flex; gap: 6px; margin-left: auto; }
+  .ct-kartlar { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .ct-kart { background: var(--y-kart, #fff); border: 1px solid var(--y-cizgi, #e6e1d8); border-radius: 12px; padding: 12px 14px; display: grid; gap: 4px; }
+  .ct-kart span, .ct-kart small { font-size: 12.5px; color: var(--y-soluk, #6b665e); }
+  .ct-kart strong { font-size: 19px; font-variant-numeric: tabular-nums; }
+  .ct-kart--vurgu { border-color: #2f7a4f; background: #f1f8f3; }
+  .ct-kart--zarar { border-color: #b3261e; background: #fdf1f0; }
+  .ct-kart--zarar strong { color: #b3261e; }
+  .ct-alt { display: block; font-size: 11.5px; color: var(--y-soluk, #6b665e); }
+  .ct-eksi { color: #b3261e; }
+  .ct-revize ul { margin: 6px 0; padding-left: 18px; }
+  .ct-kapat { display: grid; grid-template-columns: 1fr minmax(160px, 260px) auto; gap: 12px; align-items: center; margin: 14px 0; }
+  @media (max-width: 720px) { .ct-kapat { grid-template-columns: 1fr; } .ct-tarih { margin-left: 0; } }
+</style>

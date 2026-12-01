@@ -421,13 +421,17 @@ export function webKazancHesapla(
   }
   if (s.kargo > 0) agirlikliHaricSatis += Math.round((s.kargo * 100 * 100) / 120);
   const kargoMaliyeti = kargoUcreti(kargoFirmasi || 'aras', Math.max(1, toplamDesi || 3));
+  // Sanal POS (PayTR) komisyonu: Finans › Hakediş ayarlarındaki oran (KDV hariç) + işlem başı sabit; girilmediyse 0 ve notla belirtilir
+  const posOran = finans?.onMuhasebe.posOranBp;
+  const posNet = posOran === undefined ? 0 : Math.round((musteriOdedigi * posOran) / 10_000) + (finans?.onMuhasebe.posSabit ?? 0);
+  const posDahil = Math.round(posNet * 1.2);
   const tahminiNetKar = !maliyetEksik && kargoMaliyeti !== undefined
-    ? agirlikliHaricSatis - kargoMaliyeti - urunMaliyeti
+    ? agirlikliHaricSatis - kargoMaliyeti - posNet - urunMaliyeti
     : undefined;
   return {
     musteriOdedigi,
     indirim,
-    komisyon: 0,
+    komisyon: posDahil,
     kargoKesintisi: kargoMaliyeti !== undefined ? Math.round(kargoMaliyeti * 1.2) : undefined,
     urunMaliyeti: maliyetEksik ? undefined : urunMaliyeti,
     maliyetEksik,
@@ -435,9 +439,10 @@ export function webKazancHesapla(
     tahminiNetKar,
     netMarj: tahminiNetKar !== undefined && agirlikliHaricSatis > 0 ? tahminiNetKar / agirlikliHaricSatis : undefined,
     kdvHaricGelir: agirlikliHaricSatis,
-    kesintiKdvHaric: kargoMaliyeti,
-    beklenenHakedis: musteriOdedigi,
+    kesintiKdvHaric: kargoMaliyeti === undefined ? undefined : kargoMaliyeti + posNet,
+    beklenenHakedis: musteriOdedigi - posDahil,
     kaynak: 'web-hesabi',
+    ...(posOran === undefined ? { not: 'PayTR komisyon oranı girilmedi; web kârına POS komisyonu dahil değil.' } : {}),
   };
 }
 

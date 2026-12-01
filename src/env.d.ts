@@ -2,6 +2,8 @@
 
 interface ImportMetaEnv {
   readonly YONETIM_PAROLA?: string;
+  /** İsteğe bağlı: muhasebecinin salt-okunur finans girişi (en az 12 karakter, yönetici parolasından farklı) */
+  readonly MUHASEBECI_PAROLA?: string;
   readonly OTURUM_GIZLI?: string;
   readonly SUPABASE_URL?: string;
   readonly SUPABASE_KEY?: string;
@@ -50,6 +52,8 @@ declare namespace App {
   interface Locals {
     katalog: import('./lib/katalog').Katalog;
     yonetici: boolean;
+    /** Panel oturumunun rolü: işletme sahibi ya da yalnız finansı görüntüleyen muhasebeci */
+    rol?: import('./lib/oturum').PanelRolu;
     vitrinOnizleme?: boolean;
     musteriGorunumu: boolean;
     /** Panelde yan menü sipariş sayısı (ara katmanda başlatılır, düzen bileşeninde beklenir) */

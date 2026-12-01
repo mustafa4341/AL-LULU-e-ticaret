@@ -1,0 +1,409 @@
+/**
+ * ÖN MUHASEBE — alış faturası, tedarikçi cari hesabı, hakediş/tahsilat, günlük çetele, gün kapanışı, KDV takibi ve görevler.
+ * Saf hesap fonksiyonları (veritabanına dokunmaz; kayıt işlemleri finansDepo.ts'de). Tutarlar kuruş, tam sayı.
+ *
+ * Temel ayrımlar (karıştırılmaz):
+ *  • Ürün alış faturası = stok + borç + indirilecek KDV. Gider DEĞİLDİR; ürün satılınca maliyeti satış defterinde düşülür.
+ *  • Tedarikçiye ödeme = nakit çıkışı + borç azalışı. İkinci kez maliyet/gider YAZILMAZ.
+ *  • Pazaryeri/banka tahsilatı = nakit girişi. Satış geliri DEĞİLDİR (gelir satış anında yazıldı).
+ *  • Reklam bakiyesi yükleme = nakit çıkışı (ön ödeme). Kâr yalnız "Reklam (harcanan)" ile azalır.
+ *  • Stopaj = vergi mahsubu; kârı değil hakedişi azaltır.
+ */
+import {
+  finansGunu, hakEdis, hbIsaretli, hbKayitGunu,
+  type AlisFaturasi, type AlisKalemi, type Finans, type GunKapanisi, type Gider,
+} from './finans';
+import { odendi } from './hepsiburadaFinans';
+import { defterToplami, FAALIYET_GIDERLERI, paylastir, urunKarliligi, type DefterSatiri } from './satisDefteri';
+import type { Magaza } from './sema';
+
+const GUN_MS = 86_400_000;
+
+/* ─────────────────────────── Alış faturası ─────────────────────────── */
+
+/** Kalemlerin KDV'sini ve toplamlarını yeniden hesaplar (formdan / XML'den gelen tutara körü körüne güvenilmez). */
+export function alisToplamla(kalemler: Omit<AlisKalemi, 'kdv' | 'toplamNet'>[], ekMaliyet = 0, ekMaliyetKdv = 0) {
+  const satirlar: AlisKalemi[] = kalemler.map((k) => {
+    const toplamNet = k.birimNet * k.adet;
+    return { ...k, toplamNet, kdv: Math.round((toplamNet * k.kdvOrani) / 100) };
+  });
+  const matrah = satirlar.reduce((t, k) => t + k.toplamNet, 0) + ekMaliyet;
+  const kdv = satirlar.reduce((t, k) => t + k.kdv, 0) + ekMaliyetKdv;
+  return { kalemler: satirlar, matrah, kdv, toplam: matrah + kdv };
+}
+
+/**
+ * Faturadaki her ürün kaleminin KDV hariç birim maliyeti. Tedarik kargosu gibi ek maliyet kalemlere
+ * tutar payına göre dağıtılır (kuruş kaybolmaz). Ürünle eşleşmeyen kalem dağıtıma girer ama maliyete işlenmez.
+ */
+export function birimMaliyetler(f: Pick<AlisFaturasi, 'kalemler' | 'ekMaliyet'>) {
+  const pay = paylastir(f.ekMaliyet, f.kalemler.map((k) => k.toplamNet));
+  return f.kalemler.map((k, i) => ({ urunId: k.urunId, ad: k.ad, adet: k.adet, birim: Math.round((k.toplamNet + pay[i]!) / k.adet) }));
+}
+
+/** Hareketli ağırlıklı ortalama: elde kalan stoğun maliyeti ile yeni partinin maliyeti birleşir. */
+export function ortalamaMaliyet(eldekiAdet: number, eldekiBirim: number | undefined, yeniAdet: number, yeniBirim: number) {
+  const eski = Math.max(0, eldekiAdet);
+  if (eldekiBirim === undefined || eski === 0) return yeniBirim;
+  return Math.round((eski * eldekiBirim + yeniAdet * yeniBirim) / (eski + yeniAdet));
+}
+
+/** Aynı tedarikçiden aynı numaralı ya da aynı ETTN'li fatura ikinci kez kaydedilmez. */
+export function mukerrerAlis(f: Pick<Finans, 'alisFaturalari'>, aday: { tedarikciId: string; no: string; ettn?: string; id?: string }) {
+  const no = aday.no.trim().toUpperCase();
+  return f.alisFaturalari.find((x) => x.id !== aday.id && x.durum !== 'iptal'
+    && ((aday.ettn && x.ettn && x.ettn.toLowerCase() === aday.ettn.toLowerCase()) || (x.tedarikciId === aday.tedarikciId && x.no.trim().toUpperCase() === no)));
+}
+
+/* UBL-TR (e-Fatura XML) okuyucu: yalnız ihtiyaç duyulan alanlar; ad alanı önekleri (cbc:, cac:) isteğe bağlı. */
+const etiket = (ad: string) => new RegExp(`<(?:[\\w-]+:)?${ad}\\b[^>]*>([\\s\\S]*?)</(?:[\\w-]+:)?${ad}>`, 'i');
+const tumu = (xml: string, ad: string) => [...xml.matchAll(new RegExp(`<(?:[\\w-]+:)?${ad}\\b[^>]*>([\\s\\S]*?)</(?:[\\w-]+:)?${ad}>`, 'gi'))].map((m) => m[1]!);
+const ilk = (xml: string | undefined, ad: string) => (xml ? etiket(ad).exec(xml)?.[1] : undefined);
+const metinCoz = (s?: string) => s?.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").trim() || undefined;
+const kurusCoz = (s?: string) => { const n = Number(metinCoz(s)); return Number.isFinite(n) ? Math.round(n * 100) : undefined; };
+
+export type UblTaslak = {
+  no?: string; ettn?: string; tarih?: string; vade?: string; tedarikciAdi?: string; vkn?: string;
+  kalemler: { ad: string; adet: number; birimNet: number; kdvOrani: number; kod?: string }[];
+  matrah?: number; kdv?: number; toplam?: number;
+};
+
+/** UBL-TR e-Fatura/e-Arşiv XML'inden alış faturası taslağı çıkarır. Okunamazsa hata fırlatır. */
+export function ublOku(xml: string): UblTaslak {
+  if (!/<(?:[\w-]+:)?Invoice\b/i.test(xml)) throw new Error('Dosya bir e-Fatura (UBL-TR) XML’i değil.');
+  // Yalnız faturanın kendi alanları: ek belge / imza bloklarını at
+  const govde = xml.replace(/<(?:[\w-]+:)?(AdditionalDocumentReference|Signature|UBLExtensions)\b[\s\S]*?<\/(?:[\w-]+:)?\1>/gi, '');
+  const tedarikci = ilk(govde, 'AccountingSupplierParty');
+  const vkn = tedarikci ? [...tedarikci.matchAll(/<(?:[\w-]+:)?ID\b[^>]*schemeID="(VKN|TCKN)"[^>]*>([^<]+)</gi)].map((m) => m[2]!.trim())[0] : undefined;
+  const tedarikciAdi = metinCoz(ilk(ilk(tedarikci, 'PartyName'), 'Name'))
+    ?? ([metinCoz(ilk(tedarikci, 'FirstName')), metinCoz(ilk(tedarikci, 'FamilyName'))].filter(Boolean).join(' ') || undefined);
+  const kalemler = tumu(govde, 'InvoiceLine').map((s) => {
+    const miktar = Number(metinCoz(ilk(s, 'InvoicedQuantity')) ?? '0');
+    const tutar = kurusCoz(ilk(s, 'LineExtensionAmount')) ?? 0;
+    const birim = kurusCoz(ilk(ilk(s, 'Price'), 'PriceAmount'));
+    const oran = Number(metinCoz(ilk(ilk(s, 'TaxSubtotal'), 'Percent')) ?? '20');
+    const item = ilk(s, 'Item');
+    const kod = metinCoz(ilk(ilk(item, 'SellersItemIdentification'), 'ID')) ?? metinCoz(ilk(ilk(item, 'StandardItemIdentification'), 'ID'))
+      ?? metinCoz(ilk(ilk(item, 'BuyersItemIdentification'), 'ID'));
+    const adet = Math.max(1, Math.round(miktar || 1));
+    return {
+      ad: (metinCoz(ilk(item, 'Name')) ?? metinCoz(ilk(item, 'Description')) ?? 'Kalem').slice(0, 200), adet,
+      birimNet: adet ? Math.round(tutar / adet) : birim ?? 0, kdvOrani: [0, 1, 10, 20].includes(oran) ? oran : 20, kod,
+    };
+  });
+  if (!kalemler.length) throw new Error('XML’de fatura kalemi bulunamadı.');
+  const toplamlar = ilk(govde, 'LegalMonetaryTotal');
+  const tarih = metinCoz(ilk(govde, 'IssueDate'));
+  const vade = metinCoz(ilk(ilk(govde, 'PaymentMeans'), 'PaymentDueDate')) ?? metinCoz(ilk(govde, 'DueDate'));
+  return {
+    no: metinCoz(ilk(govde, 'ID'))?.slice(0, 40), ettn: metinCoz(ilk(govde, 'UUID'))?.slice(0, 40),
+    tarih: tarih && /^\d{4}-\d{2}-\d{2}$/.test(tarih) ? tarih : undefined, vade: vade && /^\d{4}-\d{2}-\d{2}$/.test(vade) ? vade : undefined,
+    tedarikciAdi: tedarikciAdi?.slice(0, 160), vkn,
+    kalemler,
+    matrah: kurusCoz(ilk(toplamlar, 'TaxExclusiveAmount')),
+    kdv: kurusCoz(ilk(ilk(govde, 'TaxTotal'), 'TaxAmount')),
+    toplam: kurusCoz(ilk(toplamlar, 'PayableAmount')) ?? kurusCoz(ilk(toplamlar, 'TaxInclusiveAmount')),
+  };
+}
+
+/**
+ * Faturadaki kalem adını/kodunu katalog ürünüyle eşleştirir (SKU / kanal barkodu, sonra ad). Emin değilse boş bırakır.
+ * `barkodlar`: barkod → ürün kimliği (pazaryeri ilanlarından).
+ */
+export function urunEslestir(m: Pick<Magaza, 'urunler'>, kalem: { ad: string; kod?: string }, barkodlar: Map<string, string> = new Map()) {
+  const kod = kalem.kod?.trim().toLowerCase();
+  if (kod) {
+    const b = barkodlar.get(kod);
+    if (b) return b;
+    const u = m.urunler.find((x) => [x.sku, x.id].some((v) => typeof v === 'string' && v.trim().toLowerCase() === kod));
+    if (u) return u.id;
+  }
+  const sade = (s: string) => s.toLocaleLowerCase('tr').replace(/[^a-z0-9çğıöşü]+/g, ' ').trim();
+  const ad = sade(kalem.ad);
+  const adaylar = m.urunler.filter((u) => {
+    const kisa = sade(`${u.marka} ${u.kisaAd}`);
+    return kisa.length > 4 && (ad.includes(kisa) || kisa.includes(ad));
+  });
+  return adaylar.length === 1 ? adaylar[0]!.id : undefined;
+}
+
+/* ─────────────────────────── Tedarikçi cari hesabı ─────────────────────────── */
+
+export type CariSatiri = {
+  tedarikciId: string; ad: string; alis: number; odenen: number; kalan: number;
+  vadesiGecen: number; yaklasan?: { tarih: string; tutar: number }; faturaSayisi: number;
+};
+
+/** Onaylı faturalar borç, ödemeler alacak. Vadesi geçen borç: ödemeler önce eski faturaları kapatır (FIFO). */
+export function cariHesaplar(f: Pick<Finans, 'tedarikciler' | 'alisFaturalari' | 'tedarikciOdemeleri'>, bugun = finansGunu()): CariSatiri[] {
+  return f.tedarikciler.map((t) => {
+    const faturalar = f.alisFaturalari.filter((x) => x.tedarikciId === t.id && x.durum === 'onayli').sort((a, b) => (a.vade ?? a.tarih).localeCompare(b.vade ?? b.tarih));
+    const odenen = f.tedarikciOdemeleri.filter((x) => x.tedarikciId === t.id).reduce((s, x) => s + x.tutar, 0);
+    const alis = faturalar.reduce((s, x) => s + x.toplam, 0);
+    let kalanOdeme = odenen;
+    let vadesiGecen = 0;
+    let yaklasan: CariSatiri['yaklasan'];
+    for (const x of faturalar) {
+      const kapanan = Math.min(kalanOdeme, x.toplam);
+      kalanOdeme -= kapanan;
+      const acik = x.toplam - kapanan;
+      if (!acik) continue;
+      const vade = x.vade ?? x.tarih;
+      if (vade < bugun) vadesiGecen += acik;
+      else if (!yaklasan || vade < yaklasan.tarih) yaklasan = { tarih: vade, tutar: acik };
+      else if (vade === yaklasan.tarih) yaklasan.tutar += acik;
+    }
+    return { tedarikciId: t.id, ad: t.ad, alis, odenen, kalan: alis - odenen, vadesiGecen, yaklasan, faturaSayisi: faturalar.length };
+  }).sort((a, b) => b.kalan - a.kalan);
+}
+
+/* ─────────────────────────── Hakediş ve tahsilat ─────────────────────────── */
+
+export type HakedisKanali = 'trendyol' | 'hepsiburada' | 'web';
+export type HakedisOzeti = {
+  kanal: HakedisKanali;
+  /** Pazaryerinin "ödendi" dediği tutar (dönem) */
+  platformOdenen: number;
+  /** Henüz ödenmemiş, kesinleşmiş hakediş (ekstre/muhasebe kaydı var) */
+  bekleyenKesin: number;
+  /** Ekstresi gelmemiş satışların tahmini hakedişi */
+  bekleyenTahmini: number;
+  /** Bankaya geçtiği elle/CSV ile girilen tahsilat (dönem) */
+  tahsilat: number;
+  /** Tahsilat − platformun ödendi dediği (dönem). Sıfırdan farklıysa mutabakat gerekir. */
+  fark: number;
+  takvim: { tarih: string; tutar: number }[];
+};
+
+/**
+ * Kanal bazlı hakediş. Tahsilat geliri ARTIRMAZ: yalnız nakit tarafını gösterir.
+ * Trendyol: cari ekstrede ödeme emri (banka) tamamlanmış satır "ödendi"; HB: muhasebe kaydı durumu Paid.
+ */
+export function hakedisler(f: Finans, defter: DefterSatiri[], bas: string, son: string, bugun = finansGunu()): HakedisOzeti[] {
+  const aralikta = (g: string) => g >= bas && g <= son;
+  const tahsilat = (k: HakedisKanali) => f.tahsilatlar.filter((x) => x.kanal === k && aralikta(x.tarih)).reduce((t, x) => t + x.tutar, 0);
+  const tahmini = (k: HakedisKanali) => defter.filter((r) => r.kanal === k && r.durum !== 'kesin' && r.tur === 'satis').reduce((t, r) => t + (r.hakedis ?? 0), 0);
+
+  // Trendyol
+  let tyOdenen = 0, tyBekleyen = 0;
+  for (const x of f.trendyol) {
+    if (x.banka !== undefined) { if (aralikta(x.tarih)) tyOdenen += x.banka; }
+    else tyBekleyen += hakEdis(x);
+  }
+  // Hepsiburada
+  let hbOdenen = 0, hbBekleyen = 0;
+  const hbTakvim = new Map<string, number>();
+  for (const x of f.hepsiburada) {
+    const etki = hbIsaretli(x);
+    if (odendi(x)) { if (aralikta(hbKayitGunu(x))) hbOdenen += etki; continue; }
+    hbBekleyen += etki;
+    const v = x.vade?.slice(0, 10);
+    if (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) hbTakvim.set(v < bugun ? bugun : v, (hbTakvim.get(v < bugun ? bugun : v) ?? 0) + etki);
+  }
+  // Web (PayTR): satıcı hakedişi = müşterinin ödediği − POS komisyonu; ayrı ekstre yok, tahsilat elle/CSV
+  const webBeklenen = defter.filter((r) => r.kanal === 'web' && aralikta(r.gun)).reduce((t, r) => t + (r.hakedis ?? r.musteriOdedigi), 0);
+  const webTahsilat = tahsilat('web');
+
+  return [
+    { kanal: 'trendyol', platformOdenen: tyOdenen, bekleyenKesin: tyBekleyen, bekleyenTahmini: tahmini('trendyol'), tahsilat: tahsilat('trendyol'), fark: tahsilat('trendyol') - tyOdenen, takvim: [] },
+    { kanal: 'hepsiburada', platformOdenen: hbOdenen, bekleyenKesin: hbBekleyen, bekleyenTahmini: tahmini('hepsiburada'), tahsilat: tahsilat('hepsiburada'), fark: tahsilat('hepsiburada') - hbOdenen,
+      takvim: [...hbTakvim].sort(([a], [b]) => a.localeCompare(b)).map(([tarih, tutar]) => ({ tarih, tutar })) },
+    { kanal: 'web', platformOdenen: webTahsilat, bekleyenKesin: Math.max(0, webBeklenen - webTahsilat), bekleyenTahmini: 0, tahsilat: webTahsilat, fark: 0, takvim: [] },
+  ];
+}
+
+/** Banka CSV satırını (tarih;açıklama;tutar) tahsilat adayına çevirir. Açıklamadan kanal tahmin edilir; eksi tutarlar alınmaz. */
+export function bankaCsvOku(satirlar: string[][]) {
+  const sonuc: { tarih: string; tutar: number; aciklama: string; kanal: 'trendyol' | 'hepsiburada' | 'web' | 'diger' }[] = [];
+  for (const r of satirlar) {
+    if (r.length < 2) continue;
+    const tarihHam = r.find((h) => /^\d{1,2}[./-]\d{1,2}[./-]\d{4}$|^\d{4}-\d{2}-\d{2}$/.test(h.trim()))?.trim();
+    if (!tarihHam) continue;
+    const tarih = /^\d{4}/.test(tarihHam) ? tarihHam : tarihHam.split(/[./-]/).reverse().map((x) => x.padStart(2, '0')).join('-');
+    const tutarHam = [...r].reverse().find((h) => /^-?[\d.]+(,\d{1,2})?$|^-?[\d,]+(\.\d{1,2})?$/.test(h.trim().replace(/\s|TL|₺/g, '')));
+    if (!tutarHam) continue;
+    const t = tutarHam.trim().replace(/\s|TL|₺/g, '');
+    const sayi = t.includes(',') && (!t.includes('.') || t.lastIndexOf(',') > t.lastIndexOf('.')) ? Number(t.replace(/\./g, '').replace(',', '.')) : Number(t.replace(/,/g, ''));
+    if (!Number.isFinite(sayi) || sayi <= 0) continue;
+    const aciklama = r.filter((h) => h !== tarihHam && h !== tutarHam).join(' ').trim().slice(0, 300);
+    const a = aciklama.toLocaleLowerCase('tr');
+    const kanal = /trendyol|dsm grup/.test(a) ? 'trendyol' : /hepsiburada|d-market|d market/.test(a) ? 'hepsiburada' : /paytr/.test(a) ? 'web' : 'diger';
+    sonuc.push({ tarih, tutar: Math.round(sayi * 100), aciklama, kanal });
+  }
+  return sonuc;
+}
+
+/* ─────────────────────────── Günlük çetele ─────────────────────────── */
+
+export type CeteleTuru =
+  | 'satis' | 'iade-kaybi' | 'gider' | 'reklam-bakiye' | 'alis-faturasi' | 'tedarikci-odemesi' | 'tahsilat' | 'pazaryeri-kesinti';
+export const CETELE_TUR_ADLARI: Record<CeteleTuru, string> = {
+  satis: 'Satış', 'iade-kaybi': 'İade/iptal kaybı', gider: 'Gider', 'reklam-bakiye': 'Reklam bakiyesi yükleme',
+  'alis-faturasi': 'Ürün alış faturası', 'tedarikci-odemesi': 'Tedarikçiye ödeme', tahsilat: 'Tahsilat (bankaya geçen)',
+  'pazaryeri-kesinti': 'Sipariş dışı pazaryeri kesintisi',
+};
+export type CeteleHareketi = {
+  anahtar: string; gun: string; zamanMs: number; tur: CeteleTuru; kanal?: string; aciklama: string; siparisNo?: string;
+  /** Kâra etkisi (KDV hariç, işaretli). Yoksa kârı etkilemez. */
+  kar?: number;
+  /** Nakde etkisi (işaretli). Yoksa nakit hareketi yok (ör. vadeli alış). */
+  nakit?: number;
+  /** Tedarikçi borcuna etkisi (+ borç artar) */
+  borc?: number;
+  kdv?: number;
+  durum?: string;
+  belge?: string;
+  href?: string;
+};
+
+const gunZamani = (g: string) => Date.parse(g + 'T12:00:00+03:00');
+const giderNet = (g: Pick<Gider, 'tutar' | 'kdv'>) => g.tutar - (g.kdv ?? 0);
+
+/** Bütün finans hareketleri tek listede (en yeni üstte). Satışlar satış defterinden gelir; kâr/nakit/borç etkileri ayrı sütunlarda. */
+export function ceteleHareketleri(f: Finans, defter: DefterSatiri[], bas: string, son: string): CeteleHareketi[] {
+  const aralikta = (g: string) => g >= bas && g <= son;
+  const h: CeteleHareketi[] = [];
+  for (const r of defter) {
+    if (!aralikta(r.gun)) continue;
+    h.push({
+      anahtar: 'd:' + r.anahtar, gun: r.gun, zamanMs: r.zamanMs, tur: r.tur, kanal: r.kanal, siparisNo: r.siparisNo,
+      aciklama: r.tur === 'satis' ? `${r.adet} × ${r.urunAdi}` : r.urunAdi, kar: r.netKar, kdv: r.saticiGeliri - r.kdvHaricGelir,
+      durum: r.durum, href: '/yonetim/finans/karlilik?gorunum=defter&baslangic=' + r.gun + '&bitis=' + r.gun,
+    });
+  }
+  const tedarikciAdi = new Map(f.tedarikciler.map((t) => [t.id, t.ad]));
+  for (const g of f.giderler) {
+    if (!aralikta(g.tarih)) continue;
+    const bakiye = g.kategori === 'reklam-bakiye';
+    // Ürün alım gideri (eski usul toplu kayıt), komisyon/hizmet ve web kargosu satış defterinde zaten var: kâra ikinci kez yazılmaz
+    const kara = (FAALIYET_GIDERLERI as readonly string[]).includes(g.kategori);
+    h.push({
+      anahtar: 'g:' + g.id, gun: g.tarih, zamanMs: gunZamani(g.tarih), tur: bakiye ? 'reklam-bakiye' : 'gider', aciklama: g.not || g.kategori,
+      kar: kara ? -giderNet(g) : undefined, nakit: -g.tutar, kdv: g.kdv, belge: g.ek?.ad, href: '/yonetim/finans?sekme=giderler&ay=' + g.tarih.slice(0, 7),
+    });
+  }
+  for (const x of f.alisFaturalari) {
+    if (x.durum !== 'onayli' || !aralikta(x.tarih)) continue;
+    h.push({
+      anahtar: 'a:' + x.id, gun: x.tarih, zamanMs: gunZamani(x.tarih), tur: 'alis-faturasi',
+      aciklama: `${tedarikciAdi.get(x.tedarikciId) ?? 'Tedarikçi'} · ${x.no} · ${x.kalemler.reduce((t, k) => t + k.adet, 0)} adet (stok)`,
+      borc: x.toplam, kdv: x.kdv, belge: x.ek?.ad, href: '/yonetim/finans/alis?fatura=' + x.id,
+    });
+  }
+  for (const o of f.tedarikciOdemeleri) {
+    if (!aralikta(o.tarih)) continue;
+    h.push({ anahtar: 'o:' + o.id, gun: o.tarih, zamanMs: gunZamani(o.tarih), tur: 'tedarikci-odemesi', aciklama: `${tedarikciAdi.get(o.tedarikciId) ?? 'Tedarikçi'}${o.not ? ' · ' + o.not : ''}`, nakit: -o.tutar, borc: -o.tutar, href: '/yonetim/finans/alis?sekme=cari' });
+  }
+  for (const t of f.tahsilatlar) {
+    if (!aralikta(t.tarih)) continue;
+    h.push({ anahtar: 't:' + t.id, gun: t.tarih, zamanMs: gunZamani(t.tarih), tur: 'tahsilat', kanal: t.kanal, aciklama: t.aciklama || 'Tahsilat', nakit: t.tutar, href: '/yonetim/finans/hakedis' });
+  }
+  // Siparişe bağlı olmayan Trendyol kesintileri (reklam, ceza, hizmet bedeli faturası…): kâra gider olarak yazılır
+  for (const x of f.trendyol) {
+    if (!x.id.startsWith('TY-K-') || !aralikta(x.tarih)) continue;
+    const dahil = x.komisyon + x.hizmet + x.kargo + x.diger;
+    if (!dahil) continue;
+    h.push({ anahtar: 'k:' + x.id, gun: x.tarih, zamanMs: gunZamani(x.tarih), tur: 'pazaryeri-kesinti', kanal: 'trendyol', aciklama: 'Trendyol sipariş dışı kesinti', kar: -Math.round(dahil / 1.2), kdv: dahil - Math.round(dahil / 1.2) });
+  }
+  return h.sort((a, b) => b.zamanMs - a.zamanMs || a.anahtar.localeCompare(b.anahtar));
+}
+
+/** Gün sonu özeti (bir ya da birden çok gün). Kapanışta bu rakamlar saklanır, sonra karşılaştırılır. */
+export function gunSonu(hareketler: CeteleHareketi[], defter: DefterSatiri[]) {
+  const satis = defterToplami(defter.filter((r) => r.tur === 'satis'));
+  const sum = (fn: (x: CeteleHareketi) => number | undefined) => hareketler.reduce((t, x) => t + (fn(x) ?? 0), 0);
+  return {
+    siparis: satis.siparis,
+    adet: satis.adet,
+    satis: satis.musteriOdedigi,
+    urunKari: defterToplami(defter).netKar,
+    gider: -sum((x) => (x.tur === 'gider' || x.tur === 'pazaryeri-kesinti') && x.kar !== undefined ? x.kar : 0),
+    faaliyetKari: sum((x) => x.kar),
+    nakitGiris: sum((x) => (x.nakit ?? 0) > 0 ? x.nakit : 0),
+    nakitCikis: -sum((x) => (x.nakit ?? 0) < 0 ? x.nakit : 0),
+    alis: sum((x) => x.tur === 'alis-faturasi' ? x.borc : 0),
+    eksikSatir: satis.eksikSatir,
+    belgesizGider: hareketler.filter((x) => x.tur === 'gider' && !x.belge).length,
+  };
+}
+export type GunSonu = ReturnType<typeof gunSonu>;
+
+/** Kapalı bir günün kapanıştaki rakamlarıyla bugünkü hesap farkı (geç gelen kayıt). Fark yoksa boş dizi. */
+export function revizyon(k: GunKapanisi, simdi: GunSonu) {
+  return (Object.keys(simdi) as (keyof GunSonu)[])
+    .filter((a) => k.ozet[a] !== undefined && k.ozet[a] !== simdi[a])
+    .map((a) => ({ alan: a, kapanis: k.ozet[a]!, simdi: simdi[a] }));
+}
+
+/* ─────────────────────────── KDV ve stopaj (tahmini takip) ─────────────────────────── */
+
+export type KdvAyi = {
+  ay: string;
+  /** Satış defterinden: satıcı satış bedelinin KDV'si (tahmini) */
+  hesaplananDefter: number;
+  /** Kesilen satış faturalarından (kayıtlıysa) */
+  hesaplananFatura: number;
+  faturaSayisi: number;
+  indirilecekAlis: number;
+  indirilecekKesinti: number;
+  indirilecekGider: number;
+  stopaj: number;
+  devreden: number;
+  odenecek: number;
+  sonrakineDevir: number;
+};
+
+/** Aylık KDV çalışma tablosu. Hesaplanan KDV, kesilen fatura varsa faturalardan; yoksa satış defterinden tahmin edilir. */
+export function kdvTablosu(f: Finans, defter: DefterSatiri[], aylar: string[]): KdvAyi[] {
+  let devir = 0;
+  return aylar.slice().sort().map((ay) => {
+    const ayda = (g: string) => g.slice(0, 7) === ay;
+    const satirlar = defter.filter((r) => ayda(r.gun));
+    const hesaplananDefter = satirlar.filter((r) => r.tur === 'satis').reduce((t, r) => t + (r.saticiGeliri - r.kdvHaricGelir), 0);
+    const faturalar = f.faturalar.filter((x) => !x.iptal && ayda(x.tarih));
+    const hesaplananFatura = faturalar.reduce((t, x) => t + x.kdv, 0);
+    const indirilecekAlis = f.alisFaturalari.filter((x) => x.durum === 'onayli' && ayda(x.tarih)).reduce((t, x) => t + x.kdv, 0);
+    const indirilecekKesinti = satirlar.reduce((t, r) => t + (r.kesintiKdvHaric === undefined ? 0 : r.komisyon + r.kargo + r.hizmet - r.kesintiKdvHaric), 0);
+    const indirilecekGider = f.giderler.filter((g) => ayda(g.tarih)).reduce((t, g) => t + (g.kdv ?? 0), 0);
+    const stopaj = satirlar.reduce((t, r) => t + r.stopaj, 0);
+    const hesaplanan = faturalar.length ? hesaplananFatura : hesaplananDefter;
+    const net = hesaplanan - indirilecekAlis - indirilecekKesinti - indirilecekGider - devir;
+    const sonuc = { ay, hesaplananDefter, hesaplananFatura, faturaSayisi: faturalar.length, indirilecekAlis, indirilecekKesinti, indirilecekGider, stopaj,
+      devreden: devir, odenecek: Math.max(0, net), sonrakineDevir: Math.max(0, -net) };
+    devir = sonuc.sonrakineDevir;
+    return sonuc;
+  });
+}
+
+/* ─────────────────────────── Yapılacak işler ─────────────────────────── */
+
+export type Gorev = { kod: string; seviye: 'kirmizi' | 'turuncu' | 'bilgi'; metin: string; href: string };
+
+/** Panelin sabah gösterdiği yapılacaklar. Çözülünce kendiliğinden kaybolur (kayıtlı görev yok, her açılışta hesaplanır). */
+export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'urunler'>, bugun = finansGunu(), sonEkstre?: string): Gorev[] {
+  const g: Gorev[] = [];
+  const satistaMaliyetsiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.maliyet === undefined);
+  if (satistaMaliyetsiz.length) g.push({ kod: 'maliyet', seviye: 'kirmizi', metin: `${satistaMaliyetsiz.length} yayındaki ürünün alış maliyeti girilmemiş`, href: '/yonetim/fiyatlar' });
+  const eksik = defter.filter((r) => r.durum === 'eksik');
+  if (eksik.length) g.push({ kod: 'eksik-satis', seviye: 'turuncu', metin: `${eksik.length} satışta maliyet/komisyon eksik; kârı hesaplanamadı`, href: '/yonetim/finans/karlilik?gorunum=defter' });
+  const zarar = urunKarliligi(defter.filter((r) => r.gun >= finansGunu(Date.now() - 30 * GUN_MS))).filter((u) => u.netKar < 0 && u.eksikSatir === 0);
+  if (zarar.length) g.push({ kod: 'zarar', seviye: 'kirmizi', metin: `Son 30 günde zararına satılan ürün: ${zarar.slice(0, 3).map((u) => u.urunAdi).join(', ')}${zarar.length > 3 ? '…' : ''}`, href: '/yonetim/finans/karlilik?baslangic=' + finansGunu(Date.now() - 29 * GUN_MS) + '&bitis=' + bugun });
+  const hedef = (f.onMuhasebe.hedefMarjBp ?? 1000) / 10_000;
+  const dusuk = urunKarliligi(defter.filter((r) => r.gun >= finansGunu(Date.now() - 30 * GUN_MS))).filter((u) => u.netKar >= 0 && u.marj !== undefined && u.marj < hedef);
+  if (dusuk.length) g.push({ kod: 'hedef', seviye: 'turuncu', metin: `${dusuk.length} ürün hedef kâr marjının (%${(hedef * 100).toLocaleString('tr-TR')}) altında satıldı`, href: '/yonetim/finans/karlilik' });
+  const faturasiz = new Set(defter.filter((r) => r.tur === 'satis' && r.gun >= finansGunu(Date.now() - 30 * GUN_MS)).map((r) => r.kanal + ':' + r.siparisNo));
+  for (const x of f.faturalar) if (!x.iptal) faturasiz.delete(x.kanal + ':' + x.siparisNo);
+  if (faturasiz.size) g.push({ kod: 'fatura', seviye: 'turuncu', metin: `Son 30 günde faturası kaydedilmemiş ${faturasiz.size} satış`, href: '/yonetim/finans/faturalar' });
+  const taslak = f.alisFaturalari.filter((x) => x.durum === 'taslak');
+  if (taslak.length) g.push({ kod: 'alis-taslak', seviye: 'turuncu', metin: `${taslak.length} alış faturası onay bekliyor (stok maliyetine işlenmedi)`, href: '/yonetim/finans/alis' });
+  const yedi = finansGunu(Date.now() + 7 * GUN_MS);
+  for (const c of cariHesaplar(f, bugun)) {
+    if (c.vadesiGecen > 0) g.push({ kod: 'vade-gecti:' + c.tedarikciId, seviye: 'kirmizi', metin: `${c.ad}: vadesi geçmiş borç`, href: '/yonetim/finans/alis?sekme=cari' });
+    else if (c.yaklasan && c.yaklasan.tarih <= yedi) g.push({ kod: 'vade:' + c.tedarikciId, seviye: 'turuncu', metin: `${c.ad}: ${c.yaklasan.tarih.split('-').reverse().join('.')} vadeli ödeme`, href: '/yonetim/finans/alis?sekme=cari' });
+  }
+  if (f.onMuhasebe.posOranBp === undefined && defter.some((r) => r.kanal === 'web')) g.push({ kod: 'pos', seviye: 'bilgi', metin: 'Web satışlarında PayTR komisyon oranı girilmedi; web kârı komisyonsuz hesaplanıyor', href: '/yonetim/finans/hakedis#ayarlar' });
+  const dun = finansGunu(Date.now() - GUN_MS);
+  if (!f.kapaliGunler.some((k) => k.gun === dun) && defter.some((r) => r.gun === dun)) g.push({ kod: 'gun', seviye: 'bilgi', metin: 'Dünün günü kapatılmadı', href: '/yonetim/finans/cetele?gun=' + dun });
+  if (sonEkstre && Date.parse(sonEkstre) < Date.now() - 3 * GUN_MS) g.push({ kod: 'ekstre', seviye: 'turuncu', metin: 'Trendyol finans verisi 3 günden eski; hakedişler güncel olmayabilir', href: '/yonetim/finans?sekme=trendyol' });
+  return g;
+}

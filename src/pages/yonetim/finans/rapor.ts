@@ -3,7 +3,7 @@ import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { GIDER_KATEGORILERI, donem, finansPara, kalanTutar, raporla, type Gider } from '../../../lib/finans';
 import { ARSIV_SINIRI, ekDosyasiOku, ekUzantisi, finansOku, saticiBilgisi } from '../../../lib/finansDepo';
 import { aylar, csvYaniti, dosyaYaniti, muhasebeTablolari, xlsxOlustur } from '../../../lib/finansDisari';
-import { zipOlustur } from '../../../lib/finansArsiv';
+import { csvOlustur, zipOlustur } from '../../../lib/finansArsiv';
 import { A4, donemOzetiSvg, type OzetSatiri } from '../../../lib/belgeSablon';
 import { logoDataUri, svgdenPdf } from '../../../lib/finansPdf';
 import { TRENDYOL_BASLIK } from '../../../lib/trendyolDosya';
@@ -71,7 +71,7 @@ export const GET: APIRoute = async ({ url }) => {
     });
     return dosyaYaniti(await svgdenPdf(svgler, A4.w, A4.h, 150), 'application/pdf', 'finans-ozeti-' + ad + '.pdf');
   }
-  const tablolar = muhasebeTablolari(f, siparisler, bas, son, pazaryeri, defter);
+  const tablolar = muhasebeTablolari(f, siparisler, bas, son, pazaryeri, defter, magaza);
   if (tur === 'excel') return dosyaYaniti(xlsxOlustur(tablolar), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'muhasebe-' + ad + '.xlsx');
   if (tur === 'zip') {
     const dosyalar: { ad: string; veri: Buffer }[] = [];
@@ -98,6 +98,24 @@ export const GET: APIRoute = async ({ url }) => {
       dosyalar.push({ ad: 'gider-fisleri/' + g.tarih + '_' + g.kategori + '_' + g.id.slice(0, 8) + '.' + ekUzantisi(g.ek!.tur), veri });
       if ((boyut += veri.length) > ARSIV_SINIRI) return asildi();
     }
+    // Alış faturaları (onaylı; PDF/görsel/XML)
+    const tedarikci = new Map(f.tedarikciler.map((t) => [t.id, t.ad]));
+    for (const x of f.alisFaturalari.filter((a) => a.ek && a.durum === 'onayli' && a.tarih >= bas && a.tarih <= son)) {
+      const veri = await ekDosyasiOku('alis', x.id);
+      if (!veri) continue;
+      dosyalar.push({ ad: 'alis-faturalari/' + temiz(`${x.tarih}_${tedarikci.get(x.tedarikciId) ?? 'tedarikci'}_${x.no}`) + '.' + ekUzantisi(x.ek!.tur), veri });
+      if ((boyut += veri.length) > ARSIV_SINIRI) return asildi();
+    }
+    // Eksik belge listesi: belgesiz giderler, dosyasız alış faturaları, faturası kaydedilmemiş satışlar
+    const faturali = new Set(f.faturalar.filter((x) => !x.iptal).map((x) => x.kanal + ':' + x.siparisNo));
+    const eksikler: (string | number)[][] = [
+      ['Tür', 'Tarih', 'Kayıt', 'Tutar (TL)', 'Eksik'],
+      ...r.giderler.filter((g) => !g.ek).map((g) => ['Gider', g.tarih, GIDER_KATEGORILERI[g.kategori] + ' · ' + g.not, g.tutar / 100, 'Fiş/fatura dosyası yok']),
+      ...f.alisFaturalari.filter((a) => a.durum === 'onayli' && !a.ek && a.tarih >= bas && a.tarih <= son).map((a) => ['Alış faturası', a.tarih, (tedarikci.get(a.tedarikciId) ?? '') + ' · ' + a.no, a.toplam / 100, 'Fatura dosyası yok']),
+      ...[...new Map(defter.filter((d) => d.tur === 'satis' && !faturali.has(d.kanal + ':' + d.siparisNo)).map((d) => [d.kanal + d.siparisNo, d] as const)).values()]
+        .map((d) => ['Satış', d.gun, d.kanal + ' · ' + d.siparisNo, '', 'Satış faturası sisteme kaydedilmedi']),
+    ];
+    dosyalar.push({ ad: 'eksik-belgeler.csv', veri: Buffer.from(csvOlustur(eksikler)) });
     // Arşivin içine Excel özeti de konur: muhasebeci tek dosyayla her şeyi alır
     dosyalar.push({ ad: 'muhasebe-' + ad + '.xlsx', veri: xlsxOlustur(tablolar) });
     return dosyaYaniti(zipOlustur(dosyalar), 'application/zip', 'muhasebe-arsivi-' + ad + '.zip');

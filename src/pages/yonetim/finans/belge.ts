@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { siparisleriOku } from '../../../lib/depo';
-import { belgeAyarKaydet, belgeGonderildi, belgeHazirla, belgeOku, belgeOnizle, finansOku, giderEki } from '../../../lib/finansDepo';
+import { alisEki, belgeAyarKaydet, belgeGonderildi, belgeHazirla, belgeOku, belgeOnizle, finansOku, giderEki } from '../../../lib/finansDepo';
 import { dosyaYaniti } from '../../../lib/finansDisari';
 import { siparisTuru, type BelgeTuru } from '../../../lib/finans';
 import { metin } from '../../../lib/form';
@@ -22,6 +22,11 @@ function ayarNesnesi(al: (ad: string) => string | null) {
 export const GET: APIRoute = async ({ url }) => {
   const q = url.searchParams;
   const id = q.get('id') ?? '';
+  if (q.get('ek') === 'alis') {
+    // XML tarayıcıda açılmaz (betik çalıştırma riski): her zaman indirilir
+    const a = await alisEki(id);
+    return a ? dosyaYaniti(a.veri, a.tur, a.ad, a.tur !== 'application/xml') : new Response('Dosya bulunamadı.', { status: 404 });
+  }
   if (q.get('ek') === 'gider') {
     const g = await giderEki(id);
     return g ? dosyaYaniti(g.veri, g.tur, g.ad, true) : new Response('Dosya bulunamadı.', { status: 404 });

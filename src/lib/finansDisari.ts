@@ -9,7 +9,10 @@ import type { Siparis } from './sema';
 import { iadeEdildi } from './siparisAkisi';
 import { odemeEtiketi } from './yonetimRapor';
 import { TRENDYOL_BASLIK } from './trendyolDosya';
-import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, faaliyetOzeti, urunKarliligi, type DefterSatiri } from './satisDefteri';
+import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, faaliyetOzeti, urunKarliligi, type DefterSatiri } from './satisDefteri';
+import { CETELE_TUR_ADLARI, cariHesaplar, ceteleHareketleri, kdvTablosu } from './onMuhasebe';
+import { TAHSILAT_KANALLARI } from './finans';
+import type { Magaza } from './sema';
 
 type Satirlar = (string | number)[][];
 const tl = (kurus: number) => kurus / 100;
@@ -34,7 +37,7 @@ export function aylar(bas: string, son: string) {
  * Muhasebeci tabloları. Satışlar ÖDEME tarihine, iade/iptaller GERİ ÖDEME tarihine göre listelenir;
  * böylece "Satışlar − İadeler" panelde görünen net satışla aynı çıkar.
  */
-export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string, son: string, pazaryeri: PazaryeriSiparisi[] = [], defter: DefterSatiri[] = []) => {
+export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string, son: string, pazaryeri: PazaryeriSiparisi[] = [], defter: DefterSatiri[] = [], magaza?: Pick<Magaza, 'urunler'>) => {
   const r = raporla(f, siparisler, bas, son, pazaryeri);
   const pySatirlari = pazaryeri
     .filter((s) => !Number.isNaN(Date.parse(s.tarih)) && aralikta(finansGunu(Date.parse(s.tarih)), bas, son))
@@ -99,8 +102,10 @@ export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string,
       ...pySatirlari,
     ] },
     { ad: 'Giderler', kod: 'giderler', satirlar: [
-      ['Tarih', 'Kategori', 'Açıklama', 'Tutar (TL)', 'Fiş/fatura eki', 'Kayıt no'],
-      ...r.giderler.slice().sort((a, b) => a.tarih.localeCompare(b.tarih)).map((x: Gider) => [x.tarih, GIDER_KATEGORILERI[x.kategori], x.not, tl(x.tutar), x.ek?.ad ?? 'Yok', x.id.slice(0, 8)]),
+      ['Tarih', 'Kategori', 'Açıklama', 'Tutar (TL, KDV dahil)', 'İçindeki KDV (TL)', 'KDV hariç (TL)', 'Kâra etkisi', 'Fiş/fatura eki', 'Kayıt no'],
+      ...r.giderler.slice().sort((a, b) => a.tarih.localeCompare(b.tarih)).map((x: Gider) => [x.tarih, GIDER_KATEGORILERI[x.kategori], x.not, tl(x.tutar),
+        x.kdv === undefined ? '' : tl(x.kdv), tl(x.tutar - (x.kdv ?? 0)), (FAALIYET_GIDERLERI as readonly string[]).includes(x.kategori) ? 'Faaliyet gideri' : 'Kârdan düşülmez (stok/ön ödeme/satış defterinde)',
+        x.ek?.ad ?? 'Yok', x.id.slice(0, 8)]),
     ] },
     { ad: 'Trendyol kesintileri', kod: 'trendyol', satirlar: [
       [...TRENDYOL_BASLIK, 'Stopaj (%1, vergiden mahsup)', 'Beklenen hakediş', 'Ödeme farkı'],
@@ -115,6 +120,7 @@ export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string,
       ['Belge no', 'Sipariş no', 'Kanal', 'Belge tarihi', 'Tür', 'Durum', 'Belge niteliği'],
       ...r.belge.map((x) => [x.belgeNo ?? '—', x.siparisNo, 'Web', saat.format(new Date(x.olusturma)), BELGE_TURLERI[x.tur], BELGE_DURUMLARI[x.durum], 'Mağaza belgesi (resmî fatura değildir)']),
     ] },
+    ...onMuhasebeTablolari(f, defter, bas, son, magaza),
   ];
 };
 
@@ -153,3 +159,51 @@ export function dosyaYaniti(veri: Uint8Array, tur: string, ad: string, onizle = 
   } });
 }
 export const csvYaniti = (satirlar: Satirlar, ad: string) => dosyaYaniti(csvOlustur(satirlar), 'text/csv; charset=utf-8', ad + '.csv');
+
+/** Ön muhasebe sayfaları: alış faturaları, cari, ödemeler, tahsilatlar, KDV, stok maliyeti, günlük çetele (panelle aynı hesap). */
+function onMuhasebeTablolari(f: Finans, defter: DefterSatiri[], bas: string, son: string, magaza?: Pick<Magaza, 'urunler'>) {
+  const ted = new Map(f.tedarikciler.map((t) => [t.id, t.ad]));
+  const ara = (g: string) => aralikta(g, bas, son);
+  const aylarListe = aylar(bas, son).map((a) => a.bas.slice(0, 7));
+  const tumAylar = [...new Set([...defter.map((r) => r.gun.slice(0, 7)), ...f.alisFaturalari.map((x) => x.tarih.slice(0, 7)), ...aylarListe])].sort();
+  const kdv = kdvTablosu(f, defter, tumAylar).filter((x) => aylarListe.includes(x.ay));
+  const DURUM = { taslak: 'Onay bekliyor (işlenmedi)', onayli: 'Onaylı', iptal: 'İptal' } as const;
+  return [
+    { ad: 'Alış faturaları', kod: 'alis-faturalari', satirlar: [
+      ['Fatura tarihi', 'Tedarikçi', 'Fatura no', 'ETTN', 'Vade', 'Kalem', 'Ürün', 'Adet', 'Birim (TL, KDV hariç)', 'KDV %', 'KDV (TL)', 'Tutar (TL, KDV hariç)', 'Durum'],
+      ...f.alisFaturalari.filter((x) => ara(x.tarih)).sort((a, b) => a.tarih.localeCompare(b.tarih)).flatMap((x) => [
+        ...x.kalemler.map((k) => [x.tarih, ted.get(x.tedarikciId) ?? '', x.no, x.ettn ?? '', x.vade ?? '', k.ad, k.urunId ?? 'Eşleşmedi', k.adet, tl(k.birimNet), k.kdvOrani, tl(k.kdv), tl(k.toplamNet), DURUM[x.durum]]),
+        ...(x.ekMaliyet ? [[x.tarih, ted.get(x.tedarikciId) ?? '', x.no, x.ettn ?? '', x.vade ?? '', 'Ek maliyet (ürünlere dağıtıldı)', '', '', '', '', tl(x.ekMaliyetKdv), tl(x.ekMaliyet), DURUM[x.durum]]] : []),
+        [x.tarih, ted.get(x.tedarikciId) ?? '', x.no, x.ettn ?? '', x.vade ?? '', 'FATURA TOPLAMI (KDV dahil ' + tl(x.toplam).toFixed(2) + ' TL)', '', '', '', '', tl(x.kdv), tl(x.matrah), DURUM[x.durum]],
+      ]),
+    ] },
+    { ad: 'Cari hesaplar', kod: 'cari', satirlar: [
+      ['Tedarikçi', 'Fatura sayısı', 'Toplam alış (TL)', 'Ödenen (TL)', 'Kalan borç (TL)', 'Vadesi geçen (TL)', 'Sıradaki vade', 'Sıradaki vade tutarı (TL)'],
+      ...cariHesaplar(f, son).map((c) => [c.ad, c.faturaSayisi, tl(c.alis), tl(c.odenen), tl(c.kalan), tl(c.vadesiGecen), c.yaklasan?.tarih ?? '', c.yaklasan ? tl(c.yaklasan.tutar) : '']),
+    ] },
+    { ad: 'Tedarikçi ödemeleri', kod: 'tedarikci-odemeleri', satirlar: [
+      ['Tarih', 'Tedarikçi', 'Yöntem', 'Tutar (TL)', 'Not'],
+      ...f.tedarikciOdemeleri.filter((o) => ara(o.tarih)).sort((a, b) => a.tarih.localeCompare(b.tarih)).map((o) => [o.tarih, ted.get(o.tedarikciId) ?? '', o.yontem, tl(o.tutar), o.not]),
+    ] },
+    { ad: 'Tahsilatlar', kod: 'tahsilatlar', satirlar: [
+      ['Tarih', 'Kanal', 'Tutar (TL)', 'Açıklama', 'Referans', 'Kaynak'],
+      ...f.tahsilatlar.filter((t) => ara(t.tarih)).sort((a, b) => a.tarih.localeCompare(b.tarih)).map((t) => [t.tarih, TAHSILAT_KANALLARI[t.kanal], tl(t.tutar), t.aciklama, t.referans ?? '', t.kaynak === 'csv' ? 'Banka dosyası' : 'Elle']),
+    ] },
+    { ad: 'KDV çalışma tablosu', kod: 'kdv', satirlar: [
+      ['Ay', 'Hesaplanan KDV (faturalardan, TL)', 'Kesilen fatura sayısı', 'Hesaplanan KDV (satış defterinden tahmini, TL)', 'İndirilecek: alış faturaları (TL)', 'İndirilecek: pazaryeri kesintileri (TL)', 'İndirilecek: giderler (TL)', 'Önceki aydan devir (TL)', 'Ödenecek (tahmini, TL)', 'Sonraki aya devir (TL)', 'Stopaj (TL, mahsup)'],
+      ...kdv.map((x) => [x.ay, tl(x.hesaplananFatura), x.faturaSayisi, tl(x.hesaplananDefter), tl(x.indirilecekAlis), tl(x.indirilecekKesinti), tl(x.indirilecekGider), tl(x.devreden), tl(x.odenecek), tl(x.sonrakineDevir), tl(x.stopaj)]),
+    ] },
+    ...(magaza ? [{ ad: 'Stok maliyeti', kod: 'stok', satirlar: [
+      ['Ürün', 'Stok adedi', 'Birim maliyet (TL, KDV hariç)', 'Stok maliyeti (TL)', 'Not'],
+      ...magaza.urunler.filter((u) => u.stok > 0).map((u) => {
+        const m = f.hbUrunler[u.id]?.maliyet;
+        return [`${u.marka} ${u.kisaAd}`, u.stok, m === undefined ? '' : tl(m), m === undefined ? '' : tl(m * u.stok), m === undefined ? 'Maliyet girilmedi' : ''];
+      }),
+    ] }] : []),
+    { ad: 'Günlük çetele', kod: 'cetele', satirlar: [
+      ['Gün', 'Tür', 'Kanal', 'Sipariş no', 'Açıklama', 'Kâra etkisi (TL, KDV hariç)', 'Nakit (TL)', 'Borç (TL)', 'KDV (TL)', 'Durum'],
+      ...ceteleHareketleri(f, defter, bas, son).slice().reverse().map((h) => [h.gun, CETELE_TUR_ADLARI[h.tur], h.kanal ?? '', h.siparisNo ?? '', h.aciklama,
+        h.kar === undefined ? '' : tl(h.kar), h.nakit === undefined ? '' : tl(h.nakit), h.borc === undefined ? '' : tl(h.borc), h.kdv === undefined ? '' : tl(h.kdv), h.durum ?? '']),
+    ] },
+  ];
+}

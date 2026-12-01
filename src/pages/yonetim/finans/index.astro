@@ -4,6 +4,7 @@ import PIkon from '../../../components/yonetim/PIkon.astro';
 import Ikon from '../../../components/Ikon.astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { faaliyetOzeti, satisDefteri } from '../../../lib/satisDefteri';
+import { cariHesaplar, gorevler, hakedisler, kdvTablosu } from '../../../lib/onMuhasebe';
 import { BELGE_DURUMLARI, BELGE_TURLERI, GIDER_KATEGORILERI, MANUEL_GIDER_KATEGORILERI, TRENDYOL_TUTARLARI, belgeGecerli, donem, finansGunu, finansPara, gecerliGun, hakEdis, kalanTutar, paraOku, raporla, type BelgeTuru, type Gider } from '../../../lib/finans';
 import { finansOku, giderEkle, giderGuncelle, giderSil, trendyolKaydet } from '../../../lib/finansDepo';
 import { aylar } from '../../../lib/finansDisari';
@@ -27,7 +28,11 @@ const giderGirdisi = (f: FormData) => {
   const kategori = metin(f, 'kategori') as Gider['kategori'];
   const tutar = paraOku(metin(f, 'tutar'));
   if (!gecerliGun(tarih) || !Object.hasOwn(GIDER_KATEGORILERI, kategori) || tutar <= 0) throw new Error('Tarih, kategori ve sıfırdan büyük bir tutar girin.');
-  return { tutar, tarih, kategori, not: metin(f, 'not').slice(0, 300) };
+  // İçindeki KDV yalnız girilirse ayrılır (belgesiz/KDV'siz giderden otomatik %20 ayrıştırılmaz)
+  const kdvHam = metin(f, 'kdv').trim();
+  const kdv = kdvHam ? paraOku(kdvHam) : undefined;
+  if (kdv !== undefined && kdv >= tutar) throw new Error('KDV tutarı gider tutarından küçük olmalı.');
+  return { tutar, tarih, kategori, not: metin(f, 'not').slice(0, 300), ...(kdv ? { kdv } : {}) };
 };
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
@@ -122,6 +127,13 @@ const buAyKar = faaliyetOzeti(
   satisDefteri({ webSiparisleri: tum, pazaryeriSiparisleri: pySiparisler, magaza, finans, envanter: envAyar, bas: bugun.slice(0, 7) + '-01', son: bugun }),
   finans.giderler, bugun.slice(0, 7) + '-01', bugun,
 );
+// Finansal durum ve yapılacaklar (dönemden bağımsız, şu an)
+const tumDefter = sekme === 'ozet' ? satisDefteri({ webSiparisleri: tum, pazaryeriSiparisleri: pySiparisler, magaza, finans, envanter: envAyar, son: bugun }) : [];
+const yapilacaklar = sekme === 'ozet' ? gorevler(finans, tumDefter, magaza, bugun, finans.trendyol.length ? finans.olaylar.filter((x) => x.islem.startsWith('trendyol-ice-aktar')).at(-1)?.tarih ?? '2000-01-01' : undefined) : [];
+const hakedisDurumu = sekme === 'ozet' ? hakedisler(finans, tumDefter, bugun.slice(0, 7) + '-01', bugun, bugun) : [];
+const bekleyenHakedis = hakedisDurumu.reduce((t, k) => t + k.bekleyenKesin + k.bekleyenTahmini, 0);
+const tedarikciBorcu = sekme === 'ozet' ? cariHesaplar(finans, bugun).reduce((t, c) => t + c.kalan, 0) : 0;
+const buAyKdv = sekme === 'ozet' ? kdvTablosu(finans, tumDefter, [...new Set([...tumDefter.map((r) => r.gun.slice(0, 7)), bugun.slice(0, 7)])]).find((x) => x.ay === bugun.slice(0, 7)) : undefined;
 const son6 = aylar(ayKaydir(-5) + '-01', ayDonemi.son).map((a) => ({
   ...a,
   r: raporla(finans, siparisler, a.bas, a.son, pySiparisler),
@@ -145,8 +157,8 @@ const giderToplam = giderler.reduce((t, g) => t + g.tutar, 0);
 const giderKategori = Object.entries(giderler.reduce((t, g) => ({ ...t, [g.kategori]: (t[g.kategori] ?? 0) + g.tutar }), {} as Record<string, number>)).sort((a, b) => b[1] - a[1]);
 const duzenlenen = finans.giderler.find((g) => g.id === q0.get('duzenle'));
 if (duzenlenen && !acikPencere) acikPencere = 'gider-duzenle';
-const duzenGider = acikPencere === 'gider-duzenle' && taslak ? { id: metin(taslak, 'id'), tarih: metin(taslak, 'tarih'), tutarYazi: metin(taslak, 'tutar'), kategori: metin(taslak, 'kategori'), not: metin(taslak, 'not') }
-  : duzenlenen ? { id: duzenlenen.id, tarih: duzenlenen.tarih, tutarYazi: (duzenlenen.tutar / 100).toFixed(2).replace('.', ','), kategori: duzenlenen.kategori, not: duzenlenen.not } : undefined;
+const duzenGider = acikPencere === 'gider-duzenle' && taslak ? { id: metin(taslak, 'id'), tarih: metin(taslak, 'tarih'), tutarYazi: metin(taslak, 'tutar'), kdvYazi: metin(taslak, 'kdv'), kategori: metin(taslak, 'kategori'), not: metin(taslak, 'not') }
+  : duzenlenen ? { id: duzenlenen.id, tarih: duzenlenen.tarih, tutarYazi: (duzenlenen.tutar / 100).toFixed(2).replace('.', ','), kdvYazi: duzenlenen.kdv === undefined ? '' : (duzenlenen.kdv / 100).toFixed(2).replace('.', ','), kategori: duzenlenen.kategori, not: duzenlenen.not } : undefined;
 
 const belgeler = [...finans.belgeler].sort((a, b) => b.olusturma.localeCompare(a.olusturma))
   .filter((b) => !aranan || ((b.belgeNo ?? '') + ' ' + b.siparisNo + ' ' + BELGE_TURLERI[b.tur]).toLocaleLowerCase('tr').includes(aranan));
@@ -181,7 +193,11 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
 
   <nav class="y-sekmeler y-finans-nav" aria-label="Finans bölümleri">
     <a href={'?sekme=ozet&ay=' + ay} aria-current={sekme === 'ozet' ? 'page' : undefined}>Finans Özeti</a>
+    <a href="/yonetim/finans/cetele">Günlük Çetele</a>
     <a href="/yonetim/finans/karlilik">Satış ve Kârlılık</a>
+    <a href="/yonetim/finans/alis">Alış ve Cari</a>
+    <a href="/yonetim/finans/hakedis">Hakediş ve Tahsilat</a>
+    <a href="/yonetim/finans/vergi">Vergi Merkezi</a>
     <a href="/yonetim/finans/faturalar">Faturalar (e-Arşiv)</a>
     <a href={'?sekme=giderler&ay=' + ay} aria-current={sekme === 'giderler' ? 'page' : undefined}>Dış Giderler</a>
     <a href="?sekme=belgeler" aria-current={sekme === 'belgeler' ? 'page' : undefined}>Koli Belgeleri</a>
@@ -214,6 +230,23 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
   </div>
 
   {sekme === 'ozet' && <>
+    <div class="fn-merkez">
+      <section class="y-kart fn-isler">
+        <h2><PIkon ad="zil" /> Bugün yapılacaklar</h2>
+        {yapilacaklar.length ? (
+          <ul>{yapilacaklar.map((g) => <li class:list={['fn-is', 'fn-is--' + g.seviye]}><a href={g.href}>{g.metin}</a></li>)}</ul>
+        ) : <p class="muted">Bekleyen finans işi yok.</p>}
+      </section>
+      <section class="y-kart fn-durum">
+        <h2><PIkon ad="banka" /> Finansal durum <small class="muted">· şu an</small></h2>
+        <dl>
+          <div><dt><a class="y-link" href="/yonetim/finans/hakedis">Pazaryerinde bekleyen hakediş</a></dt><dd>{finansPara(bekleyenHakedis)}</dd></div>
+          <div><dt><a class="y-link" href="/yonetim/finans/alis?sekme=cari">Tedarikçi borçları</a></dt><dd>{finansPara(tedarikciBorcu)}</dd></div>
+          <div><dt><a class="y-link" href="/yonetim/finans/vergi">Bu ay tahmini KDV</a></dt><dd>{finansPara(buAyKdv?.odenecek ?? 0)}</dd></div>
+          <div><dt><a class="y-link" href="/yonetim/finans/vergi">Bu ay kesilen stopaj (mahsup)</a></dt><dd>{finansPara(buAyKdv?.stopaj ?? 0)}</dd></div>
+        </dl>
+      </section>
+    </div>
     <div class="y-metrics y-metrics--finans">
       <a class="y-metric" href="/yonetim/siparisler?durum=tumu">
         <PIkon ad="trend" />
@@ -721,6 +754,7 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
                 <label class="y-alan">Tarih<input name="tarih" type="date" required max={bugun} value={duzenGider.tarih} /></label>
                 <label class="y-alan">Tutar (TL)<input name="tutar" inputmode="decimal" required value={duzenGider.tutarYazi} /></label>
               </div>
+              <label class="y-alan">İçindeki KDV (TL, faturalıysa)<input name="kdv" inputmode="decimal" placeholder="Boş: KDV'siz / belgesiz" value={duzenGider.kdvYazi} /></label>
               <label class="y-alan">Kategori<select name="kategori" required>{Object.entries(GIDER_KATEGORILERI).map(([id, ad]) => <option value={id} selected={duzenGider.kategori === id}>{ad}</option>)}</select></label>
               <label class="y-alan">Açıklama<input name="not" maxlength="300" value={duzenGider.not} placeholder="Ör. Kasım Yurtiçi Kargo faturası" /></label>
               <div class="y-modal__alt">
@@ -735,11 +769,13 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
                 <label class="y-alan">Tarih<input name="tarih" type="date" required max={bugun} value={String(acikPencere === 'gider-ekle' && taslak?.get('tarih') || (ay === bugun.slice(0, 7) ? bugun : ayDonemi.son))} /></label>
                 <label class="y-alan">Tutar (TL)<input name="tutar" inputmode="decimal" required placeholder="249,90" autocomplete="off" value={String(acikPencere === 'gider-ekle' ? taslak?.get('tutar') ?? '' : '')} /></label>
               </div>
+              <label class="y-alan">İçindeki KDV (TL, faturalıysa)<input name="kdv" inputmode="decimal" placeholder="Boş: KDV'siz / belgesiz" autocomplete="off" value={String(acikPencere === 'gider-ekle' ? taslak?.get('kdv') ?? '' : '')} />
+                <small class="muted">Faturadaki KDV'yi girin; kâr KDV hariç tutarla hesaplanır, KDV Vergi Merkezi'nde indirilecek KDV olur. Boş bırakırsanız KDV ayrıştırılmaz.</small></label>
               <label class="y-alan">Kategori
                 <select name="kategori" required>
                   {Object.entries(MANUEL_GIDER_KATEGORILERI).map(([id, ad]) => <option value={id} selected={(acikPencere === 'gider-ekle' ? taslak?.get('kategori') : q0.get('yeni')) === id}>{ad}</option>)}
                 </select>
-                <small class="muted">Pazaryeri komisyonu, kargo kesintisi ve satılan ürünlerin birim alış maliyeti otomatik hesaplanır; buraya yalnız reklam, koli, muhasebe gibi dış giderleri ekleyin.</small>
+                <small class="muted">Pazaryeri komisyonu, kargo kesintisi ve satılan ürünlerin alış maliyeti otomatik hesaplanır. Ürün alış faturalarını <a class="y-link" href="/yonetim/finans/alis">Alış Faturaları</a>’na girin (stok sayılır, gider değildir).</small>
               </label>
               <label class="y-alan">Açıklama<input name="not" maxlength="300" placeholder="Ör. Toptan porselen alımı / Kasım kargo faturası" value={String(acikPencere === 'gider-ekle' ? taslak?.get('not') ?? '' : '')} /></label>
               <label class="fn-dosya-kutu">
@@ -758,8 +794,8 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
         <section class="y-kart fn-baglanti-notu">
           <h3><PIkon ad="bilgi" boyut={16} /> Giderler nereye bağlanır?</h3>
           <ul>
-            <li><strong>Finans Özeti:</strong> Seçili ayın net web satışı ve pazaryeri hakedişinden düşülerek <em>Tahmini Kalan</em> tutarı hesaplar.</li>
-            <li><strong>Ürün Alış Maliyeti:</strong> Bu kategoride kayıt girdiğinizde “maliyet girilmedi” uyarısı kalkar ve gerçek net kazanç görünür.</li>
+            <li><strong>Faaliyet kârı:</strong> Reklam (harcanan), paketleme, hasar ve diğer giderler ürün satış kârından düşülür (KDV girildiyse KDV hariç tutar).</li>
+            <li><strong>Çift sayılmaz:</strong> Reklam bakiyesi yükleme, toplu mal alımı ve web kargo faturası kârı ikinci kez düşürmez; nakit çıkışı olarak Günlük Çetele’de görünür.</li>
             <li><strong>Muhasebe ZIP Paketi:</strong> Yüklediğiniz tüm fiş/fatura PDF ve fotoğrafları <a class="y-link" href="?sekme=raporlar">Raporlar</a> sekmesindeki ZIP arşivine otomatik eklenir.</li>
           </ul>
         </section>
@@ -1109,6 +1145,15 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
 </Yonetim>
 
 <style>
+  .fn-merkez { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .fn-merkez h2 { font-size: 16px; margin: 0 0 10px; display: flex; gap: 8px; align-items: center; }
+  .fn-isler ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .fn-is a { display: block; padding: 8px 10px; border-radius: 8px; border-left: 4px solid #8a8378; background: #f7f5f1; color: inherit; text-decoration: none; font-size: 14px; }
+  .fn-is--kirmizi a { border-color: #b3261e; background: #fdf1f0; }
+  .fn-is--turuncu a { border-color: #c77700; background: #fff6e8; }
+  .fn-durum dl { margin: 0; display: grid; gap: 6px; }
+  .fn-durum dl div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--y-cizgi, #e6e1d8); }
+  .fn-durum dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
   .fn-zincir {
     display: flex;
     align-items: center;

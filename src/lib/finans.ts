@@ -18,11 +18,13 @@ export const BELGE_DURUMLARI = {
 export const belgeGecerli = (b: { durum: string }) => b.durum === 'duzenlendi' || b.durum === 'gonderildi';
 export const GIDER_KATEGORILERI = {
   urun: 'Ürün alış maliyeti', kargo: 'Kargo', paket: 'Paketleme', komisyon: 'Trendyol komisyonu',
-  hizmet: 'Pazaryeri hizmet bedeli', reklam: 'Reklam', iade: 'İade ve hasar', diger: 'Diğer',
+  hizmet: 'Pazaryeri hizmet bedeli', reklam: 'Reklam (harcanan)', iade: 'İade ve hasar', diger: 'Diğer',
+  'reklam-bakiye': 'Reklam bakiyesi yükleme (henüz gider değil)',
 } as const;
 /** Elle gider formunda gösterilen dış giderler (pazaryeri komisyon ve hizmet bedelleri ekstreden otomatik çekilir). */
 export const MANUEL_GIDER_KATEGORILERI = {
-  reklam: 'Reklam ve pazarlama',
+  reklam: 'Reklam ve pazarlama (harcanan tutar)',
+  'reklam-bakiye': 'Reklam bakiyesi yükleme (ön ödeme; harcanınca ayrıca “Reklam” girin)',
   paket: 'Koli, bant ve paketleme',
   kargo: 'Web kargo faturası (pazaryeri dışı)',
   iade: 'Hasar ve zayi',
@@ -44,8 +46,10 @@ const k = z.number().int().nonnegative().max(1_000_000_000_000);
 const tarih = z.string().regex(ISO_GUN);
 const gider = z.object({
   id: z.string().uuid(), tarih, tutar: k, not: z.string().max(300),
-  kategori: z.enum(['urun', 'kargo', 'paket', 'komisyon', 'hizmet', 'reklam', 'iade', 'diger']),
+  kategori: z.enum(['urun', 'kargo', 'paket', 'komisyon', 'hizmet', 'reklam', 'iade', 'diger', 'reklam-bakiye']),
   ek: dosya.optional(), olusturma: z.string(),
+  /** Tutarın içindeki indirilebilir KDV (kuruş). Boşsa gider KDV'siz/belgesiz sayılır; KDV otomatik ayrıştırılmaz. */
+  kdv: k.optional(),
 });
 /** PDF yazı tipi/şablon sürümü; eski sürümle (kutucuklu font) üretilmiş belgeler okunduğunda aynı numarayla yenilenir */
 export const BELGE_SABLON_SURUMU = 2;
@@ -160,6 +164,63 @@ export type HbUrunAyar = z.infer<typeof HbUrunAyarSema>;
 export const hbKayitSema = hbKayit;
 export const hbPerformansSema = hbPerformans;
 
+/* ───────────── Ön muhasebe: tedarikçi, alış faturası, ödemeler, tahsilat, gün kapanışı ───────────── */
+const uuid = z.string().uuid();
+export const ALIS_DOSYA_TURLERI = ['application/pdf', 'image/jpeg', 'image/png', 'application/xml'] as const;
+const alisDosya = z.object({ ad: z.string().max(160), tur: z.enum(ALIS_DOSYA_TURLERI), boyut: z.number().int().positive() });
+export const TedarikciSema = z.object({
+  id: uuid, ad: z.string().trim().min(1).max(160), vkn: z.string().trim().max(20).optional(),
+  telefon: z.string().trim().max(30).optional(), not: z.string().max(300).optional(), olusturma: z.string(),
+});
+export const AlisKalemiSema = z.object({
+  urunId: z.string().max(80).optional(), ad: z.string().trim().min(1).max(200),
+  adet: z.number().int().positive().max(1_000_000),
+  /** KDV hariç birim fiyat (kuruş) */
+  birimNet: k, kdvOrani: z.number().int().min(0).max(20), kdv: k, toplamNet: k,
+});
+export const AlisFaturasiSema = z.object({
+  id: uuid, tedarikciId: uuid, no: z.string().trim().min(1).max(40), tarih, vade: tarih.optional(),
+  /** e-Fatura evrensel kimliği (UBL-TR XML'den) — mükerrer yüklemeyi yakalar */
+  ettn: z.string().trim().max(40).optional(),
+  kalemler: z.array(AlisKalemiSema).min(1).max(300),
+  /** Tedarik kargosu gibi ürünlere dağıtılacak ek maliyet (KDV hariç) ve KDV'si */
+  ekMaliyet: k.default(0), ekMaliyetKdv: k.default(0),
+  matrah: k, kdv: k, toplam: k,
+  ek: alisDosya.optional(), kaynak: z.enum(['elle', 'xml']).default('elle'),
+  durum: z.enum(['taslak', 'onayli', 'iptal']).default('taslak'),
+  /** Onayda ürün alış maliyetleri bu faturayla güncellendi mi (iki kez işlenmez) */
+  maliyeteIslendi: z.boolean().default(false),
+  not: z.string().max(400).optional(), olusturma: z.string(), onay: z.string().optional(),
+});
+export const TedarikciOdemesiSema = z.object({
+  id: uuid, tedarikciId: uuid, faturaId: uuid.optional(), tarih, tutar: k.refine((x) => x > 0, 'Tutar sıfırdan büyük olmalı'),
+  yontem: z.enum(['banka', 'nakit', 'kart', 'diger']), not: z.string().max(300).default(''), olusturma: z.string(),
+});
+export const TAHSILAT_KANALLARI = { trendyol: 'Trendyol', hepsiburada: 'Hepsiburada', web: 'Web (PayTR)', diger: 'Diğer' } as const;
+export const TahsilatSema = z.object({
+  id: uuid, kanal: z.enum(['trendyol', 'hepsiburada', 'web', 'diger']), tarih, tutar: k.refine((x) => x > 0, 'Tutar sıfırdan büyük olmalı'),
+  aciklama: z.string().max(300).default(''), referans: z.string().max(120).optional(), kaynak: z.enum(['elle', 'csv']).default('elle'), olusturma: z.string(),
+});
+export const GunKapanisiSema = z.object({
+  gun: tarih, kapanis: z.string(), not: z.string().max(300).optional(),
+  /** Kapanış anındaki gün sonu rakamları (kuruş); sonradan gelen kayıt bu rakamları değiştirirse gün "revize" görünür */
+  ozet: z.record(z.string().max(40), ki),
+});
+export const OnMuhasebeAyarSema = z.object({
+  /** Web sanal POS (PayTR) komisyonu: oran (baz puan, 249 = %2,49) + işlem başı sabit (kuruş, KDV hariç). Boş = girilmedi. */
+  posOranBp: z.number().int().min(0).max(2000).optional(),
+  posSabit: k.default(0),
+  /** Kâr hedefi (marj, baz puan) — altına düşen ürün uyarısı */
+  hedefMarjBp: z.number().int().min(0).max(9000).default(1000),
+});
+export type Tedarikci = z.infer<typeof TedarikciSema>;
+export type AlisKalemi = z.infer<typeof AlisKalemiSema>;
+export type AlisFaturasi = z.infer<typeof AlisFaturasiSema>;
+export type TedarikciOdemesi = z.infer<typeof TedarikciOdemesiSema>;
+export type Tahsilat = z.infer<typeof TahsilatSema>;
+export type GunKapanisi = z.infer<typeof GunKapanisiSema>;
+export type OnMuhasebeAyar = z.infer<typeof OnMuhasebeAyarSema>;
+
 export const FinansSema = z.object({
   belgeler: z.array(belge), giderler: z.array(gider), trendyol: z.array(trendyol), olaylar: z.array(olay),
   hepsiburada: z.array(hbKayit).default([]),
@@ -176,6 +237,12 @@ export const FinansSema = z.object({
    * Satışın kârı satış anındaki maliyetle hesaplanır: bugün maliyet değişse geçmiş satışların kârı değişmez.
    */
   maliyetGecmisi: z.record(z.string(), z.array(z.object({ an: z.string(), maliyet: k.nullable() })).max(500)).default({}),
+  tedarikciler: z.array(TedarikciSema).default([]),
+  alisFaturalari: z.array(AlisFaturasiSema).default([]),
+  tedarikciOdemeleri: z.array(TedarikciOdemesiSema).default([]),
+  tahsilatlar: z.array(TahsilatSema).default([]),
+  kapaliGunler: z.array(GunKapanisiSema).default([]),
+  onMuhasebe: bosIseVarsayilan(OnMuhasebeAyarSema),
 });
 export type Finans = z.infer<typeof FinansSema>;
 /** Geçmişin "en baştan beri" kaydının anı (ilk maliyet değişikliğinden önceki tüm satışları kapsar) */

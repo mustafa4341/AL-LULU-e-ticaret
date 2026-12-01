@@ -2,7 +2,7 @@
 import '../../styles/global.css';
 import '../../styles/yonetim.css';
 import '../../styles/panel-tasarim.css';
-import { basariliGiris, basarisizGiris, girisEngelliMi, oturumAc, parolaDogruMu, yonetimHazirMi } from '../../lib/oturum';
+import { basariliGiris, basarisizGiris, girisEngelliMi, muhasebeciParolaDogruMu, oturumAc, parolaDogruMu, yonetimHazirMi } from '../../lib/oturum';
 import { istemciIp } from '../../lib/guvenlik';
 
 let hata = '';
@@ -18,10 +18,16 @@ if (Astro.request.method === 'POST' && hazir) {
     hata = 'Çok fazla hatalı deneme yapıldı. Lütfen 15 dakika sonra tekrar deneyin.';
   } else {
     const f = await Astro.request.formData();
-    if (parolaDogruMu(String(f.get('parola') ?? ''))) {
+    const parola = String(f.get('parola') ?? '');
+    if (parolaDogruMu(parola)) {
       await basariliGiris(ip);
       oturumAc(Astro.cookies, Astro.url.protocol === 'https:');
       return Astro.redirect(hedef, 303);
+    }
+    if (muhasebeciParolaDogruMu(parola)) {
+      await basariliGiris(ip);
+      oturumAc(Astro.cookies, Astro.url.protocol === 'https:', 'muhasebeci');
+      return Astro.redirect('/yonetim/finans', 303);
     }
     await basarisizGiris(ip);
     await new Promise((r) => setTimeout(r, 600)); // kaba kuvvet denemelerini yavaşlat
