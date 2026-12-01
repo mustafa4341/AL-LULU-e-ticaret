@@ -96,8 +96,14 @@ document.addEventListener('click', (e) => {
       const girdi = node.querySelector<HTMLInputElement>('[name="gorsel_sira"]');
       if (girdi) girdi.value = String(i + 1);
       node.classList.toggle('y-gorsel--ana', i === 0);
+      // Etiket de yer değiştirir: "Ana fotoğraf" rozeti yeni ilk fotoğrafa, düğme diğerlerine
+      const ust = node.querySelector('.y-gorsel-ust');
+      if (ust) ust.innerHTML = i === 0
+        ? '<span class="y-chip y-chip--yesil">Ana fotoğraf</span>'
+        : '<button type="button" class="y-link" data-ana-foto>Ana fotoğraf yap</button>';
     });
     degistir(gorsel);
+    bildirim('Ana fotoğraf seçildi. Kalıcı olması için Kaydet’e basın.');
   }
 });
 
