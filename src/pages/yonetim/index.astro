@@ -2,9 +2,10 @@
 import Yonetim from '../../layouts/Yonetim.astro';
 import KanalLogo from '../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
-import { finansGunu, kalanTutar, raporla } from '../../lib/finans';
+import { finansGunu } from '../../lib/finans';
 import { kanalToplamlari } from '../../lib/kanalOzeti';
 import { panelIsleriniOku } from '../../lib/panelIsleri';
+import { faaliyetOzeti, satisDefteri } from '../../lib/satisDefteri';
 import { KANALLAR, KANAL_LISTESI, kurusTL } from '../../lib/pazaryeri';
 import { pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
 import { yTarih } from '../../lib/yonetimRapor';
@@ -30,8 +31,13 @@ const {
 
 const bugun = finansGunu();
 const ayBaslangici = bugun.slice(0, 7) + '-01';
-const ayRapor = raporla(finans, siparisler, ayBaslangici, bugun, pazar);
-const ayKalan = kalanTutar(ayRapor);
+// Kâr tek kaynaktan: Satış ve Kârlılık, Finans Özeti ve Excel ile aynı satış defteri (KDV hariç, satış anındaki maliyet)
+const ayKar = faaliyetOzeti(
+  satisDefteri({ webSiparisleri: siparisler, pazaryeriSiparisleri: pazar, magaza, finans, envanter, bas: ayBaslangici, son: bugun }),
+  finans.giderler, ayBaslangici, bugun,
+);
+const ayKarYazi = 'Net kâr: ' + (ayKar.faaliyetKari < 0 ? '−' : '') + kurusTL(Math.abs(ayKar.faaliyetKari))
+  + (ayKar.eksikSatir > 0 ? ' (' + ayKar.eksikSatir + ' satışın maliyeti eksik, katılmadı)' : '');
 const ayOzeti = kanalToplamlari(siparisler, pazar, ayBaslangici, bugun);
 const bugunOzeti = kanalToplamlari(siparisler, pazar, bugun, bugun);
 const tarihBaslik = new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Istanbul' }).format(new Date());
@@ -162,7 +168,7 @@ const gorunenLoglar = logFiltre === 'hatalar' ? sonIslemler.filter((s) => s.ton 
       <PIkon ad="para" />
       <span>Bugün / Bu Ay Satış</span>
       <strong>{kurusTL(bugunOzeti.toplam.kurus)}</strong>
-      <small>Bu ay: {kurusTL(ayOzeti.toplam.kurus)} · Tahmini kalan: {kurusTL(ayKalan)}</small>
+      <small>Bu ay: {kurusTL(ayOzeti.toplam.kurus)} · {ayKarYazi}</small>
     </a>
   </div>
 

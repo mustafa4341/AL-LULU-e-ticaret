@@ -3,9 +3,10 @@ import Yonetim from '../../../layouts/Yonetim.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import Ikon from '../../../components/Ikon.astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
-import { faaliyetOzeti, satisDefteri } from '../../../lib/satisDefteri';
+import KarDokumu, { type KarDokumuVerisi } from '../../../components/yonetim/KarDokumu.astro';
+import { FAALIYET_GIDERLERI, faaliyetOzeti, satisDefteri, type DefterSatiri } from '../../../lib/satisDefteri';
 import { cariHesaplar, gorevler, hakedisler, kdvTablosu } from '../../../lib/onMuhasebe';
-import { BELGE_DURUMLARI, BELGE_TURLERI, GIDER_KATEGORILERI, MANUEL_GIDER_KATEGORILERI, TRENDYOL_TUTARLARI, belgeGecerli, donem, finansGunu, finansPara, gecerliGun, hakEdis, kalanTutar, paraOku, raporla, type BelgeTuru, type Gider } from '../../../lib/finans';
+import { BELGE_DURUMLARI, BELGE_TURLERI, GIDER_KATEGORILERI, MANUEL_GIDER_KATEGORILERI, TRENDYOL_TUTARLARI, belgeGecerli, donem, finansGunu, finansPara, gecerliGun, hakEdis, paraOku, raporla, type BelgeTuru, type Gider } from '../../../lib/finans';
 import { finansOku, giderEkle, giderGuncelle, giderSil, trendyolKaydet } from '../../../lib/finansDepo';
 import { aylar } from '../../../lib/finansDisari';
 import { metin } from '../../../lib/form';
@@ -118,32 +119,47 @@ const ayRaporu = raporla(finans, siparisler, ayDonemi.bas, ayDonemi.son, pySipar
 const ayTySiparis = pyDonemOzet(ayDonemi.bas, ayDonemi.son, 'trendyol');
 const ayHbSiparis = pyDonemOzet(ayDonemi.bas, ayDonemi.son, 'hepsiburada');
 const bugunPySiparis = pyDonemOzet(bugun, bugun);
-const kalan = (r: ReturnType<typeof raporla>) => kalanTutar(r);
 const bugunSatis = raporla(finans, siparisler, bugun, bugun, pySiparisler);
 const buAy = raporla(finans, siparisler, bugun.slice(0, 7) + '-01', bugun, pySiparisler);
 const buAyPySiparis = pyDonemOzet(bugun.slice(0, 7) + '-01', bugun);
-// Kâr tek kaynaktan: Satış ve Kârlılık ekranı ve Excel ile aynı satış defteri
-const buAyKar = faaliyetOzeti(
-  satisDefteri({ webSiparisleri: tum, pazaryeriSiparisleri: pySiparisler, magaza, finans, envanter: envAyar, bas: bugun.slice(0, 7) + '-01', son: bugun }),
-  finans.giderler, bugun.slice(0, 7) + '-01', bugun,
-);
+// Satış defteri bir kez okunur; ay hesabı, son 6 ay, giderler ve rapor sekmesi aynı satırlardan süzülür
+const tumDefter = ['ozet', 'giderler', 'raporlar'].includes(sekme) ? satisDefteri({ webSiparisleri: tum, pazaryeriSiparisleri: pySiparisler, magaza, finans, envanter: envAyar, son: bugun }) : [];
+/** Dönem kârı: eski "Tahmini kalan" (raporla + kalanTutar) yerine her yerde satış defteri (denetim F-01) */
+const donemKari = (satirlar: DefterSatiri[], b: string, s: string): KarDokumuVerisi => {
+  const icinde = satirlar.filter((x) => x.gun >= b && x.gun <= s);
+  const kanallar: KarDokumuVerisi['kanallar'] = {};
+  for (const x of icinde) kanallar[x.kanal] = (kanallar[x.kanal] ?? 0) + x.musteriOdedigi;
+  const giderKategori = FAALIYET_GIDERLERI
+    .map((k): [Gider['kategori'], number] => [k, finans.giderler.filter((g) => g.kategori === k && g.tarih >= b && g.tarih <= s).reduce((t, g) => t + g.tutar - (g.kdv ?? 0), 0)])
+    .filter(([, n]) => n !== 0);
+  // Adım adım döküm toplamı tutsun diye: maliyeti/komisyonu eksik satırların geliri ayrı satır, maliyet ve kesinti yalnız kârı hesaplanan satırlardan
+  const karli = icinde.filter((x) => x.netKar !== undefined);
+  const eksikGelir = icinde.filter((x) => x.netKar === undefined).reduce((t, x) => t + x.kdvHaricGelir, 0);
+  const karliMaliyet = karli.reduce((t, x) => t + (x.maliyet ?? 0), 0);
+  const karliKesinti = karli.reduce((t, x) => t + (x.kesintiKdvHaric ?? 0), 0);
+  return { ...faaliyetOzeti(icinde, finans.giderler, b, s), kanallar, giderKategori, eksikGelir, karliMaliyet, karliKesinti };
+};
+const ayKari = donemKari(tumDefter, ayDonemi.bas, ayDonemi.son);
+// Kâr tek kaynaktan: Satış ve Kârlılık ekranı, İş Merkezi ve Excel ile aynı satış defteri
+const buAyKar = donemKari(tumDefter, bugun.slice(0, 7) + '-01', bugun);
+const urunMaliyetNotu = ayKari.eksikSatir > 0
+  ? ayKari.eksikSatir + ' satışta maliyet eksik · Fiyat tablosundan girin'
+  : (ayKari.adet > 0 ? 'Satış anındaki alış maliyetiyle' : 'Bu ay satış yok')
+    + ((ayRaporu.kategori.urun ?? 0) > 0 ? ' · ürün alımı fişleri (' + finansPara(ayRaporu.kategori.urun ?? 0) + ') stok alımıdır, kâra ayrıca yazılmaz' : '');
+const karlilikAdresi = (b: string, s: string) => '/yonetim/finans/karlilik?baslangic=' + b + '&bitis=' + s;
 // Finansal durum ve yapılacaklar (dönemden bağımsız, şu an)
-const tumDefter = sekme === 'ozet' ? satisDefteri({ webSiparisleri: tum, pazaryeriSiparisleri: pySiparisler, magaza, finans, envanter: envAyar, son: bugun }) : [];
 const yapilacaklar = sekme === 'ozet' ? gorevler(finans, tumDefter, magaza, bugun, finans.trendyol.length ? finans.olaylar.filter((x) => x.islem.startsWith('trendyol-ice-aktar')).at(-1)?.tarih ?? '2000-01-01' : undefined) : [];
 const hakedisDurumu = sekme === 'ozet' ? hakedisler(finans, tumDefter, bugun.slice(0, 7) + '-01', bugun, bugun) : [];
 const bekleyenHakedis = hakedisDurumu.reduce((t, k) => t + k.bekleyenKesin + k.bekleyenTahmini, 0);
 const tedarikciBorcu = sekme === 'ozet' ? cariHesaplar(finans, bugun).reduce((t, c) => t + c.kalan, 0) : 0;
 const buAyKdv = sekme === 'ozet' ? kdvTablosu(finans, tumDefter, [...new Set([...tumDefter.map((r) => r.gun.slice(0, 7)), bugun.slice(0, 7)])]).find((x) => x.ay === bugun.slice(0, 7)) : undefined;
-const son6 = aylar(ayKaydir(-5) + '-01', ayDonemi.son).map((a) => ({
-  ...a,
-  r: raporla(finans, siparisler, a.bas, a.son, pySiparisler),
-  py: pyDonemOzet(a.bas, a.son),
-})).reverse();
+const son6 = sekme === 'ozet' ? aylar(ayKaydir(-5) + '-01', ayDonemi.son).map((a) => ({ ...a, k: donemKari(tumDefter, a.bas, a.son) })).reverse() : [];
 
 const { bas, son } = donem(q0);
 const rapor = raporla(finans, siparisler, bas, son, pySiparisler);
+const raporKari = sekme === 'raporlar' ? donemKari(tumDefter, bas, son) : undefined;
 const donemTySiparis = pyDonemOzet(bas, son, 'trendyol');
-const donemHbSiparis = pyDonemOzet(bas, son, 'hepsiburada');
+
 const tyBulutAktif = !['canli', 'test'].includes(pazaryeriApiDurumu('trendyol')) && Boolean(envAyar?.kanallar.trendyol.sonApi);
 const belgeGerekenler = siparisler.filter((s) => onayliSatis(s) && !finans.belgeler.some((b) => b.siparisNo === s.no && belgeGecerli(b)));
 const isler = siparisler.filter((s) => gonderilecek(s) || belgeGerekenler.includes(s));
@@ -176,7 +192,7 @@ const hazirAraliklar = (() => {
 })();
 const durumSinifi = (d: string) => d === 'hata' ? 'kirmizi' : d === 'hazirlaniyor' ? 'turuncu' : d === 'iptal' ? 'gri' : 'yesil';
 const SEKME_BASLIKLARI: Record<string, [string, string]> = {
-  ozet: ['Finans Özeti ve Net Kazanç', 'Onaylı web satışları, kesinleşen pazaryeri hakedişleri, ürün alış maliyetleri ve dış giderlerden cebinize kalan net tutarı takip edin.'],
+  ozet: ['Finans Özeti ve Net Kazanç', 'Üç kanalın satışı, satış anındaki ürün maliyeti, kesintiler ve giderlerden net kârınız (KDV hariç); bekleyen hakediş ve yapılacaklar.'],
   belgeler: ['Koli ve Sipariş Belgeleri', 'Web siparişleri için paket içi fiş, sipariş özeti, toplama listesi ve iade formlarını tek tıkla üretin.'],
   giderler: ['Dış Giderler ve Maliyet', 'Kargo faturası, koli/paketleme, reklam ve muhasebe gibi dış giderlerinizi fişleriyle birlikte kaydedin.'],
   trendyol: ['Trendyol Cari Hakediş ve Mutabakat', 'Trendyol’dan yatan net ödemeleri, komisyon/kargo kesintilerini ve vade bekleyen alacakları kontrol edin.'],
@@ -225,7 +241,7 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
     <span class="fn-zincir__isaret" aria-hidden="true">=</span>
     <a href={sekme === 'ozet' ? '?sekme=raporlar' : '?sekme=ozet&ay=' + ay} class:list={['fn-zincir__adim', { 'is-aktif': sekme === 'ozet' || sekme === 'raporlar' }]}>
       <span class="fn-zincir__no">4</span>
-      <div><strong>Özet & Muhasebe Raporu</strong><small>Tahmini kalan ve Excel/ZIP</small></div>
+      <div><strong>Özet & Muhasebe Raporu</strong><small>Net kâr ve Excel/ZIP</small></div>
     </a>
   </div>
 
@@ -262,9 +278,9 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
       </a>
       <a class="y-metric y-metric--kirmizi" href={'?sekme=giderler&ay=' + bugun.slice(0, 7)}>
         <PIkon ad="cuzdan" />
-        <span>Bu ay maliyet ve gider</span>
-        <strong>−{finansPara(buAy.gider + buAy.otoUrunMaliyeti)}</strong>
-        <small>Ürün alış: {finansPara(buAy.otoUrunMaliyeti)} · Dış gider: {finansPara(buAy.gider)}</small>
+        <span>Bu ay maliyet, kesinti ve gider</span>
+        <strong>−{finansPara(buAyKar.karliMaliyet + buAyKar.karliKesinti + buAyKar.faaliyetGideri)}</strong>
+        <small>Ürün: {finansPara(buAyKar.karliMaliyet)} · Komisyon/kargo: {finansPara(buAyKar.karliKesinti)} · Gider: {finansPara(buAyKar.faaliyetGideri)} · KDV hariç</small>
       </a>
       <a class="y-metric y-metric--yesil" href={'/yonetim/finans/karlilik?baslangic=' + bugun.slice(0, 7) + '-01&bitis=' + bugun}>
         <PIkon ad="para" />
@@ -290,32 +306,15 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
       <div class="y-veri-not" style="margin-bottom:12px">
         <PIkon ad="bilgi" boyut={18} />
         <p>
-          <strong>Hesap nasıl yapılır? (Neden Brüt Sipariş ile Tahmini Kalan farklı?)</strong>
-          Pazaryerinden gelen siparişler anında <em>Brüt sipariş satışı</em>nda görünür; ancak kargodaki veya yeni teslim edilmiş siparişlerin komisyon düşülmüş ödemesi henüz kesinleşmemiştir. Aşağıdaki <strong>Cebe kalan tahmini net</strong> tutarı; <em>Onaylı Web Satışı + Kesinleşen Pazaryeri Hakedişi − Satılan Ürünlerin Alış Maliyeti − Dış Giderler</em> formülüyle kuruşu kuruşuna hesaplanır.
+          <strong>Kâr nasıl hesaplanır?</strong>
+          Net kâr = KDV hariç satış − satış anındaki alış maliyeti − komisyon/kargo kesintileri − reklam, koli gibi giderler. Web satışları ödeme gününe, pazaryeri satışları sipariş gününe yazılır. Hakediş, bankaya geçecek paradır; kâr değildir ve aşağıda ayrıca gösterilir.
         </p>
       </div>
 
+      <KarDokumu veri={ayKari} karlilikHref={karlilikAdresi(ayDonemi.bas, ayDonemi.son)} />
+
+      <h3 class="fn-alt-baslik">Bankaya geçecek para (hakediş) <small class="muted">· kâr değildir</small></h3>
       <dl class="y-hesap">
-        <div><dt>Onaylı web satışları <small>{ayRaporu.satislar.length} sipariş · ödeme tarihine göre</small></dt><dd>{finansPara(ayRaporu.webSatis)}</dd></div>
-        <div class="eksi"><dt>Web iade ve iptal geri ödemeleri <small>{ayRaporu.iadeler.filter((x) => x.tutar > 0).length} kayıt</small></dt><dd>−{finansPara(ayRaporu.webIade)}</dd></div>
-
-        <div class="alt">
-          <dt>
-            Trendyol sipariş satışları (brüt)
-            <small>{ayTySiparis.adet} aktif sipariş · <a class="y-link" href="/yonetim/siparisler?kanal=trendyol">siparişleri gör</a></small>
-          </dt>
-          <dd>{finansPara(ayTySiparis.toplam)}</dd>
-        </div>
-        {(ayHbSiparis.adet > 0 || ayRaporu.hepsiburada.length > 0) && (
-          <div class="alt">
-            <dt>
-              Hepsiburada sipariş satışları (brüt)
-              <small>{ayHbSiparis.adet} aktif sipariş · <a class="y-link" href="/yonetim/siparisler?kanal=hepsiburada">siparişleri gör</a></small>
-            </dt>
-            <dd>{finansPara(ayHbSiparis.toplam)}</dd>
-          </div>
-        )}
-
         <div>
           <dt>
             Trendyol beklenen hakediş (cari hesap)
@@ -341,26 +340,15 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
           </div>
         )}
 
-        <div class="eksi"><dt>Dış giderler <small><a class="y-link" href={'?sekme=giderler&ay=' + ay}>{ayRaporu.giderler.length} kayıt · gör</a></small></dt><dd>−{finansPara(ayRaporu.gider)}</dd></div>
-        {Object.entries(ayRaporu.kategori).filter(([, n]) => n > 0).map(([id, n]) => <div class="alt"><dt>{GIDER_KATEGORILERI[id as Gider['kategori']]}</dt><dd>−{finansPara(n)}</dd></div>)}
-        {ayRaporu.otoUrunMaliyeti > 0 && (
-          <div class="eksi">
-            <dt>Satılan ürünlerin alış maliyeti <small>Birim alış maliyetinden otomatik · <a class="y-link" href="/yonetim/fiyatlar">fiyat tablosu</a></small></dt>
-            <dd>−{finansPara(ayRaporu.otoUrunMaliyeti)}</dd>
-          </div>
-        )}
-        <div class="sonuc"><dt>Kalan (tahmini) <small>Net web satışı + kesinleşen pazaryeri hakedişi − giderler ve ürün maliyeti</small></dt><dd>{finansPara(kalan(ayRaporu))}</dd></div>
       </dl>
-      {ayRaporu.tahmini === undefined
-        ? <p class="y-uyari">Satılan ürünlerden bazılarının birim alış maliyeti girilmemiş. <a class="y-link" href="/yonetim/fiyatlar">Fiyat ve Kâr Tablosu</a>ndan alış maliyetini girin.</p>
-        : <p class="y-help">Pazaryeri komisyonu, kargo kesintisi ve ürün alış maliyetleri otomatik düşülür; dış giderleri (reklam, koli vb.) Giderler sekmesinden ekleyebilirsiniz.</p>}
+      <p class="y-help">Hakedişin ne zaman bankaya geçeceği ve tahsilat kayıtları: <a class="y-link" href="/yonetim/finans/hakedis">Hakediş ve Tahsilat</a>.</p>
     </section>
 
     <section class="y-kart">
       <div class="y-kart__bas">
         <div>
-          <h2><PIkon ad="grafik" /> Son 6 Ayın Gelir, Maliyet ve Net Kalan Tablosu</h2>
-          <p class="y-kart__alt">Aylara göre onaylı web satışı, pazaryeri brüt siparişi, toplam maliyet/gider ve tahmini kalan.</p>
+          <h2><PIkon ad="grafik" /> Son 6 Ayın Satış, Maliyet ve Net Kârı</h2>
+          <p class="y-kart__alt">Satış defterinden: müşterinin ödediği (KDV dahil), maliyet + kesinti + gider ve net kâr (KDV hariç). İade/iptal edilen siparişler hariç.</p>
         </div>
       </div>
       <div class="y-tablo-kap y-tablo-kap--kart fn-tablo-kap">
@@ -368,40 +356,35 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
           <thead>
             <tr class="fn-grup-baslik">
               <th>Dönem</th>
-              <th colspan="3" class="fn-bolge-satis">Satışlar ve İadeler</th>
+              <th colspan="2" class="fn-bolge-satis">Satışlar (KDV dahil)</th>
               <th class="fn-bolge-gider">Maliyet &amp; Gider</th>
-              <th class="fn-bolge-net">Cebe Kalan</th>
+              <th class="fn-bolge-net">Kâr</th>
             </tr>
             <tr>
               <th>Ay</th>
-              <th class="y-sayi fn-bolge-satis">Web Satış</th>
-              <th class="y-sayi">Pazaryeri (Brüt)</th>
-              <th class="y-sayi">Web İade</th>
-              <th class="y-sayi fn-bolge-gider">Ürün Maliyeti + Gider</th>
-              <th class="y-sayi fn-bolge-net">Tahmini Net Kalan</th>
+              <th class="y-sayi fn-bolge-satis">Web</th>
+              <th class="y-sayi">Pazaryeri</th>
+              <th class="y-sayi fn-bolge-gider">Ürün + Kesinti + Gider</th>
+              <th class="y-sayi fn-bolge-net">Net Kâr</th>
             </tr>
           </thead>
           <tbody>
-            {son6.map((a) => {
-              const k = kalan(a.r);
-              return (
-                <tr class:list={{ 'is-secili': a.bas.slice(0, 7) === ay }}>
-                  <td data-etiket="Ay"><a class="fn-ay-link" href={'?sekme=ozet&ay=' + a.bas.slice(0, 7)}>{a.ad}</a></td>
-                  <td data-etiket="Web satış" class="y-sayi fn-bolge-satis"><strong>{finansPara(a.r.webSatis)}</strong></td>
-                  <td data-etiket="Pazaryeri (Brüt)" class="y-sayi">{finansPara(a.py.toplam)}</td>
-                  <td data-etiket="İade" class="y-sayi">{a.r.webIade > 0 ? `−${finansPara(a.r.webIade)}` : '0 TL'}</td>
-                  <td data-etiket="Maliyet + Gider" class="y-sayi fn-bolge-gider">−{finansPara(a.r.gider + a.r.otoUrunMaliyeti)}</td>
-                  <td data-etiket="Kalan" class:list={['y-sayi', 'fn-bolge-net', k < 0 ? 'is-zarar' : 'is-kar']}>
-                    <strong class="fn-net-deger">{finansPara(k)}</strong>
-                    {a.r.tahmini === undefined && <span class="y-uyari-kucuk" title="Ürün maliyeti girilmedi"> *</span>}
-                  </td>
-                </tr>
-              );
-            })}
+            {son6.map((a) => (
+              <tr class:list={{ 'is-secili': a.bas.slice(0, 7) === ay }}>
+                <td data-etiket="Ay"><a class="fn-ay-link" href={'?sekme=ozet&ay=' + a.bas.slice(0, 7)}>{a.ad}</a></td>
+                <td data-etiket="Web" class="y-sayi fn-bolge-satis"><strong>{finansPara(a.k.kanallar.web ?? 0)}</strong></td>
+                <td data-etiket="Pazaryeri" class="y-sayi">{finansPara((a.k.kanallar.trendyol ?? 0) + (a.k.kanallar.hepsiburada ?? 0))}</td>
+                <td data-etiket="Ürün + Kesinti + Gider" class="y-sayi fn-bolge-gider">{(a.k.karliMaliyet + a.k.karliKesinti + a.k.faaliyetGideri > 0 ? '−' : '') + finansPara(a.k.karliMaliyet + a.k.karliKesinti + a.k.faaliyetGideri)}</td>
+                <td data-etiket="Net Kâr" class:list={['y-sayi', 'fn-bolge-net', a.k.faaliyetKari < 0 ? 'is-zarar' : 'is-kar']}>
+                  <strong class="fn-net-deger">{(a.k.faaliyetKari < 0 ? '−' : '') + finansPara(Math.abs(a.k.faaliyetKari))}</strong>
+                  {a.k.eksikSatir > 0 && <span class="y-uyari-kucuk" title="Maliyeti veya komisyonu eksik satış var"> *</span>}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
-      {son6.some((a) => a.r.tahmini === undefined) && <p class="y-help">* Ürün alış maliyeti girilmemiş ay; kalan kesin değildir.</p>}
+      {son6.some((a) => a.k.eksikSatir > 0) && <p class="y-help">* O ay maliyeti veya komisyonu eksik satış var; bu satışlar kâra katılmadı.</p>}
     </section>
     </div><div>
 
@@ -660,8 +643,8 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
       <div class="y-metric y-metric--altin">
         <PIkon ad="kutu" />
         <span>Satılan Ürün Alış Maliyeti</span>
-        <strong>{finansPara((ayRaporu.kategori.urun ?? 0) + ayRaporu.otoUrunMaliyeti)}</strong>
-        <small>{ayRaporu.otoUrunMaliyeti > 0 ? `Birim maliyetten otomatik (${finansPara(ayRaporu.otoUrunMaliyeti)})` : ayRaporu.tahmini === undefined ? 'Fiyat tablosundan maliyet girin' : 'Bu ay satış maliyeti yok'}</small>
+        <strong>{finansPara(ayKari.karliMaliyet)}</strong>
+        <small>{urunMaliyetNotu}</small>
       </div>
       <div class="y-metric">
         <PIkon ad="kargo" />
@@ -1024,30 +1007,32 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
     </div>
 
     <div class="y-metrics y-metrics--finans">
+      {raporKari && <>
       <div class="y-metric">
         <PIkon ad="sepet" />
-        <span>1. Net Web Satışı</span>
-        <strong>{finansPara(rapor.webSatis - rapor.webIade)}</strong>
-        <small>{rapor.satislar.length} onaylı web siparişi</small>
-      </div>
-      <div class="y-metric y-metric--altin">
-        <PIkon ad="banka" />
-        <span>+ 2. Kesinleşen Pazaryeri Hakedişi</span>
-        <strong>{finansPara(rapor.trendyolBeklenen + rapor.hepsiburadaBeklenen)}</strong>
-        <small>Toplam brüt sipariş: {finansPara(donemTySiparis.toplam + donemHbSiparis.toplam)}</small>
+        <span>Satışlar (3 kanal, KDV dahil)</span>
+        <strong>{finansPara(raporKari.musteriOdedigi)}</strong>
+        <small>{raporKari.siparis} sipariş · iade/iptal hariç</small>
       </div>
       <div class="y-metric y-metric--kirmizi">
         <PIkon ad="cuzdan" />
-        <span>− 3. Ürün Maliyeti ve Dış Gider</span>
-        <strong>−{finansPara(rapor.gider + rapor.otoUrunMaliyeti)}</strong>
-        <small>Ürün maliyeti: {finansPara(rapor.otoUrunMaliyeti)} · Dış gider: {finansPara(rapor.gider)}</small>
+        <span>Ürün maliyeti ve kesintiler</span>
+        <strong>−{finansPara(raporKari.karliMaliyet + raporKari.karliKesinti)}</strong>
+        <small>Ürün: {finansPara(raporKari.karliMaliyet)} · Komisyon/kargo: {finansPara(raporKari.karliKesinti)} · KDV hariç</small>
+      </div>
+      <div class="y-metric y-metric--altin">
+        <PIkon ad="fatura" />
+        <span>Giderler</span>
+        <strong>−{finansPara(raporKari.faaliyetGideri)}</strong>
+        <small>Reklam, koli, iade kargosu, diğer · KDV hariç</small>
       </div>
       <div class="y-metric y-metric--yesil">
         <PIkon ad="para" />
-        <span>= 4. Cebe Kalan Tahmini Net</span>
-        <strong>{finansPara(kalan(rapor))}</strong>
-        <small>{rapor.tahmini === undefined ? 'Bazı ürünlerin alış maliyeti eksik' : `${bas} – ${son} net sonuç`}</small>
+        <span>Net kâr</span>
+        <strong>{(raporKari.faaliyetKari < 0 ? '−' : '') + finansPara(Math.abs(raporKari.faaliyetKari))}</strong>
+        <small>{raporKari.eksikSatir > 0 ? raporKari.eksikSatir + ' satış eksik bilgili, katılmadı' : bas + ' – ' + son + ' · KDV hariç'}</small>
       </div>
+      </>}
     </div>
 
     <section class="y-kart">
@@ -1071,7 +1056,7 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
         <a class="fn-paket-kart fn-paket-kart--ana" href={disari('pdf')}>
           <div class="fn-paket-ust"><span class="fn-rozet fn-rozet--pdf">3 · ÖZET (.PDF)</span><PIkon ad="belge" boyut={18} /></div>
           <strong>Tek Sayfa Yönetici Dönem Özeti</strong>
-          <p>Gelir, pazaryeri hakedişi, ürün alış maliyeti, dış gider ve net kalan kırılımını gösteren sade, yazdırılabilir tek sayfa özet.</p>
+          <p>Satış, ürün maliyeti, kesintiler, giderler ve net kâr kırılımını gösteren sade, yazdırılabilir tek sayfa özet.</p>
         </a>
       </div>
       <div class="y-ust-aksiyonlar" style="margin-top:12px">
@@ -1086,25 +1071,18 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
         <section class="y-kart">
           <div class="y-kart__bas">
             <div>
-              <h2><PIkon ad="takvim" /> Dönem Hesap Dökümü (Adım Adım)</h2>
-              <p class="y-kart__alt">{bas} – {son} tarih aralığında cebinize kalan tutarın açık hesabı</p>
+              <h2><PIkon ad="takvim" /> Dönem Kâr Dökümü (Adım Adım)</h2>
+              <p class="y-kart__alt">{bas} – {son} · İş Merkezi, Satış ve Kârlılık ve Excel ile aynı hesap</p>
             </div>
           </div>
+          {raporKari && <KarDokumu veri={raporKari} karlilikHref={karlilikAdresi(bas, son)} />}
+          <h3 class="fn-alt-baslik">Para akışı <small class="muted">· kâr değildir</small></h3>
           <dl class="y-hesap">
-            <div><dt>Onaylı web satışları <small>{rapor.satislar.length} sipariş</small></dt><dd>{finansPara(rapor.webSatis)}</dd></div>
-            <div class="eksi"><dt>Web iade ve iptal geri ödemeleri</dt><dd>−{finansPara(rapor.webIade)}</dd></div>
-            <div class="ara"><dt>Net web satışı</dt><dd>{finansPara(rapor.webSatis - rapor.webIade)}</dd></div>
-            <div class="alt"><dt>Bilgi: Trendyol aktif siparişler (brüt) <small>{donemTySiparis.adet} sipariş · teslim sonrası cariye geçer</small></dt><dd>{finansPara(donemTySiparis.toplam)}</dd></div>
-            {donemHbSiparis.adet > 0 && <div class="alt"><dt>Bilgi: Hepsiburada aktif siparişler (brüt) <small>{donemHbSiparis.adet} sipariş</small></dt><dd>{finansPara(donemHbSiparis.toplam)}</dd></div>}
-            <div><dt>Kesinleşen Trendyol hakedişi <small>komisyon ve kargo düşülmüş cari tutar</small></dt><dd>+{finansPara(rapor.trendyolBeklenen)}</dd></div>
-            {rapor.hepsiburada.length > 0 && <div><dt>Kesinleşen Hepsiburada hakedişi</dt><dd>+{finansPara(rapor.hepsiburadaBeklenen)}</dd></div>}
-            <div class="eksi"><dt>Satılan ürünlerin alış maliyeti <small>birim maliyetlerden otomatik</small></dt><dd>−{finansPara(rapor.otoUrunMaliyeti)}</dd></div>
-            <div class="eksi"><dt>Dış giderler <small>{rapor.giderler.length} kayıt (koli, reklam, fatura vb.)</small></dt><dd>−{finansPara(rapor.gider)}</dd></div>
-            {Object.entries(rapor.kategori).filter(([, n]) => n > 0).map(([id, n]) => <div class="alt"><dt>{GIDER_KATEGORILERI[id as Gider['kategori']]}</dt><dd>−{finansPara(n)}</dd></div>)}
-            <div class="sonuc"><dt>Cebe Kalan Tahmini Net <small>Net web + kesinleşen hakediş − ürün maliyeti − dış gider</small></dt><dd>{finansPara(kalan(rapor))}</dd></div>
+            <div><dt>Web tahsilatı <small>{rapor.satislar.length} ödenmiş sipariş, iade geri ödemeleri düşülmüş · ödeme tarihine göre</small></dt><dd>{finansPara(rapor.webSatis - rapor.webIade)}</dd></div>
+            <div><dt>Kesinleşen Trendyol hakedişi <small>komisyon, kargo ve stopaj düşülmüş cari tutar</small></dt><dd>{finansPara(rapor.trendyolBeklenen)}</dd></div>
+            {rapor.hepsiburada.length > 0 && <div><dt>Kesinleşen Hepsiburada hakedişi</dt><dd>{finansPara(rapor.hepsiburadaBeklenen)}</dd></div>}
           </dl>
-          {rapor.tahmini === undefined && <p class="y-uyari">Bazı ürünlerin birim alış maliyeti girilmediği için kalan tutar eksiktir; <a class="y-link" href="/yonetim/fiyatlar">Fiyat ve Kâr Tablosu</a>ndan tamamlayın.</p>}
-          <p class="y-help">Satışlar ödeme tarihine, pazaryeri hakedişleri cari kesinleşme tarihine göre sayılır. Resmî vergi ve KDV beyannamesi mali müşavirinizce hazırlanır.</p>
+          <p class="y-help">Bankaya geçiş tarihleri ve tahsilat kayıtları <a class="y-link" href="/yonetim/finans/hakedis">Hakediş ve Tahsilat</a> ekranındadır. Resmî vergi ve KDV beyannamesi mali müşavirinizce hazırlanır.</p>
         </section>
       </div>
 
@@ -1341,6 +1319,8 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
   .fn-rozet--canli { background: #f3e8ff; color: #6b21a8; }
 
   /* Ferah Finans Tabloları (Kârlılık Tablosu Estetiği) */
+  .fn-alt-baslik { margin: 20px 0 8px; font-size: 16px; font-weight: 700; }
+  .fn-alt-baslik small { font-weight: 500; font-size: 14px; }
   .fn-tablo-kap { border-radius: 14px; border: 1px solid #e4d9ca; }
   .fn-tablo { width: 100%; border-collapse: separate; border-spacing: 0; }
   .fn-tablo th, .fn-tablo td { padding: 15px 15px !important; vertical-align: middle; }

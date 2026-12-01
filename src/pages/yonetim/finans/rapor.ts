@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
-import { GIDER_KATEGORILERI, donem, finansPara, kalanTutar, raporla, type Gider } from '../../../lib/finans';
+import { GIDER_KATEGORILERI, donem, finansPara, raporla, type Gider } from '../../../lib/finans';
 import { ARSIV_SINIRI, ekDosyasiOku, ekUzantisi, finansOku, saticiBilgisi } from '../../../lib/finansDepo';
 import { aylar, csvYaniti, dosyaYaniti, muhasebeTablolari, xlsxOlustur } from '../../../lib/finansDisari';
 import { csvOlustur, zipOlustur } from '../../../lib/finansArsiv';
@@ -29,26 +29,28 @@ export const GET: APIRoute = async ({ url }) => {
   const kar = faaliyetOzeti(defter, f.giderler, bas, son);
   const ad = bas + '_' + son;
   if (tur === 'pdf') {
-    const kalan = kalanTutar(r);
+    // Kâr bölümü satış defterinden (panel ve Excel ile aynı). Eski 'Kalan nakit' formülü kaldırıldı (denetim F-01).
+    // Gider satırları KDV hariç: faaliyet kârındaki tutarla toplamı birebir tutar
+    const giderSatirlari = FAALIYET_GIDERLERI.map((k) => [k, f.giderler.filter((g) => g.kategori === k && g.tarih >= bas && g.tarih <= son).reduce((t, g) => t + g.tutar - (g.kdv ?? 0), 0)] as const)
+      .filter(([, n]) => n !== 0).map(([k, n]) => ({ ad: GIDER_KATEGORILERI[k as Gider['kategori']] + ' (KDV hariç)', tutar: '−' + finansPara(n), tur: 'alt' }) as OzetSatiri);
     const satirlar: OzetSatiri[] = [
-      { ad: 'Satışlar', tur: 'baslik' },
-      { ad: 'Onaylı web satışları (' + r.satislar.length + ' sipariş)', tutar: finansPara(r.webSatis) },
-      // Ödenmemiş (geri ödemesiz) iptaller iade sayısına katılmaz (denetim AUD-024)
-      { ad: 'İade ve iptal geri ödemeleri (' + r.iadeler.filter((x) => x.tutar > 0).length + ' kayıt)', tutar: '−' + finansPara(r.webIade) },
-      { ad: 'Net web satışı', tutar: finansPara(r.webSatis - r.webIade), tur: 'ara' },
-      { ad: 'Satışa dahil kargo tahsilatı', tutar: finansPara(r.kargo), tur: 'alt' },
-      { ad: 'Fiyatlara yansıyan indirimler', tutar: finansPara(r.webIndirim), tur: 'alt' },
-      ...(r.trendyol.length ? [{ ad: 'Trendyol beklenen hakediş (' + r.trendyol.length + ' kayıt)', tutar: finansPara(r.trendyolBeklenen) } as OzetSatiri] : []),
-      ...(r.hepsiburada.length ? [{ ad: 'Hepsiburada hakediş (' + r.hepsiburada.length + ' kayıt)', tutar: finansPara(r.hepsiburadaBeklenen) } as OzetSatiri] : []),
       { ad: 'Kâr (KDV hariç, 3 kanal — ' + kar.siparis + ' sipariş, ' + kar.adet + ' adet)', tur: 'baslik' },
+      { ad: 'Satışlar (müşterinin ödediği, KDV dahil)', tutar: finansPara(kar.musteriOdedigi), tur: 'alt' },
       { ad: 'KDV hariç satış geliri', tutar: finansPara(kar.kdvHaricGelir) },
       { ad: 'Satılan ürün maliyeti (satış anındaki maliyet)', tutar: '−' + finansPara(kar.maliyet), tur: 'alt' },
       { ad: 'Komisyon, kargo, hizmet (KDV hariç)', tutar: '−' + finansPara(kar.kesintiKdvHaric), tur: 'alt' },
       { ad: 'Ürün satış kârı', tutar: finansPara(kar.netKar), tur: 'ara' },
-      ...Object.entries(r.kategori).filter(([id, n]) => n > 0 && (FAALIYET_GIDERLERI as readonly string[]).includes(id)).map(([id, n]) => ({ ad: GIDER_KATEGORILERI[id as Gider['kategori']], tutar: '−' + finansPara(n), tur: 'alt' }) as OzetSatiri),
-      { ad: 'Faaliyet kârı', tutar: finansPara(kar.faaliyetKari), tur: 'sonuc' },
-      { ad: 'Nakit görünümü', tur: 'baslik' },
-      { ad: 'Kalan nakit (tahmini: net web + hakediş − tüm giderler)', tutar: finansPara(kalan), tur: 'alt' },
+      ...giderSatirlari,
+      { ad: 'Net kâr (faaliyet kârı)', tutar: finansPara(kar.faaliyetKari), tur: 'sonuc' },
+      { ad: 'Para akışı (kâr değildir)', tur: 'baslik' },
+      { ad: 'Onaylı web satışları (' + r.satislar.length + ' sipariş)', tutar: finansPara(r.webSatis) },
+      // Ödenmemiş (geri ödemesiz) iptaller iade sayısına katılmaz (denetim AUD-024)
+      { ad: 'İade ve iptal geri ödemeleri (' + r.iadeler.filter((x) => x.tutar > 0).length + ' kayıt)', tutar: '−' + finansPara(r.webIade) },
+      { ad: 'Web tahsilatı (iadeler düşülmüş)', tutar: finansPara(r.webSatis - r.webIade), tur: 'ara' },
+      { ad: 'Satışa dahil kargo tahsilatı', tutar: finansPara(r.kargo), tur: 'alt' },
+      { ad: 'Fiyatlara yansıyan indirimler', tutar: finansPara(r.webIndirim), tur: 'alt' },
+      ...(r.trendyol.length ? [{ ad: 'Trendyol beklenen hakediş (' + r.trendyol.length + ' kayıt)', tutar: finansPara(r.trendyolBeklenen) } as OzetSatiri] : []),
+      ...(r.hepsiburada.length ? [{ ad: 'Hepsiburada hakediş (' + r.hepsiburada.length + ' kayıt)', tutar: finansPara(r.hepsiburadaBeklenen) } as OzetSatiri] : []),
     ];
     const ayTablosu = aylar(bas, son);
     const svgler = donemOzetiSvg({

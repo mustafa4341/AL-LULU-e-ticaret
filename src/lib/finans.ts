@@ -1,7 +1,7 @@
 import { z } from 'astro/zod';
 import { bosIseVarsayilan } from './zodUyum';
 import type { Siparis } from './sema';
-import { SATIS_DURUMLARI, type PazaryeriSiparisi } from './pazaryeri';
+import type { PazaryeriSiparisi } from './pazaryeri';
 import { iadeEdildi, IADE_ISLEMI } from './siparisAkisi';
 
 export const BELGE_TURLERI = {
@@ -299,9 +299,6 @@ export const hbKayitGunu = (x: HbKayit) => {
   const t = x.siparisTarihi ?? x.faturaTarihi ?? x.vade ?? x.odeme;
   return t && !Number.isNaN(Date.parse(t)) ? finansGunu(Date.parse(t)) : '';
 };
-/** Özet ve raporlardaki "kalan (tahmini)" */
-export const kalanTutar = (r: { webSatis: number; webIade: number; trendyolBeklenen: number; hepsiburadaBeklenen: number; gider: number; otoUrunMaliyeti?: number }) =>
-  r.webSatis - r.webIade + r.trendyolBeklenen + r.hepsiburadaBeklenen - r.gider - (r.otoUrunMaliyeti ?? 0);
 export function donem(q: URLSearchParams) {
   const bugun = finansGunu();
   const bas = q.get('baslangic') ?? bugun.slice(0, 7) + '-01';
@@ -310,7 +307,7 @@ export function donem(q: URLSearchParams) {
 }
 export const aralikta = (gun: string, bas: string, son: string) => gun >= bas && gun <= son;
 const gunu = (t: string) => Number.isNaN(Date.parse(t)) ? '' : finansGunu(Date.parse(t));
-export function raporla(f: Finans, siparisler: Siparis[], bas: string, son: string, pySiparisler: PazaryeriSiparisi[] = []) {
+export function raporla(f: Finans, siparisler: Siparis[], bas: string, son: string, _pySiparisler: PazaryeriSiparisi[] = []) {
   const satislar: { siparis: Siparis; gun: string }[] = [];
   const iadeler: { siparis: Siparis; gun: string; tutar: number }[] = [];
   for (const s of siparisler) {
@@ -339,46 +336,10 @@ export function raporla(f: Finans, siparisler: Siparis[], bas: string, son: stri
   const gider = giderler.reduce((t, x) => t + x.tutar, 0);
   const belge = f.belgeler.filter((x) => aralikta(gunu(x.olusturma), bas, son));
 
-  // Ürün bazlı kayıtlı alış maliyetlerinden satılan ürünlerin otomatik maliyeti (elle toplu alım gideri girilmediyse kullanılır)
-  const iadeNoSet = new Set(iadeler.map((x) => x.siparis.no));
-  let satilanMaliyet = 0;
-  let maliyetiEksikSatis = false;
-  for (const { siparis } of satislar) {
-    if (iadeNoSet.has(siparis.no)) continue;
-    for (const k of siparis.kalemler) {
-      if (k.tip === 'set') {
-        for (const p of k.parcalar) {
-          const m = f.hbUrunler[p.urunId]?.maliyet;
-          if (m !== undefined) satilanMaliyet += m * p.adet * k.adet;
-          else maliyetiEksikSatis = true;
-        }
-      } else {
-        const m = f.hbUrunler[k.id]?.maliyet;
-        if (m !== undefined) satilanMaliyet += m * k.adet;
-        else maliyetiEksikSatis = true;
-      }
-    }
-  }
-  const ekstreSiparisNolar = new Set(
-    trendyol.filter((x) => x.id.startsWith('TY-') && !x.id.startsWith('TY-K-') && x.brut > x.iade).map((x) => x.id.slice(3)),
-  );
-  for (const py of pySiparisler) {
-    if (py.kanal === 'trendyol' && !py.stokDisi && ekstreSiparisNolar.has(py.siparisNo)) {
-      for (const k of py.kalemler) {
-        if (!SATIS_DURUMLARI.has(k.durum)) continue;
-        const m = k.urunId ? f.hbUrunler[k.urunId]?.maliyet : undefined;
-        if (m !== undefined) satilanMaliyet += m * k.adet;
-        else maliyetiEksikSatis = true;
-      }
-    }
-  }
-  const birimMaliyetTanimli = Object.values(f.hbUrunler).some((u) => u.maliyet !== undefined);
-  const otoUrunMaliyeti = kategori.urun === 0 ? satilanMaliyet : 0;
-  const maliyetTamam = kategori.urun > 0 || (!maliyetiEksikSatis && (satilanMaliyet > 0 || birimMaliyetTanimli || (!satislar.length && !trendyol.length && !hepsiburada.length)));
-
+  // Kâr ve ürün maliyeti burada hesaplanmaz: tek kaynak satisDefteri + faaliyetOzeti (denetim F-01, 01.12.2026).
+  // Bu fonksiyon yalnız listeler ve para akışı içindir: web tahsilatı, iadeler, gider fişleri, belgeler, hakediş kayıtları.
   return {
-    satislar, iadeler, giderler, kategori, gider, otoUrunMaliyeti, belge, trendyol, webSatis, webIade, webIndirim, kargo, trendyolBeklenen,
+    satislar, iadeler, giderler, kategori, gider, belge, trendyol, webSatis, webIade, webIndirim, kargo, trendyolBeklenen,
     hepsiburada, hepsiburadaBeklenen,
-    tahmini: maliyetTamam ? webSatis - webIade + trendyolBeklenen + hepsiburadaBeklenen - gider - otoUrunMaliyeti : undefined,
   };
 }
