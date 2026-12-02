@@ -538,7 +538,7 @@ const satirlar = urunler.map((u) => {
 });
 
 const para = (kurus?: number) => kurus === undefined ? '—' : finansPara(kurus);
-const yuzde = (oran?: number) => oran === undefined ? '' : `%${(oran * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`;
+const yuzde = (oran?: number) => oran === undefined ? '' : `${oran < 0 ? '−' : ''}%${Math.abs(oran * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`;
 const sayiYazi = (n?: number) => n === undefined ? '' : String(Math.round(n * 100) / 100).replace('.', ',');
 const maliyetsizSayi = satirlar.filter((s) => s.maliyet === undefined).length;
 const tySatistaSayi = satirlar.filter((s) => s.ty.bagli).length;
@@ -795,7 +795,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                           <div class="fkm-kar-satir" data-fkm-ty-ozet>
                             {ty.hesap ? (
                               <>
-                                {ty.hesap.netKar !== undefined && <span class={ty.hesap.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>Kâr <strong>{para(ty.hesap.netKar)}</strong>{ty.marjYuzde !== undefined && <> (%{ty.marjYuzde})</>}</span>}
+                                {ty.hesap.netKar !== undefined && <span class={ty.hesap.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>Kâr <strong>{para(ty.hesap.netKar)}</strong>{ty.marjYuzde !== undefined && <> ({yuzde(ty.marjYuzde / 100)})</>}</span>}
                                 <small class="fkm-kesinti">Yatan {para(ty.hesap.hesabaYatan)}</small>
                               </>
                             ) : ty.bagli ? <span class="muted">Komisyon/fiyat bekleniyor</span> : <span class="muted">İlan açılınca kullanılır</span>}
@@ -889,7 +889,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                           <div class="fkm-kar-satir" data-fkm-hb-ozet>
                             {hb.hesap ? (
                               <>
-                                {hb.hesap.netKar !== undefined && <span class={hb.hesap.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>Kâr <strong>{para(hb.hesap.netKar)}</strong>{hb.hesap.marj !== undefined && <> (%{Math.round(hb.hesap.marj * 100)})</>}</span>}
+                                {hb.hesap.netKar !== undefined && <span class={hb.hesap.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>Kâr <strong>{para(hb.hesap.netKar)}</strong>{hb.hesap.marj !== undefined && <> ({yuzde(Math.round(hb.hesap.marj * 100) / 100)})</>}</span>}
                                 <small class="fkm-kesinti">Yatan {para(hb.hesap.hesabaYatan)}</small>
                               </>
                             ) : <span class="muted">Fiyat girince hesaplanır</span>}
@@ -941,6 +941,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   // Tabloda fiyat veya alış maliyeti yazılırken net kârı anında canlı günceller
   const tlBicim = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 0 });
   const para = (kurus: number) => tlBicim.format(Math.round(kurus / 100)) + ' TL';
+  const yuzdeYaz = (n: number | string) => (Number(String(n).replace(',', '.')) < 0 ? '−' : '') + '%' + String(n).replace(/^[-−]/, '');
   const sayiOku = (v: string) => {
     const t = v.trim().replace(/\s/g, '');
     if (!t) return undefined;
@@ -982,7 +983,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
           const pos = posOran === undefined ? 0 : Math.round((Math.round(webTL * 100) + musteriKargo) * posOran / 10_000) + Number(satir.dataset.posSabit || '0');
           const kar = satisNet - kargoNet - pos - maliyet;
           const marj = satisNet > 0 ? Math.round((kar / satisNet) * 100) : 0;
-          webOzet.innerHTML = `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Kâr <strong>${para(kar)}</strong> (%${marj})</span>`;
+          webOzet.innerHTML = `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Kâr <strong>${para(kar)}</strong> (${yuzdeYaz(marj)})</span>`;
         }
       }
 
@@ -998,7 +999,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
           const yatan = f - komToplam - kargoNet - kargoKdv - stopaj;
           const kar = maliyet !== undefined ? satisNet - komNet - kargoNet - maliyet : undefined;
           const marj = kar !== undefined && satisNet > 0 ? Math.round((kar / satisNet) * 100) : undefined;
-          tyOzet.innerHTML = (kar !== undefined ? `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Kâr <strong>${para(kar)}</strong>${marj !== undefined ? ` (%${marj})` : ''}</span>` : '') +
+          tyOzet.innerHTML = (kar !== undefined ? `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Kâr <strong>${para(kar)}</strong>${marj !== undefined ? ` (${yuzdeYaz(marj)})` : ''}</span>` : '') +
             `<small class="fkm-kesinti">Yatan ${para(yatan)}</small>`;
         }
       }
@@ -1017,7 +1018,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
           const yatan = f - kesintiNet - kesintiKdv - stopaj;
           const kar = maliyet !== undefined ? satisNet - kesintiNet - maliyet : undefined;
           const hbMarj = kar !== undefined && satisNet > 0 ? Math.round((kar / satisNet) * 100) : undefined;
-          hbOzet.innerHTML = (kar !== undefined ? `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Kâr <strong>${para(kar)}</strong>${hbMarj !== undefined ? ` (%${hbMarj})` : ''}</span>` : '') +
+          hbOzet.innerHTML = (kar !== undefined ? `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Kâr <strong>${para(kar)}</strong>${hbMarj !== undefined ? ` (${yuzdeYaz(hbMarj)})` : ''}</span>` : '') +
             `<small class="fkm-kesinti">Yatan ${para(yatan)}</small>`;
         }
       }

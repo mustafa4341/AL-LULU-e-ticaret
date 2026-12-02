@@ -2,6 +2,7 @@
 import Yonetim from '../../../layouts/Yonetim.astro';
 import FiyatSekmeleri from '../../../components/yonetim/FiyatSekmeleri.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import { formatTL } from '../../../lib/fiyat';
 import { paraOku } from '../../../lib/finans';
@@ -123,13 +124,16 @@ const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
         {liste.length ? <form method="post">
           <input type="hidden" name="eylem" value="toplu-fiyat" /><input type="hidden" name="kanal" value={k} />
           <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-            <thead><tr><th>Seç</th><th>Ürün</th><th class="y-sayi">Hedef fiyat</th><th class="y-sayi">Kanaldaki fiyat</th><th>Takip</th></tr></thead>
+            <thead>
+              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Ürün</th><th colspan="2" class={k === 'trendyol' ? 'bolge--ty' : 'bolge--hb'}><KanalLogo kanal={k} boyut="kucuk" />{KANALLAR[k]} fiyatı</th><th class="bolge--islem">Takip</th></tr>
+              <tr><th>Seç</th><th>Ürün</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Hedef fiyat</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Kanaldaki fiyat</th><th class="bolge--islem">Otomatik takip</th></tr>
+            </thead>
             <tbody>{liste.map((u) => { const e = ayar.kanallar[k].urunler[u.id]!; return <tr>
               <td data-etiket="Seç"><input type="checkbox" name="secili" value={u.id} aria-label={`${u.kisaAd} seç`} /></td>
-              <td data-etiket="Ürün">{u.marka} {u.kisaAd}</td>
-              <td data-etiket="Hedef fiyat" class="y-sayi">{tlYaz(kanalHedefFiyati(u, ayar.kanallar[k]).hedef)}</td>
-              <td data-etiket="Kanaldaki fiyat" class="y-sayi">{tlYaz(e.kanalFiyat)}</td>
-              <td data-etiket="Takip"><span class:list={['y-chip', e.fiyatTakip ? 'y-chip--yesil' : 'y-chip--gri']}>{e.fiyatTakip ? 'Açık' : 'Kapalı'}</span></td>
+              <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk" href={`${YOL.fiyatlar}?gorunum=${k}#f-${encodeURIComponent(u.id)}`} /></td>
+              <td data-etiket="Hedef fiyat" class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}><strong class="y-tutar">{tlYaz(kanalHedefFiyati(u, ayar.kanallar[k]).hedef)}</strong></td>
+              <td data-etiket="Kanaldaki fiyat" class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>{tlYaz(e.kanalFiyat)}</td>
+              <td data-etiket="Takip" class="bolge--islem"><span class:list={['y-chip', e.fiyatTakip ? 'y-chip--yesil' : 'y-chip--gri']}>{e.fiyatTakip ? 'Açık' : 'Kapalı'}</span></td>
             </tr>; })}</tbody>
           </table></div>
           <div class="y-ust-aksiyonlar" style="margin-top:10px">
@@ -143,8 +147,8 @@ const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
   </section>
 
   <details class="y-kart" id="fiyat-gecmisi">
-    <summary><strong>Web fiyat geçmişi ({gecmis.length})</strong></summary>
-    {gecmis.length ? <ul class="y-is-listesi" style="margin-top:10px">{gecmis.map((g) => <li><span><strong>{g.urunAd}</strong><small class="y-table-note">{yTarih.format(new Date(g.tarih))}</small></span><span>{g.eskiFiyat ? <><s class="muted">{formatTL(g.eskiFiyat)}</s> → </> : ''}<strong>{formatTL(g.yeniFiyat)}</strong></span></li>)}</ul> : <p class="y-bos">Fiyat değişikliği kaydı yok.</p>}
+    <summary>Web fiyat geçmişi ({gecmis.length})</summary>
+    {gecmis.length ? <ul class="y-is-listesi" style="margin-top:10px">{gecmis.map((g) => <li><UrunHucre urun={magaza.urunler.find((u) => u.id === g.urunId)} ad={magaza.urunler.some((u) => u.id === g.urunId) ? undefined : g.urunAd} boyut="kucuk" href={null}><small>{yTarih.format(new Date(g.tarih))}</small></UrunHucre><span>{g.eskiFiyat ? <><s class="muted">{formatTL(g.eskiFiyat)}</s> → </> : ''}<strong>{formatTL(g.yeniFiyat)}</strong></span></li>)}</ul> : <p class="y-bos">Fiyat değişikliği kaydı yok.</p>}
   </details>
 </Yonetim>
 <style>

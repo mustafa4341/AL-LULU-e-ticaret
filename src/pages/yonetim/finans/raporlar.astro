@@ -46,36 +46,30 @@ const csvListe = CSV.filter(([, , , kanalli]) => !kanal || kanalli);
 <Yonetim baslik="Muhasebe Raporları" altBaslik="Muhasebecinize göndereceğiniz dosyalar. Seçtiğiniz dönem ve kanal indirilen dosyaya yansır." aktif="finans" genis {hatalar}>
   <Filtre yol={YOL.raporlar} {bas} {son} kanal={kanal ?? ''} kanallar={Object.entries(DEFTER_KANAL_ADLARI)} tumZaman="2020-01-01" hata={tarihHatasi} />
 
-  {gecerli && <>
+  {gecerli && <div class:list={[kar && 'y-iki-sutun rp-duzen']}>
+    <div>
     <section class="y-kart">
       <div class="y-kart__bas"><div><h2><PIkon ad="indir" /> Ana dosyalar</h2><p class="y-kart__alt">{kapsam}</p></div></div>
       <ul class="y-dosya-liste">
         {anaListe.map((x) => <li>
-          <span class="y-dosya-bicim">{x.bicim}</span>
+          <span class={'y-dosya-bicim y-dosya-bicim--' + x.bicim.toLowerCase()}>{x.bicim}</span>
           <div><strong>{x.ad}</strong><small>{x.aciklama}</small></div>
           <a class={x.tur === 'excel' ? 'btn btn--sepet' : 'btn btn--cizgi'} href={indir(x.tur)}><PIkon ad="indir" boyut={16} />İndir</a>
         </li>)}
       </ul>
       {kanal && <p class="y-help">Belge arşivi ve diğer tablolar bütün kanalları birlikte içerir; <a class="y-link" href={YOL.raporlar + '?' + new URLSearchParams({ baslangic: bas, bitis: son })}>Tüm kanallar</a>ı seçince görünür.</p>}
     </section>
-
-    <details class="y-kart">
-      <summary><strong>Tek tablo indir (CSV)</strong> <small class="muted">· muhasebe yazılımına aktarmak için</small></summary>
-      <ul class="y-dosya-liste" style="margin-top:12px">
+    <details class="y-kart" open>
+      <summary>Tek tablo indir (CSV) <small class="muted">· muhasebe yazılımına aktarmak için</small></summary>
+      <ul class="y-dosya-liste">
         {csvListe.map(([tur, ad, aciklama]) => <li>
-          <span class="y-dosya-bicim">CSV</span>
+          <span class="y-dosya-bicim y-dosya-bicim--csv">CSV</span>
           <div><strong>{ad}</strong><small>{aciklama}</small></div>
           <a class="btn btn--cizgi btn--kucuk" href={indir(tur)}>İndir</a>
         </li>)}
       </ul>
     </details>
-
-    {kar && rapor && <div class="y-iki-sutun">
-      <section class="y-kart">
-        <div class="y-kart__bas"><div><h2><PIkon ad="grafik" /> Dosyalardaki kâr dökümü</h2><p class="y-kart__alt">{kapsam} · Excel ve PDF ile aynı hesap</p></div></div>
-        <KarDokumu veri={kar} karlilikHref={YOL.karlilik + '?' + new URLSearchParams({ baslangic: bas, bitis: son })} />
-      </section>
-      <section class="y-kart">
+      {rapor && <section class="y-kart">
         <div class="y-kart__bas"><h2><PIkon ad="banka" /> Para akışı <small class="muted">· kâr değildir</small></h2></div>
         <dl class="y-hesap">
           <div><dt>Web tahsilatı <small>{rapor.satislar.length} ödenmiş sipariş, iadeler düşülmüş</small></dt><dd>{finansPara(rapor.webSatis - rapor.webIade)}</dd></div>
@@ -83,7 +77,15 @@ const csvListe = CSV.filter(([, , , kanalli]) => !kanal || kanalli);
           {rapor.hepsiburada.length > 0 && <div><dt>Kesinleşen Hepsiburada hakedişi</dt><dd>{finansPara(rapor.hepsiburadaBeklenen)}</dd></div>}
         </dl>
         <p class="y-help">Ödeme tarihleri ve banka karşılaştırması <a class="y-link" href={YOL.hakedis}>Hakediş ve mutabakat</a> ekranındadır. Resmî beyannameyi mali müşaviriniz hazırlar.</p>
-      </section>
-    </div>}
-  </>}
+      </section>}
+    </div>
+      {kar && <section class="y-kart">
+        <div class="y-kart__bas"><div><h2><PIkon ad="grafik" /> Dosyalardaki kâr dökümü</h2><p class="y-kart__alt">{kapsam} · Excel ve PDF ile aynı hesap</p></div></div>
+        <KarDokumu veri={kar} karlilikHref={YOL.karlilik + '?' + new URLSearchParams({ baslangic: bas, bitis: son })} />
+      </section>}
+  </div>}
 </Yonetim>
+<style>
+  .rp-duzen { grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); }
+  @media (max-width: 1200px) { .rp-duzen { grid-template-columns: minmax(0, 1fr); } }
+</style>

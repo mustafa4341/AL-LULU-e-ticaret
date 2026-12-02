@@ -1,6 +1,7 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../../lib/depo';
 import { metin } from '../../../lib/form';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../../lib/pazaryeriDepo';
@@ -86,6 +87,7 @@ if (Astro.request.method === 'POST') {
     hatalar.push(...(e instanceof DogrulamaHatasi ? e.hatalar : [e instanceof Error ? e.message : 'İşlem tamamlanamadı.']));
   }
 }
+const urunBul = new Map(onizleme ? (await magazaOku()).urunler.map((u) => [u.id, u]) : []);
 ---
 <Yonetim baslik="Toplu Fiyat ve Stok" altBaslik="Tüm ürünleri Excel’e indirin, fiyat ve stokları değiştirip yükleyin; önce ne değişeceğini görür, sonra onaylarsınız." aktif="urunler" {basari} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
@@ -100,7 +102,7 @@ if (Astro.request.method === 'POST') {
         <a class="btn btn--sepet" href="/yonetim/urunler/toplu-indir" data-astro-prefetch="false"><PIkon ad="indir" boyut={18} />Excel (.xlsx) indir</a>
         <a class="btn btn--cizgi" href="/yonetim/urunler/toplu-indir?bicim=csv" data-astro-prefetch="false">CSV indir</a>
       </div>
-      <ul class="tg-kurallar">
+      <ul class="y-adim tg-kurallar">
         <li><strong>Satış fiyatı:</strong> tam TL (ör. 12999). Fiyat geçmişi ve indirim kuralları korunur.</li>
         <li><strong>Depo stoğu:</strong> elinizdeki gerçek adet. Trendyol/Hepsiburada stoğu buna göre otomatik güncellenir.</li>
         <li><strong>Trendyol / Hepsiburada özel fiyatı:</strong> boş = değişmez, <code>0</code> = özel fiyatı kaldır. Yalnız o kanala bağlı ürünlerde geçerli; kanala göndermek ayrı düğmedir.</li>
@@ -123,12 +125,15 @@ if (Astro.request.method === 'POST') {
     {onizleme.hatalar.length > 0 && <details class="y-uyari" open={!onizleme.degisiklikler.length}><summary>{onizleme.hatalar.length} satır atlanacak (ayrıntı)</summary><ul>{onizleme.hatalar.slice(0, 100).map((h) => <li>{h}</li>)}</ul></details>}
     {onizleme.degisiklikler.length > 0 ? <>
       <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-        <thead><tr><th>Ürün</th><th class="y-sayi">Satış fiyatı</th><th class="y-sayi">Depo stoğu</th><th>Kanal özel fiyatı</th></tr></thead>
+        <thead>
+          <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th class="bolge--web">Web fiyatı</th><th class="bolge--stok">Ortak depo</th><th class="bolge--ty">Kanal fiyatları</th></tr>
+          <tr><th>Ürün</th><th class="y-sayi bolge--web">Eski → yeni</th><th class="y-sayi bolge--stok">Eski → yeni</th><th class="bolge--ty">Kanal özel fiyatı</th></tr>
+        </thead>
         <tbody>{onizleme.degisiklikler.map((d) => <tr class:list={{ 'tg-uyari': !!d.uyari }}>
-          <td data-etiket="Ürün"><a class="y-link" href={'/yonetim/urunler/' + encodeURIComponent(d.urunId)} target="_blank">{d.ad}</a>{d.uyari && <small class="y-table-note y-yazi-kirmizi">⚠ {d.uyari}</small>}</td>
-          <td data-etiket="Satış fiyatı" class="y-sayi y-nowrap">{d.fiyat ? <>{tl(d.fiyat.eski)} → <strong>{tl(d.fiyat.yeni)}</strong></> : <span class="muted">—</span>}</td>
-          <td data-etiket="Depo stoğu" class="y-sayi y-nowrap">{d.stok ? <>{d.stok.eski} → <strong>{d.stok.yeni}</strong></> : <span class="muted">—</span>}</td>
-          <td data-etiket="Kanal özel fiyatı">{[d.trendyol && `Trendyol: ${tl(d.trendyol.eski)} → ${tl(d.trendyol.yeni)}`, d.hepsiburada && `Hepsiburada: ${tl(d.hepsiburada.eski)} → ${tl(d.hepsiburada.yeni)}`].filter(Boolean).join(' · ') || <span class="muted">—</span>}</td>
+          <td data-etiket="Ürün"><UrunHucre urun={urunBul.get(d.urunId)} ad={urunBul.has(d.urunId) ? undefined : d.ad}>{d.uyari && <small class="y-yazi-kirmizi">{d.uyari}</small>}</UrunHucre></td>
+          <td data-etiket="Satış fiyatı" class="y-sayi y-nowrap bolge--web">{d.fiyat ? <><span class="muted">{tl(d.fiyat.eski)} →</span> <strong class="y-tutar">{tl(d.fiyat.yeni)}</strong></> : <span class="muted">—</span>}</td>
+          <td data-etiket="Depo stoğu" class="y-sayi y-nowrap bolge--stok">{d.stok ? <><span class="muted">{d.stok.eski} →</span> <strong>{d.stok.yeni}</strong></> : <span class="muted">—</span>}</td>
+          <td data-etiket="Kanal özel fiyatı" class="bolge--ty">{[d.trendyol && `Trendyol: ${tl(d.trendyol.eski)} → ${tl(d.trendyol.yeni)}`, d.hepsiburada && `Hepsiburada: ${tl(d.hepsiburada.eski)} → ${tl(d.hepsiburada.yeni)}`].filter(Boolean).join(' · ') || <span class="muted">—</span>}</td>
         </tr>)}</tbody>
       </table></div>
       <form method="post" class="tg-onay">
@@ -143,7 +148,9 @@ if (Astro.request.method === 'POST') {
 <style>
   .tg-izgara { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 14px; align-items: start; }
   .tg-dugmeler { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-  .tg-kurallar { margin: 8px 0 0; padding-left: 1.2rem; display: grid; gap: 6px; font-size: 14px; line-height: 1.5; }
+  .tg-kurallar { margin-top: 14px; font-size: 14px; }
+  .tg-izgara > .y-kart { margin: 0; }
+  .tg-yukle { padding: 18px; border: 2px dashed var(--alan-cizgi); border-radius: 15px; background: var(--alan-zemin); }
   .tg-yukle { display: grid; gap: 10px; justify-items: start; }
   .tg-onay { display: grid; gap: 10px; justify-items: start; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--y-border); }
   tr.tg-uyari { background: #fdf6f4; }

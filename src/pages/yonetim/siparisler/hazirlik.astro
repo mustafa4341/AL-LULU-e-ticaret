@@ -1,6 +1,7 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { koliBelgeleriYolu } from '../../../lib/panelNavigasyon';
@@ -56,16 +57,19 @@ const toplamAdet = liste.reduce((t, x) => t + x.kalemler.reduce((a, k) => a + k.
         <span class="y-help" data-hz-sayac>0 seçili</span>
       </form>
       <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo hz-tablo">
-        <thead><tr><th>Seç</th><th>Sipariş</th><th>Ürünler</th><th>Son kargo</th><th>Durum</th><th class="y-islem">İşlem</th></tr></thead>
+        <thead>
+          <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Sipariş</th><th class="bolge--stok">Koliye girecek ürünler</th><th colspan="2" class="bolge--satis">Süre ve aşama</th><th class="bolge--islem">İşlem</th></tr>
+          <tr><th>Seç</th><th>Sipariş ve müşteri</th><th class="bolge--stok">Ürün ve adet</th><th class="bolge--satis">Son kargo</th><th class="bolge--satis">Durum</th><th class="y-islem bolge--islem">Paketleme</th></tr>
+        </thead>
         <tbody>{liste.map((s) => {
           const k = sure(s.sonKargo);
           return <tr class:list={{ 'is-sorun': !!s.sorun }}>
             <td data-etiket="Seç"><input type="checkbox" name="id" value={s.anahtar} form="secim" aria-label={'Seç: ' + s.no} data-hz-secim /></td>
             <td data-etiket="Sipariş"><div class="hz-siparis"><KanalLogo kanal={s.kanal} boyut="kucuk" /><span><a class="y-link" href={s.href}><strong>{s.no}</strong></a><small class="y-table-note">{[KANAL_ADI[s.kanal], s.musteri, s.yer].filter(Boolean).join(' · ')}</small><small class="y-table-note">{yTarih.format(new Date(s.tarih))}</small></span></div></td>
-            <td data-etiket="Ürünler"><ul class="hz-urunler">{s.kalemler.map((x) => <li><b>{x.adet} ×</b> {x.ad}{!x.kodlar.length && <small class="y-yazi-turuncu"> (barkodsuz)</small>}</li>)}</ul></td>
-            <td data-etiket="Son kargo">{k ? <span class:list={['y-chip', 'y-chip--' + k.renk]}>{k.metin}</span> : <span class="muted">—</span>}</td>
-            <td data-etiket="Durum"><span class:list={['y-chip', s.asama === 'hazirlanacak' ? 'y-chip--turuncu' : 'y-chip--mavi']}>{s.asama === 'hazirlanacak' ? 'Hazırlanacak' : 'Hazırlanıyor'}</span>{s.sorun && <small class="y-table-note y-yazi-kirmizi">{s.sorun}</small>}{s.kargoTakip && <small class="y-table-note">{s.kargoFirma} · {s.kargoTakip}</small>}</td>
-            <td data-etiket="İşlem" class="y-islem hz-islem">
+            <td data-etiket="Ürünler" class="bolge--stok"><ul class="hz-urunler">{s.kalemler.map((x) => <li><UrunHucre ad={x.ad} gorsel={x.gorsel} href={null} adet={x.adet} boyut="kucuk" etiketler={[x.barkod ? `Barkod ${x.barkod}` : undefined, !x.kodlar.length && 'Barkodsuz']} /></li>)}</ul></td>
+            <td data-etiket="Son kargo" class="bolge--satis">{k ? <span class:list={['y-chip', 'y-chip--' + k.renk]}>{k.metin}</span> : <span class="muted">—</span>}</td>
+            <td data-etiket="Durum" class="bolge--satis"><span class:list={['y-chip', s.asama === 'hazirlanacak' ? 'y-chip--turuncu' : 'y-chip--mavi']}>{s.asama === 'hazirlanacak' ? 'Hazırlanacak' : 'Hazırlanıyor'}</span>{s.sorun && <small class="y-table-note y-yazi-kirmizi">{s.sorun}</small>}{s.kargoTakip && <small class="y-table-note">{s.kargoFirma} · {s.kargoTakip}</small>}</td>
+            <td data-etiket="İşlem" class="y-islem hz-islem bolge--islem">
               <a class:list={['btn', 'btn--kucuk', s.sorun ? 'btn--cizgi' : 'btn--sepet']} href={'/yonetim/siparisler/hazirlik/paketle?id=' + encodeURIComponent(s.anahtar)}><PIkon ad="barkod" boyut={16} />Barkodla paketle</a>
             </td>
           </tr>;
@@ -76,7 +80,7 @@ const toplamAdet = liste.reduce((t, x) => t + x.kalemler.reduce((a, k) => a + k.
 
   <section class="y-kart">
     <h2><PIkon ad="bilgi" /> Önerilen sıra</h2>
-    <ol class="hz-sira">
+    <ol class="y-adim hz-sira">
       <li><strong>Toplama listesi:</strong> seçtiğiniz siparişlerin ürünleri tek listede, aynı ürün birleşik — depoda bir turda toplarsınız.</li>
       <li><strong>Barkodla paketle:</strong> her siparişte ürünlerin barkodunu okutun (barkod okuyucu ya da telefon kamerası). Yanlış ya da eksik ürün varsa ekran uyarır; tamamlanınca sipariş “hazırlanıyor”a geçer, Trendyol’a “toplanıyor” bildirilir.</li>
       <li><strong>Etiketler:</strong> Trendyol paketlerinde kargo barkodlu etiket (Trendyol Express/Aras’ta Trendyol’un hazır etiketi), web siparişlerinde adresli hazırlık etiketi.</li>
@@ -102,8 +106,8 @@ const toplamAdet = liste.reduce((t, x) => t + x.kalemler.reduce((a, k) => a + k.
   .hz-toplu { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; padding: 10px 12px; border: 1px dashed var(--y-border); border-radius: 10px; background: var(--y-bg); }
   .hz-siparis { display: flex; gap: 8px; align-items: flex-start; }
   .hz-siparis span { display: grid; }
-  .hz-urunler { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 13.5px; white-space: normal; }
+  .hz-urunler { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; font-size: 13.5px; white-space: normal; }
   .hz-tablo tr.is-sorun { background: #fdf6f4; }
   .hz-tablo td { white-space: normal; }
-  .hz-sira { margin: 4px 0 0; padding-left: 1.2rem; display: grid; gap: 6px; font-size: 14.5px; line-height: 1.5; }
+  .hz-sira { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); font-size: 14.5px; }
 </style>
