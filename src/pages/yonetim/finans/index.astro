@@ -3,6 +3,7 @@ import Yonetim from '../../../layouts/Yonetim.astro';
 import KarDokumu from '../../../components/yonetim/KarDokumu.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import { finansPara } from '../../../lib/finans';
 import { aySecimi, donemKari, finansPanelVerisi, isaretliPara, panelDefteri } from '../../../lib/finansPanel';
 import { gelirVergisiTahmini } from '../../../lib/gelirVergisi';
@@ -36,6 +37,7 @@ const para = (n: number) => isaretliPara(n, finansPara);
 const donemQ = '?baslangic=' + ay.bas + '&bitis=' + ay.son;
 const karlilikHref = YOL.karlilik + donemQ;
 const giderQ = YOL.giderler + '?ay=' + ay.ay;
+const enCok = Math.max(1, ...son6.map((a) => Math.max((a.k.kanallar.web ?? 0) + (a.k.kanallar.trendyol ?? 0) + (a.k.kanallar.hepsiburada ?? 0), Math.abs(a.k.faaliyetKari))));
 ---
 <Yonetim baslik="Finans Özeti" altBaslik="İşletmenin genel durumu. Her tutar kendi ekranına açılır." aktif="finans" genis basari={Astro.url.searchParams.get('ok')} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
@@ -72,11 +74,11 @@ const giderQ = YOL.giderler + '?ay=' + ay.ay;
       </section>
       <section class="y-kart">
         <div class="y-kart__bas"><h2><PIkon ad="cuzdan" /> Para ve borç <small class="muted">· şu an</small></h2></div>
-        <dl class="y-hesap">
-          {hakedis.kanallar.map((k) => <div><dt><a class="y-link" href={YOL.hakedis + '?kanal=' + k.kanal}>{DEFTER_KANAL_ADLARI[k.kanal]} bekleyen</a></dt><dd>{finansPara(k.tutar)}</dd></div>)}
-          <div><dt><a class="y-link" href={YOL.alis + '?sekme=cari'}>Tedarikçi borcu</a>{vadesiGecen > 0 && <small class="y-yazi-kirmizi">{finansPara(vadesiGecen)} vadesi geçti</small>}</dt><dd>{finansPara(tedarikciBorcu)}</dd></div>
-          <div><dt><a class="y-link" href={giderQ}>{ay.ad} giderleri</a> <small>KDV hariç</small></dt><dd>{finansPara(kar.faaliyetGideri)}</dd></div>
-        </dl>
+        <ul class="y-is-listesi">
+          {hakedis.kanallar.map((k) => <li><a href={YOL.hakedis + '?kanal=' + k.kanal}><span class="y-ikonlu"><KanalLogo kanal={k.kanal} /><span><strong>{DEFTER_KANAL_ADLARI[k.kanal]}</strong><br /><small class="muted">bekleyen ödeme</small></span></span><strong class="y-tutar y-tutar--yesil">{finansPara(k.tutar)}</strong></a></li>)}
+          <li><a href={YOL.alis + '?sekme=cari'}><span class="y-ikonlu"><span class="y-harf"><PIkon ad="kargo" boyut={20} /></span><span><strong>Tedarikçi borcu</strong><br />{vadesiGecen > 0 ? <small class="y-yazi-kirmizi">{finansPara(vadesiGecen)} vadesi geçti</small> : <small class="muted">vadesi geçen yok</small>}</span></span><strong class="y-tutar y-tutar--kirmizi">{finansPara(tedarikciBorcu)}</strong></a></li>
+          <li><a href={giderQ}><span class="y-ikonlu"><span class="y-harf"><PIkon ad="cuzdan" boyut={20} /></span><span><strong>{ay.ad} giderleri</strong><br /><small class="muted">KDV hariç</small></span></span><strong class="y-tutar">{finansPara(kar.faaliyetGideri)}</strong></a></li>
+        </ul>
         <p class="y-help">Tahsilat kâr değildir; gelir satış anında yazılır.</p>
       </section>
     </div>
@@ -84,19 +86,45 @@ const giderQ = YOL.giderler + '?ay=' + ay.ay;
 
   <section class="y-kart">
     <div class="y-kart__bas"><h2><PIkon ad="grafik" /> Son 6 ay</h2></div>
+    <div class="fo-grafik" role="img" aria-label="Son 6 ayın satış ve net kârı">
+      {[...son6].reverse().map((a) => { const satis = (a.k.kanallar.web ?? 0) + (a.k.kanallar.trendyol ?? 0) + (a.k.kanallar.hepsiburada ?? 0); return <a href={'?ay=' + a.ay} class:list={{ 'is-secili': a.ay === ay.ay }} title={`${a.ad}: satış ${finansPara(satis)}, net kâr ${para(a.k.faaliyetKari)}`}>
+        <span class="fo-sutunlar"><i style={`height:${Math.max(2, Math.round(satis / enCok * 100))}%`}></i><i class:list={['kar', { zarar: a.k.faaliyetKari < 0 }]} style={`height:${Math.max(2, Math.round(Math.abs(a.k.faaliyetKari) / enCok * 100))}%`}></i></span>
+        <small>{a.ad}</small>
+      </a>; })}
+    </div>
+    <p class="fo-anahtar"><span><i></i>Satış</span><span><i class="kar"></i>Net kâr</span><span><i class="zarar"></i>Zarar</span></p>
     <div class="y-tablo-kap y-tablo-kap--kart">
       <table class="y-tablo">
-        <thead><tr><th>Ay</th><th class="y-sayi">Web</th><th class="y-sayi">Pazaryeri</th><th class="y-sayi">Maliyet + kesinti + gider</th><th class="y-sayi">Net kâr</th></tr></thead>
+        <thead>
+          <tr class="bolge-baslik"><th class="bolge--urun">Ay</th><th colspan="2" class="bolge--satis">Satış</th><th class="bolge--gider">Çıkan</th><th class="bolge--kar">Kazanç</th></tr>
+          <tr><th>Ay</th><th class="y-sayi bolge--satis">Web</th><th class="y-sayi bolge--satis">Pazaryeri</th><th class="y-sayi bolge--gider">Maliyet + kesinti + gider</th><th class="y-sayi bolge--kar">Net kâr</th></tr>
+        </thead>
         <tbody>{son6.map((a) => (
           <tr class:list={{ 'is-secili': a.ay === ay.ay }}>
             <td data-etiket="Ay"><a class="y-link" href={'?ay=' + a.ay}>{a.ad}</a></td>
-            <td data-etiket="Web" class="y-sayi">{finansPara(a.k.kanallar.web ?? 0)}</td>
-            <td data-etiket="Pazaryeri" class="y-sayi">{finansPara((a.k.kanallar.trendyol ?? 0) + (a.k.kanallar.hepsiburada ?? 0))}</td>
-            <td data-etiket="Maliyet + kesinti + gider" class="y-sayi">{finansPara(a.k.karliMaliyet + a.k.karliKesinti + a.k.faaliyetGideri)}</td>
-            <td data-etiket="Net kâr" class="y-sayi"><strong class={a.k.faaliyetKari < 0 ? 'y-yazi-kirmizi' : undefined}>{para(a.k.faaliyetKari)}</strong>{a.k.eksikSatir > 0 && <small class="y-table-note">{a.k.eksikSatir} satış eksik bilgili</small>}</td>
+            <td data-etiket="Web" class="y-sayi bolge--satis">{finansPara(a.k.kanallar.web ?? 0)}</td>
+            <td data-etiket="Pazaryeri" class="y-sayi bolge--satis">{finansPara((a.k.kanallar.trendyol ?? 0) + (a.k.kanallar.hepsiburada ?? 0))}</td>
+            <td data-etiket="Maliyet + kesinti + gider" class="y-sayi bolge--gider">{finansPara(a.k.karliMaliyet + a.k.karliKesinti + a.k.faaliyetGideri)}</td>
+            <td data-etiket="Net kâr" class="y-sayi bolge--kar"><span class:list={['y-kar-rozet', a.k.faaliyetKari < 0 ? 'y-kar-rozet--zarar' : a.k.faaliyetKari === 0 && 'y-kar-rozet--gri']}>{para(a.k.faaliyetKari)}</span>{a.k.eksikSatir > 0 && <small class="y-table-note">{a.k.eksikSatir} satış eksik bilgili</small>}</td>
           </tr>
         ))}</tbody>
       </table>
     </div>
   </section>
 </Yonetim>
+
+<style>
+  .fo-grafik { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; padding: 16px 14px 10px; border: 1px solid var(--y-border); border-radius: 14px; background: linear-gradient(180deg, #fff, #faf6ef); }
+  .fo-grafik a { display: grid; gap: 8px; padding: 8px 4px; border-radius: 12px; color: var(--y-muted); text-align: center; text-decoration: none; font-weight: 650; }
+  .fo-grafik a:hover, .fo-grafik a.is-secili { background: var(--alan-zemin); color: var(--y-ink); }
+  .fo-sutunlar { display: flex; align-items: flex-end; justify-content: center; gap: 6px; height: 150px; }
+  .fo-sutunlar i { width: min(34px, 38%); border-radius: 8px 8px 3px 3px; background: #a9c4ea; }
+  .fo-sutunlar i.kar { background: #4fa873; }
+  .fo-sutunlar i.zarar { background: #e0766a; }
+  .fo-anahtar { display: flex; gap: 18px; margin: 0 0 14px; color: var(--y-muted); font-size: 13px; font-weight: 600; }
+  .fo-anahtar span { display: inline-flex; align-items: center; gap: 7px; }
+  .fo-anahtar i { width: 12px; height: 12px; border-radius: 4px; background: #a9c4ea; }
+  .fo-anahtar i.kar { background: #4fa873; }
+  .fo-anahtar i.zarar { background: #e0766a; }
+  @media (max-width: 560px) { .fo-grafik { gap: 4px; padding: 10px 4px; } .fo-sutunlar { height: 110px; } }
+</style>

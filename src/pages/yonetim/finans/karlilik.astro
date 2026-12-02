@@ -3,6 +3,7 @@ import Yonetim from '../../../layouts/Yonetim.astro';
 import Filtre from '../../../components/yonetim/Filtre.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, finansRaporSecimi } from '../../../lib/finans';
@@ -37,6 +38,7 @@ const maliyetiEksikSatir = defter.filter((r) => r.tur === 'satis' && r.maliyetKa
 const raporAdresi = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({
   tur, baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}),
 });
+const urunBul = new Map(magaza.urunler.map((u) => [u.id, u]));
 const yuzde = (x?: number) => x === undefined ? '—' : (x < 0 ? '−' : '') + '%' + (Math.abs(Math.round(x * 1000)) / 10).toLocaleString('tr-TR');
 const isaretli = (k?: number) => k === undefined ? '—' : (k < 0 ? '−' : '') + finansPara(Math.abs(k));
 /** Düşülen tutar: sıfırsa "−0 TL" yerine "0 TL" */
@@ -106,37 +108,37 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
       <div class="y-tablo-kap y-tablo-kap--kart">
         <table class="y-tablo sk-tablo">
           <thead>
+            <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th colspan="3" class="bolge--satis">Satış</th><th colspan="2" class="bolge--gider">Maliyet ve kesinti</th><th colspan="2" class="bolge--kar">Net kazanç</th></tr>
             <tr>
-              <th>Ürün</th>
-              <th class="y-sayi">Satılan adet</th>
-              <th class="y-sayi">Ort. satış fiyatı</th>
-              <th class="y-sayi">Toplam satış</th>
-              <th class="y-sayi">Maliyet</th>
-              <th class="y-sayi">Komisyon + kargo</th>
-              <th class="y-sayi">Net kâr</th>
-              <th class="y-sayi">Marj</th>
-              <th class="y-sayi">Adet başı kâr</th>
+              <th>Ürün ve kanallar</th>
+              <th class="y-sayi bolge--satis">Adet</th>
+              <th class="y-sayi bolge--satis">Ort. fiyat</th>
+              <th class="y-sayi bolge--satis">Toplam satış</th>
+              <th class="y-sayi bolge--gider">Maliyet</th>
+              <th class="y-sayi bolge--gider">Komisyon + kargo</th>
+              <th class="y-sayi bolge--kar">Net kâr · marj</th>
+              <th class="y-sayi bolge--kar">Adet başı</th>
             </tr>
           </thead>
           <tbody>
             {urunler.map((u) => (
               <tr class:list={{ 'sk-zarar': u.netKar < 0 }}>
                 <td data-etiket="Ürün">
-                  {u.urunId ? <a class="y-link" href={'/yonetim/urunler/' + encodeURIComponent(u.urunId)}>{u.urunAdi}</a> : u.urunAdi}
-                  <small class="sk-alt">
+                  <UrunHucre urun={u.urunId ? urunBul.get(u.urunId) : undefined} ad={u.urunId && urunBul.has(u.urunId) ? undefined : u.urunAdi}>
+                  <small>
                     {(['web', 'trendyol', 'hepsiburada'] as const).filter((k) => u.kanallar[k]).map((k) => `${DEFTER_KANAL_ADLARI[k]} ${u.kanallar[k]}`).join(' · ')}
                     {u.eksikSatir > 0 && <span class="sk-eksik"> · {u.eksikSatir} satırda bilgi eksik</span>}
                     {u.tahminiSatir > 0 && <span> · {u.tahminiSatir} tahmini</span>}
                   </small>
+                  </UrunHucre>
                 </td>
-                <td data-etiket="Satılan adet" class="y-sayi">{u.adet}</td>
-                <td data-etiket="Ort. satış fiyatı" class="y-sayi">{finansPara(u.ortalamaFiyat)}</td>
-                <td data-etiket="Toplam satış" class="y-sayi">{finansPara(u.musteriOdedigi)}</td>
-                <td data-etiket="Maliyet" class="y-sayi">{u.eksikSatir && !u.maliyet ? '—' : finansPara(u.maliyet)}</td>
-                <td data-etiket="Komisyon + kargo" class="y-sayi">{finansPara(u.kesintiKdvHaric)}</td>
-                <td data-etiket="Net kâr" class="y-sayi"><strong>{u.karliGelir || u.netKar ? isaretli(u.netKar) : '—'}</strong></td>
-                <td data-etiket="Marj" class="y-sayi">{yuzde(u.marj)}</td>
-                <td data-etiket="Adet başı kâr" class="y-sayi">{isaretli(u.adetBasiKar)}</td>
+                <td data-etiket="Satılan adet" class="y-sayi bolge--satis"><strong>{u.adet}</strong></td>
+                <td data-etiket="Ort. satış fiyatı" class="y-sayi bolge--satis">{finansPara(u.ortalamaFiyat)}</td>
+                <td data-etiket="Toplam satış" class="y-sayi bolge--satis"><strong class="y-tutar">{finansPara(u.musteriOdedigi)}</strong></td>
+                <td data-etiket="Maliyet" class="y-sayi bolge--gider">{u.eksikSatir && !u.maliyet ? '—' : finansPara(u.maliyet)}</td>
+                <td data-etiket="Komisyon + kargo" class="y-sayi bolge--gider">{finansPara(u.kesintiKdvHaric)}</td>
+                <td data-etiket="Net kâr" class="y-sayi bolge--kar"><span class:list={['y-kar-rozet', u.netKar < 0 ? 'y-kar-rozet--zarar' : !(u.karliGelir || u.netKar) && 'y-kar-rozet--gri']}>{u.karliGelir || u.netKar ? isaretli(u.netKar) : '—'}</span><small class="y-table-note">{yuzde(u.marj)} marj</small></td>
+                <td data-etiket="Adet başı kâr" class="y-sayi bolge--kar">{isaretli(u.adetBasiKar)}</td>
               </tr>
             ))}
           </tbody>
@@ -148,8 +150,7 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
               <th class="y-sayi" data-etiket="Toplam satış">{finansPara(ozet.musteriOdedigi)}</th>
               <th class="y-sayi" data-etiket="Maliyet">{finansPara(ozet.maliyet)}</th>
               <th class="y-sayi" data-etiket="Komisyon + kargo">{finansPara(ozet.kesintiKdvHaric)}</th>
-              <th class="y-sayi" data-etiket="Net kâr">{isaretli(ozet.netKar)}</th>
-              <th class="y-sayi" data-etiket="Marj">{yuzde(ozet.marj)}</th>
+              <th class="y-sayi" data-etiket="Net kâr">{isaretli(ozet.netKar)} · {yuzde(ozet.marj)}</th>
               <th class="y-sayi"></th>
             </tr>
           </tfoot>
@@ -162,32 +163,29 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo sk-tablo sk-tablo--defter">
             <thead>
+              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Ürün ve sipariş</th><th class="bolge--satis">Satış</th><th colspan="3" class="bolge--gider">Maliyet ve kesinti</th><th colspan="2" class="bolge--kar">Net kazanç</th></tr>
               <tr>
-                <th>Gün</th>
-                <th>Kanal · Sipariş</th>
                 <th>Ürün</th>
-                <th class="y-sayi">Adet</th>
-                <th class="y-sayi">Satış fiyatı</th>
-                <th class="y-sayi">Maliyet</th>
-                <th class="y-sayi">Komisyon</th>
-                <th class="y-sayi">Kargo + hizmet</th>
-                <th class="y-sayi">Net kâr</th>
-                <th>Durum</th>
+                <th>Sipariş</th>
+                <th class="y-sayi bolge--satis">Satış fiyatı</th>
+                <th class="y-sayi bolge--gider">Maliyet</th>
+                <th class="y-sayi bolge--gider">Komisyon</th>
+                <th class="y-sayi bolge--gider">Kargo + hizmet</th>
+                <th class="y-sayi bolge--kar">Net kâr</th>
+                <th class="bolge--kar">Durum</th>
               </tr>
             </thead>
             <tbody>
               {defter.slice(0, DEFTER_SINIRI).map((r) => (
                 <tr class:list={{ 'sk-zarar': (r.netKar ?? 0) < 0 }}>
-                  <td data-etiket="Gün">{tarih(r.gun)}</td>
-                  <td data-etiket="Sipariş">{DEFTER_KANAL_ADLARI[r.kanal]}<small class="sk-alt">{r.siparisNo}</small></td>
-                  <td data-etiket="Ürün">{r.urunAdi}{r.tur === 'iade-kaybi' && <small class="sk-alt sk-eksik">İade/iptal kaybı</small>}{r.tur === 'iade' && <small class="sk-alt sk-eksik">İade: satışın ters kaydı</small>}</td>
-                  <td data-etiket="Adet" class="y-sayi">{r.adet}</td>
-                  <td data-etiket="Satış fiyatı" class="y-sayi">{finansPara(r.musteriOdedigi)}{r.kanalIndirimi > 0 && <small class="sk-alt">+{finansPara(r.kanalIndirimi)} pazaryeri kuponu</small>}</td>
-                  <td data-etiket="Maliyet" class="y-sayi">{r.maliyet === undefined ? '—' : finansPara(r.maliyet)}</td>
-                  <td data-etiket="Komisyon" class="y-sayi">{finansPara(r.komisyon)}</td>
-                  <td data-etiket="Kargo + hizmet" class="y-sayi">{finansPara(r.kargo + r.hizmet)}</td>
-                  <td data-etiket="Net kâr" class="y-sayi"><strong>{isaretli(r.netKar)}</strong>{r.marj !== undefined && <small class="sk-alt">{yuzde(r.marj)}</small>}</td>
-                  <td data-etiket="Durum"><span class:list={['y-chip', r.durum === 'kesin' ? 'y-chip--yesil' : r.durum === 'tahmini' ? 'y-chip--gri' : 'y-chip--kirmizi']} title={r.not}>{DEFTER_DURUM_ADLARI[r.durum]}</span></td>
+                  <td data-etiket="Ürün"><UrunHucre urun={r.urunId ? urunBul.get(r.urunId) : undefined} ad={r.urunId && urunBul.has(r.urunId) ? undefined : r.urunAdi} kanal={r.kanal} adet={r.adet} boyut="kucuk">{r.tur === 'iade-kaybi' && <small class="sk-eksik">İade/iptal kaybı</small>}{r.tur === 'iade' && <small class="sk-eksik">İade: satışın ters kaydı</small>}</UrunHucre></td>
+                  <td data-etiket="Sipariş"><strong>{r.siparisNo}</strong><small class="sk-alt">{tarih(r.gun)}</small></td>
+                  <td data-etiket="Satış fiyatı" class="y-sayi bolge--satis">{finansPara(r.musteriOdedigi)}{r.kanalIndirimi > 0 && <small class="sk-alt">+{finansPara(r.kanalIndirimi)} pazaryeri kuponu</small>}</td>
+                  <td data-etiket="Maliyet" class="y-sayi bolge--gider">{r.maliyet === undefined ? '—' : finansPara(r.maliyet)}</td>
+                  <td data-etiket="Komisyon" class="y-sayi bolge--gider">{finansPara(r.komisyon)}</td>
+                  <td data-etiket="Kargo + hizmet" class="y-sayi bolge--gider">{finansPara(r.kargo + r.hizmet)}</td>
+                  <td data-etiket="Net kâr" class="y-sayi bolge--kar"><span class:list={['y-kar-rozet', r.netKar === undefined ? 'y-kar-rozet--gri' : r.netKar < 0 && 'y-kar-rozet--zarar']}>{isaretli(r.netKar)}</span>{r.marj !== undefined && <small class="sk-alt">{yuzde(r.marj)}</small>}</td>
+                  <td data-etiket="Durum" class="bolge--kar"><span class:list={['y-chip', r.durum === 'kesin' ? 'y-chip--yesil' : r.durum === 'tahmini' ? 'y-chip--gri' : 'y-chip--kirmizi']} title={r.not}>{DEFTER_DURUM_ADLARI[r.durum]}</span></td>
                 </tr>
               ))}
             </tbody>
@@ -217,7 +215,6 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
   .sk-tablo :is(td, th) { padding-inline: 10px !important; }
   .sk-tablo:not(.sk-tablo--defter) td:first-child { white-space: normal; min-width: 190px; }
   .sk-tablo:not(.sk-tablo--defter) th:not(:first-child) { white-space: normal; }
-  .sk-tablo--defter td:nth-child(3) { white-space: normal; min-width: 170px; }
   .sk-alt { display: block; font-size: 11.5px; color: var(--y-soluk, #6b665e); }
   .sk-eksik { color: #b3261e; }
   .sk-zarar td strong { color: #b3261e; }

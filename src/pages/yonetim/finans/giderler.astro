@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import type { PanelIkonAdi } from '../../../components/yonetim/panelIkon';
 import { GIDER_KATEGORILERI, MANUEL_GIDER_KATEGORILERI, finansGunu, finansPara, gecerliGun, paraOku, type Gider } from '../../../lib/finans';
 import { finansOku, giderEkle, giderGuncelle, giderSil } from '../../../lib/finansDepo';
 import { aySecimi } from '../../../lib/finansPanel';
@@ -97,6 +98,7 @@ const adres = (ek: Record<string, string | undefined>) => {
 };
 const csv = '/yonetim/finans/rapor?' + new URLSearchParams({ tur: 'giderler', baslangic: ay.bas, bitis: ay.son });
 const gunYaz = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium', timeZone: 'UTC' });
+const KATEGORI_IKON: Record<string, PanelIkonAdi> = { urun: 'kutu', kargo: 'kargo', paket: 'paket-tik', komisyon: 'yuzde', hizmet: 'yuzde', reklam: 'hedef', 'reklam-bakiye': 'simsek', iade: 'iade', diger: 'cuzdan' };
 ---
 <Yonetim baslik="Giderler" altBaslik="Reklam, ambalaj, kargo, yazılım ve diğer işletme giderlerinin tek kayıt ekranı." aktif="finans" genis basari={q0.get('ok')} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
@@ -119,6 +121,7 @@ const gunYaz = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium', timeZone:
 
   <div class="y-iki-sutun">
     <section class="y-kart">
+      <div class="y-kart__bas"><h2><PIkon ad="liste" /> Gider kayıtları ({giderler.length})</h2></div>
       <form class="y-toolbar" method="get" role="search">
         <input type="hidden" name="ay" value={ay.ay} />
         <input type="search" name="q" class="y-girdi" value={q} placeholder="Kategori, açıklama veya ay ara…" aria-label="Gider ara" />
@@ -132,15 +135,16 @@ const gunYaz = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium', timeZone:
       {giderler.length ? (
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo">
-            <thead><tr><th>Tarih</th><th>Kategori</th><th>Açıklama</th><th>Belge</th><th class="y-sayi">Tutar</th>{!saltOkunur && <th class="y-sayi">İşlem</th>}</tr></thead>
+            <thead>
+              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Gider ve belge</th><th class="bolge--gider">Tutar</th>{!saltOkunur && <th class="bolge--islem">İşlem</th>}</tr>
+              <tr><th>Kategori ve açıklama</th><th>Belge</th><th class="y-sayi bolge--gider">KDV dahil</th>{!saltOkunur && <th class="y-sayi bolge--islem"></th>}</tr>
+            </thead>
             <tbody>{giderler.map((g) => (
               <tr class:list={{ 'is-secili': duzen?.id === g.id }}>
-                <td data-etiket="Tarih" class="y-nowrap">{gunYaz.format(new Date(g.tarih))}</td>
-                <td data-etiket="Kategori">{GIDER_KATEGORILERI[g.kategori]}{g.odeme === 'reklam-bakiyesi' && <small class="y-table-note">Bakiyeden</small>}</td>
-                <td data-etiket="Açıklama">{g.not || '—'}</td>
-                <td data-etiket="Belge">{g.ek ? <a class="y-link" href={'/yonetim/finans/belge?ek=gider&id=' + g.id} target="_blank" rel="noopener">{g.ek.tur === 'application/pdf' ? 'PDF' : 'Fotoğraf'} ↗</a> : <span class="muted">Yok</span>}</td>
-                <td data-etiket="Tutar" class="y-sayi y-nowrap"><strong>{finansPara(g.tutar)}</strong>{g.kdv ? <small class="y-table-note">KDV {finansPara(g.kdv)}</small> : null}</td>
-                {!saltOkunur && <td class="y-islem">
+                <td data-etiket="Kategori"><div class="y-ikonlu"><span class="y-harf"><PIkon ad={KATEGORI_IKON[g.kategori] ?? 'cuzdan'} boyut={20} /></span><div><strong>{GIDER_KATEGORILERI[g.kategori]}</strong><small>{[g.not, gunYaz.format(new Date(g.tarih)), g.odeme === 'reklam-bakiyesi' && 'reklam bakiyesinden'].filter(Boolean).join(' · ')}</small></div></div></td>
+                <td data-etiket="Belge">{g.ek ? <a class="y-chip y-chip--yesil" href={'/yonetim/finans/belge?ek=gider&id=' + g.id} target="_blank" rel="noopener">{g.ek.tur === 'application/pdf' ? 'PDF' : 'Fotoğraf'} ↗</a> : <span class="y-chip y-chip--turuncu">Eksik</span>}</td>
+                <td data-etiket="Tutar" class="y-sayi y-nowrap bolge--gider"><strong class="y-tutar">{finansPara(g.tutar)}</strong>{g.kdv ? <small class="y-table-note">KDV {finansPara(g.kdv)}</small> : null}</td>
+                {!saltOkunur && <td class="y-islem bolge--islem">
                   <a class="btn btn--cizgi btn--kucuk" href={adres({ duzenle: g.id }) + '#gider-formu'}>Düzenle</a>
                   <form method="post" style="display:inline"><input type="hidden" name="eylem" value="gider-sil" /><input type="hidden" name="id" value={g.id} />
                     <button type="submit" class="btn btn--cizgi btn--kucuk y-sil" data-onayla={'Bu gider silinsin mi?\n' + GIDER_KATEGORILERI[g.kategori] + ' · ' + finansPara(g.tutar) + ' · ' + g.tarih + '\nEklenen fiş arşivde kalır.'}>Sil</button>

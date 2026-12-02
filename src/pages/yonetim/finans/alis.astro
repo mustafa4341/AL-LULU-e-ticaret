@@ -2,6 +2,7 @@
 import Yonetim from '../../../layouts/Yonetim.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { magazaOku } from '../../../lib/depo';
 import { finansGunu, finansPara, gecerliGun, paraOku, type AlisFaturasi } from '../../../lib/finans';
@@ -27,6 +28,8 @@ let taslak: FormData | undefined;
 
 const [magaza, envanter] = await Promise.all([magazaOku(), envanterAyarlariOku().catch(() => undefined)]);
 const urunAdi = new Map(magaza.urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`]));
+const urunBul = new Map(magaza.urunler.map((u) => [u.id, u]));
+const harf = (ad?: string) => (ad ?? '?').split(/\s+/).slice(0, 2).map((x) => x[0] ?? '').join('').toLocaleUpperCase('tr');
 const barkodlar = new Map<string, string>();
 for (const k of ['trendyol', 'hepsiburada'] as const) {
   for (const [id, v] of Object.entries(envanter?.kanallar[k].urunler ?? {})) if (v.kod) barkodlar.set(v.kod.trim().toLowerCase(), id);
@@ -200,16 +203,19 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
         {secili.not && <p class="y-uyari">{secili.not}</p>}
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo">
-            <thead><tr><th>Kalem</th><th>Ürün eşleşmesi</th><th class="y-sayi">Adet</th><th class="y-sayi">Birim (KDV hariç)</th><th class="y-sayi">KDV</th><th class="y-sayi">Tutar (KDV hariç)</th></tr></thead>
+            <thead>
+              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Ürün ve fatura kalemi</th><th colspan="4" class="bolge--gider">Alış tutarı</th></tr>
+              <tr><th>Eşleşen ürün</th><th>Faturadaki ad</th><th class="y-sayi bolge--gider">Adet</th><th class="y-sayi bolge--gider">Birim (KDV hariç)</th><th class="y-sayi bolge--gider">KDV</th><th class="y-sayi bolge--gider">Tutar (KDV hariç)</th></tr>
+            </thead>
             <tbody>
               {secili.kalemler.map((k) => (
                 <tr>
+                  <td data-etiket="Ürün">{k.urunId ? <UrunHucre urun={urunBul.get(k.urunId)} ad={urunBul.has(k.urunId) ? undefined : k.urunId} boyut="kucuk" /> : <span class="y-chip y-chip--turuncu">Eşleşmedi (maliyete işlenmez)</span>}</td>
                   <td data-etiket="Kalem">{k.ad}</td>
-                  <td data-etiket="Ürün">{k.urunId ? urunAdi.get(k.urunId) ?? k.urunId : <span class="y-chip y-chip--turuncu">Eşleşmedi (maliyete işlenmez)</span>}</td>
-                  <td data-etiket="Adet" class="y-sayi">{k.adet}</td>
-                  <td data-etiket="Birim" class="y-sayi">{finansPara(k.birimNet)}</td>
-                  <td data-etiket="KDV" class="y-sayi">%{k.kdvOrani} · {finansPara(k.kdv)}</td>
-                  <td data-etiket="Tutar" class="y-sayi">{finansPara(k.toplamNet)}</td>
+                  <td data-etiket="Adet" class="y-sayi bolge--gider"><strong>{k.adet}</strong></td>
+                  <td data-etiket="Birim" class="y-sayi bolge--gider">{finansPara(k.birimNet)}</td>
+                  <td data-etiket="KDV" class="y-sayi bolge--gider">%{k.kdvOrani} · {finansPara(k.kdv)}</td>
+                  <td data-etiket="Tutar" class="y-sayi bolge--gider"><strong class="y-tutar">{finansPara(k.toplamNet)}</strong></td>
                 </tr>
               ))}
             </tbody>
@@ -234,11 +240,14 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
             {onizleme.length > 0 && (
               <div class="y-tablo-kap y-tablo-kap--kart">
                 <table class="y-tablo">
-                  <thead><tr><th>Ürün</th><th class="y-sayi">Eldeki stok</th><th class="y-sayi">Bu parti</th><th class="y-sayi">Şu anki maliyet</th><th class="y-sayi">Parti birim maliyeti</th><th class="y-sayi">Yeni ortalama</th></tr></thead>
+                  <thead>
+                    <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th colspan="2" class="bolge--stok">Adet</th><th colspan="3" class="bolge--gider">Maliyet değişimi</th></tr>
+                    <tr><th>Ürün</th><th class="y-sayi bolge--stok">Eldeki stok</th><th class="y-sayi bolge--stok">Bu parti</th><th class="y-sayi bolge--gider">Şu an</th><th class="y-sayi bolge--gider">Parti birim</th><th class="y-sayi bolge--gider">Yeni ortalama</th></tr>
+                  </thead>
                   <tbody>{onizleme.map((o) => (
-                    <tr><td data-etiket="Ürün">{o.ad}</td><td data-etiket="Stok" class="y-sayi">{o.stok}</td><td data-etiket="Parti" class="y-sayi">{o.adet}</td>
-                      <td data-etiket="Şu an" class="y-sayi">{o.eski === undefined ? '—' : finansPara(o.eski)}</td><td data-etiket="Parti birim" class="y-sayi">{finansPara(o.birim)}</td>
-                      <td data-etiket="Yeni" class="y-sayi"><strong>{finansPara(o.yeni)}</strong><small class="al-alt">stoğa eklendiyse {finansPara(o.yeniEklendi)}</small></td></tr>
+                    <tr><td data-etiket="Ürün"><UrunHucre urun={urunBul.get(o.id)} ad={urunBul.has(o.id) ? undefined : o.ad} boyut="kucuk" /></td><td data-etiket="Stok" class="y-sayi bolge--stok">{o.stok}</td><td data-etiket="Parti" class="y-sayi bolge--stok">{o.adet}</td>
+                      <td data-etiket="Şu an" class="y-sayi bolge--gider">{o.eski === undefined ? '—' : finansPara(o.eski)}</td><td data-etiket="Parti birim" class="y-sayi bolge--gider">{finansPara(o.birim)}</td>
+                      <td data-etiket="Yeni" class="y-sayi bolge--gider"><strong class="y-tutar">{finansPara(o.yeni)}</strong><small class="al-alt">stoğa eklendiyse {finansPara(o.yeniEklendi)}</small></td></tr>
                   ))}</tbody>
                 </table>
               </div>
@@ -329,18 +338,20 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
       {faturalar.length ? (
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo">
-            <thead><tr><th>Tarih</th><th>Tedarikçi · No</th><th class="y-sayi">Kalem</th><th class="y-sayi">KDV hariç</th><th class="y-sayi">KDV</th><th class="y-sayi">Toplam</th><th>Vade</th><th>Durum</th></tr></thead>
+            <thead>
+              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Tedarikçi ve ürünler</th><th colspan="3" class="bolge--gider">Tutar</th><th colspan="2" class="bolge--islem">Vade ve durum</th></tr>
+              <tr><th>Tedarikçi ve fatura</th><th>Ürünler</th><th class="y-sayi bolge--gider">KDV hariç</th><th class="y-sayi bolge--gider">KDV</th><th class="y-sayi bolge--gider">Toplam</th><th class="bolge--islem">Vade</th><th class="bolge--islem">Durum</th></tr>
+            </thead>
             <tbody>
               {faturalar.map((x) => (
                 <tr>
-                  <td data-etiket="Tarih">{gun(x.tarih)}</td>
-                  <td data-etiket="Fatura"><a class="y-link" href={'/yonetim/finans/alis?fatura=' + x.id + '#fatura-detay'}>{tedarikciAdi.get(x.tedarikciId) ?? '—'} · {x.no}</a>{x.kaynak === 'xml' && <small class="al-alt">XML’den</small>}</td>
-                  <td data-etiket="Kalem" class="y-sayi">{x.kalemler.reduce((t, k) => t + k.adet, 0)}</td>
-                  <td data-etiket="KDV hariç" class="y-sayi">{finansPara(x.matrah)}</td>
-                  <td data-etiket="KDV" class="y-sayi">{finansPara(x.kdv)}</td>
-                  <td data-etiket="Toplam" class="y-sayi"><strong>{finansPara(x.toplam)}</strong></td>
-                  <td data-etiket="Vade">{gun(x.vade)}</td>
-                  <td data-etiket="Durum"><span class:list={['y-chip', RENK[x.durum]]}>{DURUM[x.durum]}</span></td>
+                  <td data-etiket="Fatura"><div class="y-ikonlu"><span class="y-harf">{harf(tedarikciAdi.get(x.tedarikciId))}</span><div><a class="uh__ad" href={'/yonetim/finans/alis?fatura=' + x.id + '#fatura-detay'}>{tedarikciAdi.get(x.tedarikciId) ?? '—'}</a><small>{x.no} · {gun(x.tarih)}{x.kaynak === 'xml' ? ' · XML' : ''}</small></div></div></td>
+                  <td data-etiket="Ürünler"><div class="uh-dizi">{x.kalemler.slice(0, 3).map((k) => { const u = k.urunId ? urunBul.get(k.urunId) : undefined; return <span class="uh-dizi__oge" title={k.ad}>{u?.gorseller[0] ? <img src={u.gorseller[0].src} alt="" width="36" height="36" loading="lazy" /> : <span class="uh-dizi__bos"><PIkon ad="kutu" boyut={16} /></span>}<span>{k.adet}×</span></span>; })}{x.kalemler.length > 3 && <small class="muted">+{x.kalemler.length - 3}</small>}</div></td>
+                  <td data-etiket="KDV hariç" class="y-sayi bolge--gider">{finansPara(x.matrah)}</td>
+                  <td data-etiket="KDV" class="y-sayi bolge--gider">{finansPara(x.kdv)}</td>
+                  <td data-etiket="Toplam" class="y-sayi bolge--gider"><strong class="y-tutar">{finansPara(x.toplam)}</strong></td>
+                  <td data-etiket="Vade" class="bolge--islem">{gun(x.vade)}</td>
+                  <td data-etiket="Durum" class="bolge--islem"><span class:list={['y-chip', RENK[x.durum]]}>{DURUM[x.durum]}</span></td>
                 </tr>
               ))}
             </tbody>
@@ -356,16 +367,19 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
       {cari.length ? (
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo">
-            <thead><tr><th>Tedarikçi</th><th class="y-sayi">Toplam alış</th><th class="y-sayi">Ödenen</th><th class="y-sayi">Kalan borç</th><th class="y-sayi">Vadesi geçen</th><th>Sıradaki vade</th></tr></thead>
+            <thead>
+              <tr class="bolge-baslik"><th class="bolge--urun">Tedarikçi</th><th colspan="2" class="bolge--satis">Alış ve ödeme</th><th colspan="3" class="bolge--gider">Borç</th></tr>
+              <tr><th>Firma</th><th class="y-sayi bolge--satis">Toplam alış</th><th class="y-sayi bolge--satis">Ödenen</th><th class="y-sayi bolge--gider">Kalan borç</th><th class="y-sayi bolge--gider">Vadesi geçen</th><th class="bolge--gider">Sıradaki vade</th></tr>
+            </thead>
             <tbody>
               {cari.map((c) => (
                 <tr class:list={{ 'al-gecikti': c.vadesiGecen > 0 }}>
-                  <td data-etiket="Tedarikçi">{c.ad}<small class="al-alt">{c.faturaSayisi} fatura</small></td>
-                  <td data-etiket="Alış" class="y-sayi">{finansPara(c.alis)}</td>
-                  <td data-etiket="Ödenen" class="y-sayi">{finansPara(c.odenen)}</td>
-                  <td data-etiket="Kalan" class="y-sayi"><strong>{finansPara(c.kalan)}</strong></td>
-                  <td data-etiket="Vadesi geçen" class="y-sayi">{c.vadesiGecen ? finansPara(c.vadesiGecen) : '—'}</td>
-                  <td data-etiket="Sıradaki vade">{c.yaklasan ? `${gun(c.yaklasan.tarih)} · ${finansPara(c.yaklasan.tutar)}` : '—'}</td>
+                  <td data-etiket="Tedarikçi"><div class="y-ikonlu"><span class="y-harf">{harf(c.ad)}</span><div><strong>{c.ad}</strong><small>{c.faturaSayisi} fatura</small></div></div></td>
+                  <td data-etiket="Alış" class="y-sayi bolge--satis">{finansPara(c.alis)}</td>
+                  <td data-etiket="Ödenen" class="y-sayi bolge--satis">{finansPara(c.odenen)}</td>
+                  <td data-etiket="Kalan" class="y-sayi bolge--gider"><strong class="y-tutar">{finansPara(c.kalan)}</strong></td>
+                  <td data-etiket="Vadesi geçen" class="y-sayi bolge--gider">{c.vadesiGecen ? <span class="y-kar-rozet y-kar-rozet--zarar">{finansPara(c.vadesiGecen)}</span> : '—'}</td>
+                  <td data-etiket="Sıradaki vade" class="bolge--gider">{c.yaklasan ? `${gun(c.yaklasan.tarih)} · ${finansPara(c.yaklasan.tutar)}` : '—'}</td>
                 </tr>
               ))}
             </tbody>

@@ -1,9 +1,10 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import { epostaBagli } from '../../../lib/altyapi';
-import { siparisleriOku } from '../../../lib/depo';
+import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, gecerliGun, type FaturaKaydi } from '../../../lib/finans';
 import { faturaDosyaKaydet, faturaEki, faturaGuncelle, faturaKaydet, finansOku } from '../../../lib/finansDepo';
 import { FATURA_KANAL_ADLARI, GENEL_TCKN, GIB_PORTAL, faturaAdaylari, sayiYaz, tlYaz, type FaturaAdayi, type FaturaKanali } from '../../../lib/faturaMerkezi';
@@ -13,6 +14,7 @@ import { pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import { faturaIlet } from '../../../lib/faturaIlet';
 import { faturaKanalLinki, trendyolFaturalariniAl } from '../../../lib/faturaKanaldan';
+import { urunBulucu } from '../../../lib/urunBul';
 import { yTarih } from '../../../lib/yonetimRapor';
 
 const yol = '/yonetim/finans/faturalar';
@@ -24,7 +26,7 @@ const veriOku = async () => {
     pazaryeriSiparisleriOku().catch(() => { hatalar.push('Pazaryeri siparişleri okunamadı; yalnız web siparişleri listelendi.'); return []; }),
     envanterAyarlariOku().catch(() => undefined),
   ]);
-  return { finans, adaylar: faturaAdaylari(finans, web, py, ayar) };
+  return { finans, ayar, adaylar: faturaAdaylari(finans, web, py, ayar) };
 };
 const tyBagli = ['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'));
 const smtpAcik = epostaBagli();
@@ -145,7 +147,15 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const { adaylar, finans } = await veriOku();
+const { adaylar, finans, ayar } = await veriOku();
+const urunBul = urunBulucu((await magazaOku()).urunler, ayar);
+/** Satırda gösterilecek ilk ürün (fotoğraf için): siparişin kendi kaleminden */
+const faturaUrunu = (a: FaturaAdayi) => {
+  const w = a.web?.kalemler[0];
+  if (w) return urunBul({ urunId: w.tip === 'set' ? w.parcalar[0]?.urunId : w.id, kodlar: [w.sku] });
+  const p = a.py?.kalemler[0];
+  return p && urunBul({ urunId: p.urunId, kodlar: [p.barkod, p.stokKodu], ad: p.ad });
+};
 const durum = ['kesilecek', 'iletilecek', 'hata', 'kesildi', 'iptal', 'tumu'].includes(q.get('durum') ?? '') ? q.get('durum')! : 'kesilecek';
 const kanal = (['web', 'trendyol', 'hepsiburada'] as const).find((k) => k === q.get('kanal'));
 const kesilecek = adaylar.filter((a) => !a.fatura);
@@ -187,7 +197,7 @@ const bugun = finansGunu();
 
 
   <details class="y-kart">
-    <summary><strong>Fatura nasıl kesilir ve iletilir?</strong></summary>
+    <summary>Fatura nasıl kesilir ve iletilir?</summary>
     <ol class="fm-adimlar">
       <li>Aşağıdaki listeden siparişin <strong>“Fatura bilgileri”</strong> düğmesine basın. Alıcı, TCKN/VKN, adres ve KDV hariç birim fiyatlar tek tıkla kopyalanmaya hazır açılır.</li>
       <li><a class="y-link" href={GIB_PORTAL} target="_blank" rel="noopener noreferrer">GİB e-Arşiv Portalı’nda</a> bilgileri yapıştırıp faturayı onaylayın ve PDF dosyasını indirin.</li>
@@ -208,7 +218,7 @@ const bugun = finansGunu();
     </div>
   )}
 
-  <div class="fm-filtre-cubuk">
+  <div class="y-suzgec fm-filtre-cubuk">
     <nav class="y-sekmeler" aria-label="Fatura aşaması filtresi" style="margin-bottom:0">
       {[['kesilecek', `Kesilecek (${kesilecek.length})`], ['iletilecek', `İletilecek (${iletilecek.length})`], ['hata', `Hatalı (${hatali.length})`], ['kesildi', 'Kesilen'], ['iptal', `İptal (${finans.faturalar.filter((x) => x.iptal).length})`], ['tumu', 'Tümü']].map(([id, ad]) => <a href={filtre({ durum: id })} aria-current={durum === id ? 'page' : undefined}>{ad}</a>)}
     </nav>
@@ -451,14 +461,17 @@ const bugun = finansGunu();
   {durum === 'iptal' ? <section class="y-kart">
     <div class="y-kart__bas"><div><h2><PIkon ad="carpi-daire" /> İptal edilen fatura kayıtları ({iptaller.length})</h2><p class="y-kart__alt">Kayıt silinmez; numara, dosya ve iptal nedeni saklanır.</p></div></div>
     {iptaller.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-      <thead><tr><th>Fatura</th><th>Sipariş</th><th>Alıcı</th><th class="y-sayi">Tutar</th><th>İptal nedeni</th><th></th></tr></thead>
+      <thead>
+        <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Fatura ve sipariş</th><th colspan="2" class="bolge--satis">Alıcı ve tutar</th><th colspan="2" class="bolge--gider">İptal</th></tr>
+        <tr><th>Fatura</th><th>Sipariş</th><th class="bolge--satis">Alıcı</th><th class="y-sayi bolge--satis">Tutar</th><th class="bolge--gider">İptal nedeni</th><th class="bolge--gider"></th></tr>
+      </thead>
       <tbody>{iptaller.map((x) => { const d = x.duzeltmeler.filter((y) => y.alan === 'iptal').at(-1); return <tr>
         <td data-etiket="Fatura"><strong>{x.no}</strong><small class="y-table-note">{x.tarih.split('-').reverse().join('.')}</small></td>
         <td data-etiket="Sipariş"><KanalLogo kanal={x.kanal} boyut="kucuk" /> {x.siparisNo}</td>
-        <td data-etiket="Alıcı">{x.alici}</td>
-        <td data-etiket="Tutar" class="y-sayi">{finansPara(x.toplam)}</td>
-        <td data-etiket="İptal nedeni">{d?.neden ?? '—'}</td>
-        <td class="y-islem">{x.ek && <a class="btn btn--cizgi btn--kucuk" href={'/yonetim/finans/fatura-dosya?id=' + x.id} target="_blank" rel="noopener">Dosya</a>}</td>
+        <td data-etiket="Alıcı" class="bolge--satis">{x.alici}</td>
+        <td data-etiket="Tutar" class="y-sayi bolge--satis"><strong class="y-tutar">{finansPara(x.toplam)}</strong></td>
+        <td data-etiket="İptal nedeni" class="bolge--gider">{d?.neden ?? '—'}</td>
+        <td class="y-islem bolge--gider">{x.ek && <a class="btn btn--cizgi btn--kucuk" href={'/yonetim/finans/fatura-dosya?id=' + x.id} target="_blank" rel="noopener">Dosya</a>}</td>
       </tr>; })}</tbody>
     </table></div> : <p class="y-bos">İptal edilen fatura yok.</p>}
   </section> : <section class="y-kart">
@@ -468,43 +481,45 @@ const bugun = finansGunu();
       <div class="y-tablo-kap y-tablo-kap--kart fm-tablo-kap">
         <table class="y-tablo fm-tablo">
           <thead>
+            <tr class="bolge-baslik">
+              <th colspan="2" class="bolge--urun">Sipariş, ürün ve alıcı</th>
+              <th class="bolge--satis">Tutar</th>
+              <th class="bolge--kar">Fatura durumu</th>
+              <th class="bolge--islem">Sıradaki işlem</th>
+            </tr>
             <tr>
-              <th>Sipariş</th>
-              <th class="fm-bolge-alici">Alıcı &amp; Ürünler</th>
-              <th class="y-sayi fm-bolge-tutar">Fatura Tutarı</th>
-              <th class="fm-bolge-durum">Durum</th>
-              <th class="y-sayi fm-bolge-islem">İşlem</th>
+              <th>Ürün</th>
+              <th>Sipariş ve alıcı</th>
+              <th class="y-sayi bolge--satis">Fatura tutarı</th>
+              <th class="bolge--kar">Durum</th>
+              <th class="y-sayi bolge--islem">İşlem</th>
             </tr>
           </thead>
           <tbody>
             {liste.map((a) => {
               const bekliyorMu = Boolean(a.fatura && (a.fatura.iletim.durum === 'bekliyor' || a.fatura.iletim.durum === 'hata'));
               const waLink = a.fatura && a.kanal === 'web' ? waFaturaLinki(a, a.fatura.no) : undefined;
-              const urunOzeti = a.satirlar.map((s) => `${s.adet}× ${s.ad}`).join(', ');
+              const ilk = faturaUrunu(a);
               return (
                 <tr class:list={{ 'is-secili': a.anahtar === secili?.anahtar }}>
-                  <td data-etiket="Sipariş">
+                  <td data-etiket="Ürün"><UrunHucre urun={ilk} ad={ilk ? undefined : a.satirlar[0]?.ad} href={null} kanal={a.kanal} adet={a.satirlar[0]?.adet} etiketler={[a.satirlar.length > 1 && `+${a.satirlar.length - 1} satır daha`]} /></td>
+                  <td data-etiket="Sipariş ve alıcı">
                     <div style="display:flex;align-items:center;gap:8px;white-space:nowrap">
-                      <KanalLogo kanal={a.kanal} boyut="kucuk" />
                       <a class="fm-no-link" href={filtre({ sec: a.anahtar }) + '#secili'}>{a.siparisNo}</a>
                       <button type="button" class="y-kopya" data-kopyala={a.siparisNo} title="Sipariş numarasını kopyala">
                         <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v10H9zM5 15V5h10" fill="none" stroke="currentColor" stroke-width="2"/></svg>
                       </button>
                     </div>
-                    <small class="y-table-note" style="margin-top:4px">{FATURA_KANAL_ADLARI[a.kanal]} · {tarih(a.tarih)} · {a.durumAdi}</small>
+                    <span class="fm-alici">{a.alici.firma || a.alici.ad || '—'}</span>
+                    <small class="y-table-note">{FATURA_KANAL_ADLARI[a.kanal]} · {tarih(a.tarih)} · {a.durumAdi}</small>
                   </td>
 
-                  <td data-etiket="Alıcı & Ürünler" class="fm-bolge-alici">
-                    <strong style="display:block;font-size:15px;color:#241a11">{a.alici.firma || a.alici.ad || '—'}</strong>
-                    <small class="fm-urun-ozet">{urunOzeti}</small>
-                  </td>
-
-                  <td data-etiket="Tutar" class="y-sayi y-nowrap fm-bolge-tutar">
-                    <strong style="display:block;font-size:16px;font-weight:800">{finansPara(a.toplam.genel)}</strong>
+                  <td data-etiket="Tutar" class="y-sayi y-nowrap bolge--satis">
+                    <strong class="y-tutar">{finansPara(a.toplam.genel)}</strong>
                     <small class="y-table-note">KDV hrç: {finansPara(a.toplam.matrah)}</small>
                   </td>
 
-                  <td data-etiket="Fatura Durumu" class="fm-bolge-durum">
+                  <td data-etiket="Fatura Durumu" class="bolge--kar">
                     {a.fatura ? (
                       <div>
                         <strong style="font-size:14.5px">{a.fatura.no}</strong>
@@ -516,7 +531,7 @@ const bugun = finansGunu();
                     )}
                   </td>
 
-                  <td data-etiket="İşlem" class="y-sayi fm-bolge-islem">
+                  <td data-etiket="İşlem" class="y-sayi bolge--islem">
                     <div class="fm-satir-butonlar">
                       {a.fatura && (a.fatura.ek || (faturaKanalLinki(a.fatura) && !a.fatura.kanalDeneme)) && <a class="btn btn--cizgi btn--kucuk" href={'/yonetim/finans/fatura-dosya?id=' + a.fatura.id} target="_blank" rel="noopener">PDF ↗</a>}
                       {a.fatura && !a.fatura.ek && faturaKanalLinki(a.fatura) && a.fatura.kanalDeneme && <span class="y-chip y-chip--yesil">✓ Trendyol’da</span>}
@@ -635,28 +650,9 @@ const bugun = finansGunu();
   .fm-tablo-kap { border-radius: 14px; border: 1px solid #e4d9ca; }
   .fm-tablo { width: 100%; border-collapse: separate; border-spacing: 0; }
   .fm-tablo th, .fm-tablo td { padding: 16px 15px !important; vertical-align: middle; }
-  .fm-grup-baslik th {
-    padding: 8px 15px !important;
-    font-size: 11.5px !important;
-    font-weight: 800 !important;
-    text-transform: uppercase !important;
-    letter-spacing: 0.04em !important;
-    color: #6b5d4f !important;
-    background: #f6f1e9 !important;
-    border-bottom: 1px solid #e6dccf;
-    text-align: left;
-  }
-  .fm-grup-baslik .fm-bolge-tutar { background: #f2f7fd !important; color: #1f4f82 !important; text-align: right; }
-  .fm-grup-baslik .fm-bolge-durum { background: #eaf6ee !important; color: #155e34 !important; }
-  .fm-grup-baslik .fm-bolge-islem { background: #f7f0e2 !important; color: #6e5226 !important; text-align: right; }
-  .fm-bolge-alici { border-left: 1.5px solid #ebe2d5; }
-  .fm-bolge-tutar { border-left: 2px solid #d5e3f4; background: #f9fbfe; }
-  .fm-bolge-durum { border-left: 2px solid #dce8df; }
-  .fm-bolge-islem { border-left: 2px solid #ebe2d5; background: #fcfaf5; }
-
+  .fm-alici { display: block; margin-top: 2px; font-size: 14.5px; font-weight: 650; color: #241a11; }
   .fm-no-link { font-size: 15.5px; font-weight: 800; color: #23190f; text-decoration: none; font-variant-numeric: tabular-nums; }
   .fm-no-link:hover { color: #8c5820; text-decoration: underline; }
-  .fm-urun-ozet { display: block; font-size: 13px; color: #6e6050; margin-top: 3px; max-width: 360px; line-height: 1.35; }
   .fm-durum-notu { max-width: 320px; white-space: normal; line-height: 1.35; margin-top: 3px; }
   .fm-satir-butonlar { display: inline-flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
   tr.is-secili td { background: #fdf4e4 !important; }
@@ -664,7 +660,5 @@ const bugun = finansGunu();
   .fm-ty-al p { flex: 1 1 320px; margin: 0; }
 
   @media (max-width: 1024px) {
-    .fm-grup-baslik { display: none; }
-    .fm-bolge-alici, .fm-bolge-tutar, .fm-bolge-durum, .fm-bolge-islem { border-left: 0; background: transparent; }
   }
 </style>

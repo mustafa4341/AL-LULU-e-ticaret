@@ -338,7 +338,7 @@ export function gunSonu(hareketler: CeteleHareketi[], defter: DefterSatiri[]) {
     gider: -sum((x) => (x.tur === 'gider' || x.tur === 'pazaryeri-kesinti') && x.kar !== undefined ? x.kar : 0),
     faaliyetKari: sum((x) => x.kar),
     nakitGiris: sum((x) => (x.nakit ?? 0) > 0 ? x.nakit : 0),
-    nakitCikis: -sum((x) => (x.nakit ?? 0) < 0 ? x.nakit : 0),
+    nakitCikis: 0 - sum((x) => (x.nakit ?? 0) < 0 ? x.nakit : 0),
     alis: sum((x) => x.tur === 'alis-faturasi' ? x.borc : 0),
     eksikSatir: satis.eksikSatir,
     belgesizGider: hareketler.filter((x) => x.tur === 'gider' && !x.belge).length,

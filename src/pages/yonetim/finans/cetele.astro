@@ -2,6 +2,8 @@
 import Yonetim from '../../../layouts/Yonetim.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
+import type { PanelIkonAdi } from '../../../components/yonetim/panelIkon';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, gecerliGun } from '../../../lib/finans';
@@ -72,6 +74,15 @@ const deger = (a: keyof GunSonu, n: number) => PARA_ALANI.has(a) ? isaretli(n) :
 const isaretli = (n?: number) => n === undefined ? '—' : (n < 0 ? '−' : '') + finansPara(Math.abs(n));
 const yaz = (g: string) => new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(g + 'T00:00:00Z'));
 const o = secili.ozet;
+const urunBul = new Map(magaza.urunler.map((u) => [u.id, u]));
+/** Satış/iade hareketinin ürünü (fotoğraf için): aynı siparişin defter satırı */
+const urunu = (h: (typeof secili.hareketler)[number]) => {
+  if (!h.siparisNo || !['satis', 'iade', 'iade-kaybi'].includes(h.tur)) return undefined;
+  const aday = secili.defter.filter((r) => r.siparisNo === h.siparisNo && r.urunId);
+  const r = aday.find((x) => h.aciklama.includes(x.urunAdi)) ?? (aday.length === 1 ? aday[0] : undefined);
+  return r?.urunId ? urunBul.get(r.urunId) : undefined;
+};
+const TUR_IKON: Record<string, PanelIkonAdi> = { gider: 'cuzdan', 'reklam-bakiye': 'simsek', 'alis-faturasi': 'fatura', 'tedarikci-odemesi': 'banka', tahsilat: 'banka', 'pazaryeri-kesinti': 'yuzde', satis: 'sepet', iade: 'iade', 'iade-kaybi': 'iade' };
 ---
 <Yonetim baslik="Günlük Çetele" altBaslik="Günün bütün para hareketleri, gün sonu özeti ve gün kapanışı." aktif="finans" genis basari={q.get('ok')} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
@@ -86,7 +97,7 @@ const o = secili.ozet;
     </details>
   </div>
 
-  <div class="ct-gun">
+  <div class="y-suzgec ct-gun">
     <a class="y-icon-button" href={'?gun=' + kaydir(gun, -1)} aria-label="Önceki gün">‹</a>
     <h2>{yaz(gun)}</h2>
     {gun < bugun ? <a class="y-icon-button" href={'?gun=' + kaydir(gun, 1)} aria-label="Sonraki gün">›</a> : <span class="y-icon-button" aria-hidden="true" style="opacity:.3">›</span>}
@@ -121,17 +132,21 @@ const o = secili.ozet;
     {secili.hareketler.length ? (
       <div class="y-tablo-kap y-tablo-kap--kart">
         <table class="y-tablo ct-tablo">
-          <thead><tr><th>Tür</th><th>Kanal · Belge</th><th>Açıklama</th><th class="y-sayi">Kâra etkisi</th><th class="y-sayi">Nakit</th><th class="y-sayi">Borç</th><th>Durum</th></tr></thead>
+          <thead>
+            <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Hareket</th><th class="bolge--kar">Kâr</th><th colspan="2" class="bolge--satis">Para</th><th class="bolge--islem">Durum</th></tr>
+            <tr><th>Açıklama</th><th>Tür ve kayıt</th><th class="y-sayi bolge--kar">Kâra etkisi</th><th class="y-sayi bolge--satis">Nakit</th><th class="y-sayi bolge--satis">Borç</th><th class="bolge--islem">Kesinlik</th></tr>
+          </thead>
           <tbody>
             {secili.hareketler.map((h) => (
               <tr>
-                <td data-etiket="Tür">{CETELE_TUR_ADLARI[h.tur]}</td>
-                <td data-etiket="Kanal">{h.kanal ? (DEFTER_KANAL_ADLARI[h.kanal as DefterKanali] ?? h.kanal) : ''}{h.siparisNo && <small class="ct-alt">{h.siparisNo}</small>}{h.belge && <small class="ct-alt">📎 {h.belge}</small>}</td>
-                <td data-etiket="Açıklama">{h.href ? <a class="y-link" href={h.href}>{h.aciklama}</a> : h.aciklama}</td>
-                <td data-etiket="Kâr" class:list={['y-sayi', { 'ct-eksi': (h.kar ?? 0) < 0 }]}>{h.kar === undefined ? (h.tur === 'satis' || h.tur === 'iade' ? 'Eksik' : '—') : isaretli(h.kar)}</td>
-                <td data-etiket="Nakit" class="y-sayi">{h.nakit === undefined ? '—' : isaretli(h.nakit)}</td>
-                <td data-etiket="Borç" class="y-sayi">{h.borc === undefined ? '—' : isaretli(h.borc)}</td>
-                <td data-etiket="Durum">{h.durum ? <span class:list={['y-chip', h.durum === 'kesin' ? 'y-chip--yesil' : h.durum === 'eksik' ? 'y-chip--kirmizi' : 'y-chip--gri']}>{DEFTER_DURUM_ADLARI[h.durum as 'kesin']}</span> : ''}</td>
+                <td data-etiket="Açıklama">{urunu(h)
+                  ? <UrunHucre urun={urunu(h)} ad={h.aciklama} marka="" href={h.href ?? null} kanal={h.kanal} boyut="kucuk" />
+                  : <div class="y-ikonlu"><span class="y-harf"><PIkon ad={TUR_IKON[h.tur] ?? 'liste'} boyut={20} /></span><div>{h.href ? <a class="uh__ad" href={h.href}>{h.aciklama}</a> : <strong>{h.aciklama}</strong>}</div></div>}</td>
+                <td data-etiket="Tür">{CETELE_TUR_ADLARI[h.tur]}<small class="y-table-note">{[h.kanal && (DEFTER_KANAL_ADLARI[h.kanal as DefterKanali] ?? h.kanal), h.siparisNo, h.belge].filter(Boolean).join(' · ')}</small></td>
+                <td data-etiket="Kâr" class="y-sayi bolge--kar">{h.kar === undefined ? (h.tur === 'satis' || h.tur === 'iade' ? <span class="y-kar-rozet y-kar-rozet--gri">Eksik</span> : '—') : <span class:list={['y-kar-rozet', h.kar < 0 && 'y-kar-rozet--zarar']}>{isaretli(h.kar)}</span>}</td>
+                <td data-etiket="Nakit" class="y-sayi bolge--satis">{h.nakit === undefined ? '—' : <strong>{isaretli(h.nakit)}</strong>}</td>
+                <td data-etiket="Borç" class="y-sayi bolge--satis">{h.borc === undefined ? '—' : isaretli(h.borc)}</td>
+                <td data-etiket="Durum" class="bolge--islem">{h.durum ? <span class:list={['y-chip', h.durum === 'kesin' ? 'y-chip--yesil' : h.durum === 'eksik' ? 'y-chip--kirmizi' : 'y-chip--gri']}>{DEFTER_DURUM_ADLARI[h.durum as 'kesin']}</span> : ''}</td>
               </tr>
             ))}
           </tbody>
@@ -153,16 +168,19 @@ const o = secili.ozet;
     <div class="y-kart__bas"><div><h2><PIkon ad="takvim" /> Son {LISTE_GUN} gün</h2></div></div>
     <div class="y-tablo-kap y-tablo-kap--kart">
       <table class="y-tablo">
-        <thead><tr><th>Gün</th><th class="y-sayi">Satış</th><th class="y-sayi">Ürün kârı</th><th class="y-sayi">Faaliyet kârı</th><th class="y-sayi">Nakit giriş</th><th class="y-sayi">Nakit çıkış</th><th>Durum</th></tr></thead>
+        <thead>
+          <tr class="bolge-baslik"><th class="bolge--urun">Gün</th><th colspan="3" class="bolge--kar">Satış ve kâr</th><th colspan="2" class="bolge--satis">Nakit</th><th class="bolge--islem">Kapanış</th></tr>
+          <tr><th>Tarih</th><th class="y-sayi bolge--kar">Satış</th><th class="y-sayi bolge--kar">Ürün kârı</th><th class="y-sayi bolge--kar">Faaliyet kârı</th><th class="y-sayi bolge--satis">Giriş</th><th class="y-sayi bolge--satis">Çıkış</th><th class="bolge--islem">Durum</th></tr>
+        </thead>
         <tbody>{gecmis.map((g) => (
           <tr>
-            <td data-etiket="Gün"><a class="y-link" href={'?gun=' + g.gun}>{g.gun.split('-').reverse().join('.')}</a></td>
-            <td data-etiket="Satış" class="y-sayi">{finansPara(g.ozet.satis)}</td>
-            <td data-etiket="Ürün kârı" class="y-sayi">{isaretli(g.ozet.urunKari)}</td>
-            <td data-etiket="Faaliyet kârı" class="y-sayi">{isaretli(g.ozet.faaliyetKari)}</td>
-            <td data-etiket="Nakit giriş" class="y-sayi">{finansPara(g.ozet.nakitGiris)}</td>
-            <td data-etiket="Nakit çıkış" class="y-sayi">{finansPara(g.ozet.nakitCikis)}</td>
-            <td data-etiket="Durum">{g.kapanis ? <span class:list={['y-chip', g.revize ? 'y-chip--turuncu' : 'y-chip--yesil']}>{g.revize ? 'Sonradan değişti' : 'Kapalı'}</span> : <span class="muted">Açık</span>}</td>
+            <td data-etiket="Gün"><a class="y-link" href={'?gun=' + g.gun}><strong>{g.gun.split('-').reverse().join('.')}</strong></a></td>
+            <td data-etiket="Satış" class="y-sayi bolge--kar">{g.ozet.satis ? <strong class="y-tutar">{finansPara(g.ozet.satis)}</strong> : <span class="muted">—</span>}</td>
+            <td data-etiket="Ürün kârı" class="y-sayi bolge--kar">{g.ozet.urunKari ? isaretli(g.ozet.urunKari) : <span class="muted">—</span>}</td>
+            <td data-etiket="Faaliyet kârı" class="y-sayi bolge--kar">{g.ozet.faaliyetKari ? <span class:list={['y-kar-rozet', g.ozet.faaliyetKari < 0 && 'y-kar-rozet--zarar']}>{isaretli(g.ozet.faaliyetKari)}</span> : <span class="muted">—</span>}</td>
+            <td data-etiket="Nakit giriş" class="y-sayi bolge--satis">{g.ozet.nakitGiris ? finansPara(g.ozet.nakitGiris) : <span class="muted">—</span>}</td>
+            <td data-etiket="Nakit çıkış" class="y-sayi bolge--satis">{g.ozet.nakitCikis ? finansPara(g.ozet.nakitCikis) : <span class="muted">—</span>}</td>
+            <td data-etiket="Durum" class="bolge--islem">{g.kapanis ? <span class:list={['y-chip', g.revize ? 'y-chip--turuncu' : 'y-chip--yesil']}>{g.revize ? 'Sonradan değişti' : 'Kapalı'}</span> : <span class="muted">Açık</span>}</td>
           </tr>
         ))}</tbody>
       </table>
@@ -171,11 +189,10 @@ const o = secili.ozet;
 </Yonetim>
 
 <style>
+  .ct-gun .y-icon-button { display: inline-grid; place-items: center; border: 1px solid var(--y-border); background: #fff; font-size: 20px; text-decoration: none; }
   .ct-gun { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
   .ct-gun h2 { margin: 0; font-size: 18px; }
   .ct-tarih { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; margin-left: auto; min-width: 0; }
-  .ct-alt { display: block; font-size: 11.5px; color: var(--y-soluk, #6b665e); }
-  .ct-eksi { color: #b3261e; }
   .ct-revize ul { margin: 6px 0; padding-left: 18px; }
   .ct-kapat { display: grid; grid-template-columns: 1fr minmax(160px, 260px) auto; gap: 12px; align-items: center; margin: 14px 0; }
   @media (max-width: 720px) { .ct-kapat { grid-template-columns: 1fr; } .ct-tarih { margin-left: 0; } }

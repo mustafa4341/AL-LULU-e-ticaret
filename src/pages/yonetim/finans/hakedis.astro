@@ -2,6 +2,7 @@
 import Yonetim from '../../../layouts/Yonetim.astro';
 import Filtre from '../../../components/yonetim/Filtre.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import { TAHSILAT_KANALLARI, finansGunu, finansPara, finansRaporSecimi, gecerliGun, hakEdis, paraOku, raporla } from '../../../lib/finans';
@@ -144,6 +145,10 @@ const kayitlar: Kayit[] = [
   })) : []),
 ].sort((a, b) => b.tarih.localeCompare(a.tarih));
 const KAYIT_SINIRI = 200;
+/** Ekstre kaydının ürünü (fotoğraf için): aynı sipariş numaralı satış satırı */
+const urunler = new Map(v.magaza.urunler.map((u) => [u.id, u]));
+const siparisUrunu = new Map(defter.filter((x) => x.urunId).map((x) => [x.siparisNo, x.urunId!]));
+const kayitUrunu = (no: string) => { const id = siparisUrunu.get(no); return id ? urunler.get(id) : undefined; };
 const farkli = kayitlar.filter((x) => x.fark !== undefined && x.fark !== 0).length;
 
 const tyBekleyen = gosterTy ? Object.values(finans.trendyolBekleyen).filter((p) => p.kaynak).sort((a, b) => b.tarih - a.tarih) : [];
@@ -173,15 +178,18 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
     <div class="y-kart__bas"><h2><PIkon ad="terazi" /> Kanal karşılaştırması</h2></div>
     <div class="y-tablo-kap y-tablo-kap--kart">
       <table class="y-tablo">
-        <thead><tr><th>Kanal</th><th class="y-sayi">Bekleyen (kesin)</th><th class="y-sayi">Bekleyen (tahmini)</th><th class="y-sayi">Kanal “ödendi”</th><th class="y-sayi">Bankaya geçen</th><th class="y-sayi">Fark</th></tr></thead>
+        <thead>
+          <tr class="bolge-baslik"><th class="bolge--urun">Kanal</th><th colspan="2" class="bolge--islem">Bekleyen ödeme</th><th colspan="2" class="bolge--kar">Ödenen</th><th class="bolge--gider">Karşılaştırma</th></tr>
+          <tr><th>Kanal</th><th class="y-sayi bolge--islem">Kesinleşen</th><th class="y-sayi bolge--islem">Tahmini</th><th class="y-sayi bolge--kar">Kanal “ödendi”</th><th class="y-sayi bolge--kar">Bankaya geçen</th><th class="y-sayi bolge--gider">Fark</th></tr>
+        </thead>
         <tbody>{ozet.map((k) => (
           <tr>
-            <td data-etiket="Kanal"><strong>{KANAL_AD[k.kanal]}</strong></td>
-            <td data-etiket="Bekleyen (kesin)" class="y-sayi">{finansPara(k.bekleyenKesin)}</td>
-            <td data-etiket="Bekleyen (tahmini)" class="y-sayi">{k.bekleyenTahmini ? finansPara(k.bekleyenTahmini) : '—'}</td>
-            <td data-etiket="Kanal “ödendi”" class="y-sayi">{k.kanal === 'web' ? '—' : finansPara(k.platformOdenen)}</td>
-            <td data-etiket="Bankaya geçen" class="y-sayi">{finansPara(k.tahsilat)}</td>
-            <td data-etiket="Fark" class="y-sayi">{k.kanal === 'web' ? '—' : k.tahsilat === 0 ? <span class="muted">Tahsilat girilmedi</span>
+            <td data-etiket="Kanal"><div class="y-ikonlu"><KanalLogo kanal={k.kanal} /><strong>{KANAL_AD[k.kanal]}</strong></div></td>
+            <td data-etiket="Bekleyen (kesin)" class="y-sayi bolge--islem"><strong class="y-tutar">{finansPara(k.bekleyenKesin)}</strong></td>
+            <td data-etiket="Bekleyen (tahmini)" class="y-sayi bolge--islem">{k.bekleyenTahmini ? finansPara(k.bekleyenTahmini) : '—'}</td>
+            <td data-etiket="Kanal “ödendi”" class="y-sayi bolge--kar">{k.kanal === 'web' ? '—' : finansPara(k.platformOdenen)}</td>
+            <td data-etiket="Bankaya geçen" class="y-sayi bolge--kar"><strong class="y-tutar y-tutar--yesil">{finansPara(k.tahsilat)}</strong></td>
+            <td data-etiket="Fark" class="y-sayi bolge--gider">{k.kanal === 'web' ? '—' : k.tahsilat === 0 ? <span class="muted">Tahsilat girilmedi</span>
               : k.fark === 0 ? <span class="y-chip y-chip--yesil">Eşleşti</span>
               : <span class="y-chip y-chip--kirmizi" title="Tarih kayması, kesinti ya da eksik kayıt olabilir">{(k.fark > 0 ? '+' : '−') + finansPara(Math.abs(k.fark))}</span>}</td>
           </tr>
@@ -190,7 +198,7 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
     </div>
   </section>
 
-  {kanal !== 'web' && <div class="y-iki-sutun">
+  {kanal !== 'web' && <>
     <section class="y-kart" id="kayitlar">
       <div class="y-kart__bas">
         <div><h2><PIkon ad="liste" /> Ekstre kayıtları ({kayitlar.length})</h2><p class="y-kart__alt">{farkli ? `${farkli} kayıtta ödenen tutar hesaplanandan farklı.` : 'Ödenen kayıtlarda fark yok.'}</p></div>
@@ -198,16 +206,19 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
       </div>
       {kayitlar.length ? (
         <div class="y-tablo-kap y-tablo-kap--kart">
-          <table class="y-tablo y-tablo--sik">
-            <thead><tr><th style="min-width:170px">Kayıt / sipariş</th><th>Tarih</th><th class="y-sayi">Brüt</th><th class="y-sayi">Kesinti</th><th class="y-sayi">Net hakediş</th><th>Ödeme</th></tr></thead>
+          <table class="y-tablo">
+            <thead>
+              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Ürün ve kayıt</th><th class="bolge--satis">Satış</th><th class="bolge--gider">Kesinti</th><th colspan="2" class="bolge--kar">Hakediş ve ödeme</th></tr>
+              <tr><th>Ürün</th><th>Kayıt / sipariş</th><th class="y-sayi bolge--satis">Brüt</th><th class="y-sayi bolge--gider">Kesinti</th><th class="y-sayi bolge--kar">Net hakediş</th><th class="bolge--kar">Ödeme</th></tr>
+            </thead>
             <tbody>{kayitlar.slice(0, KAYIT_SINIRI).map((x) => (
               <tr class:list={{ 'is-secili': !!x.fark }}>
-                <td data-etiket="Kayıt"><KanalLogo kanal={x.kanal} boyut="kucuk" /> <strong>{x.no}</strong>{x.not && <small class="y-table-note">{x.not}</small>}</td>
-                <td data-etiket="Tarih" class="y-nowrap">{gun(x.tarih)}</td>
-                <td data-etiket="Brüt" class="y-sayi y-nowrap">{para(x.brut)}</td>
-                <td data-etiket="Kesinti" class="y-sayi y-nowrap">{x.kesinti ? para(-x.kesinti) : '—'}</td>
-                <td data-etiket="Net hakediş" class="y-sayi y-nowrap"><strong>{para(x.net)}</strong></td>
-                <td data-etiket="Ödeme">
+                <td data-etiket="Ürün"><UrunHucre urun={kayitUrunu(x.no)} ad={kayitUrunu(x.no) ? undefined : 'Ürün kaydı yok'} href={null} kanal={x.kanal} boyut="kucuk" /></td>
+                <td data-etiket="Kayıt"><strong>{x.no}</strong><small class="y-table-note">{gun(x.tarih)}{x.not ? ' · ' + x.not : ''}</small></td>
+                <td data-etiket="Brüt" class="y-sayi y-nowrap bolge--satis">{para(x.brut)}</td>
+                <td data-etiket="Kesinti" class="y-sayi y-nowrap bolge--gider">{x.kesinti ? para(-x.kesinti) : '—'}</td>
+                <td data-etiket="Net hakediş" class="y-sayi y-nowrap bolge--kar"><strong class="y-tutar">{para(x.net)}</strong></td>
+                <td data-etiket="Ödeme" class="bolge--kar">
                   {x.durum === 'odendi' ? <span class="y-chip y-chip--yesil">Ödendi</span> : <span class="y-chip y-chip--turuncu">{x.vade ? gun(x.vade) : 'Vade bekliyor'}</span>}
                   {!!x.fark && <small class="y-table-note y-yazi-kirmizi">Fark {para(x.fark)}</small>}
                 </td>
@@ -219,7 +230,7 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
       {kayitlar.length > KAYIT_SINIRI && <p class="y-help">İlk {KAYIT_SINIRI} kayıt gösteriliyor; tamamı CSV dosyasındadır.</p>}
     </section>
 
-    <div>
+    <div class="y-es-boy">
       <section class="y-kart">
         <div class="y-kart__bas"><h2><PIkon ad="yuzde" /> Kesinti dökümü</h2></div>
         <div class="y-tablo-kap">
@@ -260,13 +271,13 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
 
       {takvim.length > 0 && <section class="y-kart">
         <div class="y-kart__bas"><div><h2><PIkon ad="takvim" /> Ödeme takvimi</h2><p class="y-kart__alt">Hepsiburada vadeleri. Trendyol ödeme günü ekstrede gelmez.</p></div></div>
-        <ul class="y-task-list">{takvim.map((t) => <li><span>{gun(t.tarih)}{t.tarih === bugun ? ' · vadesi geldi' : ''}</span><strong>{finansPara(t.tutar)}</strong></li>)}</ul>
+        <ul class="y-is-listesi">{takvim.map((t) => <li><span class="y-ikonlu"><KanalLogo kanal={t.kanal} boyut="kucuk" /><strong>{gun(t.tarih)}</strong>{t.tarih === bugun && <span class="y-chip y-chip--turuncu">Vadesi geldi</span>}</span><strong class="y-tutar">{finansPara(t.tutar)}</strong></li>)}</ul>
       </section>}
     </div>
-  </div>}
+  </>}
 
   {tyBekleyen.length > 0 && <details class="y-kart" open={siniflanmamis > 0}>
-    <summary><strong>Kâra katılmayan Trendyol hareketleri ({tyBekleyen.length})</strong>{siniflanmamis > 0 && <span class="y-chip y-chip--kirmizi">{siniflanmamis} hareketin türü tanınmadı</span>}</summary>
+    <summary>Kâra katılmayan Trendyol hareketleri ({tyBekleyen.length}){siniflanmamis > 0 && <span class="y-chip y-chip--kirmizi">{siniflanmamis} hareketin türü tanınmadı</span>}</summary>
     <p class="y-help">Ödeme emri, komisyon mutabakat faturası ve Trendyol bütçeli indirimler hakedişi değiştirmez; burada kanıt olarak saklanır.</p>
     <div class="y-tablo-kap y-tablo-kap--kart">
       <table class="y-tablo">
@@ -290,15 +301,17 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
     {tahsilatlar.length ? (
       <div class="y-tablo-kap y-tablo-kap--kart">
         <table class="y-tablo">
-          <thead><tr><th>Tarih</th><th>Kanal</th><th>Açıklama</th><th>Kaynak</th><th class="y-sayi">Tutar</th>{!saltOkunur && <th></th>}</tr></thead>
+          <thead>
+            <tr class="bolge-baslik"><th colspan="3" class="bolge--urun">Hareket</th><th class="bolge--kar">Bankaya geçen</th>{!saltOkunur && <th class="bolge--islem">İşlem</th>}</tr>
+            <tr><th>Kanal ve açıklama</th><th>Tarih</th><th>Kaynak</th><th class="y-sayi bolge--kar">Tutar</th>{!saltOkunur && <th class="bolge--islem"></th>}</tr>
+          </thead>
           <tbody>{tahsilatlar.map((t) => (
             <tr>
+              <td data-etiket="Kanal"><div class="y-ikonlu">{['web', 'trendyol', 'hepsiburada'].includes(t.kanal) ? <KanalLogo kanal={t.kanal} /> : <span class="y-harf"><PIkon ad="banka" boyut={20} /></span>}<div><strong>{TAHSILAT_KANALLARI[t.kanal]}</strong><small>{[t.aciklama, t.referans].filter(Boolean).join(' · ')}</small></div></div></td>
               <td data-etiket="Tarih">{gun(t.tarih)}</td>
-              <td data-etiket="Kanal">{TAHSILAT_KANALLARI[t.kanal]}</td>
-              <td data-etiket="Açıklama">{t.aciklama}{t.referans && <small class="y-table-note">{t.referans}</small>}</td>
-              <td data-etiket="Kaynak">{t.kaynak === 'csv' ? 'Banka dosyası' : 'Elle'}</td>
-              <td data-etiket="Tutar" class="y-sayi">{finansPara(t.tutar)}</td>
-              {!saltOkunur && <td class="y-islem">{!finans.kapaliGunler.some((k) => k.gun === t.tarih) && (
+              <td data-etiket="Kaynak"><span class="y-chip y-chip--gri">{t.kaynak === 'csv' ? 'Banka dosyası' : 'Elle'}</span></td>
+              <td data-etiket="Tutar" class="y-sayi bolge--kar"><strong class="y-tutar y-tutar--yesil">{finansPara(t.tutar)}</strong></td>
+              {!saltOkunur && <td class="y-islem bolge--islem">{!finans.kapaliGunler.some((k) => k.gun === t.tarih) && (
                 <form method="post"><input type="hidden" name="eylem" value="tahsilat-sil" /><input type="hidden" name="id" value={t.id} />
                   <button class="btn btn--cizgi btn--kucuk y-sil" data-onayla={'Bu tahsilat silinsin mi?\n' + finansPara(t.tutar) + ' · ' + gun(t.tarih)}>Sil</button></form>
               )}</td>}
