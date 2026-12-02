@@ -155,6 +155,26 @@ try {
     await ortamla({ ...HB, VERCEL_ENV: 'production' }, () => assert.equal(d(), 'canli'));
   });
 
+  await test('BUG-QA02-007 HB indirimleri canlı sipariş yolunda ayrışır: hbDiscount kanal, merchantDiscount satıcı; tek kez uygulanır', () => ortamla(HB, async () => {
+    const kalem = { lineItemId: 'L1', status: 'Delivered', merchantSku: 'SKU1', productName: 'Tencere', quantity: 2, unitPrice: { amount: 900 }, totalPrice: { amount: 1800 },
+      hbDiscount: { totalPrice: { amount: 150 }, unitPrice: { amount: 75 } }, merchantDiscount: { totalPrice: { amount: 50 }, unitPrice: { amount: 25 } }, commissionRate: 9, vatRate: 20 };
+    const siparisler = await fetchIle((u) => /ordernumber/.test(u.pathname) ? json({ orderDate: '2026-12-01T10:00:00', items: [kalem] })
+      : u.pathname.endsWith('/delivered') ? json({ items: [{ orderNumber: '900', deliveredDate: '2026-12-01T12:00:00' }], totalCount: 1, pageCount: 1, offset: 0, limit: 100 }) : json({ items: [], totalCount: 0, pageCount: 0, offset: 0, limit: 100 }),
+      () => api.kanalSiparisAl('hepsiburada', Date.parse('2026-11-30T00:00:00Z'), Date.now(), AbortSignal.timeout(10000)));
+    assert.equal(siparisler.length, 1);
+    const k = siparisler[0].kalemler[0];
+    assert.deepEqual([k.tutar, k.kanalIndirimi, k.saticiIndirimi, k.komisyonBp, k.kdvOrani], [180000, 15000, 5000, 900, 20]);
+    const a = ayar(); a.kanallar.hepsiburada.stokBaslangic = '2026-11-01T00:00:00.000Z'; a.kanallar.hepsiburada.urunler.u1 = { kod: 'SKU1', satista: true };
+    const b = P.birlestir(siparisler, new Map(), magaza, a, 'api', '2026-12-01T13:00:00.000Z', new Map(), new Map(), false, { ortam: 'canli' });
+    const defter = D.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: b.kayitlar, magaza, finans: finans() });
+    assert.equal(defter[0].musteriOdedigi, 180000);
+    assert.equal(defter[0].saticiGeliri, 195000, 'satıcı geliri = müşterinin ödediği + HB indirimi; satıcı indirimi ikinci kez düşülmez');
+    // Aynı sipariş yeniden çekilince indirim ikiye katlanmaz
+    const m = new Map(b.kayitlar.map((x) => [x.id, x]));
+    const b2 = P.birlestir(siparisler, m, magaza, a, 'api', '2026-12-01T14:00:00.000Z', new Map(), new Map(), false, { ortam: 'canli' });
+    assert.equal((b2.kayitlar[0] ?? b.kayitlar[0]).kalemler[0].kanalIndirimi, 15000);
+  }));
+
   await test('R13 Yanlış/fazla/eksik barkod sunucuda reddedilir (istemci sayacına güvenilmez)', () => {
     const k = [{ kodlar: ['8690000000012'], adet: 2, ad: 'Tencere' }];
     const oku = (l) => hazirlik.okutmalariCoz(JSON.stringify(l));
