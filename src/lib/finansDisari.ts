@@ -9,7 +9,7 @@ import type { Siparis } from './sema';
 import { iadeEdildi } from './siparisAkisi';
 import { odemeEtiketi } from './yonetimRapor';
 import { TRENDYOL_BASLIK } from './trendyolDosya';
-import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, defterToplami, faaliyetOzeti, karGosterilebilir, urunKarliligi, type DefterKanali, type DefterSatiri } from './satisDefteri';
+import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, defterToplami, faaliyetOzeti, karGosterilebilir, paylastir, urunKarliligi, type DefterKanali, type DefterSatiri } from './satisDefteri';
 import { CETELE_TUR_ADLARI, cariHesaplar, ceteleHareketleri, kdvTablosu } from './onMuhasebe';
 import { TAHSILAT_KANALLARI } from './finans';
 import type { Magaza } from './sema';
@@ -324,6 +324,90 @@ export const muhasebeTablolari = (
     ...tablolar.filter((t) => kanalKodlari.has(t.kod)),
   ];
 };
+
+/**
+ * Ürün net kâr belgesi: her ürün tek satırda satış adedinden net kâra kadar (kupon, KDV, maliyet, komisyon, kargo, hizmet, genel gider payı).
+ * Hesap satış defteri + faaliyetOzeti'dir: "Net kâr" toplamı ekrandaki faaliyet kârıyla kuruşu kuruşuna aynıdır. Bilgisi eksik satışlar
+ * kâra katılmaz, geliri ayrı sütunda görünür. Genel giderler (reklam, paketleme, iade, diğer) ürünlere gelir payına göre dağıtılır;
+ * kanal seçiliyken dağıtılmaz (genel giderler kanala ait değildir).
+ */
+export function urunNetKarTablolari(
+  f: Finans, defter: DefterSatiri[], bas: string, son: string, magaza: Pick<Magaza, 'urunler'>, kanal?: DefterKanali,
+  vergi?: { donemVergisi?: number },
+): { ad: string; satirlar: Satirlar }[] {
+  const ozet = faaliyetOzeti(defter, kanal ? [] : f.giderler, bas, son);
+  const gruplar = new Map<string, DefterSatiri[]>();
+  for (const x of defter) { const k = x.urunId ?? 'ad:' + x.urunAdi; gruplar.set(k, [...(gruplar.get(k) ?? []), x]); }
+  const katalog = new Map(magaza.urunler.map((u) => [u.id, u]));
+  const topla = (l: DefterSatiri[], fn: (x: DefterSatiri) => number) => l.reduce((t, x) => t + fn(x), 0);
+  const urunler = [...gruplar].map(([id, l]) => ({
+    id, l, t: defterToplami(l), ad: katalog.has(id) ? `${katalog.get(id)!.marka} ${katalog.get(id)!.kisaAd}` : l[0]!.urunAdi, sku: katalog.get(id)?.sku ?? '',
+    kanal: (k: DefterKanali) => topla(l.filter((x) => x.kanal === k), (x) => x.adet),
+  }));
+  const pay = paylastir(ozet.faaliyetGideri, urunler.map((u) => u.t.kdvHaricGelir - u.t.eksikGelir));
+  const sirali = urunler.map((u, i) => ({ ...u, pay: pay[i] ?? 0 })).sort((a, b) => (b.t.netKar - b.pay) - (a.t.netKar - a.pay));
+  type Toplam = ReturnType<typeof defterToplami>;
+  const satir = (ad: string, sku: string, k: [number, number, number], l: DefterSatiri[], t: Toplam, genelGider: number, durum: string): (string | number)[] => {
+    const karVar = t.karliSatir > 0;
+    const net = t.netKar - genelGider;
+    const gelir = t.kdvHaricGelir - t.eksikGelir;
+    return [
+      ad, sku, t.adet, ...k, t.adet > 0 ? tl(Math.round(t.urunSatisTutari / t.adet)) : '',
+      tl(t.musteriOdedigi), tl(topla(l, (x) => x.saticiIndirimi)), tl(topla(l, (x) => x.kanalIndirimi)), tl(t.saticiGeliri - t.kdvHaricGelir), tl(t.kdvHaricGelir), tl(t.eksikGelir),
+      karVar ? tl(t.karliMaliyet) : '', karVar ? tl(t.karliKomisyon) : '', karVar ? tl(t.karliKargo) : '', karVar ? tl(t.karliHizmet) : '',
+      karVar ? tl(t.netKar) : '', tl(genelGider), karVar ? tl(net) : '', karVar && gelir > 0 ? yuzde(net / gelir) : '',
+      karVar && t.karliAdet > 0 ? tl(Math.round(net / t.karliAdet)) : '', tl(t.stopaj), durum,
+    ];
+  };
+  const baslik = [
+    'Ürün', 'SKU', 'Satılan adet', 'Web adet', 'Trendyol adet', 'Hepsiburada adet', 'Ortalama satış fiyatı (TL, KDV dahil)',
+    'Müşterinin ödediği (TL, KDV dahil)', 'Sizin kuponunuz / indiriminiz (TL)', 'Pazaryeri kuponu (TL, kanal karşılar)', 'Satış KDV’si (TL)', 'KDV hariç gelir (TL)', 'Bilgisi eksik gelir (TL, kâra katılmadı)',
+    'Alış maliyeti (TL, KDV hariç)', 'Komisyon (TL, KDV hariç)', 'Kargo (TL, KDV hariç)', 'Hizmet ve işlem bedeli (TL, KDV hariç)',
+    'Ürün kârı (TL)', 'Genel gider payı (TL)', 'NET KÂR (TL)', 'Net kâr marjı (%)', 'Adet başı net kâr (TL)', 'Stopaj (TL, vergiden düşülür)', 'Durum',
+  ];
+  const durumu = (t: Toplam) => t.karliSatir === 0 && t.eksikSatir > 0 ? 'Maliyet/komisyon eksik; kâr hesaplanmadı'
+    : t.eksikSatir > 0 ? `${t.eksikSatir} satırda bilgi eksik` : t.tahminiSatir > 0 ? `${t.tahminiSatir} satır tahmini` : 'Kesinleşti';
+  const kanalAdedi = (k: DefterKanali) => topla(defter.filter((x) => x.kanal === k), (x) => x.adet);
+  const giderKalemi = (k: (typeof FAALIYET_GIDERLERI)[number]) => kanal ? 0 : f.giderler.filter((g) => g.kategori === k && g.tarih >= bas && g.tarih <= son).reduce((t, g) => t + g.tutar - (g.kdv ?? 0), 0);
+  const eksi = (n: number) => n === 0 ? 0 : -tl(n);
+  const gunYaz = (g: string) => g.split('-').reverse().join('.');
+  const satirlar: Satirlar = [
+    baslik,
+    ...sirali.map((u) => satir(u.ad, u.sku, [u.kanal('web'), u.kanal('trendyol'), u.kanal('hepsiburada')], u.l, u.t, u.pay, durumu(u.t))),
+    satir('TOPLAM', '', [kanalAdedi('web'), kanalAdedi('trendyol'), kanalAdedi('hepsiburada')], defter, ozet, ozet.faaliyetGideri, durumu(ozet)),
+  ];
+  const giderAdlari = [['reklam', '− Reklam'], ['paket', '− Koli ve paketleme'], ['iade', '− İade ve hasar'], ['diger', '− Muhasebe, yazılım ve diğer']] as const;
+  const ozetSatirlari: Satirlar = [
+    ['Net kâra giden yol', 'Tutar (TL)', 'Açıklama'],
+    ['Dönem', `${gunYaz(bas)} – ${gunYaz(son)}`, kanal ? DEFTER_KANAL_ADLARI[kanal] + ' (genel giderler kanala dağıtılmaz)' : 'Tüm kanallar'],
+    ['Müşterinin ödediği (KDV dahil)', tl(ozet.musteriOdedigi), `${ozet.siparis} sipariş · ${ozet.adet} adet; sizin kuponunuz düşülmüş tutardır`],
+    ['+ Pazaryerinin karşıladığı kupon', tl(ozet.saticiGeliri - ozet.musteriOdedigi), 'Size ödenir'],
+    ['− Satış KDV’si', eksi(ozet.saticiGeliri - ozet.kdvHaricGelir), 'Devlete ödenir (alış ve kesinti KDV’si indirilir)'],
+    ['= KDV hariç gelir', tl(ozet.kdvHaricGelir), ''],
+    ['− Bilgisi eksik satışlar', eksi(ozet.eksikGelir), ozet.eksikSatir ? `${ozet.eksikSatir} satırda maliyet veya komisyon girilmemiş` : 'Yok'],
+    ['− Ürün alış maliyeti', eksi(ozet.karliMaliyet), 'Satış anındaki maliyet, KDV hariç'],
+    ['− Komisyon', eksi(ozet.karliKomisyon), 'KDV hariç'],
+    ['− Kargo', eksi(ozet.karliKargo), 'KDV hariç'],
+    ['− Hizmet ve işlem bedeli', eksi(ozet.karliHizmet), 'KDV hariç'],
+    ['= Ürün kârı', tl(ozet.netKar), ''],
+    ...(kanal ? [] : giderAdlari.map(([k, ad]): (string | number)[] => [ad, eksi(giderKalemi(k)), 'KDV hariç'])),
+    ['TOPLAM NET KÂR', tl(ozet.faaliyetKari), kanal ? 'Genel giderler düşülmedi' : 'Ekrandaki faaliyet kârıyla aynı'],
+    ...(vergi?.donemVergisi === undefined ? [] : [
+      ['− Tahmini gelir vergisi (bu döneme düşen)', eksi(vergi.donemVergisi), 'Tahmindir; beyannamede muhasebeciniz hesaplar'],
+      ['= Vergi sonrası tahmini kalan', tl(ozet.faaliyetKari - vergi.donemVergisi), `Kesilen stopaj ${tl(ozet.stopaj).toLocaleString('tr-TR')} TL vergiden düşülür`],
+    ] as Satirlar),
+  ];
+  return [
+    { ad: 'Ürün net kâr', satirlar },
+    { ad: 'Net kâra giden yol', satirlar: ozetSatirlari },
+    { ad: 'Satış satırları', satirlar: satisDefteriSayfasiOlustur(defter) },
+    ...(kanal ? [] : [{ ad: 'Giderler', satirlar: [
+      ['Tarih', 'Kategori', 'Açıklama', 'Tutar (TL, KDV dahil)', 'İçindeki KDV (TL)', 'KDV hariç (TL)', 'Net kâra etkisi'],
+      ...f.giderler.filter((x) => x.tarih >= bas && x.tarih <= son).sort((a, b) => a.tarih.localeCompare(b.tarih)).map((x) => [x.tarih, GIDER_KATEGORILERI[x.kategori], x.not, tl(x.tutar), x.kdv === undefined ? '' : tl(x.kdv), tl(x.tutar - (x.kdv ?? 0)),
+        (FAALIYET_GIDERLERI as readonly string[]).includes(x.kategori) ? 'Düşüldü' : 'Düşülmedi (ürün maliyeti/kesintilerde zaten var)']),
+    ] as Satirlar }]),
+  ];
+}
 
 /** 0 → A, 25 → Z, 26 → AA (eskiden 26. sütundan sonra bozuk hücre adresi üretiyordu) */
 const sutunAdi = (j: number): string => (j >= 26 ? sutunAdi(Math.floor(j / 26) - 1) : '') + String.fromCharCode(65 + (j % 26));

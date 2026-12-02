@@ -1027,7 +1027,7 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
       birincilIslem = { kod: 'odeme-onayla', etiket: 'Ödemeyi Onayla', aciklama: 'Havale/EFT hesaba geçtiyse onaylayıp hazırlığa geçirin.', tur: 'birincil', sekme: 'islemler', odak: 'durum' };
     } else if (s.durum === 'odendi') {
       islemBekliyorMu = true;
-      birincilIslem = { kod: 'web-hazirla', etiket: 'Hazırlamaya Al', aciklama: 'Siparişi depo hazırlık aşamasına geçirir.', tur: 'birincil', sekme: 'islemler', odak: 'durum' };
+      birincilIslem = { kod: 'web-hazirla', etiket: 'Hazırlamaya Başla', aciklama: 'Siparişi depo hazırlık aşamasına geçirir.', tur: 'birincil', sekme: 'islemler', odak: 'durum' };
     } else if (s.durum === 'hazirlaniyor') {
       islemBekliyorMu = true;
       birincilIslem = {
@@ -1280,7 +1280,7 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
         eksikIsler.push({ etiket: 'Durum kontrolü', renk: 'kirmizi' });
         uyarilar.push(`Tanınmayan kanal durumu (${s.hamDurum}); satıcı panelinden kontrol edin.`);
       } else if (asama === 'hazirlanacak') {
-        eksikIsler.push({ etiket: s.kanal === 'trendyol' ? 'Toplamaya başla' : 'Paketle', renk: 'turuncu' });
+        eksikIsler.push({ etiket: 'Hazırlamaya başla', renk: 'turuncu' });
       } else if (asama === 'hazirlaniyor') {
         eksikIsler.push({ etiket: 'Kargo kodu bekleniyor', renk: 'altin' });
       } else if (asama === 'kargoya-hazir') {
@@ -1312,8 +1312,8 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
     } else if (asama === 'hazirlanacak') {
       islemBekliyorMu = true;
       birincilIslem = s.kanal === 'trendyol'
-        ? { kod: 'ty-toplama', etiket: 'Toplamaya Başla', aciklama: 'Trendyol’a “toplanıyor” bildirir; müşteri iptali kapanır ve kargo barkodu oluşur.', tur: 'birincil', sekme: 'islemler', odak: 'kanal' }
-        : { kod: 'hb-paketle', etiket: 'Kargoya Hazırla (Paketle)', aciklama: 'Hepsiburada’da paketi oluşturur ve kargo barkodu üretir.', tur: 'birincil', sekme: 'islemler', odak: 'kanal' };
+        ? { kod: 'ty-toplama', etiket: 'Hazırlamaya Başla', aciklama: 'Trendyol’a “toplanıyor” bildirir; müşteri iptali kapanır ve kargo barkodu oluşur.', tur: 'birincil', sekme: 'islemler', odak: 'kanal' }
+        : { kod: 'hb-paketle', etiket: 'Hazırlamaya Başla', aciklama: 'Hepsiburada’da paketi oluşturur ve kargo barkodu üretir.', tur: 'birincil', sekme: 'islemler', odak: 'kanal' };
     } else if (asama === 'hazirlaniyor') {
       islemBekliyorMu = true;
       birincilIslem = fatura.asama === 'kesilecek'

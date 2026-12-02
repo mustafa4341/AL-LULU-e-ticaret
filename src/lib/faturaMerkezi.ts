@@ -29,6 +29,10 @@ export type FaturaAdayi = {
   anahtar: string; kanal: FaturaKanali; kayit: string; siparisNo: string; paketNo?: string;
   tarih: string; durumAdi: string;
   alici: { tip: 'bireysel' | 'kurumsal'; ad: string; tckn?: string; firma?: string; vergiDairesi?: string; vergiNo?: string; adres: string; il?: string; ilce?: string; eposta?: string; tcknBilinmiyor: boolean };
+  /** Kargo etiketine yazılan teslimat bilgisi (fatura adresinden ayrı tutulur) */
+  teslimat: { ad?: string; yer?: string };
+  /** Fatura adresi ya da alıcısı teslimattan farklı (ekranda uyarılır) */
+  adresFarkli: boolean;
   satirlar: FaturaSatiri[];
   toplam: { matrah: number; kdv: number; genel: number; oranlar: { oran: number; matrah: number; kdv: number }[] };
   aciklama: string;
@@ -88,6 +92,9 @@ export function webFaturaSatirlari(s: Siparis, kdv: (id?: string) => number): { 
   return { satirlar, fark };
 }
 
+const sade = (s?: string) => (s ?? '').toLocaleLowerCase('tr').replace(/[^a-z0-9ığüşöç]/g, '');
+const farkli = (a?: string, b?: string) => !!sade(a) && !!sade(b) && sade(a) !== sade(b);
+
 function webAdayi(s: Siparis, kdv: (id?: string) => number): Omit<FaturaAdayi, 'fatura'> {
   const { satirlar, fark } = webFaturaSatirlari(s, kdv);
   const kurumsal = s.fatura.tip === 'kurumsal';
@@ -102,8 +109,11 @@ function webAdayi(s: Siparis, kdv: (id?: string) => number): Omit<FaturaAdayi, '
       tip: kurumsal ? 'kurumsal' : 'bireysel', ad: `${s.musteri.ad} ${s.musteri.soyad}`.trim(),
       tckn: kurumsal ? undefined : GENEL_TCKN, tcknBilinmiyor: !kurumsal,
       firma: s.fatura.firma, vergiDairesi: s.fatura.vd, vergiNo: s.fatura.vno,
-      adres, il: s.teslimat.il, ilce: s.teslimat.ilce, eposta: s.musteri.eposta,
+      // Ayrı fatura adresi yazıldıysa il/ilçe teslimattan alınmaz (adres metninin içindedir)
+      adres, ...(s.fatura.adres ? {} : { il: s.teslimat.il, ilce: s.teslimat.ilce }), eposta: s.musteri.eposta,
     },
+    teslimat: { ad: `${s.musteri.ad} ${s.musteri.soyad}`.trim(), yer: `${s.teslimat.adres} · ${s.teslimat.ilce}/${s.teslimat.il}` },
+    adresFarkli: !!s.fatura.adres && !sade(s.fatura.adres).startsWith(sade(s.teslimat.adres)),
     satirlar, toplam: toplamlar(satirlar), eksikler,
     aciklama: `alluluhome.com sipariş no: ${s.no}`,
     web: s,
@@ -124,8 +134,11 @@ function pyAdayi(s: PazaryeriSiparisi, kdv: (id?: string) => number): Omit<Fatur
       tip: kurumsal ? 'kurumsal' : 'bireysel', ad: fa.ad ?? s.musteri ?? '',
       tckn: kurumsal ? undefined : fa.tckn || GENEL_TCKN, tcknBilinmiyor: !kurumsal && !fa.tckn,
       firma: fa.firma, vergiDairesi: fa.vergiDairesi, vergiNo: fa.vergiNo,
-      adres: fa.adres ?? '', il: fa.il ?? s.il, ilce: fa.ilce ?? s.ilce, eposta: fa.eposta,
+      // Fatura adresi geldiyse il/ilçe de yalnız fatura adresinden; teslimat iliyle karışmaz
+      adres: fa.adres ?? '', ...(fa.adres ? { il: fa.il, ilce: fa.ilce } : { il: fa.il ?? s.il, ilce: fa.ilce ?? s.ilce }), eposta: fa.eposta,
     },
+    teslimat: { ad: s.musteri, yer: [s.ilce, s.il].filter(Boolean).join(' / ') || undefined },
+    adresFarkli: farkli(fa.il, s.il) || farkli(fa.ilce, s.ilce) || farkli(fa.ad, s.musteri),
     satirlar, toplam: toplamlar(satirlar), eksikler,
     aciklama: `${KANALLAR[s.kanal]} sipariş no: ${s.siparisNo}${s.paketNo && s.paketNo !== s.siparisNo ? ` · paket no: ${s.paketNo}` : ''}`,
     py: s,

@@ -91,7 +91,7 @@ export function pazaryeriYolculugu(s: PazaryeriSiparisi, fatura: FaturaKaydi | u
     ? { ad: ty ? 'Hazırlamaya alındı (toplanıyor)' : 'Paketlendi', durum: 'tamam', tarih: toplamaNotu ?? ilk('hazirlaniyor') ?? ilk('kargoda'), aciklama: ty ? 'Trendyol’a “toplanıyor” bildirildi; müşteri artık iptal edemez.' : undefined }
     : { ad: ty ? 'Hazırlamaya alındı (toplanıyor)' : 'Paketlendi', durum: 'bekliyor',
         aciklama: s.sonKargoTarihi ? `Son kargolama: ${new Date(s.sonKargoTarihi).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' })}` : undefined,
-        eylem: { etiket: 'Barkodla paketle', href: '/yonetim/siparisler/hazirlik/paketle?id=' + encodeURIComponent(s.id) } });
+        eylem: { etiket: 'Paketleme ve etiket', href: '/yonetim/siparisler/hazirlik' } });
 
   // Fatura
   adimlar.push(...faturaAdimlari(fatura, gecti('kargoda'), faturaAdresi, kanalAdi, s.kanal === 'hepsiburada'));
@@ -144,7 +144,7 @@ export function webYolculugu(s: Siparis, fatura: FaturaKaydi | undefined, fatura
       : { ad: 'Stok ayrıldı', durum: 'bekliyor', aciklama: 'Ödeme onaylanınca otomatik ayrılır.' },
     gecti('hazirlaniyor')
       ? { ad: 'Hazırlanıyor', durum: 'tamam', tarih: ilk('hazirlaniyor') }
-      : { ad: 'Hazırlanıyor', durum: 'bekliyor', eylem: odendi ? { etiket: 'Barkodla paketle', href: '/yonetim/siparisler/hazirlik/paketle?id=' + encodeURIComponent('web:' + s.no) } : undefined },
+      : { ad: 'Hazırlanıyor', durum: 'bekliyor', eylem: odendi ? { etiket: 'Paketleme ve etiket', href: '/yonetim/siparisler/hazirlik' } : undefined },
     ...faturaAdimlari(fatura, gecti('kargoda'), faturaAdresi, 'Web sitesi', false),
     gecti('kargoda')
       ? { ad: 'Kargoya verildi', durum: 'tamam', tarih: ilk('kargoda'), aciklama: [s.kargoFirma, s.kargoTakip].filter(Boolean).join(' · ') }

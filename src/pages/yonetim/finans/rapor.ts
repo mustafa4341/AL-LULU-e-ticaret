@@ -2,7 +2,8 @@ import type { APIRoute } from 'astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { GIDER_KATEGORILERI, finansPara, finansRaporSecimi, raporla, type Gider } from '../../../lib/finans';
 import { ARSIV_SINIRI, ekDosyasiOku, ekUzantisi, finansOku, saticiBilgisi } from '../../../lib/finansDepo';
-import { aylar, csvYaniti, dosyaYaniti, muhasebeTablolari, xlsxOlustur } from '../../../lib/finansDisari';
+import { aylar, csvYaniti, dosyaYaniti, muhasebeTablolari, urunNetKarTablolari, xlsxOlustur } from '../../../lib/finansDisari';
+import { gelirVergisiTahmini } from '../../../lib/gelirVergisi';
 import { csvOlustur, zipOlustur } from '../../../lib/finansArsiv';
 import { A4, donemOzetiSvg, type OzetSatiri } from '../../../lib/belgeSablon';
 import { logoDataUri, svgdenPdf } from '../../../lib/finansPdf';
@@ -88,6 +89,12 @@ export const GET: APIRoute = async ({ url }) => {
       ],
     });
     return dosyaYaniti(await svgdenPdf(svgler, A4.w, A4.h, 150), 'application/pdf', 'finans-ozeti-' + ad + '.pdf');
+  }
+  if (tur === 'urun-net-kar') {
+    // Vergi payı yıl başından kümülatif hesaplanır; kanal dosyasında ve yıl değişen aralıkta gösterilmez
+    const vergi = kanalSec || bas.slice(0, 4) !== son.slice(0, 4) ? undefined
+      : gelirVergisiTahmini(f, satisDefteri({ webSiparisleri: siparisler, pazaryeriSiparisleri: pazaryeri, magaza, finans: f, envanter, bas: son.slice(0, 4) + '-01-01', son }), bas, son);
+    return dosyaYaniti(xlsxOlustur(urunNetKarTablolari(f, defter, bas, son, magaza, kanalSec, vergi)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'urun-net-kar-' + ad + '.xlsx');
   }
   const tablolar = muhasebeTablolari(f, siparisler, bas, son, pazaryeri, defter, magaza, kanalSec);
   if (tur === 'excel') return dosyaYaniti(xlsxOlustur(tablolar), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'muhasebe-' + ad + '.xlsx');

@@ -2,9 +2,9 @@
 /**
  * Toplu etiket: seçilen siparişlerin etiketleri tek sayfada, her biri ayrı kâğıt/etiket.
  *  • Trendyol (DHL eCommerce, Yurtiçi, Sürat, PTT…): kargo takip numarası barkodlu taşıma etiketi; alıcı adresi o an Trendyol'dan okunur.
- *  • Trendyol Express / Aras ("Trendyol öder"): Trendyol'un hazır (ZPL) etiketi kullanılır → burada yalnız uyarı.
+ *  • Trendyol Express / Aras da aynı kargo takip barkoduyla basılır (sipariş sayfasındaki tekli etiketle aynı); ZPL isteyen sipariş sayfasından alır.
  *  • Web: sipariş numarası barkodlu, adresli hazırlık etiketi (kargo şubesi kendi fişini keser).
- *  • Hepsiburada: etiket satıcı panelinden.
+ *  • Hepsiburada: HB'nin o pakete verdiği kargo barkodu ve alıcı adresi o an Hepsiburada'dan okunur (tekli etiketle aynı).
  * ?id=…&id=… · ?kagit=etiket → 10×10 cm etiket yazıcısı, varsayılan A4.
  */
 import { code128Svg } from '../../../../lib/barkod';
@@ -12,7 +12,8 @@ import { magazaOku, siparisleriOku } from '../../../../lib/depo';
 import { hazirlikListesi } from '../../../../lib/hazirlik';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../../lib/pazaryeriApi';
 import { pazaryeriSiparisleriOku } from '../../../../lib/pazaryeriDepo';
-import { tyEtiketBilgisi, tyOrtakEtiketVar } from '../../../../lib/trendyolApi';
+import { hbEtiketBilgisi } from '../../../../lib/hepsiburadaApi';
+import { tyEtiketBilgisi } from '../../../../lib/trendyolApi';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow');
@@ -31,12 +32,13 @@ const secili = hazirlikListesi(web, py, magaza).filter((x) => idler.includes(x.a
 const webMap = new Map(web.map((s) => [s.no, s]));
 const pyMap = new Map(py.map((s) => [s.id, s]));
 const tyHazir = ['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'));
+const hbHazir = ['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada'));
 const satici = magaza.site.satici;
 const gonderen = [satici.unvan || magaza.site.ad, satici.adres, magaza.site.telefonGorunen].filter(Boolean).join(' · ');
 const buyuk = (s?: string) => s?.toLocaleUpperCase('tr');
 const tarih = new Date().toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul' });
 
-type Etiket = { tur: 'ty' | 'web'; no: string; barkod: string; ustSag: string; takip: string; alici: { ad?: string; adres?: string; il?: string; tel?: string }; alt: string[]; urunler: string[] };
+type Etiket = { tur: 'ty' | 'hb' | 'web'; no: string; barkod: string; ustSag: string; takip: string; alici: { ad?: string; adres?: string; il?: string; tel?: string }; alt: string[]; urunler: string[] };
 const etiketler: Etiket[] = [];
 const notlar: { no: string; metin: string }[] = [];
 for (const s of secili) {
@@ -51,18 +53,17 @@ for (const s of secili) {
     });
     continue;
   }
-  if (s.kanal === 'hepsiburada') { notlar.push({ no: s.no, metin: 'Hepsiburada kargo etiketi Hepsiburada satıcı panelinden basılır.' }); continue; }
+  const hb = s.kanal === 'hepsiburada';
+  const kanalAd = hb ? 'Hepsiburada' : 'Trendyol';
   const p = pyMap.get(s.anahtar);
-  if (!p?.paketNo) { notlar.push({ no: s.no, metin: 'Trendyol paket numarası yok; siparişi yeniden eşitleyin.' }); continue; }
-  if (!tyHazir) { notlar.push({ no: s.no, metin: 'Trendyol etiketleri canlı sitede basılır (bu sunucuda Trendyol bağlantısı yok).' }); continue; }
-  if (tyOrtakEtiketVar(p.kargoFirma)) { notlar.push({ no: s.no, metin: `${p.kargoFirma}: Trendyol’un hazır etiketi kullanılır — sipariş sayfasındaki “Kargo etiketini indir (ZPL)” ile basın.` }); continue; }
+  if (!p || (!hb && !p.paketNo)) { notlar.push({ no: s.no, metin: kanalAd + ' paket numarası yok; siparişi yeniden eşitleyin.' }); continue; }
+  if (hb ? !hbHazir : !tyHazir) { notlar.push({ no: s.no, metin: `${kanalAd} etiketleri canlı sitede basılır (bu sunucuda ${kanalAd} bağlantısı yok).` }); continue; }
   try {
-    const b = await tyEtiketBilgisi(p.siparisNo, p.paketNo);
-    if (!b.kargoTakip) { notlar.push({ no: s.no, metin: 'Kargo takip numarası henüz yok: önce “Toplamaya başla” (ya da barkodla paketle) yapın.' }); continue; }
-    if (['Cancelled', 'UnSupplied', 'UnPacked'].includes(b.durum ?? '')) { notlar.push({ no: s.no, metin: 'Paket iptal edilmiş ya da bölünmüş; etiket basmayın.' }); continue; }
-    if (tyOrtakEtiketVar(b.kargoFirma)) { notlar.push({ no: s.no, metin: `${b.kargoFirma}: Trendyol’un hazır etiketi kullanılır (sipariş sayfasından ZPL).` }); continue; }
+    const b = hb ? await hbEtiketBilgisi(p.siparisNo, p.paketNo, p.kargoTakip) : await tyEtiketBilgisi(p.siparisNo, p.paketNo!);
+    if (!b.kargoTakip) { notlar.push({ no: s.no, metin: 'Kargo barkodu henüz yok: önce “Hazırlamaya başla”ya basın, birkaç dakika içinde oluşur.' }); continue; }
+    if (['UnSupplied', 'UnPacked', 'Unpacked'].includes(b.durum ?? '') || /^Cancel/i.test(b.durum ?? '')) { notlar.push({ no: s.no, metin: 'Paket iptal edilmiş ya da bölünmüş; etiket basmayın.' }); continue; }
     etiketler.push({
-      tur: 'ty', no: b.siparisNo, barkod: code128Svg(b.kargoTakip, 30), ustSag: b.kargoFirma ?? 'Kargo', takip: b.kargoTakip.replace(/(\d{4})(?=\d)/g, '$1 '),
+      tur: hb ? 'hb' : 'ty', no: b.siparisNo, barkod: code128Svg(b.kargoTakip, 30), ustSag: (b.kargoFirma ?? p.kargoFirma ?? 'Kargo').replace(/\s*Marketplace\s*/i, ''), takip: b.kargoTakip.replace(/(\d{4})(?=\d)/g, '$1 '),
       alici: {
         ad: b.alici.ad ?? p.musteri, adres: [b.alici.adres, b.alici.mahalle && !b.alici.adres?.includes(b.alici.mahalle) ? b.alici.mahalle : undefined].filter(Boolean).join(' '),
         il: [buyuk(b.alici.ilce), buyuk(b.alici.il)].filter(Boolean).join(' / ') + (b.alici.postaKodu ? ` · ${b.alici.postaKodu}` : ''),
@@ -71,7 +72,7 @@ for (const s of secili) {
       urunler: b.kalemler.map((k) => `${k.adet} × ${k.ad}`),
     });
   } catch (e) {
-    notlar.push({ no: s.no, metin: e instanceof PazaryeriApiHatasi ? e.message : 'Paket bilgisi Trendyol’dan okunamadı.' });
+    notlar.push({ no: s.no, metin: e instanceof PazaryeriApiHatasi ? e.message : kanalAd + ' paket bilgisi okunamadı.' });
   }
 }
 const kagitSorgu = (k: string) => '?' + new URLSearchParams([...idler.map((id) => ['id', id] as [string, string]), ['kagit', k]]);
@@ -132,7 +133,7 @@ const kagitSorgu = (k: string) => '?' + new URLSearchParams([...idler.map((id) =
   </div>
   <main class="sayfalar">
     {etiketler.map((e) => <section class="etiket" aria-label={'Etiket ' + e.no}>
-      <div class="ust"><strong>{e.tur === 'ty' ? 'TRENDYOL' : buyuk(magaza.site.ad)}</strong><span>{e.ustSag}</span></div>
+      <div class="ust"><strong>{e.tur === 'ty' ? 'TRENDYOL' : e.tur === 'hb' ? 'HEPSİBURADA' : buyuk(magaza.site.ad)}</strong><span>{e.ustSag}</span></div>
       <div class="barkod"><Fragment set:html={e.barkod} /><div class="takip">{e.takip}</div></div>
       <div class="kutu">
         <b>ALICI</b>

@@ -129,7 +129,9 @@ if (Astro.request.method === 'POST') {
       if (eylem === 'kaydet') {
         await envanterAyarlariGuncelle((a) => {
           a.kanallar.trendyol.ilanlar[urunId] = yeni;
-          if (a.kanallar.trendyol.urunler[urunId]) a.kanallar.trendyol.urunler[urunId].ozelFiyat = yeni.fiyat;
+          // Kanala bağlı ürünün fiyatı Fiyatlandırma ekranına aittir; taslak kaydı onu değiştirmez (eskiden boş alan özel fiyatı siliyordu)
+          const e = a.kanallar.trendyol.urunler[urunId];
+          if (e && !e.kod && f.has('ozelFiyat')) e.ozelFiyat = yeni.fiyat;
         });
         return geri({ urun: urunId, ok: 'Taslak kaydedildi.' }, '#ilan');
       }
@@ -335,7 +337,7 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
         <label class="y-alan">Başlık (en fazla 100 karakter)<input name="baslik" value={taslak.baslik} maxlength="100" required /></label>
         <label class="y-alan">Desi<input name="desi" inputmode="decimal" value={taslak.desi === undefined ? '' : String(taslak.desi).replace('.', ',')} placeholder="ör. 4" required /><small class="muted">En × boy × yükseklik (cm) ÷ 3000. Kargo ücreti buna göre kesilir.</small></label>
         <label class="y-alan">KDV<select name="kdv">{[20, 10, 1, 0].map((o) => <option value={o} selected={o === taslak.kdv}>%{o}</option>)}</select></label>
-        {taslak.durum === 'onaylandi' && k.urunler[secili.id]?.kod
+        {k.urunler[secili.id]?.kod
           ? <div class="y-alan"><span>Trendyol satış fiyatı</span><strong>{para(ilanFiyati(secili, k, taslak))}</strong><a class="y-link" href={'/yonetim/fiyatlar?gorunum=trendyol#f-' + encodeURIComponent(secili.id)}>Fiyatı merkezde aç</a></div>
           : <label class="y-alan">Trendyol özel satış fiyatı (TL, isteğe bağlı)<input name="ozelFiyat" inputmode="decimal" value={(taslak.fiyat ?? k.urunler[secili.id]?.ozelFiyat) !== undefined ? String(taslak.fiyat ?? k.urunler[secili.id]?.ozelFiyat).replace('.', ',') : ''} placeholder={`Site/kural fiyatı: ${para(ilanFiyati(secili, k))}`} /><small class="muted">Boş bırakırsanız sitedeki son fiyat (veya genel Trendyol kuralı) uygulanır: şu an <strong>{para(ilanFiyati(secili, k, taslak))}</strong>.</small></label>}
         <div class="y-alan"><span>Gönderilecek stok</span><strong>{stokHedefi ?? '—'} adet</strong><small class="muted">Depodaki satılabilir stok − {k.guvenlikPayi} güvenlik payı. Sonra otomatik eşitlenir.</small></div>

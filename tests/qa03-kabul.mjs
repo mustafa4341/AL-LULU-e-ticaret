@@ -150,6 +150,65 @@ try {
     assert.equal(o.karliKomisyon + o.karliKargo + o.karliHizmet, o.karliKesinti);
   });
 
+  await test('Ürün net kâr belgesi: ürün satırları toplamı, gider payı ve net kâr ekrandaki faaliyet kârıyla kuruşu kuruşuna aynı; bilgisi eksik satış kâra katılmaz', async () => {
+    const fd = await yukle('/src/lib/finansDisari.ts');
+    const finans = finansYap({
+      giderler: [{ id: '11111111-1111-4111-8111-111111111111', tarih: '2026-11-12', kategori: 'reklam', not: 'x', tutar: 100001, olusturma: '2026-11-12T00:00:00Z' },
+        { id: '22222222-2222-4222-8222-222222222222', tarih: '2026-11-13', kategori: 'kargo', not: 'web kargo', tutar: 50000, olusturma: '2026-11-13T00:00:00Z' }],
+      trendyol: [
+        { id: 'TY-1', tarih: '2026-11-10', brut: 1350000, indirim: 0, iade: 0, komisyon: 48601, hizmet: 1199, kargo: 12007, diger: 0, stopaj: 11250 },
+        { id: 'TY-2', tarih: '2026-11-11', brut: 999900, indirim: 0, iade: 0, komisyon: 33333, hizmet: 1201, kargo: 9999, diger: 0, stopaj: 8332 },
+      ],
+    });
+    const iki = { ...magaza, urunler: [...magaza.urunler, { ...magaza.urunler[0], id: 'u2', kisaAd: 'Tava', sku: 'S2' }] };
+    const s2 = ty('2', '2026-11-11', 999900); s2.kalemler[0].urunId = 'u2'; s2.kalemler[0].ad = 'Tava';
+    const d = sd.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: [ty('1', '2026-11-10', 1350000), s2], magaza: iki, finans, kanalDurumuBul: () => 'canli' });
+    const [urun, yol] = fd.urunNetKarTablolari(finans, d, '2026-11-01', '2026-11-30', iki);
+    const o = sd.faaliyetOzeti(d, finans.giderler, '2026-11-01', '2026-11-30');
+    const b = urun.satirlar[0]; const k = (ad) => b.findIndex((x) => x.startsWith(ad));
+    const satirlar = urun.satirlar.slice(1, -1); const toplam = urun.satirlar.at(-1);
+    assert.equal(toplam[0], 'TOPLAM');
+    const kurus = (x) => Math.round(Number(x || 0) * 100);
+    assert.equal(kurus(toplam[k('NET KÂR')]), o.faaliyetKari);
+    assert.equal(satirlar.reduce((t, r) => t + kurus(r[k('Genel gider payı')]), 0), o.faaliyetGideri, 'gider payı kuruş kaybetmez');
+    assert.equal(o.faaliyetGideri, 100001, 'web kargo faturası ikinci kez düşülmez');
+    assert.equal(satirlar.reduce((t, r) => t + kurus(r[k('KDV hariç gelir')]), 0), o.kdvHaricGelir);
+    const tava = satirlar.find((r) => r[0] === 'M Tava');
+    assert.equal(tava[k('NET KÂR')], '', 'maliyeti eksik üründe net kâr yazılmaz');
+    assert.ok(kurus(tava[k('Bilgisi eksik gelir')]) > 0);
+    for (const r of satirlar.filter((x) => x[k('Ürün kârı')] !== '')) assert.equal(
+      kurus(r[k('KDV hariç gelir')]) - kurus(r[k('Bilgisi eksik gelir')]) - kurus(r[k('Alış maliyeti')]) - kurus(r[k('Komisyon')]) - kurus(r[k('Kargo')]) - kurus(r[k('Hizmet')]),
+      kurus(r[k('Ürün kârı')]), r[0] + ' satırı toplamı tutmuyor');
+    const y = Object.fromEntries(yol.satirlar.map((r) => [r[0], r[1]]));
+    assert.equal(kurus(y['TOPLAM NET KÂR']), o.faaliyetKari);
+    const [kanalli] = fd.urunNetKarTablolari(finans, d, '2026-11-01', '2026-11-30', iki, 'trendyol');
+    assert.equal(kurus(kanalli.satirlar.at(-1)[k('Genel gider payı')]), 0, 'kanal dosyasında genel gider dağıtılmaz');
+  });
+
+  await test('Fatura ve teslimat adresi ayrı: il/ilçe karışmaz, farklı adres işaretlenir', async () => {
+    const fm = await yukle('/src/lib/faturaMerkezi.ts');
+    const webS = (fatura) => ({ no: 'W1', token: 't', tarih: '2026-11-10T09:00:00Z', durum: 'teslim-edildi', musteri: { ad: 'A', soyad: 'B', tel: '1' }, teslimat: { il: 'Erzurum', ilce: 'Yakutiye', adres: 'Teslim Sok. 1' },
+      fatura: { tip: 'bireysel', ...fatura }, kalemler: [{ tip: 'urun', id: 'u1', ad: 'Tencere', adet: 1, toplam: 120, birimFiyat: 120, indirim: 0, parcalar: [] }], urunlerToplami: 120, setIndirimi: 0, sepetIndirimi: 0, kargo: 0, toplam: 120, stokDusuldu: true, gecmis: [{ tarih: '2026-11-10T09:00:00Z', durum: 'odendi' }] });
+    const bul = (w, p) => fm.faturaAdaylari(finansYap(), w, p)[0];
+    const ayni = bul([webS({})], []);
+    assert.equal(ayni.adresFarkli, false); assert.equal(ayni.alici.il, 'Erzurum');
+    const ayri = bul([webS({ adres: 'Fatura Mah. 5 Nilüfer/Bursa' })], []);
+    assert.equal(ayri.adresFarkli, true); assert.equal(ayri.alici.il, undefined, 'teslimat ili fatura adresine yazılmaz'); assert.match(ayri.teslimat.yer, /Erzurum/);
+    const p = { ...ty('9', '2026-11-10', 100000), musteri: 'Teslim Alan', il: 'Erzurum', ilce: 'Yakutiye', fatura: { ad: 'Fatura Kişisi', adres: 'Fatura Mah. 5', il: 'Bursa', ilce: 'Nilüfer' } };
+    const pf = bul([], [p]);
+    assert.deepEqual([pf.alici.il, pf.alici.ilce, pf.alici.ad, pf.adresFarkli], ['Bursa', 'Nilüfer', 'Fatura Kişisi', true]);
+    const pe = bul([], [{ ...p, fatura: { adres: 'Fatura Mah. 5' } }]);
+    assert.equal(pe.alici.il, undefined, 'fatura ili gelmediyse teslimat ili uydurulmaz');
+    for (const x of ['src/lib/trendyolApi.ts', 'src/lib/hepsiburadaApi.ts']) assert.doesNotMatch(oku(x).split('EtiketBilgisi(')[1]?.slice(0, 900) ?? '', /invoiceAddress/, 'etiket fatura adresini okumaz');
+  });
+
+  await test('Hazırlama düğmesi üç kanalda tek adla; etiket barkod okuyucu olmadan basılır', () => {
+    for (const p of ['src/lib/siparisMerkezi.ts', 'src/components/yonetim/SiparisCalismaPaneli.astro']) { assert.match(oku(p), /Hazırlamaya Başla/); assert.doesNotMatch(oku(p), /Toplamaya Başla|Hazırlamaya Al\b|Kargoya Hazırla \(/); }
+    const h = oku('src/pages/yonetim/siparisler/hazirlik.astro');
+    assert.match(h, /Etiketi yazdır/); assert.match(h, /Barkod okuyucuyla kontrol/); assert.doesNotMatch(h, />Barkodla paketle</);
+    assert.match(oku('src/pages/yonetim/siparisler/hazirlik/etiketler.astro'), /hbEtiketBilgisi/, 'toplu etikette Hepsiburada var');
+  });
+
   await test('Vergi tahmini: dönem vergisi kümülatif farktır, stopaj mahsubu gerçekleşen kesintidir', () => {
     const finans = finansYap({ trendyol: [{ id: 'TY-1', tarih: '2026-11-10', brut: 1350000, indirim: 0, iade: 0, komisyon: 48600, hizmet: 1200, kargo: 12000, diger: 0, stopaj: 11250 }] });
     const d = sd.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: [ty('1', '2026-11-10', 1350000)], magaza, finans, kanalDurumuBul: () => 'canli' });
