@@ -1,17 +1,18 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
-import FinansNav from '../../../components/yonetim/FinansNav.astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara } from '../../../lib/finans';
 import { finansOku } from '../../../lib/finansDepo';
+import { gelirVergisiTahmini, gelirVergisiTarifesi } from '../../../lib/gelirVergisi';
 import { kdvTablosu } from '../../../lib/onMuhasebe';
+import Olculer from '../../../components/yonetim/Olculer.astro';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import { DEFTER_KANAL_ADLARI, faaliyetOzeti, satisDefteri } from '../../../lib/satisDefteri';
 
 /**
  * Vergi Merkezi: aylık KDV çalışma tablosu, pazaryeri stopajı ve yıllık kazanç. TAHMİNİ takiptir;
- * resmi beyanname değildir. Vergi oranları/dilimleri kodda sabit tutulmaz — gelir vergisi muhasebeciyle hesaplanır.
+ * resmi beyanname değildir. Gelir vergisi, yılın resmî tarifesiyle (lib/gelirVergisi.ts) tahmin edilir; sabit oran uygulanmaz.
  */
 const bugun = finansGunu();
 const yil = /^\d{4}$/.test(Astro.url.searchParams.get('yil') ?? '') ? Astro.url.searchParams.get('yil')! : bugun.slice(0, 4);
@@ -31,14 +32,21 @@ const kdv = kdvTablosu(finans, defter, aylar);
 const yilKdv = kdv.filter((x) => x.ay.startsWith(yil)).reverse();
 const yilSonu = yil === bugun.slice(0, 4) ? bugun : yil + '-12-31';
 const yilOzet = faaliyetOzeti(defter.filter((r) => r.gun >= yil + '-01-01' && r.gun <= yilSonu), finans.giderler, yil + '-01-01', yilSonu);
+const gv = gelirVergisiTahmini(finans, defter, yil + '-01-01', yilSonu);
+const tarife = gelirVergisiTarifesi(yil);
+const buAy = kdv.find((x) => x.ay === bugun.slice(0, 7));
 const stopajKanal = (['trendyol', 'hepsiburada', 'web'] as const).map((k) => ({ k, tutar: defter.filter((r) => r.kanal === k && r.gun.startsWith(yil)).reduce((t, r) => t + r.stopaj, 0) }));
 const AY = new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const ayAdi = (a: string) => AY.format(new Date(a + '-01T00:00:00Z'));
 const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
 ---
-<Yonetim baslik="Vergi Merkezi" altBaslik="KDV, stopaj ve yıllık kazanç takibi — muhasebecinize yardımcı tahmini tablo, resmi beyanname değildir." aktif="finans" genis {hatalar}>
-  <FinansNav aktif="vergi" />
-  <p class="y-uyari">Bu sayfadaki tutarlar <strong>tahminidir</strong>. Kesin KDV ve gelir vergisi beyannamesi muhasebeciniz tarafından hazırlanır. Kesilen satış faturalarını ve alış faturalarını sisteme girdikçe tahmin gerçeğe yaklaşır.</p>
+<Yonetim baslik="Vergiler" altBaslik="KDV, stopaj ve gelir vergisi takibi. Tahminidir; resmî beyanname değildir." aktif="finans" genis {hatalar}>
+  <Olculer etiket="Vergi özeti" kutular={[
+    { ad: 'Bu ay ödenecek KDV', deger: finansPara(buAy?.odenecek ?? 0), not: (buAy?.sonrakineDevir ?? 0) > 0 ? `Devreden ${finansPara(buAy!.sonrakineDevir)}` : 'Tahmini', ikon: 'terazi' },
+    { ad: `${yil} kesilen stopaj`, deger: finansPara(yilOzet.stopaj), not: 'Gerçekleşen kesinti · mahsup edilir', ikon: 'yuzde', ton: 'yesil' },
+    { ad: `${yil} tahmini gelir vergisi`, deger: gv.vergi === undefined ? '—' : finansPara(gv.vergi), not: gv.vergi === undefined ? 'Bu yılın tarifesi tanımlı değil' : `Kazanç ${finansPara(gv.kazanc)} üzerinden`, ikon: 'fatura', ton: 'altin' },
+    { ad: 'Stopajdan sonra kalan', deger: gv.kalan === undefined ? '—' : finansPara(gv.kalan), not: 'Geçici vergi ödemeleri ayrıca düşülür', ikon: 'para' },
+  ]} />
   {yillar.length > 1 && <nav class="y-sekmeler">{yillar.map((y) => <a href={'?yil=' + y} aria-current={y === yil ? 'page' : undefined}>{y}</a>)}</nav>}
 
   <section class="y-kart">
@@ -62,7 +70,6 @@ const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
         </table>
       </div>
     ) : <p class="y-bos">Bu yıl için kayıt yok.</p>}
-    <p class="y-help">Örnek: ithalatçıdan 111.300,08 TL tutarlı, 18.550,02 TL KDV’li fatura geldiğinde Alış Faturaları’na KDV hariç 92.750,06 TL + 18.550,02 TL KDV olarak girilir; 18.550,02 TL fatura ayında indirilecek KDV olur.</p>
   </section>
 
   <div class="vg-iki">
@@ -74,14 +81,17 @@ const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
       </dl>
     </section>
     <section class="y-kart">
-      <div class="y-kart__bas"><div><h2><PIkon ad="grafik" /> Yıllık kazanç (gelir vergisine esas, tahmini)</h2></div></div>
+      <div class="y-kart__bas"><div><h2><PIkon ad="grafik" /> Tahmini gelir vergisi · {yil}</h2><p class="y-kart__alt">Şahıs işletmesi: yıllık kazanca artan oranlı tarife. {tarife ? tarife.kaynak : 'Bu yılın tarifesi sisteme girilmedi; vergi tahmini yapılmaz.'}</p></div></div>
       <dl class="vg-liste">
         <div><dt>KDV hariç satış geliri</dt><dd>{finansPara(yilOzet.kdvHaricGelir)}</dd></div>
         <div><dt>Ürün satış kârı</dt><dd>{finansPara(yilOzet.netKar)}</dd></div>
         <div><dt>Diğer giderler</dt><dd>−{finansPara(yilOzet.faaliyetGideri)}</dd></div>
-        <div class="vg-toplam"><dt>Faaliyet kârı (kümülatif)</dt><dd>{finansPara(yilOzet.faaliyetKari)}</dd></div>
+        <div class="vg-toplam"><dt>Yıllık kazanç (bugüne kadar)</dt><dd>{finansPara(yilOzet.faaliyetKari)}</dd></div>
+        <div><dt>Tahmini gelir vergisi</dt><dd>{gv.vergi === undefined ? '—' : finansPara(gv.vergi)}</dd></div>
+        <div><dt>Kesilen stopaj (gerçekleşen)</dt><dd>−{finansPara(yilOzet.stopaj)}</dd></div>
+        <div class="vg-toplam"><dt>Tahmini kalan</dt><dd>{gv.kalan === undefined ? '—' : finansPara(gv.kalan)}</dd></div>
       </dl>
-      <p class="y-help">Şahıs işletmesinde gelir vergisi her üründen sabit oranla kesilmez; yıllık kazanca artan oranlı dilimler uygulanır, geçici vergi ödemeleri ve stopaj mahsup edilir. Güncel dilimleri ve ödenecek tutarı muhasebecinizle teyit edin.{yilOzet.eksikSatir ? ` ${yilOzet.eksikSatir} satış satırında maliyet/komisyon eksik olduğu için kâr eksik görünebilir.` : ''}</p>
+      <p class="y-help">Bağ-Kur primi, geçici vergi ödemeleri, geçmiş yıl zararı ve indirimler dahil değildir; kesin tutarı muhasebeciniz hesaplar.{yilOzet.eksikSatir ? ` ${yilOzet.eksikSatir} satışta maliyet/komisyon eksik olduğu için kazanç eksik görünebilir.` : ''}</p>
     </section>
   </div>
 </Yonetim>

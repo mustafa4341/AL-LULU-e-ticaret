@@ -2,6 +2,7 @@ import { defineMiddleware } from 'astro:middleware';
 import { Katalog } from './lib/katalog';
 import { magazaOku, magazaYedektenMi, satisAdetleri } from './lib/depo';
 import { CEREZ, girisYolu, muhasebeciIzinli, oturumRolu } from './lib/oturum';
+import { eskiAdres } from './lib/panelNavigasyon';
 import { PAYTR_BILDIRIM, PAYTR_ORIGIN } from './lib/paytr';
 import { panelRozetiOku } from './lib/panelRozet';
 import { islemOlarak } from './lib/islemBaglami';
@@ -62,6 +63,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     if (yol.startsWith('/api/') || ctx.request.method !== 'GET') return new Response('Muhasebeci hesabı yalnız finans kayıtlarını görüntüleyebilir.', { status: 403 });
     return ctx.redirect('/yonetim/finans');
   }
+  // Taşınan panel ekranları: eski adres yeni ekrana gider (GET 302; form gönderimi 307 ile gövdesi korunarak)
+  const yeniAdres = panel ? eskiAdres(ctx.url) : undefined;
+  if (yeniAdres) return ctx.redirect(yeniAdres, ['GET', 'HEAD'].includes(ctx.request.method) ? 302 : 307);
+
   // Buradan sonra yönetici ayrıcalıkları (taslak ürün, bakım modu atlama, ölçüm dışı) yalnız işletme sahibine
   const sahip = rol === 'yonetici';
 

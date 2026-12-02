@@ -1,7 +1,9 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
+import Filtre from '../../../components/yonetim/Filtre.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
-import FinansNav from '../../../components/yonetim/FinansNav.astro';
+import { YOL } from '../../../lib/panelNavigasyon';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, finansRaporSecimi, gecerliGun } from '../../../lib/finans';
 import { finansOku } from '../../../lib/finansDepo';
@@ -16,20 +18,6 @@ import {
  */
 const q = Astro.url.searchParams;
 const bugun = finansGunu();
-const gunOnce = (n: number) => finansGunu(Date.now() - n * 86_400_000);
-const ayBasi = bugun.slice(0, 7) + '-01';
-const gecenAySon = finansGunu(Date.parse(ayBasi + 'T00:00:00+03:00') - 1);
-const hazir: [string, string, string][] = [
-  ['Bugün', bugun, bugun],
-  ['Dün', gunOnce(1), gunOnce(1)],
-  ['Son 7 gün', gunOnce(6), bugun],
-  ['Bu ay', ayBasi, bugun],
-  ['Geçen ay', gecenAySon.slice(0, 7) + '-01', gecenAySon],
-  ['Son 30 gün', gunOnce(29), bugun],
-  ['Son 90 gün', gunOnce(89), bugun],
-  ['Bu yıl', bugun.slice(0, 4) + '-01-01', bugun],
-  ['Tüm zamanlar', '2020-01-01', bugun],
-];
 const { bas, son, kanal, tarihHatasi, hatalar } = finansRaporSecimi(q, '2020-01-01');
 const aralikGecerli = hatalar.length === 0;
 const gorunum = q.get('gorunum') === 'defter' ? 'defter' : 'urun';
@@ -69,7 +57,7 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
   ? finans.trendyol.filter((x) => x.id.startsWith('TY-K-') && x.tarih >= bas && x.tarih <= son).reduce((t, x) => t + x.komisyon + x.hizmet + x.kargo + x.diger, 0)
   : 0;
 ---
-<Yonetim baslik="Satış ve Kârlılık" altBaslik="Bugüne kadar satılan her ürün tek çetelede: satış fiyatı, adet, maliyet, komisyon ve kargo düşülmüş net kâr." aktif="finans" genis {hatalar}>
+<Yonetim baslik="Satış ve Kârlılık" altBaslik="Satılan her ürünün adedi, maliyeti, kesintisi ve net kârı. Üç kanal tek ekranda." aktif="finans" genis {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
     {aralikGecerli && (
       <details class="y-tarih">
@@ -79,49 +67,25 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
           <a class="y-link" href={raporAdresi('excel')}>Excel indir</a>
           <a class="y-link" href={raporAdresi('pdf')}>PDF indir</a>
           <a class="y-link" href={raporAdresi('satis-defteri')}>Satış defteri CSV</a>
-          {!kanal && <a class="y-link" href={raporAdresi('zip')}>Muhasebe arşivi ZIP</a>}
+          <a class="y-link" href={YOL.raporlar + '?' + new URLSearchParams({ baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}) })}>Tüm muhasebe dosyaları</a>
         </div>
       </details>
     )}
     {maliyetiEksikSatir > 0 && <a class="btn btn--cizgi" href="/yonetim/finans/maliyet-gecmisi"><PIkon ad="etiket" boyut={17} />Satış maliyetini kontrol et</a>}
   </div>
 
-  <FinansNav aktif="karlilik" />
 
-  {kanal === 'trendyol' && (
-    <p class="y-help sk-kanal-not">Bu ekran gerçekleşen Trendyol satışlarının kârını gösterir. 1 adet satışta ne kalacağını, marjı ve zararsız en düşük fiyatı{' '}<a class="y-link" href="/yonetim/fiyatlar?gorunum=trendyol">Fiyat tablosu › Yalnız Trendyol</a>’da, banka hakedişini{' '}<a class="y-link" href="/yonetim/finans?sekme=trendyol">Trendyol hakediş</a> ekranında görebilirsiniz.</p>
-  )}
+  <Filtre yol={YOL.karlilik} {bas} {son} kanal={kanal ?? ''} kanallar={Object.entries(DEFTER_KANAL_ADLARI)} koru={{ gorunum: gorunum === 'defter' ? gorunum : undefined }} tumZaman="2020-01-01" hata={tarihHatasi} hataId="karlilik-tarih-hata" />
 
-  <div class="sk-filtre">
-    <div class="sk-cipler" role="group" aria-label="Tarih aralığı">
-      {hazir.map(([ad, b, s]) => <a class="y-chip y-chip--gri" aria-current={b === bas && s === son ? 'true' : undefined} href={link({ baslangic: b, bitis: s })}>{ad}</a>)}
-    </div>
-    <div class="sk-cipler" role="group" aria-label="Kanal">
-      <a class="y-chip y-chip--gri" aria-current={!kanal ? 'true' : undefined} href={link({ kanal: undefined })}>Tüm kanallar</a>
-      {(['web', 'trendyol', 'hepsiburada'] as const).map((k) => <a class="y-chip y-chip--gri" aria-current={kanal === k ? 'true' : undefined} href={link({ kanal: k })}>{DEFTER_KANAL_ADLARI[k]}</a>)}
-    </div>
-    <form class="sk-ozel" method="get">
-      {kanal && <input type="hidden" name="kanal" value={kanal} />}
-      {gorunum === 'defter' && <input type="hidden" name="gorunum" value="defter" />}
-      <label>Başlangıç <input type="date" name="baslangic" value={gecerliGun(bas) ? bas : ''} max={bugun} required aria-invalid={tarihHatasi ? 'true' : undefined} aria-describedby={tarihHatasi ? 'karlilik-tarih-hata' : undefined} /></label>
-      <label>Bitiş <input type="date" name="bitis" value={gecerliGun(son) ? son : ''} max={bugun} required aria-invalid={tarihHatasi ? 'true' : undefined} aria-describedby={tarihHatasi ? 'karlilik-tarih-hata' : undefined} /></label>
-      <button class="btn btn--cizgi btn--kucuk" type="submit">Göster</button>
-    </form>
-  </div>
-
-  {tarihHatasi && <p id="karlilik-tarih-hata" class="y-uyari" role="alert">{tarihHatasi}</p>}
-
-  {aralikGecerli ? <section class="sk-kartlar" aria-label="Dönem özeti">
-    <div class="sk-kart"><span>Satış (müşterinin ödediği)</span><strong>{finansPara(ozet.musteriOdedigi)}</strong><small>{ozet.siparis} sipariş · {ozet.adet} adet</small></div>
-    <div class="sk-kart"><span>KDV hariç satış geliri</span><strong>{finansPara(ozet.kdvHaricGelir)}</strong><small>Pazaryeri kuponu satıcı gelirine dahil</small></div>
-    {ozet.eksikSatir > 0 && <div class="sk-kart sk-kart--uyari"><span>Bilgisi eksik satışlar</span><strong>{eksi(ozet.eksikGelir)}</strong><small>{ozet.eksikSatir} satır · maliyet veya kesinti bilgisi eksik</small></div>}
-    <div class="sk-kart"><span>Ürün maliyeti</span><strong>{eksi(ozet.karliMaliyet)}</strong><small>Satış anındaki alış maliyeti (KDV hariç)</small></div>
-    <div class="sk-kart"><span>Komisyon, kargo, hizmet</span><strong>{eksi(ozet.karliKesinti)}</strong><small>KDV hariç</small></div>
-    <div class:list={['sk-kart', 'sk-kart--vurgu', { 'sk-kart--zarar': ozet.netKar < 0 }]}><span>Ürün satış kârı</span><strong>{karHesaplanabilir ? isaretli(ozet.netKar) : "—"}</strong><small>{karHesaplanabilir ? <>Marj {yuzde(ozet.marj)} · kesin {isaretli(ozet.kesinKar)} · tahmini {isaretli(ozet.tahminiKar)}</> : "Satış bilgileri tamamlanınca görünür."}</small></div>
-    {kanal
-      ? <div class="sk-kart"><span>Faaliyet kârı</span><strong>—</strong><small>Kanal bazında hesaplanmaz: reklam, paketleme ve diğer genel giderler kanallara dağıtılmaz. “Tüm kanallar”da düşülür.</small></div>
-      : <div class:list={['sk-kart', { 'sk-kart--zarar': ozet.faaliyetKari < 0 }]}><span>Faaliyet kârı</span><strong>{karHesaplanabilir ? isaretli(ozet.faaliyetKari) : "—"}</strong><small>{giderNotu}</small></div>}
-  </section> : null}
+  {aralikGecerli && <Olculer etiket="Dönem özeti" kutular={[
+    { ad: 'Satış (müşterinin ödediği)', deger: finansPara(ozet.musteriOdedigi), not: `${ozet.siparis} sipariş · ${ozet.adet} adet`, ikon: 'sepet' },
+    { ad: 'KDV hariç gelir', deger: finansPara(ozet.kdvHaricGelir), not: ozet.eksikSatir > 0 ? `${finansPara(ozet.eksikGelir)} bilgisi eksik satış` : 'Pazaryeri kuponu dahil', ikon: 'yuzde' },
+    { ad: 'Maliyet ve kesinti', deger: eksi(ozet.karliMaliyet + ozet.karliKesinti), not: `Ürün ${finansPara(ozet.karliMaliyet)} · komisyon ${finansPara(ozet.karliKomisyon)} · kargo ${finansPara(ozet.karliKargo)}${ozet.karliHizmet ? ` · hizmet ${finansPara(ozet.karliHizmet)}` : ''}`, ikon: 'cuzdan', ton: 'kirmizi' },
+    { ad: 'Ürün satış kârı', deger: karHesaplanabilir ? isaretli(ozet.netKar) : '—', not: karHesaplanabilir ? `Marj ${yuzde(ozet.marj)} · kesin ${isaretli(ozet.kesinKar)} · tahmini ${isaretli(ozet.tahminiKar)}` : 'Satış bilgileri tamamlanınca görünür', ikon: 'trend', ton: ozet.netKar < 0 ? 'kirmizi' : 'yesil' },
+    kanal
+      ? { ad: 'Faaliyet kârı', deger: '—', not: 'Genel giderler kanala dağıtılmaz; Tüm kanallarda görünür', ikon: 'para' }
+      : { ad: 'Faaliyet kârı', deger: karHesaplanabilir ? isaretli(ozet.faaliyetKari) : '—', not: giderNotu, ikon: 'para', ton: ozet.faaliyetKari < 0 ? 'kirmizi' : undefined },
+  ]} />}
 
   {ozet.eksikSatir > 0 && (
     <p class="y-uyari">
@@ -133,7 +97,7 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
   {tySiparisDisi > 0 && <p class="y-help">Bu dönemde siparişe bağlı olmayan Trendyol kesinti faturaları (reklam, ceza, hizmet bedeli): {finansPara(tySiparisDisi)} (KDV dahil). Bu tutar yukarıdaki ürün kârına katılmadı; <a class="y-link" href="/yonetim/finans/cetele">Günlük çetele</a>’de kesinti günü gider olarak görünür.</p>}
   {ozet.stopaj > 0 && <p class="y-help">Bu dönemde pazaryerlerinin kestiği %1 stopaj: {finansPara(ozet.stopaj)}. Stopaj gider değildir, gelir vergisinden mahsup edilir; kâra değil yalnız bankaya geçen paraya etki eder.</p>}
 
-  <nav class="y-sekmeler" aria-label="Görünüm" style="margin:18px 0 12px">
+  <nav class="y-sekmeler" aria-label="Görünüm" style="margin:6px 0 12px">
     <a href={link({ gorunum: undefined })} aria-current={gorunum === 'urun' ? 'page' : undefined}>Ürün bazlı kâr ({urunler.length})</a>
     <a href={link({ gorunum: 'defter' })} aria-current={gorunum === 'defter' ? 'page' : undefined}>Satış defteri ({defter.length} satır)</a>
   </nav>
@@ -244,27 +208,12 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
       <li>Trendyol/Hepsiburada'nın kendi bütçesinden verdiği kupon sizin gelirinizi düşürmez; satıcı indirimi düşürür.</li>
       <li><strong>Kesinleşti</strong>: pazaryeri ekstresindeki gerçek kesintiler. <strong>Tahmini</strong>: ekstre gelene kadar kayıtlı komisyon oranı ve kargo tarifesi. <strong>Eksik bilgi</strong>: maliyet veya komisyon girilmemiş; kâr gösterilmez.</li>
       <li>Ürün alım faturaları stok sayılır, ürün satılınca maliyet olarak düşülür. Web kargo faturaları satırlardaki tahmini kargoyla karşılandığı için faaliyet kârından ikinci kez düşülmez.</li>
-      <li>Web siparişlerinde sanal POS (PayTR) komisyonu henüz dahil değildir.</li>
+      <li>Web siparişlerinde PayTR komisyonu, oranı <a class="y-link" href={YOL.fiyatKurallari + '#kesintiler'}>Fiyatlandırma › Kurallar ve kesintiler</a>’de girildiyse düşülür; girilmediyse ekranda belirtilir.</li>
     </ul>
   </details>
 </Yonetim>
 
 <style>
-  .sk-filtre { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 16px; }
-  .sk-cipler { display: flex; flex-wrap: wrap; gap: 6px; }
-  .sk-cipler a[aria-current='true'] { background: var(--y-metin, #1f1d1a); color: #fff; }
-  .sk-ozel { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; font-size: 13px; }
-  .sk-ozel label { display: grid; gap: 2px; }
-  .sk-kartlar { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
-  .sk-kart { background: var(--y-kart, #fff); border: 1px solid var(--y-cizgi, #e6e1d8); border-radius: 12px; padding: 12px 14px; display: grid; gap: 4px; }
-  .sk-kart span { font-size: 12.5px; color: var(--y-soluk, #6b665e); }
-  .sk-kart strong { font-size: 20px; font-variant-numeric: tabular-nums; }
-  .sk-kart small { font-size: 11.5px; color: var(--y-soluk, #6b665e); }
-  .sk-kart--vurgu { border-color: #2f7a4f; background: #f1f8f3; }
-  .sk-kart--uyari { border-style: dashed; }
-  .sk-kanal-not { margin: 0 0 14px; }
-  .sk-kart--zarar { border-color: #b3261e; background: #fdf1f0; }
-  .sk-kart--zarar strong { color: #b3261e; }
   .sk-tablo td, .sk-tablo th { white-space: nowrap; }
   .sk-tablo td:first-child, .sk-tablo td:nth-child(3) { white-space: normal; min-width: 180px; }
   .sk-alt { display: block; font-size: 11.5px; color: var(--y-soluk, #6b665e); }
@@ -275,7 +224,6 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
   .sk-nasil summary { cursor: pointer; font-weight: 600; }
   .sk-nasil ul { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; }
   @media (max-width: 720px) {
-    .sk-kart strong { font-size: 17px; }
     .sk-tablo td, .sk-tablo th { white-space: normal; }
   }
 </style>

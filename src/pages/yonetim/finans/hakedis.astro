@@ -1,35 +1,40 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
+import Filtre from '../../../components/yonetim/Filtre.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
-import FinansNav from '../../../components/yonetim/FinansNav.astro';
-import { magazaOku, siparisleriOku } from '../../../lib/depo';
-import { TAHSILAT_KANALLARI, finansGunu, finansPara, gecerliGun, paraOku } from '../../../lib/finans';
-import { finansOku, onMuhasebeAyarKaydet, tahsilatlariEkle, tahsilatSil } from '../../../lib/finansDepo';
+import { TAHSILAT_KANALLARI, finansGunu, finansPara, finansRaporSecimi, gecerliGun, hakEdis, paraOku, raporla } from '../../../lib/finans';
+import { hbFinansKaydet, tahsilatlariEkle, tahsilatSil, trendyolKaydet } from '../../../lib/finansDepo';
+import { finansPanelVerisi, isaretliPara, panelDefteri } from '../../../lib/finansPanel';
 import { metin } from '../../../lib/form';
+import { HB_GRUPLAR, hbKayitOku, hbOzet, hbPerformansOku, hbSiparisMutabakati, type HbGrup } from '../../../lib/hepsiburadaFinans';
 import { bankaCsvOku, hakedisler } from '../../../lib/onMuhasebe';
-import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
-import { satisDefteri } from '../../../lib/satisDefteri';
-import { csvOku, excelOku } from '../../../lib/trendyolDosya';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { PazaryeriApiHatasi, hepsiburadaFinansCek, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
+import { csvOku, excelOku, trendyolDosyasi } from '../../../lib/trendyolDosya';
+import { trendyolEkstreCek } from '../../../lib/trendyolApi';
+import { trendyolEkstreSatirlari } from '../../../lib/trendyolFinans';
 
 /**
- * Hakediş ve tahsilatlar: pazaryerinde bekleyen para, ödendi denen tutar, bankaya gerçekten geçen tutar ve farkı.
- * Tahsilat gelir değildir (gelir satış anında yazıldı); yalnız nakit tarafını ve mutabakatı gösterir.
+ * Hakediş ve mutabakat: üç kanalın beklenen ödemesi, kesintileri, kanalın "ödendi" dediği tutar ve bankaya gerçekten geçen
+ * para TEK ekranda. Eski "Trendyol hakediş" sekmesi ve "Hepsiburada ekstresi" sayfası buraya taşındı (kanal süzgeci).
+ * Tahsilat gelir değildir: gelir satış anında yazıldı; burada yalnız nakit tarafı ve fark görünür.
  */
 const q = Astro.url.searchParams;
 const KANAL_AD = { trendyol: 'Trendyol', hepsiburada: 'Hepsiburada', web: 'Web sitesi (PayTR)' } as const;
 type Kanal = keyof typeof KANAL_AD;
-const kanalParam = q.get('kanal') ?? 'tumu';
-const kanal = (Object.hasOwn(KANAL_AD, kanalParam) ? kanalParam : 'tumu') as Kanal | 'tumu';
 const saltOkunur = Astro.locals.rol === 'muhasebeci';
 const bugun = finansGunu();
-const gunOnce = (n: number) => finansGunu(Date.now() - n * 86_400_000);
-const bas = gecerliGun(q.get('baslangic') ?? '') ? q.get('baslangic')! : bugun.slice(0, 7) + '-01';
-const son = gecerliGun(q.get('bitis') ?? '') && q.get('bitis')! >= bas ? q.get('bitis')! : bugun;
-let hatalar: string[] = [];
-const filtreAdresi = (b: string, s: string, k = kanal, ok?: string) => '/yonetim/finans/hakedis?' + new URLSearchParams({
-  baslangic: b, bitis: s, ...(k === 'tumu' ? {} : { kanal: k }), ...(ok ? { ok } : {}),
-});
-const git = (ok: string) => Astro.redirect(filtreAdresi(bas, son, kanal, ok), 303);
+const secim = finansRaporSecimi(q);
+const gecerli = !secim.tarihHatasi;
+const bas = gecerli ? secim.bas : bugun.slice(0, 7) + '-01';
+const son = gecerli ? secim.son : bugun;
+const kanal = secim.kanal as Kanal | undefined;
+const hatalar: string[] = [];
+const git = (ek: Record<string, string>, k: Kanal | undefined = kanal) => Astro.redirect(YOL.hakedis + '?' + new URLSearchParams({
+  baslangic: bas, bitis: son, ...(k ? { kanal: k } : {}), ...ek,
+}), 303);
 
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
@@ -38,10 +43,10 @@ if (Astro.request.method === 'POST') {
     if (eylem === 'tahsilat-ekle') {
       const tarih = metin(f, 'tarih');
       if (!gecerliGun(tarih)) throw new Error('Tarihi seçin.');
-      const kanal = metin(f, 'kanal') as keyof typeof TAHSILAT_KANALLARI;
-      if (!Object.hasOwn(TAHSILAT_KANALLARI, kanal)) throw new Error('Kanalı seçin.');
-      const r = await tahsilatlariEkle([{ kanal, tarih, tutar: paraOku(metin(f, 'tutar')), aciklama: metin(f, 'aciklama').slice(0, 300), referans: metin(f, 'referans') || undefined, kaynak: 'elle' }]);
-      return git(r.eklenen ? 'Tahsilat kaydedildi (gelir değil, nakit girişi).' : 'Bu tahsilat zaten kayıtlıydı; tekrar eklenmedi.');
+      const k = metin(f, 'kanal') as keyof typeof TAHSILAT_KANALLARI;
+      if (!Object.hasOwn(TAHSILAT_KANALLARI, k)) throw new Error('Kanalı seçin.');
+      const r = await tahsilatlariEkle([{ kanal: k, tarih, tutar: paraOku(metin(f, 'tutar')), aciklama: metin(f, 'aciklama').slice(0, 300), referans: metin(f, 'referans') || undefined, kaynak: 'elle' }]);
+      return git({ ok: r.eklenen ? 'Tahsilat kaydedildi (gelir değil, nakit girişi).' : 'Bu tahsilat zaten kayıtlıydı; tekrar eklenmedi.' });
     }
     if (eylem === 'banka-dosya') {
       const dosya = f.get('dosya');
@@ -53,184 +58,280 @@ if (Astro.request.method === 'POST') {
       const secili = adaylar.filter((x) => f.get('hepsi') === 'on' || x.kanal !== 'diger');
       if (!secili.length) throw new Error('Dosyada pazaryeri/PayTR girişi bulunamadı. Açıklamasında Trendyol, Hepsiburada veya PayTR geçen gelen ödemeler alınır; tümünü almak için kutuyu işaretleyin.');
       const r = await tahsilatlariEkle(secili.map((x) => ({ ...x, kaynak: 'csv' as const })));
-      return git(`${r.eklenen} tahsilat eklendi${r.atlanan ? `, ${r.atlanan} kayıt zaten vardı` : ''}.`);
+      return git({ ok: `${r.eklenen} tahsilat eklendi${r.atlanan ? `, ${r.atlanan} kayıt zaten vardı` : ''}.` });
     }
     if (eylem === 'tahsilat-sil') {
       await tahsilatSil(metin(f, 'id'));
-      return git('Tahsilat silindi.');
+      return git({ ok: 'Tahsilat silindi.' });
     }
-    if (eylem === 'ayar') {
-      const oranHam = metin(f, 'posOran').replace(',', '.');
-      const oran = oranHam ? Number(oranHam) : undefined;
-      if (oran !== undefined && (!Number.isFinite(oran) || oran < 0 || oran > 20)) throw new Error('POS komisyon oranı %0 ile %20 arasında olmalı.');
-      const hedefHam = metin(f, 'hedefMarj').replace(',', '.');
-      const hedef = hedefHam ? Number(hedefHam) : 10;
-      if (!Number.isFinite(hedef) || hedef < 0 || hedef > 90) throw new Error('Hedef marj %0 ile %90 arasında olmalı.');
-      const sabitHam = metin(f, 'posSabit');
-      await onMuhasebeAyarKaydet({ posOranBp: oran === undefined ? undefined : Math.round(oran * 100), posSabit: sabitHam ? paraOku(sabitHam) : 0, hedefMarjBp: Math.round(hedef * 100) });
-      return git('Ayarlar kaydedildi. Web kârı bundan sonra POS komisyonu düşülerek hesaplanır.');
+    if (eylem === 'trendyol-al') {
+      const dosya = f.get('rapor');
+      if (!(dosya instanceof File) || !dosya.size) throw new Error('Bir CSV veya XLSX dosyası seçin.');
+      const satirlar = await trendyolDosyasi(dosya);
+      await trendyolKaydet(satirlar);
+      return git({ ok: satirlar.length + ' hakediş satırı işlendi.' }, 'trendyol');
+    }
+    if (eylem === 'trendyol-cek') {
+      const gun = Number(metin(f, 'gun'));
+      if (![15, 30, 60, 90].includes(gun)) throw new Error('Geçersiz dönem.');
+      const sonT = Date.now();
+      const ham = await trendyolEkstreCek(sonT - gun * 86_400_000, sonT, AbortSignal.timeout(50_000));
+      const ozet = trendyolEkstreSatirlari(ham.satislar, ham.diger);
+      if (ozet.satirlar.length || ozet.bekleyen.length) await trendyolKaydet(ozet.satirlar, ozet.bekleyen);
+      return git({ ok: ozet.kayit
+        ? `Trendyol'dan ${ozet.kayit} kayıt alındı, ${ozet.satirlar.length} satır güncellendi.` + (ozet.odenen ? ` Bu dönemde bankaya ödenen: ${finansPara(ozet.odenen)}.` : '')
+          + (ozet.atlanan ? ` ${ozet.atlanan} kayıt okunamadı; satıcı panelindeki ekstreyle karşılaştırın.` : '')
+        : `Son ${gun} günde Trendyol cari hesabında kayıt yok. Kayıtlar sipariş teslim edildikten sonra oluşur.` }, 'trendyol');
+    }
+    if (eylem === 'cek') {
+      const gun = Number(metin(f, 'gun'));
+      if (![30, 60, 90].includes(gun)) throw new Error('Geçersiz dönem.');
+      const sonT = Date.now();
+      const basT = sonT - gun * 86_400_000;
+      const ham = await hepsiburadaFinansCek(basT, sonT, AbortSignal.timeout(50_000));
+      const kayitlar = ham.kayitlar.map(hbKayitOku);
+      const performans = ham.performans.map(hbPerformansOku);
+      const okunamayan = kayitlar.filter((x) => !x).length + performans.filter((x) => !x).length;
+      await hbFinansKaydet(kayitlar.filter((x) => !!x), performans.filter((x) => !!x), { bas: new Date(basT).toISOString(), son: new Date(sonT).toISOString() });
+      const mesaj = `${kayitlar.length} muhasebe kaydı ve ${performans.length} sipariş satırı alındı.`
+        + (okunamayan ? ` ${okunamayan} satır okunamadı; bu satırlar toplamlara girmedi, Hepsiburada ekstresiyle karşılaştırın.` : '');
+      return git(okunamayan ? { hata: mesaj } : { ok: mesaj }, 'hepsiburada');
     }
     throw new Error('Geçersiz işlem.');
   } catch (e) {
-    hatalar = [e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.'];
+    hatalar.push(e instanceof PazaryeriApiHatasi ? e.message + ' Kanal bağlantı bilgilerini ve servis yetkisini kontrol edin.'
+      : e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.');
   }
 }
 
-const [finans, magaza, web, py, envanter] = await Promise.all([
-  finansOku(), magazaOku(), siparisleriOku(), pazaryeriSiparisleriOku().catch(() => { hatalar.push('Pazaryeri siparişleri okunamadı. Aşağıdaki tutarlar eksiktir; sayfayı yenileyin.'); return []; }),
-  envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı. Komisyon tahminleri eksik olabilir.'); return undefined; }),
-]);
-const defter = satisDefteri({ webSiparisleri: web, pazaryeriSiparisleri: py, magaza, finans, envanter, son: bugun });
-const ozet = hakedisler(finans, defter, bas, son, bugun).filter((k) => kanal === 'tumu' || k.kanal === kanal);
-const toplamBekleyen = ozet.reduce((t, k) => t + k.bekleyenKesin + k.bekleyenTahmini, 0);
+const v = await finansPanelVerisi(hatalar);
+const { finans } = v;
+const defter = panelDefteri(v);
+const uygun = (k: Kanal) => !kanal || kanal === k;
+const ozet = hakedisler(finans, defter, bas, son, bugun).filter((k) => uygun(k.kanal));
+const rapor = raporla(finans, [], bas, son);
+const hbKayitlar = rapor.hepsiburada;
+const hb = hbOzet(hbKayitlar);
+const para = (n: number) => isaretliPara(n, finansPara);
+const toplam = (f: (x: (typeof ozet)[number]) => number) => ozet.reduce((t, x) => t + f(x), 0);
+
+/* Dönem kesinti dökümü: iki pazaryerinin kalemleri aynı başlıklarda (düşülen tutar artı yazılır) */
+const ty = (k: 'brut' | 'indirim' | 'iade' | 'komisyon' | 'hizmet' | 'kargo' | 'diger' | 'stopaj') => rapor.trendyol.reduce((t, x) => t + (x[k] ?? 0), 0);
+const hbTop = (...g: HbGrup[]) => -g.reduce((t, x) => t + hb.gruplar[x], 0);
+const DOKUM: { ad: string; ty: number; hb: number; gelir?: boolean }[] = [
+  { ad: 'Brüt satış', ty: ty('brut'), hb: hb.gruplar.satis, gelir: true },
+  { ad: 'İadeler', ty: ty('iade'), hb: hbTop('iade') },
+  { ad: 'Satıcı indirimi / kampanya payı', ty: ty('indirim'), hb: hbTop('kampanya') },
+  { ad: 'Komisyon', ty: ty('komisyon'), hb: hbTop('komisyon') },
+  { ad: 'Kargo', ty: ty('kargo'), hb: hbTop('kargo') },
+  { ad: 'Hizmet ve işlem bedeli', ty: ty('hizmet'), hb: hbTop('hizmet', 'islem', 'odemeServisi') },
+  { ad: 'E-ticaret stopajı (vergiden mahsup edilir)', ty: ty('stopaj'), hb: hbTop('stopaj') },
+  { ad: 'Diğer (reklam, ceza, KDV düzeltme…)', ty: ty('diger'), hb: hbTop('ceza', 'reklam', 'kdv', 'diger') },
+];
+const gosterTy = uygun('trendyol');
+const gosterHb = uygun('hepsiburada');
+
+/* Kayıtlar: iki kanalın ekstresi tek listede */
+type Kayit = { kanal: 'trendyol' | 'hepsiburada'; no: string; tarih: string; brut: number; kesinti: number; net: number; odenen?: number; fark?: number; durum: 'bekliyor' | 'odendi'; vade?: string; not?: string };
+const kayitlar: Kayit[] = [
+  ...(gosterTy ? rapor.trendyol.map((x): Kayit => {
+    const net = hakEdis(x);
+    return { kanal: 'trendyol', no: x.id, tarih: x.tarih, brut: x.brut, kesinti: x.brut - net, net, odenen: x.banka, fark: x.banka === undefined ? undefined : x.banka - net, durum: x.banka === undefined ? 'bekliyor' : 'odendi',
+      not: [`Komisyon ${finansPara(x.komisyon)}`, `kargo ${finansPara(x.kargo)}`, x.iade ? `iade ${finansPara(x.iade)}` : ''].filter(Boolean).join(' · ') };
+  }) : []),
+  ...(gosterHb ? hbSiparisMutabakati(hbKayitlar, finans.hbPerformans.filter((p) => hbKayitlar.some((x) => x.siparisNo === p.siparisNo))).map((s): Kayit => ({
+    kanal: 'hepsiburada', no: s.siparisNo, tarih: s.tarih ? finansGunu(Date.parse(s.tarih)) : '', brut: s.satis, kesinti: -s.kesinti, net: s.kayitToplami, fark: s.fark, durum: s.odendi ? 'odendi' : 'bekliyor', vade: s.vade?.slice(0, 10), not: s.urun || undefined,
+  })) : []),
+].sort((a, b) => b.tarih.localeCompare(a.tarih));
+const KAYIT_SINIRI = 200;
+const farkli = kayitlar.filter((x) => x.fark !== undefined && x.fark !== 0).length;
+
 const takvim = ozet.flatMap((k) => k.takvim.map((t) => ({ ...t, kanal: k.kanal })));
-const yakin = (gun: number) => takvim.filter((t) => t.tarih <= finansGunu(Date.now() + gun * 86_400_000)).reduce((t, x) => t + x.tutar, 0);
-const tahsilatlar = finans.tahsilatlar.filter((t) => t.tarih >= bas && t.tarih <= son && (kanal === 'tumu' || t.kanal === kanal))
-  .sort((a, b) => b.tarih.localeCompare(a.tarih));
-const gun = (g: string) => g.split('-').reverse().join('.');
-const ayar = finans.onMuhasebe;
+const tahsilatlar = finans.tahsilatlar.filter((t) => t.tarih >= bas && t.tarih <= son && (!kanal || t.kanal === kanal)).sort((a, b) => b.tarih.localeCompare(a.tarih));
+// Kâra katılmayan ama kanıt olarak saklanan Trendyol hareketleri (ödeme emri, mutabakat faturası, tanınmayan tür)
+const tyBekleyen = gosterTy ? Object.values(finans.trendyolBekleyen).filter((p) => p.kaynak).sort((a, b) => b.tarih - a.tarih) : [];
+const siniflanmamis = tyBekleyen.filter((p) => p.kaynak!.durum === 'siniflandirilmadi').length;
+const gun = (g: string) => g ? g.split('-').reverse().join('.') : '—';
+const tyApi = pazaryeriApiDurumu('trendyol');
+const hbApi = pazaryeriApiDurumu('hepsiburada');
+const acik = (d: string) => d === 'canli' || d === 'test';
+const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tur, baslangic: bas, bitis: son });
 ---
-<Yonetim baslik="Hakediş ve Tahsilat" altBaslik="Pazaryerlerinde bekleyen paranız, ödenenler ve bankaya gerçekten geçen tutarlar." aktif="finans" genis basari={q.get('ok')} {hatalar}>
-  <FinansNav aktif="hakedis" />
-  {kanal !== 'web' && <details class="y-kart">
-    <summary><strong>Pazaryeri ekstreleri</strong></summary>
-    <p class="y-help">Pazaryeri kayıtlarını güncelledikten sonra beklenen ödemeleri ve bankaya geçen tutarı burada karşılaştırın.</p>
-    <div class="y-ust-aksiyonlar">
-      {kanal !== 'hepsiburada' && <a class="btn btn--cizgi" href="/yonetim/finans?sekme=trendyol">Trendyol ekstresi</a>}
-      {kanal !== 'trendyol' && <a class="btn btn--cizgi" href="/yonetim/finans/hepsiburada#hesabim">Hepsiburada ekstresi</a>}
+<Yonetim baslik="Hakediş ve Mutabakat" altBaslik="Kanallarda bekleyen paranız, kesintiler ve bankaya gerçekten geçen tutar." aktif="finans" genis basari={q.get('ok')} hatalar={[...hatalar, ...(q.get('hata') ? [q.get('hata')!] : [])]}>
+  <Filtre yol={YOL.hakedis} {bas} {son} kanal={kanal ?? ''} kanallar={Object.entries(KANAL_AD)} hata={secim.tarihHatasi} />
+
+  <Olculer etiket="Hakediş özeti" kutular={[
+    { ad: 'Bekleyen ödeme (şu an)', deger: finansPara(toplam((x) => x.bekleyenKesin + x.bekleyenTahmini)), not: `Kesinleşen ${finansPara(toplam((x) => x.bekleyenKesin))} · tahmini ${finansPara(toplam((x) => x.bekleyenTahmini))}`, ikon: 'saat', ton: 'altin' },
+    { ad: 'Kanalın “ödendi” dediği', deger: finansPara(toplam((x) => x.kanal === 'web' ? 0 : x.platformOdenen)), not: 'Seçili dönem · pazaryerleri', ikon: 'fatura' },
+    { ad: 'Bankaya geçen', deger: finansPara(toplam((x) => x.tahsilat)), not: 'Seçili dönem · kayıtlı tahsilat', ikon: 'banka', ton: 'yesil' },
+    { ad: 'Kontrol gereken kayıt', deger: String(farkli + siniflanmamis), not: farkli + siniflanmamis ? 'Tutarı farklı ya da türü tanınmayan' : 'Fark yok', ikon: farkli + siniflanmamis ? 'uyari' : 'tik-daire', ton: farkli + siniflanmamis ? 'kirmizi' : undefined, href: '#kayitlar' },
+  ]} />
+
+  <section class="y-kart">
+    <div class="y-kart__bas"><h2><PIkon ad="terazi" /> Kanal karşılaştırması</h2></div>
+    <div class="y-tablo-kap y-tablo-kap--kart">
+      <table class="y-tablo">
+        <thead><tr><th>Kanal</th><th class="y-sayi">Bekleyen (kesin)</th><th class="y-sayi">Bekleyen (tahmini)</th><th class="y-sayi">Kanal “ödendi”</th><th class="y-sayi">Bankaya geçen</th><th class="y-sayi">Fark</th></tr></thead>
+        <tbody>{ozet.map((k) => (
+          <tr>
+            <td data-etiket="Kanal"><strong>{KANAL_AD[k.kanal]}</strong></td>
+            <td data-etiket="Bekleyen (kesin)" class="y-sayi">{finansPara(k.bekleyenKesin)}</td>
+            <td data-etiket="Bekleyen (tahmini)" class="y-sayi">{k.bekleyenTahmini ? finansPara(k.bekleyenTahmini) : '—'}</td>
+            <td data-etiket="Kanal “ödendi”" class="y-sayi">{k.kanal === 'web' ? '—' : finansPara(k.platformOdenen)}</td>
+            <td data-etiket="Bankaya geçen" class="y-sayi">{finansPara(k.tahsilat)}</td>
+            <td data-etiket="Fark" class="y-sayi">{k.kanal === 'web' ? '—' : k.tahsilat === 0 ? <span class="muted">Tahsilat girilmedi</span>
+              : k.fark === 0 ? <span class="y-chip y-chip--yesil">Eşleşti</span>
+              : <span class="y-chip y-chip--kirmizi" title="Tarih kayması, kesinti ya da eksik kayıt olabilir">{(k.fark > 0 ? '+' : '−') + finansPara(Math.abs(k.fark))}</span>}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  </section>
+
+  {kanal !== 'web' && <div class="y-iki-sutun">
+    <section class="y-kart" id="kayitlar">
+      <div class="y-kart__bas">
+        <div><h2><PIkon ad="liste" /> Ekstre kayıtları ({kayitlar.length})</h2><p class="y-kart__alt">{farkli ? `${farkli} kayıtta ödenen tutar hesaplanandan farklı.` : 'Ödenen kayıtlarda fark yok.'}</p></div>
+        <span class="y-ust-aksiyonlar">{gosterTy && <a class="y-link" href={csv('trendyol')}>Trendyol CSV</a>}{gosterHb && <a class="y-link" href={csv('hepsiburada')}>Hepsiburada CSV</a>}</span>
+      </div>
+      {kayitlar.length ? (
+        <div class="y-tablo-kap y-tablo-kap--kart">
+          <table class="y-tablo">
+            <thead><tr><th>Kayıt / sipariş</th><th>Tarih</th><th class="y-sayi">Brüt</th><th class="y-sayi">Kesinti</th><th class="y-sayi">Net hakediş</th><th>Ödeme</th></tr></thead>
+            <tbody>{kayitlar.slice(0, KAYIT_SINIRI).map((x) => (
+              <tr class:list={{ 'is-secili': !!x.fark }}>
+                <td data-etiket="Kayıt"><KanalLogo kanal={x.kanal} boyut="kucuk" /> <strong>{x.no}</strong>{x.not && <small class="y-table-note">{x.not}</small>}</td>
+                <td data-etiket="Tarih" class="y-nowrap">{gun(x.tarih)}</td>
+                <td data-etiket="Brüt" class="y-sayi y-nowrap">{para(x.brut)}</td>
+                <td data-etiket="Kesinti" class="y-sayi y-nowrap">{x.kesinti ? para(-x.kesinti) : '—'}</td>
+                <td data-etiket="Net hakediş" class="y-sayi y-nowrap"><strong>{para(x.net)}</strong></td>
+                <td data-etiket="Ödeme">
+                  {x.durum === 'odendi' ? <span class="y-chip y-chip--yesil">Ödendi</span> : <span class="y-chip y-chip--turuncu">{x.vade ? gun(x.vade) : 'Vade bekliyor'}</span>}
+                  {!!x.fark && <small class="y-table-note y-yazi-kirmizi">Fark {para(x.fark)}</small>}
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ) : <p class="y-bos">Bu dönemde ekstre kaydı yok. Kayıtlar sipariş teslim edildikten sonra oluşur.</p>}
+      {kayitlar.length > KAYIT_SINIRI && <p class="y-help">İlk {KAYIT_SINIRI} kayıt gösteriliyor; tamamı CSV dosyasındadır.</p>}
+    </section>
+
+    <div>
+      <section class="y-kart">
+        <div class="y-kart__bas"><h2><PIkon ad="yuzde" /> Kesinti dökümü</h2></div>
+        <div class="y-tablo-kap">
+          <table class="y-tablo y-tablo--sik">
+            <thead><tr><th>Kalem</th>{gosterTy && <th class="y-sayi">Trendyol</th>}{gosterHb && <th class="y-sayi">Hepsiburada</th>}</tr></thead>
+            <tbody>
+              {DOKUM.filter((d) => (gosterTy && d.ty) || (gosterHb && d.hb)).map((d) => <tr><td>{d.ad}</td>{gosterTy && <td class="y-sayi">{para(d.gelir ? d.ty : -d.ty)}</td>}{gosterHb && <td class="y-sayi">{para(d.gelir ? d.hb : -d.hb)}</td>}</tr>)}
+            </tbody>
+            <tfoot><tr><th>Net hakediş</th>{gosterTy && <th class="y-sayi">{para(rapor.trendyolBeklenen)}</th>}{gosterHb && <th class="y-sayi">{para(hb.hakedis)}</th>}</tr></tfoot>
+          </table>
+        </div>
+        {gosterHb && hb.gruplar.aktarim > 0 && <p class="y-help">{HB_GRUPLAR.aktarim}: {finansPara(hb.gruplar.aktarim)}</p>}
+      </section>
+
+      {!saltOkunur && <section class="y-kart">
+        <div class="y-kart__bas"><h2><PIkon ad="yenile" /> Ekstreyi güncelle</h2></div>
+        {gosterTy && (acik(tyApi)
+          ? <form class="y-satir-form" method="post" data-tek-gonder><input type="hidden" name="eylem" value="trendyol-cek" />
+              <label class="y-alan">Trendyol<select name="gun">{[15, 30, 60, 90].map((n) => <option value={n} selected={n === 30}>Son {n} gün</option>)}</select></label>
+              <button class="btn btn--cizgi" type="submit">Çek</button></form>
+          : <p class="y-help">Trendyol API bağlantısı bu sunucuda kapalı; dosyadan yükleyebilirsiniz.</p>)}
+        {gosterHb && (acik(hbApi)
+          ? <form class="y-satir-form" method="post" data-tek-gonder><input type="hidden" name="eylem" value="cek" />
+              <label class="y-alan">Hepsiburada<select name="gun">{[30, 60, 90].map((n) => <option value={n}>Son {n} gün</option>)}</select></label>
+              <button class="btn btn--cizgi" type="submit">Çek</button></form>
+          : <p class="y-help">Hepsiburada API bağlantısı bu sunucuda kapalı.</p>)}
+        {gosterHb && finans.hbSonCekim && <p class="y-help">Hepsiburada son çekim: {new Date(finans.hbSonCekim.tarih).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'medium', timeStyle: 'short' })}</p>}
+        {gosterTy && <details class="y-aciklama">
+          <summary>Trendyol ekstresini dosyadan yükle</summary>
+          <form class="y-izgara" method="post" enctype="multipart/form-data" data-tek-gonder>
+            <input type="hidden" name="eylem" value="trendyol-al" />
+            <label class="y-alan">CSV veya XLSX dosyası<input type="file" accept=".csv,.xlsx" name="rapor" required /></label>
+            <p class="y-help">Aynı kayıt iki kez sayılmaz, güncellenir. <a class="y-link" href={csv('sablon')}>Boş şablon</a></p>
+            <button class="btn btn--cizgi" type="submit">Yükle</button>
+          </form>
+        </details>}
+      </section>}
+
+      {takvim.length > 0 && <section class="y-kart">
+        <div class="y-kart__bas"><div><h2><PIkon ad="takvim" /> Ödeme takvimi</h2><p class="y-kart__alt">Hepsiburada vadeleri. Trendyol ödeme günü ekstrede gelmez.</p></div></div>
+        <ul class="y-task-list">{takvim.map((t) => <li><span>{gun(t.tarih)}{t.tarih === bugun ? ' · vadesi geldi' : ''}</span><strong>{finansPara(t.tutar)}</strong></li>)}</ul>
+      </section>}
+    </div>
+  </div>}
+
+  {tyBekleyen.length > 0 && <details class="y-kart" open={siniflanmamis > 0}>
+    <summary><strong>Kâra katılmayan Trendyol hareketleri ({tyBekleyen.length})</strong>{siniflanmamis > 0 && <span class="y-chip y-chip--kirmizi">{siniflanmamis} hareketin türü tanınmadı</span>}</summary>
+    <p class="y-help">Ödeme emri, komisyon mutabakat faturası ve Trendyol bütçeli indirimler hakedişi değiştirmez; burada kanıt olarak saklanır.</p>
+    <div class="y-tablo-kap y-tablo-kap--kart">
+      <table class="y-tablo">
+        <thead><tr><th>Tarih</th><th>Tür</th><th>Sipariş / fatura / ödeme</th><th class="y-sayi">Borç</th><th class="y-sayi">Alacak</th><th>Durum</th></tr></thead>
+        <tbody>{tyBekleyen.slice(0, 200).map((p) => (
+          <tr>
+            <td data-etiket="Tarih">{gun(finansGunu(p.tarih))}</td>
+            <td data-etiket="Tür">{p.kaynak!.hamTur}</td>
+            <td data-etiket="Kayıt">{p.kaynak!.siparisNo ?? p.kaynak!.faturaNo ?? p.kaynak!.odemeEmriId ?? '—'}</td>
+            <td data-etiket="Borç" class="y-sayi">{finansPara(p.kaynak!.borc)}</td>
+            <td data-etiket="Alacak" class="y-sayi">{finansPara(p.kaynak!.alacak)}</td>
+            <td data-etiket="Durum">{p.kaynak!.durum === 'siniflandirilmadi' ? 'Sınıflandırma bekliyor' : 'Mutabakat / bilgi'}</td>
+          </tr>
+        ))}</tbody>
+      </table>
     </div>
   </details>}
 
-  <form class="hk-filtre" method="get">
-    <label>Kanal
-      <select name="kanal">
-        <option value="tumu" selected={kanal === 'tumu'}>Tüm kanallar</option>
-        {Object.entries(KANAL_AD).map(([id, ad]) => <option value={id} selected={id === kanal}>{ad}</option>)}
-      </select>
-    </label>
-    {[['Bu ay', bugun.slice(0, 7) + '-01', bugun], ['Son 30 gün', gunOnce(29), bugun], ['Son 90 gün', gunOnce(89), bugun], ['Bu yıl', bugun.slice(0, 4) + '-01-01', bugun]].map(([ad, b, s]) =>
-      <a class="y-chip y-chip--gri" aria-current={b === bas && s === son ? 'true' : undefined} href={filtreAdresi(b, s)}>{ad}</a>)}
-    <label>Başlangıç <input type="date" name="baslangic" value={bas} max={bugun} /></label>
-    <label>Bitiş <input type="date" name="bitis" value={son} max={bugun} /></label>
-    <button class="btn btn--cizgi btn--kucuk" type="submit">Göster</button>
-  </form>
-
-  <section class="hk-kartlar">
-    <div class="hk-kart hk-kart--vurgu"><span>Pazaryerinde bekleyen toplam</span><strong>{finansPara(toplamBekleyen)}</strong><small>Dönemden bağımsız, şu an</small></div>
-    <div class="hk-kart"><span>Önümüzdeki 7 gün (HB vadeli)</span><strong>{finansPara(yakin(7))}</strong><small>30 gün: {finansPara(yakin(30))}</small></div>
-    <div class="hk-kart"><span>Bankaya geçen (seçili dönem)</span><strong>{finansPara(ozet.reduce((t, k) => t + k.tahsilat, 0))}</strong><small>Girdiğiniz / yüklediğiniz tahsilatlar</small></div>
-  </section>
-
-  <div class="y-tablo-kap y-tablo-kap--kart">
-    <table class="y-tablo">
-      <thead><tr><th>Kanal</th><th class="y-sayi">Bekleyen (kesinleşen)</th><th class="y-sayi">Bekleyen (tahmini)</th><th class="y-sayi">Platform “ödendi” (dönem)</th><th class="y-sayi">Bankaya geçen (dönem)</th><th class="y-sayi">Fark</th></tr></thead>
-      <tbody>
-        {ozet.map((k) => (
-          <tr>
-            <td data-etiket="Kanal"><strong>{KANAL_AD[k.kanal]}</strong></td>
-            <td data-etiket="Bekleyen" class="y-sayi">{finansPara(k.bekleyenKesin)}</td>
-            <td data-etiket="Tahmini" class="y-sayi">{k.bekleyenTahmini ? finansPara(k.bekleyenTahmini) : '—'}</td>
-            <td data-etiket="Platform ödendi" class="y-sayi">{k.kanal === 'web' ? '—' : finansPara(k.platformOdenen)}</td>
-            <td data-etiket="Bankaya geçen" class="y-sayi">{finansPara(k.tahsilat)}</td>
-            <td data-etiket="Fark" class="y-sayi">
-              {k.kanal === 'web' ? '—' : k.tahsilat === 0 ? <span class="muted">Tahsilat girilmedi</span>
-                : k.fark === 0 ? <span class="y-chip y-chip--yesil">Eşleşti</span>
-                : <span class="y-chip y-chip--kirmizi" title="Banka tutarı ile pazaryerinin ödendi dediği tutar farklı: tarih kayması, kesinti ya da eksik kayıt olabilir.">{(k.fark > 0 ? '+' : '−') + finansPara(Math.abs(k.fark))}</span>}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-  <p class="y-help">Trendyol “ödendi”: cari ekstrede ödeme emri tamamlanan kayıtlar. Hepsiburada: muhasebe kaydı “Paid”. Tahmini: ekstresi henüz gelmemiş satışların satış defterindeki beklenen hakedişi. Banka tahsilatı satış gelirini artırmaz.</p>
-
-  {takvim.length > 0 && (
-    <section class="y-kart">
-      <div class="y-kart__bas"><div><h2><PIkon ad="takvim" /> Ödeme takvimi</h2><p class="y-kart__alt">Hepsiburada vade tarihleri (geçmiş vadeler bugüne yazıldı = gecikmiş). Trendyol ödeme günü ekstrede gelmediği için takvimde yok.</p></div></div>
-      <ul class="hk-takvim">{takvim.map((t) => <li class:list={{ 'hk-gec': t.tarih === bugun }}><span>{gun(t.tarih)}</span><span>{KANAL_AD[t.kanal]}</span><strong>{finansPara(t.tutar)}</strong></li>)}</ul>
-    </section>
-  )}
-
-  {!saltOkunur && <div class="hk-iki">
-    <section class="y-kart">
-      <div class="y-kart__bas"><div><h2><PIkon ad="banka" /> Tahsilat ekle</h2><p class="y-kart__alt">Bankaya geçen pazaryeri/PayTR ödemesi.</p></div></div>
-      <form method="post" class="y-izgara">
-        <input type="hidden" name="eylem" value="tahsilat-ekle" />
-        <div class="y-izgara y-izgara--2">
-          <label class="y-alan">Kanal<select name="kanal">{Object.entries(TAHSILAT_KANALLARI).map(([id, ad]) => <option value={id} selected={id === kanal}>{ad}</option>)}</select></label>
-          <label class="y-alan">Tarih<input type="date" name="tarih" required max={bugun} value={bugun} /></label>
-        </div>
-        <div class="y-izgara y-izgara--2">
-          <label class="y-alan">Tutar (TL)<input name="tutar" inputmode="decimal" required placeholder="0,00" /></label>
-          <label class="y-alan">Dekont/referans no<input name="referans" maxlength="120" /></label>
-        </div>
-        <label class="y-alan">Açıklama<input name="aciklama" maxlength="300" /></label>
-        <button class="btn btn--sepet" type="submit">Kaydet</button>
-      </form>
-    </section>
-    <section class="y-kart">
-      <div class="y-kart__bas"><div><h2><PIkon ad="yukle" /> Banka hareketlerini yükle</h2><p class="y-kart__alt">Bankanızdan indirdiğiniz hesap hareketleri (CSV veya XLSX). Açıklamasında Trendyol, Hepsiburada veya PayTR geçen gelen ödemeler alınır.</p></div></div>
-      <form method="post" enctype="multipart/form-data" class="y-izgara">
-        <input type="hidden" name="eylem" value="banka-dosya" />
-        <label class="y-alan">Banka hesap özeti dosyası (CSV veya XLSX)<input type="file" name="dosya" accept=".csv,.xlsx,text/csv" required /></label>
-        <label class="hk-kutu"><input type="checkbox" name="hepsi" /> Diğer gelen ödemeleri de al</label>
-        <button class="btn btn--cizgi" type="submit">Yükle</button>
-      </form>
-      <p class="y-help">Aynı dosyayı iki kez yüklerseniz aynı hareketler tekrar eklenmez.</p>
-    </section>
-  </div>}
-
-  <section class="y-kart">
-    <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> Tahsilatlar ({tahsilatlar.length})</h2></div></div>
+  <section class="y-kart" id="banka">
+    <div class="y-kart__bas"><div><h2><PIkon ad="banka" /> Banka hareketleri ({tahsilatlar.length})</h2><p class="y-kart__alt">Bankaya geçen pazaryeri ve PayTR ödemeleri. Satış gelirini artırmaz.</p></div></div>
     {tahsilatlar.length ? (
       <div class="y-tablo-kap y-tablo-kap--kart">
         <table class="y-tablo">
-          <thead><tr><th>Tarih</th><th>Kanal</th><th>Açıklama</th><th>Kaynak</th><th class="y-sayi">Tutar</th><th></th></tr></thead>
+          <thead><tr><th>Tarih</th><th>Kanal</th><th>Açıklama</th><th>Kaynak</th><th class="y-sayi">Tutar</th>{!saltOkunur && <th></th>}</tr></thead>
           <tbody>{tahsilatlar.map((t) => (
             <tr>
               <td data-etiket="Tarih">{gun(t.tarih)}</td>
               <td data-etiket="Kanal">{TAHSILAT_KANALLARI[t.kanal]}</td>
-              <td data-etiket="Açıklama">{t.aciklama}{t.referans && <small class="muted"> · {t.referans}</small>}</td>
+              <td data-etiket="Açıklama">{t.aciklama}{t.referans && <small class="y-table-note">{t.referans}</small>}</td>
               <td data-etiket="Kaynak">{t.kaynak === 'csv' ? 'Banka dosyası' : 'Elle'}</td>
               <td data-etiket="Tutar" class="y-sayi">{finansPara(t.tutar)}</td>
-              <td>{!finans.kapaliGunler.some((k) => k.gun === t.tarih) && (
+              {!saltOkunur && <td class="y-islem">{!finans.kapaliGunler.some((k) => k.gun === t.tarih) && (
                 <form method="post"><input type="hidden" name="eylem" value="tahsilat-sil" /><input type="hidden" name="id" value={t.id} />
                   <button class="btn btn--cizgi btn--kucuk y-sil" data-onayla={'Bu tahsilat silinsin mi?\n' + finansPara(t.tutar) + ' · ' + gun(t.tarih)}>Sil</button></form>
-              )}</td>
+              )}</td>}
             </tr>
           ))}</tbody>
         </table>
       </div>
-    ) : <p class="y-bos">Bu dönemde tahsilat kaydı yok.</p>}
-  </section>
-
-  <section class="y-kart" id="ayarlar">
-    <div class="y-kart__bas"><div><h2><PIkon ad="ayarlar-cubuk" /> Hesap ayarları</h2><p class="y-kart__alt">PayTR sözleşmenizdeki komisyon (KDV hariç). Girilmezse web kârına POS komisyonu dahil edilmez ve bu belirtilir.</p></div></div>
-    <form method="post" class="y-izgara">
-      <input type="hidden" name="eylem" value="ayar" />
-      <div class="y-izgara hk-ayar">
-        <label class="y-alan">PayTR komisyonu (%)<input name="posOran" inputmode="decimal" placeholder="Ör. 2,49" value={ayar.posOranBp === undefined ? '' : (ayar.posOranBp / 100).toLocaleString('tr-TR')} /></label>
-        <label class="y-alan">İşlem başı sabit ücret (TL, KDV hariç)<input name="posSabit" inputmode="decimal" placeholder="0,00" value={ayar.posSabit ? (ayar.posSabit / 100).toFixed(2).replace('.', ',') : ''} /></label>
-        <label class="y-alan">Hedef kâr marjı (%)<input name="hedefMarj" inputmode="decimal" value={(ayar.hedefMarjBp / 100).toLocaleString('tr-TR')} /><small class="muted">Altında kalan ürünler Finans Merkezi’nde uyarı olur.</small></label>
-      </div>
-      <button class="btn btn--cizgi" type="submit">Kaydet</button>
-    </form>
+    ) : <p class="y-bos">Bu dönemde banka hareketi yok.</p>}
+    {!saltOkunur && <div class="y-izgara y-izgara--2" style="margin-top:14px">
+      <details class="y-aciklama">
+        <summary>Tahsilat ekle</summary>
+        <form method="post" class="y-izgara" data-tek-gonder>
+          <input type="hidden" name="eylem" value="tahsilat-ekle" />
+          <div class="y-izgara y-izgara--2">
+            <label class="y-alan">Kanal<select name="kanal">{Object.entries(TAHSILAT_KANALLARI).map(([id, ad]) => <option value={id} selected={id === kanal}>{ad}</option>)}</select></label>
+            <label class="y-alan">Tarih<input type="date" name="tarih" required max={bugun} value={bugun} /></label>
+          </div>
+          <div class="y-izgara y-izgara--2">
+            <label class="y-alan">Tutar (TL)<input name="tutar" inputmode="decimal" required placeholder="0,00" /></label>
+            <label class="y-alan">Dekont/referans no<input name="referans" maxlength="120" /></label>
+          </div>
+          <label class="y-alan">Açıklama<input name="aciklama" maxlength="300" /></label>
+          <button class="btn btn--sepet" type="submit">Kaydet</button>
+        </form>
+      </details>
+      <details class="y-aciklama">
+        <summary>Banka dosyası yükle</summary>
+        <form method="post" enctype="multipart/form-data" class="y-izgara" data-tek-gonder>
+          <input type="hidden" name="eylem" value="banka-dosya" />
+          <label class="y-alan">Banka hesap özeti dosyası (CSV veya XLSX)<input type="file" name="dosya" accept=".csv,.xlsx,text/csv" required /></label>
+          <label class="y-secim"><input type="checkbox" name="hepsi" /> Pazaryeri ve PayTR dışındaki gelen ödemeleri de al</label>
+          <button class="btn btn--cizgi" type="submit">Yükle</button>
+          <p class="y-help">Aynı dosya iki kez yüklenirse hareketler tekrar eklenmez.</p>
+        </form>
+      </details>
+    </div>}
   </section>
 </Yonetim>
-
-<style>
-  .hk-filtre { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 14px; font-size: 13px; }
-  .hk-filtre label { display: grid; gap: 2px; }
-  .hk-filtre a[aria-current='true'] { background: var(--y-metin, #1f1d1a); color: #fff; }
-  .hk-kartlar { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px; }
-  .hk-kart { background: var(--y-kart, #fff); border: 1px solid var(--y-cizgi, #e6e1d8); border-radius: 12px; padding: 12px 14px; display: grid; gap: 4px; }
-  .hk-kart span, .hk-kart small { font-size: 12.5px; color: var(--y-soluk, #6b665e); }
-  .hk-kart strong { font-size: 20px; font-variant-numeric: tabular-nums; }
-  .hk-kart--vurgu { border-color: #2f7a4f; background: #f1f8f3; }
-  .hk-iki { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin: 14px 0; }
-  .hk-takvim { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  .hk-takvim li { display: grid; grid-template-columns: 110px 1fr auto; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--y-cizgi, #e6e1d8); font-size: 14px; }
-  .hk-gec strong { color: #b3261e; }
-  .hk-kutu { display: flex; gap: 8px; align-items: center; font-size: 13.5px; }
-  .hk-ayar { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
-</style>

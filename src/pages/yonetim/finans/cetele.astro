@@ -1,7 +1,8 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
-import FinansNav from '../../../components/yonetim/FinansNav.astro';
+import { YOL } from '../../../lib/panelNavigasyon';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, gecerliGun } from '../../../lib/finans';
 import { finansOku, gunKapat, gunRevizeOnayla } from '../../../lib/finansDepo';
@@ -74,12 +75,16 @@ const o = secili.ozet;
 ---
 <Yonetim baslik="Günlük Çetele" altBaslik="Günün bütün para hareketleri, gün sonu özeti ve gün kapanışı." aktif="finans" genis basari={q.get('ok')} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a class="btn btn--cizgi" href={'/yonetim/finans?' + new URLSearchParams({ sekme: 'giderler', ay: gun.slice(0, 7), gun }) + '#gider-form-kart'}><PIkon ad="arti" boyut={16} />Gider ekle</a>
-    <a class="btn btn--cizgi" href="/yonetim/finans/alis?yeni=1#fatura-form"><PIkon ad="fatura" boyut={16} />Alış faturası</a>
-    <a class="btn btn--cizgi" href="/yonetim/finans/hakedis"><PIkon ad="banka" boyut={16} />Tahsilat</a>
-    <a class="btn btn--cizgi" href="/yonetim/finans/alis?sekme=cari"><PIkon ad="cuzdan" boyut={16} />Tedarikçi ödemesi</a>
+    <details class="y-tarih">
+      <summary class="btn btn--sepet"><PIkon ad="arti" boyut={16} />Hareket ekle</summary>
+      <div>
+        <a class="y-link" href={YOL.giderler + '?' + new URLSearchParams({ ay: gun.slice(0, 7), gun }) + '#gider-formu'}>Gider</a>
+        <a class="y-link" href={YOL.alis + '?yeni=1#fatura-form'}>Alış faturası</a>
+        <a class="y-link" href={YOL.alis + '?sekme=cari'}>Tedarikçi ödemesi</a>
+        <a class="y-link" href={YOL.hakedis + '#banka'}>Banka tahsilatı</a>
+      </div>
+    </details>
   </div>
-  <FinansNav aktif="cetele" />
 
   <div class="ct-gun">
     <a class="y-icon-button" href={'?gun=' + kaydir(gun, -1)} aria-label="Önceki gün">‹</a>
@@ -94,14 +99,13 @@ const o = secili.ozet;
       : <span class="y-chip y-chip--gri">Açık</span>}
   </div>
 
-  <section class="ct-kartlar">
-    <div class="ct-kart"><span>Satış</span><strong>{finansPara(o.satis)}</strong><small>{o.siparis} sipariş · {o.adet} adet</small></div>
-    <div class:list={['ct-kart', { 'ct-kart--zarar': o.urunKari < 0 }]}><span>Ürün satış kârı</span><strong>{isaretli(o.urunKari)}</strong><small>KDV hariç{o.eksikSatir ? ` · ${o.eksikSatir} satış eksik bilgili` : ''}</small></div>
-    <div class="ct-kart"><span>Giderler</span><strong>{isaretli(-o.gider)}</strong><small>Reklam, paket, diğer (KDV hariç)</small></div>
-    <div class:list={['ct-kart', 'ct-kart--vurgu', { 'ct-kart--zarar': o.faaliyetKari < 0 }]}><span>Günün faaliyet kârı</span><strong>{isaretli(o.faaliyetKari)}</strong><small>Tahmini; ekstreler gelince kesinleşir</small></div>
-    <div class="ct-kart"><span>Nakit girişi / çıkışı</span><strong>{finansPara(o.nakitGiris)} / {finansPara(o.nakitCikis)}</strong><small>Tahsilat · gider ve tedarikçi ödemeleri</small></div>
-    {o.alis > 0 && <div class="ct-kart"><span>Ürün alışı (stok, borç)</span><strong>{finansPara(o.alis)}</strong><small>Gider değil</small></div>}
-  </section>
+  <Olculer etiket="Gün özeti" kutular={[
+    { ad: 'Satış', deger: finansPara(o.satis), not: `${o.siparis} sipariş · ${o.adet} adet`, ikon: 'sepet' },
+    { ad: 'Ürün satış kârı', deger: isaretli(o.urunKari), not: 'KDV hariç' + (o.eksikSatir ? ` · ${o.eksikSatir} satış eksik bilgili` : ''), ikon: 'trend', ton: o.urunKari < 0 ? 'kirmizi' : undefined },
+    { ad: 'Giderler', deger: isaretli(-o.gider), not: 'Reklam, paket, diğer (KDV hariç)', ikon: 'cuzdan' },
+    { ad: 'Günün faaliyet kârı', deger: isaretli(o.faaliyetKari), not: 'Ekstreler gelince kesinleşir', ikon: 'para', ton: o.faaliyetKari < 0 ? 'kirmizi' : 'yesil' },
+    { ad: 'Nakit giriş / çıkış', deger: `${finansPara(o.nakitGiris)} / ${finansPara(o.nakitCikis)}`, not: o.alis > 0 ? `Ürün alışı ${finansPara(o.alis)} (borç, gider değil)` : 'Tahsilat · gider ve tedarikçi ödemeleri', ikon: 'banka' },
+  ]} />
 
   {kapanis && farklar.length > 0 && (
     <section class="y-uyari ct-revize">
@@ -170,13 +174,6 @@ const o = secili.ozet;
   .ct-gun { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
   .ct-gun h2 { margin: 0; font-size: 18px; }
   .ct-tarih { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; margin-left: auto; min-width: 0; }
-  .ct-kartlar { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 12px; }
-  .ct-kart { background: var(--y-kart, #fff); border: 1px solid var(--y-cizgi, #e6e1d8); border-radius: 12px; padding: 12px 14px; display: grid; gap: 4px; }
-  .ct-kart span, .ct-kart small { font-size: 12.5px; color: var(--y-soluk, #6b665e); }
-  .ct-kart strong { font-size: 19px; font-variant-numeric: tabular-nums; }
-  .ct-kart--vurgu { border-color: #2f7a4f; background: #f1f8f3; }
-  .ct-kart--zarar { border-color: #b3261e; background: #fdf1f0; }
-  .ct-kart--zarar strong { color: #b3261e; }
   .ct-alt { display: block; font-size: 11.5px; color: var(--y-soluk, #6b665e); }
   .ct-eksi { color: #b3261e; }
   .ct-revize ul { margin: 6px 0; padding-left: 18px; }
