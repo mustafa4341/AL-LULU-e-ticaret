@@ -54,6 +54,9 @@ const stokFarki = durumlar.flatMap(({ kanal, d }) => [
 ]);
 const fiyatFarki = durumlar.flatMap(({ kanal, d }) => d.fiyatFarkli.map((u) => ({ kanal, id: u.id, panel: d.k.urunler[u.id]!.ozelFiyat, kanalda: d.k.urunler[u.id]!.kanalFiyat })));
 const gunluk = ayar.otomasyon.sonOzet;
+const yalnizHata = q.get('gunluk') === 'hata';
+/* Zamanlayıcı saatin 1., 6., 11.… dakikalarında çalışır (pg_cron, 5 dakikada bir) */
+const sonrakiCalisma = (() => { const d = new Date(); d.setSeconds(0, 0); d.setMinutes(d.getMinutes() + (((1 - (d.getMinutes() % 5)) + 5) % 5 || 5)); return d.toISOString(); })();
 const hatali = (s: string) => /hata|alınamadı|gönderilemedi|kabul etmedi/i.test(s);
 ---
 <Yonetim baslik="Senkronizasyon ve Hatalar" altBaslik="Bekleyen ve başarısız işlemler, stok ve fiyat farkları, son çalışma günlüğü." basari={q.get('ok')} {hatalar} genis>
@@ -93,7 +96,7 @@ const hatali = (s: string) => /hata|alınamadı|gönderilemedi|kabul etmedi/i.te
 
   <div class="y-es-boy sk-son">
     {durumlar.map(({ kanal, d }) => <div class="sk-son__kart"><KanalLogo kanal={kanal} /><span><small>{KANALLAR[kanal]} son eşitleme</small><strong>{zaman(d.k.sonApi)}</strong></span></div>)}
-    <div class="sk-son__kart"><span class="y-ikon-kare"><PIkon ad="takvim-tik" boyut={20} /></span><span><small>Otomatik kontroller</small><strong>{zaman(ayar.otomasyon.sonCalisma)}</strong></span></div>
+    <div class="sk-son__kart"><span class="y-ikon-kare"><PIkon ad="takvim-tik" boyut={20} /></span><span><small>Otomatik kontroller · sonraki {zaman(sonrakiCalisma)}</small><strong>{zaman(ayar.otomasyon.sonCalisma)}</strong></span></div>
   </div>
 
   <section class="y-kart" id="stok-farklari">
@@ -137,7 +140,11 @@ const hatali = (s: string) => /hata|alınamadı|gönderilemedi|kabul etmedi/i.te
     <section class="y-kart" id="gunluk">
       <div class="y-kart__bas"><h2><PIkon ad="gecmis" /> Otomatik çalışma günlüğü</h2>
         <form method="post" action="/yonetim/isler" data-tek-gonder><input type="hidden" name="geri" value={YOL.senkron + '#gunluk'} /><button class="btn btn--cizgi btn--kucuk" name="eylem" value="hepsi" type="submit">Kontrolleri çalıştır</button></form></div>
-      {gunluk.length ? <ul class="y-is-listesi">{gunluk.map((s) => <li><span>{s}</span>{hatali(s) && <span class="y-chip y-chip--kirmizi">Hata</span>}</li>)}</ul> : <p class="y-bos">Kayıt yok.</p>}
+      <div class="y-suzgec__cipler" role="group" aria-label="Günlük süzgeci" style="margin-bottom:12px">
+        <a href={YOL.senkron + '#gunluk'} aria-current={!yalnizHata ? 'true' : undefined}>Tümü ({gunluk.length})</a>
+        <a href={YOL.senkron + '?gunluk=hata#gunluk'} aria-current={yalnizHata ? 'true' : undefined}>Yalnız hatalar ({gunluk.filter(hatali).length})</a>
+      </div>
+      {gunluk.length ? <ul class="y-is-listesi">{gunluk.filter((s) => !yalnizHata || hatali(s)).map((s) => <li><span>{s}</span>{hatali(s) && <span class="y-chip y-chip--kirmizi">Hata</span>}</li>)}</ul> : <p class="y-bos">Kayıt yok.</p>}
       <p class="y-help">Hangi kuralların çalışacağı: <a class="y-link" href={YOL.ayarlar + '?bolum=bildirim'}>Ayarlar › Bildirimler</a>.</p>
     </section>
     <section class="y-kart">
