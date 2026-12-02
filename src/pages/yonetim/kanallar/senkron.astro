@@ -1,0 +1,142 @@
+---
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import { KANALLAR, KANAL_LISTESI } from '../../../lib/pazaryeri';
+import { bekleyenStokEski, kanalHatalari, kanalIslemi, kanalPanelVerisi } from '../../../lib/kanalPanel';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { stokSebebi, yTarih } from '../../../lib/yonetimRapor';
+
+/**
+ * Senkronizasyon ve hatalar: bekleyen/başarısız işlemler, stok ve fiyat farkları, son otomatik çalışma günlüğü.
+ * "Şimdi eşitle" güvenli yeniden denemedir: aynı sipariş ve aynı stok isteği ikinci kez işlenmez (kilit + işlem kimliği).
+ */
+const q = Astro.url.searchParams;
+const hatalar: string[] = [];
+let v = await kanalPanelVerisi(hatalar, { stokKaydi: 20 });
+if (Astro.request.method === 'POST') {
+  try {
+    if (!v.depoHazir) throw new Error('depo');
+    return Astro.redirect(await kanalIslemi(await Astro.request.formData(), { ayar: v.ayar, magaza: v.magaza, siteAdresi: import.meta.env.SITE }), 303);
+  } catch (e) {
+    hatalar.push(...kanalHatalari(e));
+    v = await kanalPanelVerisi([], { stokKaydi: 20 });
+  }
+}
+const { depoHazir, ayar, urunler } = v;
+const zaman = (t?: string) => t ? yTarih.format(new Date(t)) : '—';
+const ad = new Map(urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`]));
+const durumlar = KANAL_LISTESI.map((kanal) => ({ kanal, d: v.durum(kanal) }));
+const tl = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
+
+type Sorun = { kanal: (typeof KANAL_LISTESI)[number]; ad: string; aciklama: string; ton: 'kirmizi' | 'turuncu'; href?: string; dugme?: string };
+const sorunlar: Sorun[] = durumlar.flatMap(({ kanal, d }): Sorun[] => [
+  ...(d.neden ? [{ kanal, ad: 'Bağlantı kapalı', aciklama: d.neden, ton: 'kirmizi' as const, href: YOL.servisKontrol, dugme: 'Servis kontrolü' }] : []),
+  ...(d.k.sonApiHata ? [{ kanal, ad: 'Siparişler alınamadı', aciklama: d.k.sonApiHata, ton: 'kirmizi' as const, href: YOL.servisKontrol, dugme: 'Servis kontrolü' }] : []),
+  ...(d.stokHata ? [{ kanal, ad: 'Stok gönderilemedi', aciklama: d.stokHata, ton: 'kirmizi' as const }] : []),
+  ...(d.gecikti ? [{ kanal, ad: 'Otomatik eşitleme gecikiyor', aciklama: `Son otomatik çekim ${zaman(d.k.sonOtomatikApi)}`, ton: 'turuncu' as const }] : []),
+  ...((d.k.ciftIlanlar?.length ?? 0) > 0 ? [{ kanal, ad: 'Çift ilan', aciklama: `${d.k.ciftIlanlar.length} ürün birden fazla ilanla satışta.`, ton: 'kirmizi' as const, href: (kanal === 'trendyol' ? YOL.tyIlanlar : YOL.hbIlanlar) + '#cift', dugme: 'Çözüm' }] : []),
+  ...Object.entries(d.k.urunler).filter(([, e]) => e.fiyatHata).map(([id, e]) => ({ kanal, ad: 'Fiyat reddedildi', aciklama: `${ad.get(id) ?? id}: ${e.fiyatHata}`, ton: 'kirmizi' as const, href: `${YOL.fiyatlar}?gorunum=${kanal}#f-${encodeURIComponent(id)}`, dugme: 'Fiyatı aç' })),
+  ...(d.bildirimler.some((o) => o.is === 'hata') ? [{ kanal, ad: 'İşlenemeyen anlık bildirim', aciklama: `${d.bildirimler.filter((o) => o.is === 'hata').length} bildirim tekrar denendi, işlenemedi.`, ton: 'turuncu' as const }] : []),
+]);
+type Bekleyen = { kanal: (typeof KANAL_LISTESI)[number]; ad: string; aciklama: string };
+const bekleyenler: Bekleyen[] = durumlar.flatMap(({ kanal, d }) => [
+  ...(d.k.bekleyenStok ? [{ kanal, ad: 'Stok onayı bekleniyor', aciklama: `${d.k.bekleyenStok.kalemler.length} ilan · ${zaman(d.k.bekleyenStok.tarih)}` }] : []),
+  ...(d.bildirimler.length ? [{ kanal, ad: 'Anlık bildirim işleniyor', aciklama: `${d.bildirimler.length} bildirim; 5 dakikalık zamanlayıcı yeniden dener` }] : []),
+  ...Object.entries(d.k.urunler).filter(([, e]) => e.fiyatIstek).map(([id, e]) => ({ kanal, ad: 'Fiyat onayı bekleniyor', aciklama: `${ad.get(id) ?? id} · ${zaman(e.fiyatTarih)}` })),
+]);
+const stokFarki = durumlar.flatMap(({ kanal, d }) => [
+  ...d.disStok.map(([id, e]) => ({ kanal, id, kanalda: e.disStok!.stok, olmasi: v.hedefStok(kanal, id), karar: e.disStok!.karar, tur: 'dis' as const })),
+  ...d.stokFarkli.filter((u) => !d.disStok.some(([id]) => id === u.id)).map((u) => ({ kanal, id: u.id, kanalda: d.k.urunler[u.id]!.bildirilen!, olmasi: v.hedefStok(kanal, u.id), karar: undefined, tur: 'gonderim' as const })),
+]);
+const fiyatFarki = durumlar.flatMap(({ kanal, d }) => d.fiyatFarkli.map((u) => ({ kanal, id: u.id, panel: d.k.urunler[u.id]!.ozelFiyat, kanalda: d.k.urunler[u.id]!.kanalFiyat })));
+const gunluk = ayar.otomasyon.sonOzet;
+const hatali = (s: string) => /hata|alınamadı|gönderilemedi|kabul etmedi/i.test(s);
+---
+<Yonetim baslik="Senkronizasyon ve Hatalar" altBaslik="Bekleyen ve başarısız işlemler, stok ve fiyat farkları, son çalışma günlüğü." basari={q.get('ok')} {hatalar} genis>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <a class="btn btn--cizgi" href={YOL.servisKontrol} data-astro-prefetch="false"><PIkon ad="hedef" boyut={17} />Servis kontrolü</a>
+    {depoHazir && v.ayarliKanal && <form method="post"><button class="btn btn--sepet" name="eylem" value="senkron" type="submit"><PIkon ad="yenile" boyut={18} />Şimdi eşitle</button></form>}
+  </div>
+
+  <Olculer etiket="Senkronizasyon özeti" kutular={[
+    { ad: 'Hata ve uyarı', deger: String(sorunlar.length), not: sorunlar.length ? 'Çözülmesi gereken' : 'Sorun yok', ikon: sorunlar.length ? 'uyari' : 'tik-daire', ton: sorunlar.some((s) => s.ton === 'kirmizi') ? 'kirmizi' : sorunlar.length ? 'turuncu' : 'yesil' },
+    { ad: 'Bekleyen işlem', deger: String(bekleyenler.length), not: 'Kanal onayı / kuyruk', ikon: 'saat' },
+    { ad: 'Stok farkı', deger: String(stokFarki.length), not: 'Kanal ile depo farklı', ikon: 'katman', ton: stokFarki.length ? 'turuncu' : undefined, href: '#stok-farklari' },
+    { ad: 'Fiyat farkı', deger: String(fiyatFarki.length), not: 'Panel ile kanal farklı', ikon: 'etiket', ton: fiyatFarki.length ? 'turuncu' : undefined, href: '#fiyat-farklari' },
+  ]} />
+
+  <div class="y-iki-sutun">
+    <section class="y-kart">
+      <div class="y-kart__bas"><h2><PIkon ad="uyari" /> Hatalar ({sorunlar.length})</h2></div>
+      {sorunlar.length ? <ul class="y-is-listesi">{sorunlar.map((s) => <li>
+        <span><strong><KanalLogo kanal={s.kanal} boyut="kucuk" /> {s.ad}</strong><small class="y-table-note">{s.aciklama}</small></span>
+        {s.href ? <a class="btn btn--cizgi btn--kucuk" href={s.href}>{s.dugme}</a> : <span class={'y-chip y-chip--' + s.ton}>{KANALLAR[s.kanal]}</span>}
+      </li>)}</ul> : <p class="y-bos">Açık hata yok.</p>}
+      {durumlar.map(({ kanal, d }) => d.k.bekleyenStok && bekleyenStokEski(d.k.bekleyenStok) && depoHazir && (
+        <form method="post" class="y-izgara y-uyari">
+          <input type="hidden" name="kanal" value={kanal} /><input type="hidden" name="bekleyenId" value={d.k.bekleyenStok.id} /><input type="hidden" name="bekleyenTarih" value={d.k.bekleyenStok.tarih} />
+          <strong>{KANALLAR[kanal]}: stok isteği uzun süredir onay bekliyor</strong>
+          <label class="y-secim"><input type="checkbox" name="dogrulandi" required /> İsteği satıcı panelinde kontrol ettim.</label>
+          <button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="stok-islemini-kapat">Önceki işlemi kapat, yeniden okusun</button>
+        </form>
+      ))}
+    </section>
+    <section class="y-kart">
+      <div class="y-kart__bas"><h2><PIkon ad="saat" /> Bekleyen işlemler ({bekleyenler.length})</h2></div>
+      {bekleyenler.length ? <ul class="y-is-listesi">{bekleyenler.map((b) => <li><span><strong><KanalLogo kanal={b.kanal} boyut="kucuk" /> {b.ad}</strong><small class="y-table-note">{b.aciklama}</small></span></li>)}</ul> : <p class="y-bos">Bekleyen işlem yok.</p>}
+      <h3>Son başarılı işlemler</h3>
+      <dl class="y-hesap">
+        {durumlar.map(({ kanal, d }) => <div><dt>{KANALLAR[kanal]} sipariş ve stok</dt><dd>{zaman(d.k.sonApi)}</dd></div>)}
+        <div><dt>Otomatik kontroller</dt><dd>{zaman(ayar.otomasyon.sonCalisma)}</dd></div>
+      </dl>
+    </section>
+  </div>
+
+  <section class="y-kart" id="stok-farklari">
+    <div class="y-kart__bas"><div><h2><PIkon ad="katman" /> Stok farkları ({stokFarki.length})</h2><p class="y-kart__alt">Depo adedi esastır; “Şimdi eşitle” farkı kanala yeniden yazar.</p></div></div>
+    {stokFarki.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+      <thead><tr><th>Ürün</th><th class="y-sayi">Kanalda</th><th class="y-sayi">Olması gereken</th><th>Durum</th><th></th></tr></thead>
+      <tbody>{stokFarki.map((s) => <tr>
+        <td data-etiket="Ürün"><KanalLogo kanal={s.kanal} boyut="kucuk" /> <a class="y-link" href={'/yonetim/urunler/' + encodeURIComponent(s.id)}>{ad.get(s.id) ?? s.id}</a></td>
+        <td data-etiket="Kanalda" class="y-sayi">{s.kanalda}</td>
+        <td data-etiket="Olması gereken" class="y-sayi">{s.olmasi ?? '—'}</td>
+        <td data-etiket="Durum">{s.tur === 'gonderim' ? 'Gönderim bekliyor' : s.karar === 'al' ? 'Siteye alınacak' : s.karar === 'yoksay' ? 'Sitedeki geçerli' : ayar.kanallar[s.kanal].disStokPolitikasi === 'onayli' ? 'Kararınız bekleniyor' : 'Kendiliğinden işlenecek'}</td>
+        <td class="y-islem">{s.tur === 'dis' && !s.karar && ayar.kanallar[s.kanal].disStokPolitikasi === 'onayli' && <form method="post" class="y-ust-aksiyonlar">
+          <input type="hidden" name="eylem" value="stok-farki" /><input type="hidden" name="kanal" value={s.kanal} /><input type="hidden" name="urunId" value={s.id} /><input type="hidden" name="kanalda" value={s.kanalda} />
+          <button class="btn btn--cizgi btn--kucuk" name="karar" value="al" type="submit">Siteye al</button>
+          <button class="btn btn--cizgi btn--kucuk" name="karar" value="yoksay" type="submit">Sitedeki geçerli</button>
+        </form>}</td>
+      </tr>)}</tbody>
+    </table></div> : <p class="y-bos">Stok farkı yok.</p>}
+  </section>
+
+  {fiyatFarki.length > 0 && <section class="y-kart" id="fiyat-farklari">
+    <div class="y-kart__bas"><h2><PIkon ad="etiket" /> Fiyat farkları ({fiyatFarki.length})</h2></div>
+    <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+      <thead><tr><th>Ürün</th><th class="y-sayi">Paneldeki fiyat</th><th class="y-sayi">Kanaldaki fiyat</th><th></th></tr></thead>
+      <tbody>{fiyatFarki.map((s) => <tr>
+        <td data-etiket="Ürün"><KanalLogo kanal={s.kanal} boyut="kucuk" /> {ad.get(s.id) ?? s.id}</td>
+        <td data-etiket="Panel" class="y-sayi">{tl(s.panel)}</td>
+        <td data-etiket="Kanal" class="y-sayi">{tl(s.kanalda)}</td>
+        <td class="y-islem"><a class="btn btn--cizgi btn--kucuk" href={`${YOL.fiyatlar}?gorunum=${s.kanal}#f-${encodeURIComponent(s.id)}`}>Fiyatı aç</a></td>
+      </tr>)}</tbody>
+    </table></div>
+  </section>}
+
+  <div class="y-iki-sutun">
+    <section class="y-kart" id="gunluk">
+      <div class="y-kart__bas"><h2><PIkon ad="gecmis" /> Otomatik çalışma günlüğü</h2>
+        <form method="post" action="/yonetim/isler" data-tek-gonder><input type="hidden" name="geri" value={YOL.senkron + '#gunluk'} /><button class="btn btn--cizgi btn--kucuk" name="eylem" value="hepsi" type="submit">Kontrolleri çalıştır</button></form></div>
+      {gunluk.length ? <ul class="y-is-listesi">{gunluk.map((s) => <li><span>{s}</span>{hatali(s) && <span class="y-chip y-chip--kirmizi">Hata</span>}</li>)}</ul> : <p class="y-bos">Kayıt yok.</p>}
+      <p class="y-help">Hangi kuralların çalışacağı: <a class="y-link" href={YOL.ayarlar + '?bolum=bildirim'}>Ayarlar › Bildirimler</a>.</p>
+    </section>
+    <section class="y-kart">
+      <div class="y-kart__bas"><h2><PIkon ad="degistir" /> Son stok işlemleri</h2><a class="y-link" href={YOL.stok}>Tümü</a></div>
+      {v.hareketler.length ? <ul class="y-is-listesi">{v.hareketler.slice(0, 10).map((h) => <li>
+        <span><strong>{ad.get(h.urunId) ?? h.urunId}</strong><small class="y-table-note">{stokSebebi(h.sebep)} · {zaman(h.tarih)}</small></span><span class="y-chip y-chip--gri">{h.onceki} → {h.sonraki}</span>
+      </li>)}</ul> : <p class="y-bos">Stok hareketi yok.</p>}
+    </section>
+  </div>
+</Yonetim>

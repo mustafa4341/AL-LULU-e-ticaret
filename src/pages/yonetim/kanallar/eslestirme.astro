@@ -1,0 +1,166 @@
+---
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import { KANALLAR, KANAL_LISTESI, type Kanal } from '../../../lib/pazaryeri';
+import { kanalApiHazir, kanalHatalari, kanalIslemi, kanalPanelVerisi } from '../../../lib/kanalPanel';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { urunGtin } from '../../../lib/urunKimlik';
+
+/**
+ * Ürün eşleştirme: site ürünü ↔ Trendyol barkodu / Hepsiburada satıcı stok kodu. İki kanal aynı listede, yan yana.
+ * Eşleştirme yalnız stok ortaklığı kurar; fiyat Fiyatlandırma ekranında değişir.
+ */
+const q = Astro.url.searchParams;
+const hatalar: string[] = [];
+let v = await kanalPanelVerisi(hatalar);
+if (Astro.request.method === 'POST') {
+  try {
+    if (!v.depoHazir) throw new Error('depo');
+    return Astro.redirect(await kanalIslemi(await Astro.request.formData(), { ayar: v.ayar, magaza: v.magaza, siteAdresi: import.meta.env.SITE }), 303);
+  } catch (e) {
+    hatalar.push(...kanalHatalari(e));
+    v = await kanalPanelVerisi([]);
+  }
+}
+const { depoHazir, ayar, urunler } = v;
+const kanalParam = q.get('kanal');
+const kanal = KANAL_LISTESI.find((k) => k === kanalParam);
+const FILTRELER = { tumu: 'Tümü', bekliyor: 'Eşleşme bekleyen', bagli: 'Eşleşen', fark: 'Stok farkı', kapali: 'Satılmayan' } as const;
+type Filtre = keyof typeof FILTRELER;
+const filtre: Filtre = Object.hasOwn(FILTRELER, q.get('filtre') ?? '') ? q.get('filtre') as Filtre : 'tumu';
+const kanallar = kanal ? [kanal] : KANAL_LISTESI;
+const durum = new Map(KANAL_LISTESI.map((k) => [k, v.durum(k)]));
+const urunDurumu = (k: Kanal, id: string): Exclude<Filtre, 'tumu'> => {
+  const e = ayar.kanallar[k].urunler[id];
+  if (e?.kod) return durum.get(k)!.stokFarkli.some((u) => u.id === id) ? 'fark' : 'bagli';
+  return e?.satista === false ? 'kapali' : 'bekliyor';
+};
+const uyar = (k: Kanal, id: string, f: Filtre) => f === 'tumu' || (f === 'bagli' ? ['bagli', 'fark'].includes(urunDurumu(k, id)) : urunDurumu(k, id) === f);
+// Taslak ürün "eşleşme bekleyen" sayılmaz (kanal durumu ekranıyla aynı sayı)
+const goster = (u: (typeof urunler)[number], f: Filtre) => kanallar.some((k) => uyar(k, u.id, f) && !(f === 'bekliyor' && u.durum === 'taslak'));
+const liste = urunler.filter((u) => goster(u, filtre));
+const adet = (f: Filtre) => urunler.filter((u) => goster(u, f)).length;
+const adres = (ek: Record<string, string | undefined>) => {
+  const p = new URLSearchParams(Object.entries({ kanal, filtre: filtre === 'tumu' ? undefined : filtre, ...ek }).filter((x): x is [string, string] => !!x[1]));
+  return p.size ? YOL.eslestirme + '?' + p : YOL.eslestirme;
+};
+const KOD_ADI = { trendyol: 'Trendyol barkodu', hepsiburada: 'Hepsiburada satıcı stok kodu' } as const;
+const KOD_YARDIM = {
+  trendyol: 'Trendyol’da ürünü eklerken yazdığınız barkod; çoğu üründe kutudaki 13 haneli sayı (EAN).',
+  hepsiburada: 'Hepsiburada’ya yüklerken verdiğiniz satıcı stok kodu (merchantSku); çoğu satıcı model kodunu kullanır.',
+} as const;
+const oneri = (k: Kanal, u: (typeof urunler)[number]) => k === 'trendyol' ? urunGtin(u) : u.sku || undefined;
+---
+<Yonetim baslik="Ürün Eşleştirme" altBaslik="Site ürününü pazaryeri ilanına bağlayın. Bağlanan ürünün stoğu ortak olur; fiyatına dokunulmaz." basari={q.get('ok')} {hatalar} genis>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    {kanallar.filter(kanalApiHazir).map((k) => <form method="post"><input type="hidden" name="kanal" value={k} />
+      <button class="btn btn--cizgi" type="submit" name="eylem" value="oto-bagla" disabled={!depoHazir}><PIkon ad="zincir" boyut={17} />{KANALLAR[k]} otomatik eşleştir</button></form>)}
+  </div>
+
+  <div class="y-suzgec y-suzgec--sabit">
+    <div class="y-suzgec__govde">
+      <div class="y-suzgec__cipler" role="group" aria-label="Kanal">
+        <a href={adres({ kanal: undefined })} aria-current={!kanal ? 'true' : undefined}>İki kanal</a>
+        {KANAL_LISTESI.map((k) => <a href={adres({ kanal: k })} aria-current={kanal === k ? 'true' : undefined}>{KANALLAR[k]}</a>)}
+      </div>
+      <div class="y-suzgec__cipler" role="group" aria-label="Durum">
+        {(Object.keys(FILTRELER) as Filtre[]).map((f) => <a href={adres({ filtre: f === 'tumu' ? undefined : f })} aria-current={filtre === f ? 'true' : undefined}>{FILTRELER[f]} ({adet(f)})</a>)}
+      </div>
+      <input class="y-girdi" type="search" placeholder="Ürün adı, SKU veya barkod ara…" aria-label="Listede ara" data-es-ara hidden />
+    </div>
+  </div>
+  {!depoHazir && <p class="y-uyari" role="status">Veritabanına ulaşılamadığı için eşleştirme değiştirilemiyor.</p>}
+  {kanallar.some((k) => ayar.kanallar[k].bekleyenStok) && <p class="y-uyari" role="status">Kanal stok onayı beklenirken ilan kodu değiştirilemez. Durum: <a class="y-link" href={YOL.senkron}>Senkronizasyon ve hatalar</a>.</p>}
+
+  {liste.length ? (
+    <div class="y-tablo-kap y-tablo-kap--kart">
+      <table class="y-tablo es-tablo">
+        <thead><tr><th>Site ürünü</th>{kanallar.map((k) => <th><KanalLogo kanal={k} boyut="kucuk" /> {KANALLAR[k]} ilanı</th>)}</tr></thead>
+        <tbody>{liste.map((u) => (
+          <tr id={'u-' + u.id} data-es-satir={`${u.marka} ${u.ad} ${u.kisaAd} ${u.sku} ${kanallar.map((k) => `${ayar.kanallar[k].urunler[u.id]?.kod ?? ''} ${oneri(k, u) ?? ''}`).join(' ')}`}>
+            <td data-etiket="Site ürünü">
+              <div class="y-tablo-urun"><span class="y-tablo-urun__gorsel">{u.gorseller[0] && <img src={u.gorseller[0].src} alt="" loading="lazy" decoding="async" />}</span>
+                <span><a class="y-link" href={'/yonetim/urunler/' + encodeURIComponent(u.id)}>{u.marka} {u.kisaAd}</a>
+                  <small class="y-table-note">{u.sku || 'SKU yok'} · depoda {u.stok}{u.durum !== 'yayinda' ? ' · taslak' : ''}</small></span></div>
+            </td>
+            {kanallar.map((k) => {
+              const ks = ayar.kanallar[k];
+              const e = ks.urunler[u.id];
+              const d = urunDurumu(k, u.id);
+              const hedef = v.hedefStok(k, u.id);
+              const kilit = !depoHazir || Boolean(ks.bekleyenStok);
+              const gizli = <>
+                <input type="hidden" name="kanal" value={k} /><input type="hidden" name="urunId" value={u.id} />
+                <input type="hidden" name="suzKanal" value={kanal ?? ''} /><input type="hidden" name="suzDurum" value={filtre} />
+              </>;
+              return (
+                <td data-etiket={KANALLAR[k]} class="es-kanal">
+                  {e?.kod ? <>
+                    <div class="es-ust"><strong>{e.kod}</strong>
+                      {!e.satista ? <span class="y-chip y-chip--gri">Satışa kapalı</span> : d === 'fark' ? <span class="y-chip y-chip--kirmizi">Stok farkı</span> : <span class="y-chip y-chip--yesil">Eşleşti</span>}
+                    </div>
+                    <small class="y-table-note">Kanalda {e.bildirilen ?? '—'} adet · olması gereken {hedef ?? '—'}{(e.ekIlanlar?.length ?? 0) > 0 ? ` · ${e.ekIlanlar!.length} ek ilan` : ''}</small>
+                    <details class="y-aciklama">
+                      <summary>Düzenle</summary>
+                      <form method="post" class="y-izgara">{gizli}
+                        <input type="hidden" name="eylem" value="urun-ayari" /><input type="hidden" name="fiyatTakip" value="koru" />
+                        <label class="y-alan">{KOD_ADI[k]} · {u.kisaAd}<input name="kod" value={e.kod} maxlength="120" required disabled={kilit} autocomplete="off" /></label>
+                        <label class="y-secim"><input type="checkbox" name="satista" checked={e.satista} disabled={kilit} /> Kanalda satışa açık</label>
+                        <div class="y-ust-aksiyonlar"><button class="btn btn--sepet btn--kucuk" type="submit" disabled={kilit}>Kaydet</button>
+                          <a class="y-link" href={`${YOL.fiyatlar}?gorunum=${k}#f-${encodeURIComponent(u.id)}`}>Fiyatı aç</a></div>
+                      </form>
+                    </details>
+                  </> : d === 'kapali' ? (
+                    <form method="post" class="es-ust">{gizli}<input type="hidden" name="deger" value="kapat" />
+                      <span class="y-chip y-chip--gri">Bu kanalda satılmıyor</span>
+                      <button class="btn btn--cizgi btn--kucuk" name="eylem" value="kanal-disi" type="submit" disabled={!depoHazir}>Geri al</button>
+                    </form>
+                  ) : (
+                    <div class="es-bekleyen">
+                      <form method="post">{gizli}
+                        <input type="hidden" name="eylem" value="urun-ayari" /><input type="hidden" name="satista" value="on" /><input type="hidden" name="fiyatTakip" value="koru" />
+                        <label class="y-alan"><span class="y-yalniz-okuyucu">{KOD_ADI[k]} · {u.kisaAd}</span><input name="kod" value={oneri(k, u) ?? ''} placeholder={KOD_ADI[k]} title={KOD_YARDIM[k]} maxlength="120" required disabled={kilit} autocomplete="off" /></label>
+                        <button class="btn btn--sepet btn--kucuk" type="submit" disabled={kilit}>Eşleştir</button>
+                      </form>
+                      <div class="es-ust">
+                        <form method="post">{gizli}<input type="hidden" name="deger" value="ac" />
+                          <button class="y-link es-dugme" name="eylem" value="kanal-disi" type="submit" disabled={!depoHazir}>Bu kanalda satmıyorum</button></form>
+                        <a class="y-link" href={(k === 'trendyol' ? YOL.tyYeniIlan + '?urun=' + encodeURIComponent(u.id) : YOL.hbYeniIlan)}>İlan aç</a>
+                      </div>
+                    </div>
+                  )}
+                </td>
+              );
+            })}
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  ) : <p class="y-bos">Bu filtreye uyan ürün yok.</p>}
+  <p class="y-bos" role="status" data-es-bos hidden>Aramanıza uyan ürün yok.</p>
+  <p class="y-help">Trendyol barkodu: {KOD_YARDIM.trendyol} Hepsiburada kodu: {KOD_YARDIM.hepsiburada}</p>
+</Yonetim>
+<script>
+  const ara = document.querySelector<HTMLInputElement>('[data-es-ara]');
+  const satirlar = [...document.querySelectorAll<HTMLElement>('[data-es-satir]')];
+  const bos = document.querySelector<HTMLElement>('[data-es-bos]');
+  if (ara && satirlar.length) {
+    ara.hidden = false;
+    ara.addEventListener('input', () => {
+      const s = ara.value.trim().toLocaleLowerCase('tr');
+      for (const x of satirlar) x.hidden = !x.dataset.esSatir!.toLocaleLowerCase('tr').includes(s);
+      if (bos) bos.hidden = satirlar.some((x) => !x.hidden);
+    });
+  }
+</script>
+<style>
+  .es-tablo td { vertical-align: top; }
+  .es-kanal { min-width: 250px; }
+  .es-ust { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .es-bekleyen { display: grid; gap: 6px; }
+  .es-bekleyen > form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+  .es-bekleyen .y-alan { margin: 0; }
+  .es-dugme { border: 0; padding: 0; background: none; font: inherit; cursor: pointer; }
+  @media (max-width: 760px) { .es-kanal { min-width: 0; } }
+</style>

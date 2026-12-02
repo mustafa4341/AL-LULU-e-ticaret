@@ -1,0 +1,73 @@
+---
+/**
+ * Ortak dönem + kanal filtresi. Seçim adres çubuğunda durur (geri/ileri ve paylaşılan bağlantı aynı görünümü açar).
+ * Masaüstünde açık, telefonda tek satırlık özet olarak kapalı gelir.
+ */
+import { finansGunu, gecerliGun } from '../../lib/finans';
+
+interface Props {
+  yol: string;
+  bas: string;
+  son: string;
+  /** Seçili kanal ('' = tümü). `kanallar` verilmezse kanal seçimi gösterilmez. */
+  kanal?: string;
+  kanallar?: readonly (readonly [string, string])[];
+  /** Filtreyle birlikte korunacak diğer parametreler (görünüm, sekme…) */
+  koru?: Record<string, string | undefined>;
+  /** "Tüm zamanlar" kısayolunun başlangıcı */
+  tumZaman?: string;
+  hata?: string;
+  hataId?: string;
+}
+const { yol, bas, son, kanal = '', kanallar, koru = {}, tumZaman, hata, hataId = 'filtre-hata' } = Astro.props;
+const bugun = finansGunu();
+const gunOnce = (n: number) => finansGunu(Date.now() - n * 86_400_000);
+const ayBasi = bugun.slice(0, 7) + '-01';
+const gecenAySon = finansGunu(Date.parse(ayBasi + 'T00:00:00+03:00') - 1);
+const hazir: [string, string, string][] = [
+  ['Bugün', bugun, bugun],
+  ['Dün', gunOnce(1), gunOnce(1)],
+  ['Son 7 gün', gunOnce(6), bugun],
+  ['Bu ay', ayBasi, bugun],
+  ['Geçen ay', gecenAySon.slice(0, 7) + '-01', gecenAySon],
+  ['Son 30 gün', gunOnce(29), bugun],
+  ['Son 90 gün', gunOnce(89), bugun],
+  ['Bu yıl', bugun.slice(0, 4) + '-01-01', bugun],
+  ...(tumZaman ? [['Tüm zamanlar', tumZaman, bugun] as [string, string, string]] : []),
+];
+const korunan = Object.entries(koru).filter((x): x is [string, string] => !!x[1]);
+const adres = (b: string, s: string, k = kanal) => yol + '?' + new URLSearchParams({ ...Object.fromEntries(korunan), baslangic: b, bitis: s, ...(k ? { kanal: k } : {}) });
+const seciliHazir = hazir.find(([, b, s]) => b === bas && s === son)?.[0];
+const gun = (g: string) => g.split('-').reverse().join('.');
+const ozet = [seciliHazir ?? (gecerliGun(bas) && gecerliGun(son) ? `${gun(bas)} – ${gun(son)}` : 'Tarih seçin'), kanallar && (kanallar.find(([id]) => id === kanal)?.[1] ?? 'Tüm kanallar')].filter(Boolean).join(' · ');
+---
+<details class="y-suzgec" open data-genis-acik>
+  <summary><span>Dönem ve kanal</span><strong>{ozet}</strong></summary>
+  <div class="y-suzgec__govde">
+    {kanallar && (
+      <div class="y-suzgec__cipler" role="group" aria-label="Kanal">
+        <a href={adres(bas, son, '')} aria-current={!kanal ? 'true' : undefined}>Tüm kanallar</a>
+        {kanallar.map(([id, ad]) => <a href={adres(bas, son, id)} aria-current={kanal === id ? 'true' : undefined}>{ad}</a>)}
+      </div>
+    )}
+    <div class="y-suzgec__cipler" role="group" aria-label="Dönem">
+      {hazir.map(([ad, b, s]) => <a href={adres(b, s)} aria-current={b === bas && s === son ? 'true' : undefined}>{ad}</a>)}
+    </div>
+    <form method="get" action={yol} class="y-suzgec__tarih">
+      {korunan.map(([k, v]) => <input type="hidden" name={k} value={v} />)}
+      {kanal && <input type="hidden" name="kanal" value={kanal} />}
+      <label>Başlangıç <input type="date" name="baslangic" value={gecerliGun(bas) ? bas : ''} max={bugun} required aria-invalid={hata ? 'true' : undefined} aria-describedby={hata ? hataId : undefined} /></label>
+      <label>Bitiş <input type="date" name="bitis" value={gecerliGun(son) ? son : ''} max={bugun} required aria-invalid={hata ? 'true' : undefined} aria-describedby={hata ? hataId : undefined} /></label>
+      <button class="btn btn--cizgi btn--kucuk" type="submit">Göster</button>
+    </form>
+  </div>
+</details>
+{hata && <p id={hataId} class="y-uyari" role="alert">{hata}</p>}
+<script>
+  // Telefonda süzgeç kapalı gelir; tarih hatası varsa açık kalır
+  if (matchMedia('(max-width: 759px)').matches) {
+    for (const d of document.querySelectorAll<HTMLDetailsElement>('details[data-genis-acik]')) {
+      if (!d.querySelector('[aria-invalid="true"]')) d.open = false;
+    }
+  }
+</script>
