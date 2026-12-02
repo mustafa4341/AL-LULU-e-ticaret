@@ -110,6 +110,26 @@ export interface ServisKontrolRaporu {
   tumBulgular: (TespitBulgu & { servisId: string; servisAd: string })[];
 }
 
+/** Kanalın gerçek son işlemleri: anahtar var diye değil, gerçekleşmiş işlem varsa yeşil (QA02 §34) */
+function kanalIslemleri(k: EnvanterAyarlari['kanallar'][Kanal]): ServisParametre[] {
+  const enSon = (v: (string | undefined)[]) => v.filter((x): x is string => !!x).sort().at(-1);
+  const stok = enSon(Object.values(k.urunler).map((e) => e.stokGonderimTarih));
+  const fiyat = enSon(Object.values(k.urunler).map((e) => e.fiyatTarih));
+  const basarisiz = Object.values(k.urunler).filter((e) => e.fiyatHata).length + (k.sonApiHata ? 1 : 0) + (k.sonStokHata ? 1 : 0);
+  const satir = (ad: string, t?: string, eskiSaat?: number): ServisParametre => {
+    const dk = dakikaOnce(t);
+    return { ad, durum: dk === undefined ? 'bilgi' : eskiSaat && dk > eskiSaat * 60 ? 'eksik' : 'tamam', deger: t ? `${tarihYazi(t) ?? t}${eskiSaat && dk !== undefined && dk > eskiSaat * 60 ? ' (eski veri)' : ''}` : 'Henüz yok' };
+  };
+  return [
+    satir('Son sipariş çekimi', k.sonApi, 1),
+    satir('Son komisyon çekimi', k.komisyonTarih, 72),
+    satir('Son stok gönderimi', stok),
+    satir('Son fiyat gönderimi', fiyat),
+    satir('Son bildirim (webhook)', k.bildirim.son),
+    { ad: 'Bekleyen / başarısız işlem', durum: basarisiz ? 'eksik' : 'bilgi', deger: `${(k.bekleyenStok ? 1 : 0) + bekleyenBildirimler(k.bildirim).length} bekliyor · ${basarisiz} hata` },
+  ];
+}
+
 const ortamVar = (ad: string) => !!pazaryeriOrtam(ad);
 const maskeli = (v?: string) => !v ? 'Tanımlı değil' : v.length <= 6 ? 'Tanımlı' : `${v.slice(0, 3)}…${v.slice(-2)}`;
 const tarihYazi = (iso?: string) => {
@@ -319,6 +339,11 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         detay: `Kayıt şeması ${kayitFinans}, uygulama şeması ${uygulamaFinans}. Eski sürüme dönülmüş olabilir; veriler korunuyor.`,
       });
     }
+    // Finans tek kayıtta durur; istek sınırına yaklaşmadan ilişkisel tabloya geçiş gerekir (QA02-003 §10.4)
+    const finansMB = finans ? Buffer.byteLength(JSON.stringify(finans)) / 1e6 : 0;
+    if (finansMB > 1.5) {
+      bulgular.push({ siddet: finansMB > 2.5 ? 'hata' : 'uyari', baslik: `Finans kaydı büyüyor (${finansMB.toFixed(1)} MB)`, detay: 'Finans geçmişi tek kayıtta tutuluyor. Ayrı tablolara geçiş zamanı geldi; veri kaybı yok.' });
+    }
     if (disServislerKapali()) {
       bulgular.push({ siddet: 'bilgi', baslik: 'Dış servisler kapalı (DIS_SERVISLER_KAPALI=1)', detay: 'Bu ortam geri yükleme/test kopyasıdır: pazaryeri çağrısı, e-posta ve ödeme başlatılmaz.' });
     }
@@ -339,6 +364,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         { ad: 'Derleme zamanı', durum: 'bilgi', deger: tarihYazi(s.derleme) ?? 'Doğrulanamadı' },
         { ad: 'Veritabanı şeması', durum: semaVeri ? (semaVeri.uyumlu ? 'tamam' : 'eksik') : 'bilgi', deger: semaVeri ? String(semaVeri.surum) : bagli ? 'Doğrulanamadı' : 'Yerel dosya' },
         { ad: 'Beklenen şema', durum: 'bilgi', deger: String(GEREKLI_SEMA) },
+        { ad: 'Finans kaydı boyutu', durum: finansMB > 1.5 ? 'eksik' : 'bilgi', deger: finans ? `${Math.max(1, Math.round(finansMB * 1000))} KB` : 'Okunamadı' },
         { ad: 'Finans kayıt şeması', durum: kayitFinans > uygulamaFinans ? 'eksik' : 'bilgi', deger: `${kayitFinans} (uygulama: ${uygulamaFinans})` },
       ],
       bulgular,
@@ -585,6 +611,8 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         { ad: 'TRENDYOL_API_KEY', durum: ortamVar('TRENDYOL_API_KEY') ? 'tamam' : 'eksik', deger: maskeli(pazaryeriOrtam('TRENDYOL_API_KEY')) },
         { ad: 'TRENDYOL_API_SECRET', durum: ortamVar('TRENDYOL_API_SECRET') ? 'tamam' : 'eksik', deger: ortamVar('TRENDYOL_API_SECRET') ? 'Tanımlı' : 'Eksik' },
         { ad: 'TRENDYOL_ORTAM', durum: ortam === 'canli' ? 'tamam' : ortam ? 'bilgi' : 'eksik', deger: ortam ?? 'Eksik' },
+        { ad: 'Bağlantı seviyesi', durum: tyCanli?.adresSonuc.ok ? 'tamam' : tyCanli ? 'eksik' : 'bilgi', deger: !tyHazir ? (tyDurum === 'kapali' ? 'Ayarlanmamış' : 'Kullanılamıyor') : tyCanli ? (tyCanli.adresSonuc.ok ? 'Kimlik doğrulandı, bağlantı çalışıyor' : 'Hata') : 'Kimlik bilgisi var (bu taramada denenmedi)' },
+        ...kanalIslemleri(k),
       ],
       bulgular,
     });
@@ -803,6 +831,9 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         { ad: 'HEPSIBURADA_MERCHANT_ID', durum: uuidGecerli ? 'tamam' : hbId ? 'eksik' : 'bilgi', deger: hbId ? maskeli(hbId) : 'Tanımlı değil' },
         { ad: 'HEPSIBURADA_KULLANICI', durum: hbKul ? 'tamam' : 'bilgi', deger: hbKul ? maskeli(hbKul) : 'Tanımlı değil' },
         { ad: 'HEPSIBURADA_USER_AGENT', durum: hbUa ? 'tamam' : 'bilgi', deger: hbUa ?? 'Tanımlı değil' },
+        { ad: 'HEPSIBURADA_ORTAM', durum: hbOrtam === 'canli' ? 'tamam' : hbOrtam ? 'bilgi' : 'eksik', deger: hbOrtam ?? 'Eksik' },
+        { ad: 'Bağlantı seviyesi', durum: hbCanli?.ok ? 'tamam' : hbCanli ? 'eksik' : 'bilgi', deger: !hbHazir ? (hbDurum === 'kapali' ? 'Ayarlanmamış' : 'Kullanılamıyor') : hbCanli ? (hbCanli.ok ? 'Kimlik doğrulandı, bağlantı çalışıyor' : 'Hata') : 'Kimlik bilgisi var (bu taramada denenmedi)' },
+        ...kanalIslemleri(k),
         { ad: 'İmzalı Fatura Bağlantısı', durum: faturaImzaHazir ? 'tamam' : 'eksik', deger: faturaImzaHazir ? 'Hazır (/fatura/{id})' : 'Anahtar eksik' },
       ],
       bulgular,

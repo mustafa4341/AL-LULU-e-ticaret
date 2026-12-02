@@ -1,0 +1,31 @@
+/**
+ * Ayrı süreçte tek bir gerçek uygulama işlemi çalıştırır (iki sunucu kopyasının aynı anda yazmasını sınamak için).
+ *   node tests/yardimci/pg-islem.mjs <kök klasör> <işlem> <json> [başlangıç ms]
+ * Çıktı: tek satır JSON. Ortam değişkenleri çağıran testten gelir (SUPABASE_URL = yerel taklit).
+ */
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+const [kok, islem, ham, basla] = process.argv.slice(2);
+const veri = JSON.parse(ham ?? '{}');
+const require = createRequire(pathToFileURL(path.join(kok, 'package.json')).href);
+const { createServer } = await import(pathToFileURL(require.resolve('vite')).href);
+const vite = await createServer({ root: kok, logLevel: 'silent', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
+const ac = (x) => vite.ssrLoadModule(x);
+console.error = () => {};
+console.warn = () => {};
+const islemler = {
+  async gider() { const f = await ac('/src/lib/finansDepo.ts'); await hazir(); return f.giderEkle({ tarih: '2026-12-01', kategori: 'reklam', not: veri.not, tutar: veri.tutar }, undefined, veri.id); },
+  async havale() { const d = await ac('/src/lib/depo.ts'); await hazir(); return (await d.siparisVeSozlesmeEkle(veri.siparis, veri.belge)).no; },
+  async paytr() { const d = await ac('/src/lib/depo.ts'); await hazir(); return (await d.paytrSonuclandir(veri)).durum; },
+  async durum() { const u = await ac('/src/lib/urunIslem.ts'); await hazir(); return (await u.siparisDurumGuncelle(veri)).mesaj; },
+  async stok() { const d = await ac('/src/lib/depo.ts'); await hazir(); return (await d.magazaGuncelle((m) => { const u = m.urunler.find((x) => x.id === veri.id); u.stok += veri.fark; })).urunler.find((x) => x.id === veri.id).stok; },
+  async iade() { const d = await ac('/src/lib/depo.ts'); await hazir(); return (await d.webKalemIadesi(veri)).kalemler[veri.kalem].iadeAdet; },
+};
+async function hazir() { const t = Number(basla ?? 0) - Date.now(); if (t > 0) await new Promise((r) => setTimeout(r, t)); }
+let sonuc;
+try { sonuc = { tamam: true, deger: await islemler[islem]() }; } catch (e) { sonuc = { tamam: false, tur: e.constructor?.name, hata: String(e.message ?? e).slice(0, 300) }; }
+process.stdout.write(JSON.stringify(sonuc) + '\n');
+await vite.close();
+process.exit(0);

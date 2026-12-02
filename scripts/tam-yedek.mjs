@@ -2,7 +2,7 @@
 /**
  * AL LULU HOME — tam yedek ve geri yükleme (QA02-007). Ek paket gerektirmez (Node + geri yükleme için psql).
  *
- *   node scripts/tam-yedek.mjs yedekle       --hedef <özel klasör> [--env <.env dosyası>]
+ *   node scripts/tam-yedek.mjs yedekle       --hedef <özel klasör> [--env <.env dosyası>] [--saklama 14] [--bildir]
  *   node scripts/tam-yedek.mjs dogrula       <yedek klasörü>
  *   node scripts/tam-yedek.mjs geri-yukle    <yedek klasörü> --db <ad> [--host 127.0.0.1 --port 5432 --kullanici x --psql <yol>] [--onay]
  *   node scripts/tam-yedek.mjs karsilastir   <yedek klasörü> --db <ad> [...]
@@ -12,6 +12,8 @@
  *   Okuma sırasında mağaza/finans/ayar sürümü değişirse yedek baştan alınır; üç denemede sabitlenmezse "tutarli: false" yazılır.
  * - geri-yukle --onay verilmezse YALNIZ PROVADIR. Boş hedefe, tek veritabanı işlemi içinde yazar; sayı/toplam tutmazsa hepsi geri alınır.
  *   Canlı veritabanına (bilinen proje) yazmayı reddeder. Dış servisler geri yüklenen kopyada kapalı başlar.
+ * - durum.json: son başarı/hata, boyut, dosya ve eksik sayısı, son geri yükleme denemesi. --saklama N: son N TAM yedek kalır.
+ * - --bildir: yalnız son yedek durumunu (tarih, boyut) panele yazar. Verilmezse canlı veritabanına hiçbir şey yazılmaz.
  * - Parola/anahtar hiçbir çıktıya yazılmaz. Yedek müşteri bilgisi içerir: özel klasörde tutun, Git'e eklemeyin.
  */
 import { createHash } from 'node:crypto';
@@ -413,6 +415,19 @@ export async function geriYukle(klasor, b, { onay = false, gunluk = console.log,
   return { onay, uygulanan: [...onceki, ...sonraki], atlanan, tablo: manifest.tablolar.length };
 }
 
+/* --------------------------------------------------------- DURUM ve SAKLAMA */
+const durumOku = (hedef) => { try { return JSON.parse(fs.readFileSync(path.join(hedef, 'durum.json'), 'utf8')); } catch { return {}; } };
+const durumYaz = (hedef, x) => { try { fs.writeFileSync(path.join(hedef, 'durum.json'), JSON.stringify({ ...durumOku(hedef), ...x }, null, 2)); } catch { /* durum dosyası yedeği engellemez */ } };
+/** Son N tam yedek kalır. Son geçerli tam yedek, yeni alınan ve okunamayan/eksik yedekler asla otomatik silinmez. */
+export function eskileriSil(hedef, saklama, yeni) {
+  if (!Number.isInteger(saklama) || saklama < 2) throw new Error('--saklama en az 2 olmalı (son geçerli yedek silinmesin).');
+  const tamlar = fs.readdirSync(hedef).filter((x) => /^allulu-tam-\d{8}T\d{6}$/.test(x)).sort().reverse()
+    .filter((x) => { try { return JSON.parse(fs.readFileSync(path.join(hedef, x, 'manifest.json'), 'utf8')).tam === true; } catch { return false; } });
+  const silinecek = tamlar.slice(saklama).filter((x) => path.resolve(hedef, x) !== path.resolve(yeni));
+  for (const x of silinecek) fs.rmSync(path.join(hedef, x), { recursive: true });
+  return silinecek;
+}
+
 /* -------------------------------------------------------------------- KOMUT */
 async function ana() {
   const [komut, ...kalan] = process.argv.slice(2);
@@ -425,8 +440,22 @@ async function ana() {
     const hedef = path.resolve(s.hedef);
     if (hedef === KOK || hedef.startsWith(KOK + path.sep)) throw new Error('Yedek proje klasörünün içine alınmaz (Git deposu herkese açık).');
     fs.mkdirSync(hedef, { recursive: true });
-    const { klasor, manifest } = await yedekle({ url, anahtar, sunucuAnahtari, hedef });
-    const d = dogrula(klasor);
+    let klasor, manifest, d;
+    try {
+      ({ klasor, manifest } = await yedekle({ url, anahtar, sunucuAnahtari, hedef }));
+      d = dogrula(klasor);
+    } catch (e) { durumYaz(hedef, { sonHata: new Date().toISOString(), hata: e.message }); throw e; }
+    const boyut = manifest.dosyalar.reduce((t, x) => t + x.boyut, 0);
+    const tam = manifest.tam && !d.hatalar.length;
+    const silinen = tam && s.saklama ? eskileriSil(hedef, Number(s.saklama), klasor) : [];
+    durumYaz(hedef, { sonDeneme: manifest.tarih, ...(tam ? { sonBasari: manifest.tarih, hata: undefined } : { hata: 'eksik/bozuk yedek' }), boyut, dosya: manifest.dosyalar.length, eksik: manifest.eksikler.length, klasor: path.basename(klasor), saklama: s.saklama ? Number(s.saklama) : 'elle' });
+    if (silinen.length) console.log('Saklama süresi dolan eski yedekler silindi: ' + silinen.join(', '));
+    // Yalnız açıkça istenirse panele bildirilir (tek küçük durum kaydı yazar; müşteri verisi içermez)
+    if (s.bildir === true) {
+      const veri = Buffer.from(JSON.stringify({ tarih: manifest.tarih, tam, boyut, dosya: manifest.dosyalar.length, eksik: manifest.eksikler.length, ...(durumOku(hedef).sonGeriYukleme ? { geriYuklemeTarihi: durumOku(hedef).sonGeriYukleme } : {}) }));
+      const y = await fetch(url.replace(/\/+$/, '') + '/rest/v1/medya_dosyalari', { method: 'POST', headers: { apikey: anahtar, Authorization: `Bearer ${anahtar}`, 'x-sunucu-anahtari': sunucuAnahtari, 'content-type': 'application/json', Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify({ yol: '_yedek/tam.json', icerik_turu: 'application/json', boyut: veri.length, veri_base64: veri.toString('base64'), aktif: true }) });
+      console.log(y.ok ? 'Durum panele bildirildi.' : `Durum panele bildirilemedi (HTTP ${y.status}); yedek etkilenmedi.`);
+    }
     console.log(`Yedek: ${klasor}\nDurum: ${manifest.tam && !d.hatalar.length ? 'TAM' : 'EKSİK'} · ${manifest.tablolar.map((t) => `${t.ad} ${t.satir}`).join(', ')} · depolama ${manifest.depolama.adet}`);
     for (const x of [...manifest.eksikler.map((e) => `${e.ad}: ${e.neden}`), ...d.hatalar]) console.log('  - ' + x);
     process.exitCode = manifest.tam && !d.hatalar.length ? 0 : 2;
@@ -436,6 +465,7 @@ async function ana() {
     process.exitCode = d.hatalar.length ? 2 : 0;
   } else if (komut === 'geri-yukle') {
     const r = await geriYukle(s._[0], s, { onay: s.onay === true });
+    if (r.onay) durumYaz(path.dirname(path.resolve(s._[0])), { sonGeriYukleme: new Date().toISOString() });
     console.log(r.onay ? `Geri yüklendi: ${r.tablo} tablo, ${r.uygulanan.length} migration. Uygulamayı DIS_SERVISLER_KAPALI=1 ile açın.` : 'Prova başarılı: hiçbir şey kaydedilmedi. Kurmak için --onay ekleyin.');
   } else if (komut === 'karsilastir') {
     const r = await karsilastir(s._[0], s);

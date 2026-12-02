@@ -1,0 +1,27 @@
+---
+/** Bir ürünün ya da siparişin stok hareketleri (QA02-014). Kayıt okunamazsa "hareket yok" denmez, okunamadığı yazılır. */
+import { stokHareketleriOku, type StokSuzgeci } from '../../lib/pazaryeriDepo';
+import { stokSebebi, yTarih } from '../../lib/yonetimRapor';
+
+interface Props { suzgec: StokSuzgeci; baslik?: string; urunAdi?: (id: string) => string; limit?: number }
+const { suzgec, baslik = 'Stok hareketleri', urunAdi, limit = 12 } = Astro.props;
+let okunamadi = false;
+const hareketler = await stokHareketleriOku(suzgec, limit).catch(() => { okunamadi = true; return []; });
+---
+<details class="y-order-secondary" id="stok-hareketleri">
+  <summary>{baslik}{hareketler.length ? ` (${hareketler.length})` : ''}</summary>
+  {okunamadi ? <p class="y-help">Stok hareketleri şu an okunamadı. Sayfayı yenileyin.</p>
+    : hareketler.length ? (
+      <ul class="y-gecmis stok-defteri">
+        {hareketler.map((h) => (
+          <li>
+            <span>{yTarih.format(new Date(h.tarih))}</span>
+            <span>
+              {urunAdi && <strong>{urunAdi(h.urunId)} · </strong>}{h.onceki} → {h.sonraki} ({h.sonraki > h.onceki ? '+' : ''}{h.sonraki - h.onceki})
+              <small class="y-table-note">{[stokSebebi(h.sebep), h.siparisNo && !h.sebep.includes(h.siparisNo) ? h.siparisNo : '', h.yapan].filter(Boolean).join(' · ')}</small>
+            </span>
+          </li>
+        ))}
+      </ul>
+    ) : <p class="y-help">Kayıtlı stok hareketi yok.</p>}
+</details>

@@ -24,6 +24,20 @@ export async function sonYedekTarihi(): Promise<string | undefined> {
   try { return (JSON.parse(Buffer.from(data.veri_base64, 'base64').toString('utf8')) as { tarih?: string }).tarih; } catch { return undefined; }
 }
 
+export type TamYedekDurumu = { tarih: string; tam: boolean; boyut: number; dosya: number; eksik: number; geriYuklemeTarihi?: string };
+/** Bilgisayarda alınan tam sistem yedeğinin son durumu (scripts/tam-yedek.mjs --bildir yazar). Kayıt yoksa undefined. */
+export async function tamYedekDurumu(): Promise<TamYedekDurumu | undefined> {
+  const sb = supabaseIstemci();
+  if (!sb) return undefined;
+  const { data, error } = await sb.from('medya_dosyalari').select('veri_base64').eq('yol', '_yedek/tam.json').eq('aktif', true).maybeSingle();
+  if (error) throw new Error('Tam yedek durumu okunamadı.');
+  if (!data?.veri_base64) return undefined;
+  try {
+    const d = JSON.parse(Buffer.from(data.veri_base64, 'base64').toString('utf8')) as TamYedekDurumu;
+    return typeof d.tarih === 'string' && Number.isFinite(Date.parse(d.tarih)) ? d : undefined;
+  } catch { return undefined; }
+}
+
 async function sonYedekKaydet(tarih: string) {
   const sb = supabaseIstemci();
   if (!sb) return;

@@ -8,14 +8,15 @@ import { paytrAyari } from '../../lib/paytr';
 import { pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../lib/pazaryeriDepo';
 import { SOZLESME_SURUMU, YASAL_SAYFALAR } from '../../lib/yasal';
-import { sonYedekTarihi } from '../../lib/yedek';
+import { sonYedekTarihi, tamYedekDurumu } from '../../lib/yedek';
 import { yTarih } from '../../lib/yonetimRapor';
 import { bosYasalBilgi } from '../../lib/yonetimSite';
 
-const [magaza, envAyar, sonYedek] = await Promise.all([
+const [magaza, envAyar, sonYedek, tamYedek] = await Promise.all([
   magazaOku(),
   envanterAyarlariOku().catch(() => undefined),
   sonYedekTarihi().catch(() => undefined),
+  tamYedekDurumu().catch(() => undefined),
 ]);
 const mevcut = magaza.site;
 let satici = mevcut.satici;
@@ -349,10 +350,18 @@ const bulutBagli = supabaseBagliMi();
 
         <div class="ay-yedek-durum">
           <div>
-            <span>Son Tam Yedek Tarihi</span>
+            <span>Son Hızlı Yedek (ZIP)</span>
             <strong>{sonYedek ? yTarih.format(new Date(sonYedek)) : 'Henüz bulut yedek kaydı yok'}</strong>
           </div>
           <span class:list={['y-chip', sonYedek ? 'y-chip--yesil' : 'y-chip--altin']}>{sonYedek ? 'Kayıtlı' : 'Önerilir'}</span>
+        </div>
+        <div class="ay-yedek-durum">
+          <div>
+            <span>Tam Sistem Yedeği (bilgisayarda alınır)</span>
+            <strong>{tamYedek ? yTarih.format(new Date(tamYedek.tarih)) : 'Panele bildirilmiş tam yedek yok'}</strong>
+            {tamYedek && <small class="muted">{(tamYedek.boyut / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} MB · {tamYedek.dosya} dosya{tamYedek.eksik ? ` · ${tamYedek.eksik} eksik` : ''}{tamYedek.geriYuklemeTarihi ? ` · son geri yükleme denemesi ${yTarih.format(new Date(tamYedek.geriYuklemeTarihi))}` : ''}</small>}
+          </div>
+          <span class:list={['y-chip', tamYedek?.tam ? 'y-chip--yesil' : 'y-chip--altin']}>{tamYedek ? (tamYedek.tam ? 'Tam' : 'Eksik') : 'Önerilir'}</span>
         </div>
 
         <ul class="ay-yedek-icerik">

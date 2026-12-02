@@ -143,7 +143,8 @@ function sirala<T>(islem: () => Promise<T>): Promise<T> {
 }
 async function kaydet(f: Finans) {
   if (f.semaSurumu > FINANS_SEMA_SURUMU) throw new FinansSurumuEski();
-  const metin = JSON.stringify(FinansSema.parse({ ...f, semaSurumu: FINANS_SEMA_SURUMU }), null, 2);
+  // Boşluksuz yazılır (aynı veri ~%26 küçük): kayıt tek satırda durduğu sürece boyut Servis Kontrol'de izlenir
+  const metin = JSON.stringify(FinansSema.parse({ ...f, semaSurumu: FINANS_SEMA_SURUMU }));
   if (supabaseIstemci()) {
     const eski = kaynakOzeti.has(f) ? kaynakOzeti.get(f)! : null;
     kaynakOzeti.set(f, await kosulluYaz(BULUT_KAYIT, Buffer.from(metin, 'utf8'), eski));

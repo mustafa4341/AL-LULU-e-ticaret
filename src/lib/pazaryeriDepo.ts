@@ -380,13 +380,16 @@ export function pazaryeriGecmiseEkle(id: string, not: string): Promise<void> {
   }));
 }
 
-export async function stokHareketleriOku(urunId?: string, limit = 100): Promise<StokHareketi[]> {
+/** Boş süzgeç = bütün ürünler; ürün ya da sipariş numarası verilebilir */
+export type StokSuzgeci = { urunId?: string; siparisNo?: string };
+export async function stokHareketleriOku(suzgec: StokSuzgeci = {}, limit = 100): Promise<StokHareketi[]> {
+  const { urunId, siparisNo } = suzgec;
   const adet = Math.max(1, Math.min(500, Math.trunc(limit) || 100));
   const sb = supabaseIstemci();
   if (!sb) {
     try {
       const liste = JSON.parse(await fs.readFile(YEREL_STOK_DEFTERI, 'utf8')) as StokHareketi[];
-      return liste.filter((s) => !urunId || s.urunId === urunId).slice(0, adet);
+      return liste.filter((s) => (!urunId || s.urunId === urunId) && (!siparisNo || s.sebep.includes(siparisNo))).slice(0, adet);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw new Error('Yerel stok hareketleri okunamadı.');
@@ -400,6 +403,8 @@ export async function stokHareketleriOku(urunId?: string, limit = 100): Promise<
   const oku = (sutunlar: string) => {
     let s = sb.from('stok_hareketleri').select(sutunlar).order('tarih', { ascending: false }).order('id', { ascending: false }).limit(adet);
     if (urunId) s = s.eq('urun_id', urunId);
+    // Eski satırlarda sipariş sütunu boştur; sipariş numarası sebep metnindedir
+    if (siparisNo) s = s.like('sebep', `%${siparisNo.replace(/[%_,()\\]/g, '')}%`);
     return s;
   };
   let sonuc = await oku('tarih, urun_id, onceki, sonraki, sebep, kanal, siparis_id, yapan, islem');

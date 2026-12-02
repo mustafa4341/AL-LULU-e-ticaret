@@ -353,6 +353,17 @@ try {
     });
   });
 
+  await test('Yedek saklama: son N tam yedek kalır; yeni, eksik ve son geçerli yedek otomatik silinmez', async () => {
+    const arac = await import(pathToFileURL(path.join(kok, 'scripts', 'tam-yedek.mjs')).href);
+    const k = fs.mkdtempSync(path.join(os.tmpdir(), 'qa02-saklama-'));
+    const kur = (ad, tam) => { fs.mkdirSync(path.join(k, ad)); fs.writeFileSync(path.join(k, ad, 'manifest.json'), JSON.stringify({ tam })); };
+    kur('allulu-tam-20260101T000000', true); kur('allulu-tam-20260102T000000', true); kur('allulu-tam-20260103T000000', false); kur('allulu-tam-20260104T000000', true); kur('kisisel-klasor', true);
+    assert.deepEqual(arac.eskileriSil(k, 2, path.join(k, 'allulu-tam-20260104T000000')), ['allulu-tam-20260101T000000']);
+    assert.deepEqual(fs.readdirSync(k).sort(), ['allulu-tam-20260102T000000', 'allulu-tam-20260103T000000', 'allulu-tam-20260104T000000', 'kisisel-klasor']);
+    assert.throws(() => arac.eskileriSil(k, 1, ''), /en az 2/);
+    fs.rmSync(k, { recursive: true });
+  });
+
   await test('R16a Finans şeması: yeni alanlar eski okuyucuda korunur, daha yeni kayıt yazılamaz', async () => {
     const f = F.FinansSema.parse({ belgeler: [], giderler: [], trendyol: [], olaylar: [], gelecekAlani: [1, 2] });
     assert.deepEqual(f.gelecekAlani, [1, 2], 'bilinmeyen üst alan silinmez');
