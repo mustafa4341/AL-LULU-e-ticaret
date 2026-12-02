@@ -19,9 +19,8 @@ import {
 } from '../../../lib/siparisMerkezi';
 import { yTarih } from '../../../lib/yonetimRapor';
 
-/* Adres boşsa son seçilen kanal ve sıralama çerezden okunur; varsayılan sekme her zaman "İşlem Bekleyen"dir. */
-const cerezSorgusu = !Astro.url.search ? (Astro.cookies.get('y-filtre-siparis')?.value ?? '').slice(0, 300) : Astro.url.search;
-const p = new URLSearchParams(cerezSorgusu);
+// Filtreler adreste görünür. Menüden yeniden açıldığında üç kanalın güncel kuyruğu gösterilir.
+const p = Astro.url.searchParams;
 const q = (p.get('q') ?? '').trim();
 const sira = p.get('sira') ?? 'oncelik';
 const bas = p.get('baslangic') ?? '';
@@ -79,8 +78,8 @@ if (tarama && q) {
   else if (!pazaryeri) taramaUyarisi = 'Web siparişi bulunamadı ve pazaryeri siparişleri okunamadı.';
 }
 
-const acikDurumParam = Astro.url.searchParams.get('durum') ?? p.get('durum');
-const sekme: SiparisSekmesi = acikDurumParam ? siparisSekmesiCoz(acikDurumParam) : (q ? 'tumu' : 'islem');
+const acikDurumParam = p.get('durum');
+const sekme: SiparisSekmesi = acikDurumParam ? siparisSekmesiCoz(acikDurumParam) : 'gercek';
 
 const aranan = q.toLocaleLowerCase('tr-TR');
 const rakam = /^(?:al)?[\s()+#\d-]+$/.test(aranan) ? aranan.replace(/\D/g, '') : '';
@@ -97,6 +96,7 @@ const kanalVeAramaUygun = tumKayitlar.filter((k) => {
 });
 
 const ANA_SEKMELER: { id: SiparisSekmesi; ad: string; ikon: PanelIkonAdi }[] = [
+  { id: 'gercek', ad: 'Tüm Siparişler', ikon: 'liste' },
   { id: 'islem', ad: 'İşlem Bekleyen', ikon: 'simsek' },
   { id: 'hazirlanacak', ad: 'Hazırlanacak', ikon: 'kutu' },
   { id: 'hazirlaniyor', ad: 'Hazırlanıyor', ikon: 'saat' },
@@ -110,7 +110,7 @@ const DIGER_SEKMELER: { id: SiparisSekmesi; ad: string }[] = [
   { id: 'faturasiz', ad: 'Faturası Bekleyen (1-2/3)' },
   { id: 'odeme-bekleyen', ad: 'Ödeme / Onay Bekleyen' },
   { id: 'iptal', ad: 'İptal / İade' },
-  { id: 'tumu', ad: 'Tüm Siparişler (Test Dahil)' },
+  { id: 'tumu', ad: 'Test Dahil Tüm Kayıtlar' },
 ];
 
 const tumSekmeTanimlari = [...ANA_SEKMELER, ...DIGER_SEKMELER];
@@ -136,7 +136,8 @@ filtrelenmis.sort((a, b) => {
     const bSon = b.kargo.kalanSaat ?? Number.POSITIVE_INFINITY;
     if (aSon !== bSon) return aSon - bSon;
   }
-  if (sira === 'oncelik' && sekme === 'islem' && a.oncelikPuani !== b.oncelikPuani) {
+  if (sira === 'oncelik' && (sekme === 'gercek' || sekme === 'islem')) {
+    if (a.islemBekliyorMu !== b.islemBekliyorMu) return a.islemBekliyorMu ? -1 : 1;
     return b.oncelikPuani - a.oncelikPuani;
   }
   return b.zamanMs - a.zamanMs;
@@ -171,8 +172,8 @@ const acikIndeks = secParam
 ---
 
 <Yonetim
-  baslik="Sipariş Kuyruğu ve Operasyon"
-  altBaslik="Web sitesi, Trendyol ve Hepsiburada siparişlerini tek ekrandan hazırlayın, barkodlu kargo fişini yazdırın ve faturasını tamamlayın."
+  baslik="Sipariş Kuyruğu"
+  altBaslik="Web, Trendyol ve Hepsiburada siparişleri."
   aktif="siparisler"
   basari={Astro.url.searchParams.get('ok')}
   hatalar={Astro.url.searchParams.get('hata') ? [Astro.url.searchParams.get('hata')!] : []}
@@ -200,8 +201,9 @@ const acikIndeks = secParam
     </form>
   </dialog>
 
-  {/* SAYFA BAŞI ÖZET KARTLARI */}
-  <div class="y-metrics y-metrics--finans">
+  <details class="sm-ozet">
+    <summary>Sipariş özeti <span>{sayilar.islem} işlem bekliyor</span></summary>
+    <div class="y-metrics y-metrics--finans">
     <a class:list={['y-metric', sayilar.islem > 0 ? 'y-metric--turuncu' : 'y-metric--yesil']} href={filtreAdresi('islem')}>
       <PIkon ad="simsek" />
       <span>İşlem Bekleyen Sipariş</span>
@@ -226,7 +228,8 @@ const acikIndeks = secParam
       <strong>{sayilar.kargoda}</strong>
       <small>Teslim tamamlanan: {sayilar.tamamlandi} sipariş</small>
     </a>
-  </div>
+    </div>
+  </details>
 
   {!pazaryeri && (
     <p class="y-uyari-satir" role="alert">
@@ -244,7 +247,7 @@ const acikIndeks = secParam
     </div>
   )}
 
-  {/* 1. 6 ANA AŞAMA ÇUBUĞU + DİĞER GÖRÜNÜMLER */}
+  {/* Durum filtreleri ve test kayıtları */}
   <div class="sm-sekme-cubugu">
     <nav class="y-filtreler sm-ana-sekmeler" aria-label="Sipariş aşamaları">
       {ANA_SEKMELER.map((t) => (
@@ -274,8 +277,15 @@ const acikIndeks = secParam
     </details>
   </div>
 
-  {/* 2. TEK SATIR ARAMA VE KANAL ÇUBUĞU */}
-  <form class="y-toolbar sm-toolbar" method="get" data-filtre-form="siparis">
+  {(kanal !== 'tumu' || q || tarihAcik) && (
+    <div class="y-uyari-satir" role="status">
+      <span>Filtreli görünüm · {filtrelenmis.length} / {tumKayitlar.filter((s) => siparisSekmeyeUyar(s, sekme)).length} kayıt</span>
+      <a class="y-link" href="/yonetim/siparisler">Filtreleri temizle</a>
+    </div>
+  )}
+
+  {/* ARAMA VE KANAL FİLTRESİ */}
+  <form class="y-toolbar sm-toolbar" method="get">
     <input type="hidden" name="durum" value={sekme} />
     <input class="y-girdi" name="q" type="search" value={q} placeholder="Sipariş no, müşteri, telefon, ürün, barkod veya takip no…" aria-label="Sipariş ara" />
     <select class="y-girdi" name="kanal" aria-label="Satış kanalı">
@@ -336,6 +346,10 @@ const acikIndeks = secParam
                 {gorunen.map((s, i) => {
                   const panelId = 'siparis-hizli-' + i;
                   const seciliMi = i === acikIndeks;
+                  const ilkUrun = s.kalemler.length === 1 ? s.kalemler[0]?.urunId : undefined;
+                  const maliyetAdresi = '/yonetim/finans/maliyet-gecmisi' + (ilkUrun ? '?' + new URLSearchParams({ urun: ilkUrun }) : '');
+                  const maliyetKontrolu = s.kazanc.eksikNeden === 'Güncel maliyet kayıtlı; satış tarihi için doğrulama gerekiyor'
+                    || s.kazanc.eksikNeden === 'Satış tarihindeki alış maliyeti eksik';
                   const secAdresi = `${sayfaBazAdresi}&sec=${encodeURIComponent(s.anahtar)}`;
                   const tyEtiketHazir = Boolean(
                     s.py && (s.py.kanal === 'trendyol' || s.py.kanal === 'hepsiburada') && s.py.kargoTakip
@@ -399,7 +413,11 @@ const acikIndeks = secParam
                             Net {s.kazanc.tahminiNetKar < 0 ? '−' : '+'}{kurusTL(Math.abs(s.kazanc.tahminiNetKar))}
                           </span>
                         ) : (
-                          <small class="sm-not">Maliyet girilmedi</small>
+                          <small class="sm-not">{
+                            s.kazanc.kaynak === 'test' ? 'Test kaydı' :
+                              s.kazanc.kaynak === 'iptal-iade' ? 'Satış tamamlanmadı' :
+                                s.kazanc.eksikNeden ?? 'Kâr hesabı için bilgi bekleniyor'
+                          }{maliyetKontrolu && <> · <a class="y-link" href={maliyetAdresi}>Maliyeti kontrol et</a></>}</small>
                         )}
                       </td>
 
@@ -543,7 +561,7 @@ const acikIndeks = secParam
         <p class="muted">Yolda olan {sayilar.kargoda} siparişi görmek için <a class="y-link" href={filtreAdresi('kargoda')}>Kargoda</a> sekmesine geçebilirsiniz.</p>
       )}
       {q && sekme !== 'tumu' && <a class="y-link" href={filtreAdresi('tumu')}>Tüm siparişlerde ara</a>}
-      {(sekme !== 'tumu' || kanal !== 'tumu' || q || tarihAcik) && <a class="y-link" href="/yonetim/siparisler?durum=tumu">Tüm siparişleri göster ({sayilar.tumu})</a>}
+      {(sekme !== 'gercek' || kanal !== 'tumu' || q || tarihAcik) && <a class="y-link" href="/yonetim/siparisler">Filtreleri temizle ve tüm siparişleri göster</a>}
     </div>
   )}
 </Yonetim>
@@ -683,7 +701,11 @@ const acikIndeks = secParam
   }
   .sm-kar-etiket.is-kar { background: #d9f4e2; color: #0b5e2e; }
   .sm-kar-etiket.is-zarar { background: #fde2e0; color: #9e1c13; }
-  .sm-not { display: block; font-size: 12px; color: #7a6c5d; margin-top: 3px; }
+  .sm-ozet { margin-bottom: 14px; border: 1px solid var(--y-border); border-radius: 12px; background: var(--y-surface); }
+  .sm-ozet > summary { padding: 10px 12px; min-height: 44px; cursor: pointer; font-weight: 700; }
+  .sm-ozet > summary > span { margin-inline-start: 6px; color: var(--y-muted); font-weight: 500; }
+  .sm-ozet[open] > .y-metrics { padding: 0 12px 12px; margin-bottom: 0; }
+  .sm-not { display: block; font-size: 12px; color: var(--y-muted); margin-top: 3px; white-space: normal; overflow-wrap: anywhere; }
 
   /* Durum ve İşlem Hücreleri */
   .sm-durum-yigin { display: grid; gap: 6px; justify-items: start; }

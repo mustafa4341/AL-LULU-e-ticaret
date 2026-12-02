@@ -1,25 +1,26 @@
 ---
-/** Finans & Belgeler bölümlerinin ortak sekme çubuğu */
-interface Props { aktif: string }
-const { aktif } = Astro.props;
-const bolumler: [string, string, string][] = [
-  ['ozet', 'Finans Merkezi', '/yonetim/finans?sekme=ozet'],
-  ['cetele', 'Günlük Çetele', '/yonetim/finans/cetele'],
-  ['karlilik', 'Satış ve Kârlılık', '/yonetim/finans/karlilik'],
-  ['alis', 'Alış Faturaları ve Cari', '/yonetim/finans/alis'],
-  ['hakedis', 'Hakediş ve Tahsilat', '/yonetim/finans/hakedis'],
-  ['giderler', 'Giderler', '/yonetim/finans?sekme=giderler'],
-  ['faturalar', 'Satış Faturaları', '/yonetim/finans/faturalar'],
-  ['vergi', 'Vergi Merkezi', '/yonetim/finans/vergi'],
-  ['trendyol', 'Trendyol', '/yonetim/finans/karlilik?kanal=trendyol'],
-  ['hepsiburada', 'Hepsiburada', '/yonetim/finans/hepsiburada'],
-  ['raporlar', 'Raporlar', '/yonetim/finans?sekme=raporlar'],
-];
+import { finansAnaSekme, finansAraclari, finansMenusu } from '../../lib/panelNavigasyon';
+
+interface Props { aktif: string; ay?: string }
+const { aktif, ay } = Astro.props;
+const ana = finansAnaSekme(aktif);
+const ayli = (id: string, href: string) => !ay || !['ozet', 'giderler'].includes(id)
+  ? href
+  : href + (href.includes('?') ? '&' : '?') + new URLSearchParams({ ay });
 ---
 <nav class="y-sekmeler y-finans-nav fn-ortak-nav" aria-label="Finans bölümleri">
-  {bolumler.map(([id, ad, href]) => <a href={href} aria-current={id === aktif ? 'page' : undefined}>{ad}</a>)}
+  {finansMenusu.map(([id, ad, href]) => <a href={ayli(id, href)} aria-current={id === ana ? (id === aktif ? 'page' : 'location') : undefined}>{ad}</a>)}
 </nav>
+<details class="fn-ek-araclar" open={finansAraclari.some(([id]) => id === aktif)}>
+  <summary>Diğer finans araçları</summary>
+  <div>
+    {finansAraclari.map(([id, ad, href]) => <a class="y-link" href={ayli(id, href)} aria-current={id === aktif ? 'page' : undefined}>{ad}</a>)}
+  </div>
+</details>
 <style>
-  .fn-ortak-nav { margin-bottom: 16px; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
-  .fn-ortak-nav a { white-space: nowrap; }
+  .fn-ortak-nav { margin-bottom: 8px; flex-wrap: wrap; }
+  .fn-ek-araclar { margin-bottom: 16px; color: var(--y-metin, #3b281b); font-size: .875rem; }
+  .fn-ek-araclar summary { cursor: pointer; width: fit-content; padding-block: 6px; }
+  .fn-ek-araclar div { display: flex; flex-wrap: wrap; gap: 8px 16px; padding-block: 6px; }
+  .fn-ek-araclar a[aria-current] { font-weight: 700; }
 </style>

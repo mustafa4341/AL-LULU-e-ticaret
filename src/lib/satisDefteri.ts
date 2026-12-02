@@ -876,6 +876,9 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
  *  web kargo faturası (satırlarda tahmini kargo olarak) zaten satış defterinde olduğundan burada ikinci kez düşülmez.
  *  Reklam bakiyesi yüklemesi ön ödemedir: yalnız "Reklam (harcanan)" kâr düşürür. */
 export const FAALIYET_GIDERLERI = ['reklam', 'paket', 'iade', 'diger'] as const;
+/** Satış satırı var ve hiçbirinin kârı hesaplanamıyorsa toplam, sıfır kâr olarak gösterilmez. */
+export const karGosterilebilir = (ozet: Pick<DefterToplami, 'karliSatir' | 'eksikSatir'>) => ozet.eksikSatir === 0 || ozet.karliSatir > 0;
+
 export function faaliyetOzeti(satirlar: DefterSatiri[], giderler: Finans['giderler'], bas: string, son: string) {
   const toplam = defterToplami(satirlar);
   const donemGider = giderler.filter((x) => x.tarih >= bas && x.tarih <= son);

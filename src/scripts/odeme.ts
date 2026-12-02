@@ -16,10 +16,10 @@ const form = $<HTMLFormElement>('[data-odeme-form]')!;
 function bosSepet(): void {
   const hero = bosSepetOnerisi();
   kok.innerHTML = `
-    <div class="container" style="padding-block:64px;text-align:center">
+    <div class="odeme-bos">
       <h1 style="font-size:36px">Sepetiniz boş</h1>
       <p class="muted" style="margin-top:8px">Ödeme adımına geçmek için önce sepetinize ürün ekleyin.</p>
-      ${hero ? `<button class="btn btn--sepet" type="button" style="margin-top:24px" data-sepete-ekle data-tip="urun" data-id="${esc(hero.id)}" data-sessiz>${esc(hero.kisaAd)} ekle · ${formatTL(odenecekFiyat(hero))}</button>` : ''}
+      ${hero ? `<button class="btn btn--sepet odeme-bos__oneri" type="button" data-sepete-ekle data-tip="urun" data-id="${esc(hero.id)}" data-sessiz><span>${esc(hero.kisaAd)} ekle</span><span>${formatTL(odenecekFiyat(hero))}</span></button>` : ''}
       <p style="margin-top:16px"><a href="/urunler">Ürünlere göz atın</a></p>
     </div>`;
 }

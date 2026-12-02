@@ -1,12 +1,13 @@
 ---
 import { randomUUID } from 'node:crypto';
 import Yonetim from '../../../layouts/Yonetim.astro';
+import FinansNav from '../../../components/yonetim/FinansNav.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import Ikon from '../../../components/Ikon.astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import KarDokumu, { type KarDokumuVerisi } from '../../../components/yonetim/KarDokumu.astro';
 import { FAALIYET_GIDERLERI, faaliyetOzeti, satisDefteri, type DefterSatiri } from '../../../lib/satisDefteri';
-import { bekleyenHakedis as bekleyenHakedisHesapla, cariHesaplar, gorevler, kdvTablosu, reklamAvansi, sonTrendyolEkstresi } from '../../../lib/onMuhasebe';
+import { bekleyenHakedis as bekleyenHakedisHesapla, cariHesaplar, kdvTablosu, reklamAvansi } from '../../../lib/onMuhasebe';
 import { faturaAdaylari } from '../../../lib/faturaMerkezi';
 import { BELGE_DURUMLARI, BELGE_TURLERI, GIDER_KATEGORILERI, MANUEL_GIDER_KATEGORILERI, TRENDYOL_TUTARLARI, belgeGecerli, donem, finansGunu, finansPara, gecerliGun, hakEdis, paraOku, raporla, type BelgeTuru, type Gider } from '../../../lib/finans';
 import { finansOku, giderEkle, giderGuncelle, giderSil, trendyolKaydet } from '../../../lib/finansDepo';
@@ -14,7 +15,7 @@ import { aylar } from '../../../lib/finansDisari';
 import { metin } from '../../../lib/form';
 import { trendyolDosyasi } from '../../../lib/trendyolDosya';
 import { pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
-import { SATIS_DURUMLARI, satisTutari } from '../../../lib/pazaryeri';
+import { SATIS_DURUMLARI, satisTutari, testKaydiMi } from '../../../lib/pazaryeri';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import { trendyolEkstreCek } from '../../../lib/trendyolApi';
 import { trendyolEkstreSatirlari } from '../../../lib/trendyolFinans';
@@ -99,7 +100,7 @@ const [finans, tum, pySiparisler, envAyar, magaza] = await Promise.all([
   magazaOku(),
 ]);
 const siparisler = tum.filter((s) => !s.paytr?.test).sort((a, b) => Date.parse(b.tarih) - Date.parse(a.tarih));
-const aktifPySiparisler = pySiparisler.filter((s) => SATIS_DURUMLARI.has(s.durum));
+const aktifPySiparisler = pySiparisler.filter((s) => !testKaydiMi(s) && SATIS_DURUMLARI.has(s.durum));
 const pyTarihGun = (iso: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul' }).format(new Date(iso));
 const pyDonemOzet = (bGun: string, sGun: string, kanal?: 'trendyol' | 'hepsiburada') => {
   const secilen = aktifPySiparisler.filter((s) => {
@@ -114,6 +115,8 @@ const pyDonemOzet = (bGun: string, sGun: string, kanal?: 'trendyol' | 'hepsibura
   };
 };
 const bugun = finansGunu();
+const giderGunu = q0.get('gun') ?? '';
+const seciliGiderGunu = gecerliGun(giderGunu) && giderGunu <= bugun ? giderGunu : undefined;
 
 /* Seçili ay (Özet ve Giderler): ?ay=2026-11 */
 const ay = /^\d{4}-\d{2}$/.test(q0.get('ay') ?? '') && q0.get('ay')! <= bugun.slice(0, 7) ? q0.get('ay')! : bugun.slice(0, 7);
@@ -143,14 +146,13 @@ const ayKari = donemKari(tumDefter, ayDonemi.bas, ayDonemi.son);
 // Kâr tek kaynaktan: Satış ve Kârlılık ekranı, İş Merkezi ve Excel ile aynı satış defteri
 const buAyKar = donemKari(tumDefter, bugun.slice(0, 7) + '-01', bugun);
 const urunMaliyetNotu = ayKari.eksikSatir > 0
-  ? ayKari.eksikSatir + ' satışta maliyet eksik · Fiyat tablosundan girin'
+  ? ayKari.eksikSatir + ' satırda maliyet veya kesinti bilgisi eksik'
   : (ayKari.adet > 0 ? 'Satış anındaki alış maliyetiyle' : 'Bu ay satış yok')
     + ((ayRaporu.kategori.urun ?? 0) > 0 ? ' · ürün alımı fişleri (' + finansPara(ayRaporu.kategori.urun ?? 0) + ') stok alımıdır, kâra ayrıca yazılmaz' : '');
 const karlilikAdresi = (b: string, s: string) => '/yonetim/finans/karlilik?baslangic=' + b + '&bitis=' + s;
 // Finansal durum ve yapılacaklar (dönemden bağımsız, şu an)
 // Tek görev kaynağı (denetim T-A1): İş Merkezi de aynı gorevler() listesini ve aynı fatura/hakediş sayımını kullanır
 const kesilecekFatura = sekme === 'ozet' ? faturaAdaylari(finans, siparisler, pySiparisler, envAyar).filter((x) => !x.fatura).length : 0;
-const yapilacaklar = sekme === 'ozet' ? gorevler(finans, tumDefter, magaza, bugun, sonTrendyolEkstresi(finans), kesilecekFatura) : [];
 const bekleyenHakedis = sekme === 'ozet' ? bekleyenHakedisHesapla(finans, tumDefter, bugun.slice(0, 7) + '-01', bugun, bugun).toplam : 0;
 const tedarikciBorcu = sekme === 'ozet' ? cariHesaplar(finans, bugun).reduce((t, c) => t + c.kalan, 0) : 0;
 const buAyKdv = sekme === 'ozet' ? kdvTablosu(finans, tumDefter, [...new Set([...tumDefter.map((r) => r.gun.slice(0, 7)), bugun.slice(0, 7)])]).find((x) => x.ay === bugun.slice(0, 7)) : undefined;
@@ -212,52 +214,10 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
     <a class="btn btn--sepet" href={disari('excel', ayDonemi.bas, ayDonemi.son)}><PIkon ad="indir" boyut={17} />Muhasebe Excel (.XLSX)</a>
   </div>
 
-  <nav class="y-sekmeler y-finans-nav" aria-label="Finans bölümleri">
-    <a href={'?sekme=ozet&ay=' + ay} aria-current={sekme === 'ozet' ? 'page' : undefined}>Finans Özeti</a>
-    <a href="/yonetim/finans/cetele">Günlük Çetele</a>
-    <a href="/yonetim/finans/karlilik">Satış ve Kârlılık</a>
-    <a href="/yonetim/finans/alis">Alış ve Cari</a>
-    <a href="/yonetim/finans/hakedis">Hakediş ve Tahsilat</a>
-    <a href="/yonetim/finans/vergi">Vergi Merkezi</a>
-    <a href="/yonetim/finans/faturalar">Faturalar (e-Arşiv)</a>
-    <a href={'?sekme=giderler&ay=' + ay} aria-current={sekme === 'giderler' ? 'page' : undefined}>Dış Giderler</a>
-    <a href="?sekme=belgeler" aria-current={sekme === 'belgeler' ? 'page' : undefined}>Koli Belgeleri</a>
-    <a href="?sekme=trendyol" aria-current={sekme === 'trendyol' ? 'page' : undefined}>Trendyol Hakediş</a>
-    <a href="/yonetim/finans/karlilik?kanal=trendyol">Trendyol Kârlılık</a>
-    <a href="/yonetim/finans/hepsiburada">Hepsiburada</a>
-    <a href="?sekme=raporlar" aria-current={sekme === 'raporlar' ? 'page' : undefined}>Muhasebe Raporu</a>
-  </nav>
-
-  <div class="fn-zincir" aria-label="Finans bölümleri nasıl birbirine bağlanır?">
-    <a href="?sekme=belgeler" class:list={['fn-zincir__adim', { 'is-aktif': sekme === 'belgeler' }]}>
-      <span class="fn-zincir__no">1</span>
-      <div><strong>Sipariş & Belgeler</strong><small>Web satışları ve koli belgeleri</small></div>
-    </a>
-    <span class="fn-zincir__isaret" aria-hidden="true">+</span>
-    <a href="?sekme=trendyol" class:list={['fn-zincir__adim', { 'is-aktif': sekme === 'trendyol' }]}>
-      <span class="fn-zincir__no">2</span>
-      <div><strong>Pazaryeri Hakedişleri</strong><small>Trendyol & HB net ödemeleri</small></div>
-    </a>
-    <span class="fn-zincir__isaret" aria-hidden="true">−</span>
-    <a href={'?sekme=giderler&ay=' + ay} class:list={['fn-zincir__adim', { 'is-aktif': sekme === 'giderler' }]}>
-      <span class="fn-zincir__no">3</span>
-      <div><strong>Giderler & Maliyet</strong><small>Ürün alımı, kargo, reklam</small></div>
-    </a>
-    <span class="fn-zincir__isaret" aria-hidden="true">=</span>
-    <a href={sekme === 'ozet' ? '?sekme=raporlar' : '?sekme=ozet&ay=' + ay} class:list={['fn-zincir__adim', { 'is-aktif': sekme === 'ozet' || sekme === 'raporlar' }]}>
-      <span class="fn-zincir__no">4</span>
-      <div><strong>Özet & Muhasebe Raporu</strong><small>Net kâr ve Excel/ZIP</small></div>
-    </a>
-  </div>
+  <FinansNav aktif={sekme} ay={ay} />
 
   {sekme === 'ozet' && <>
     <div class="fn-merkez">
-      <section class="y-kart fn-isler">
-        <h2><PIkon ad="zil" /> Bugün yapılacaklar</h2>
-        {yapilacaklar.length ? (
-          <ul>{yapilacaklar.map((g) => <li class:list={['fn-is', 'fn-is--' + g.seviye]}><a href={g.href}>{g.metin}</a></li>)}</ul>
-        ) : <p class="muted">Bekleyen finans işi yok.</p>}
-      </section>
       <section class="y-kart fn-durum">
         <h2><PIkon ad="banka" /> Finansal durum <small class="muted">· şu an</small></h2>
         <dl>
@@ -756,7 +716,7 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
               <input type="hidden" name="eylem" value="gider-ekle" />
               <input type="hidden" name="islemAnahtari" value={String(taslak?.get('islemAnahtari') || randomUUID())} />
               <div class="y-izgara y-izgara--2">
-                <label class="y-alan">Tarih<input name="tarih" type="date" required max={bugun} value={String(acikPencere === 'gider-ekle' && taslak?.get('tarih') || (ay === bugun.slice(0, 7) ? bugun : ayDonemi.son))} /></label>
+                <label class="y-alan">Tarih<input name="tarih" type="date" required max={bugun} value={String(acikPencere === 'gider-ekle' && taslak?.get('tarih') || (seciliGiderGunu?.slice(0, 7) === ay ? seciliGiderGunu : ay === bugun.slice(0, 7) ? bugun : ayDonemi.son))} /></label>
                 <label class="y-alan">Tutar (TL)<input name="tutar" inputmode="decimal" required placeholder="249,90" autocomplete="off" value={String(acikPencere === 'gider-ekle' ? taslak?.get('tutar') ?? '' : '')} /></label>
               </div>
               <label class="y-alan">İçindeki KDV (TL, faturalıysa)<input name="kdv" inputmode="decimal" placeholder="Boş: KDV'siz / belgesiz" autocomplete="off" value={String(acikPencere === 'gider-ekle' ? taslak?.get('kdv') ?? '' : '')} />
@@ -1158,62 +1118,11 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
 </Yonetim>
 
 <style>
-  .fn-merkez { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .fn-merkez { margin-bottom: 16px; }
   .fn-merkez h2 { font-size: 16px; margin: 0 0 10px; display: flex; gap: 8px; align-items: center; }
-  .fn-isler ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-  .fn-is a { display: block; padding: 8px 10px; border-radius: 8px; border-left: 4px solid #8a8378; background: #f7f5f1; color: inherit; text-decoration: none; font-size: 14px; }
-  .fn-is--kirmizi a { border-color: #b3261e; background: #fdf1f0; }
-  .fn-is--turuncu a { border-color: #c77700; background: #fff6e8; }
   .fn-durum dl { margin: 0; display: grid; gap: 6px; }
   .fn-durum dl div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--y-cizgi, #e6e1d8); }
   .fn-durum dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .fn-zincir {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    background: #fff;
-    border: 1px solid var(--y-cizgi, #e8dfd4);
-    border-radius: 14px;
-    padding: 10px 14px;
-    margin-bottom: 16px;
-    overflow-x: auto;
-  }
-  .fn-zincir__adim {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex: 1;
-    min-width: 185px;
-    padding: 8px 12px;
-    border-radius: 10px;
-    text-decoration: none;
-    color: inherit;
-    background: #faf7f2;
-    border: 1px solid transparent;
-    transition: border-color .15s, background .15s;
-  }
-  .fn-zincir__adim:hover { border-color: #d7c7b2; }
-  .fn-zincir__adim.is-aktif {
-    background: #f5ede0;
-    border-color: #b8894a;
-  }
-  .fn-zincir__no {
-    width: 24px;
-    height: 24px;
-    border-radius: 999px;
-    background: #3d2c1e;
-    color: #fff;
-    font-size: 12px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-  .fn-zincir__adim.is-aktif .fn-zincir__no { background: #9c6b30; }
-  .fn-zincir__adim strong { display: block; font-size: 13px; line-height: 1.25; }
-  .fn-zincir__adim small { display: block; font-size: 11.5px; color: #75685a; }
-  .fn-zincir__isaret { font-weight: 800; font-size: 16px; color: #9c6b30; flex-shrink: 0; padding: 0 2px; }
 
   .fn-iki-sutun {
     display: grid;

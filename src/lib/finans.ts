@@ -384,6 +384,18 @@ export function donem(q: URLSearchParams) {
   const son = q.get('bitis') ?? bugun;
   return gecerliGun(bas) && gecerliGun(son) && bas <= son ? { bas, son } : { bas: bugun.slice(0, 7) + '-01', son: bugun };
 }
+export function finansRaporSecimi(q: URLSearchParams, baslangic?: string) {
+  const bugun = finansGunu();
+  const bas = q.get('baslangic') ?? baslangic ?? bugun.slice(0, 7) + '-01';
+  const son = q.get('bitis') ?? bugun;
+  const kanalHam = q.get('kanal');
+  const kanal = (['web', 'trendyol', 'hepsiburada'] as const).find((x) => x === kanalHam);
+  const tarihHatasi = !gecerliGun(bas) || !gecerliGun(son)
+    ? 'Geçerli bir başlangıç ve bitiş tarihi seçin.'
+    : bas > son ? 'Başlangıç tarihi bitiş tarihinden sonra olamaz.' : undefined;
+  const kanalHatasi = kanalHam && kanalHam !== 'tumu' && !kanal ? 'Geçerli bir satış kanalı seçin.' : undefined;
+  return { bas, son, kanal, tarihHatasi, hatalar: [tarihHatasi, kanalHatasi].filter((x): x is string => Boolean(x)) };
+}
 export const aralikta = (gun: string, bas: string, son: string) => gun >= bas && gun <= son;
 const gunu = (t: string) => Number.isNaN(Date.parse(t)) ? '' : finansGunu(Date.parse(t));
 export function raporla(f: Finans, siparisler: Siparis[], bas: string, son: string, _pySiparisler: PazaryeriSiparisi[] = []) {

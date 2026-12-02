@@ -59,12 +59,15 @@ for (const r of defter) {
   e.satir++; e.adet += r.adet; e.gelir += r.kdvHaricGelir;
   tablo.set(r.urunId, e);
 }
-const eksikler = [...tablo.values()].sort((a, b) => b.gelir - a.gelir);
+const urunFiltresi = q.get('urun');
+const eksikler = [...tablo.values()]
+  .filter((e) => !urunFiltresi || e.urunId === urunFiltresi)
+  .sort((a, b) => b.gelir - a.gelir);
 
 /** Öneri kaynakları: son onaylı alış faturası (tarih ve birim net maliyet), güncel kayıtlı maliyet, eski sürümün belgesiz kaydı */
 const tedarikci = new Map(finans.tedarikciler.map((t) => [t.id, t.ad]));
-const sonAlis = (urunId: string) => finans.alisFaturalari
-  .filter((x) => x.durum === 'onayli' && x.kalemler.some((k) => k.urunId === urunId))
+const sonAlis = (urunId: string, enGec: string) => finans.alisFaturalari
+  .filter((x) => x.durum === 'onayli' && x.tarih <= enGec && x.kalemler.some((k) => k.urunId === urunId))
   .sort((a, b) => b.tarih.localeCompare(a.tarih))
   .map((x) => ({ fatura: x, kalem: x.kalemler.find((k) => k.urunId === urunId)! }))[0];
 const eskiKayit = (urunId: string) => finans.maliyetGecmisi[urunId]?.find((x) => x.an === ESKI_MALIYET_BASLANGICI)?.maliyet ?? undefined;
@@ -78,6 +81,7 @@ const muhasebeci = Astro.locals.rol === 'muhasebeci';
 ---
 <Yonetim baslik="Maliyet Geçmişi" altBaslik="Satış anındaki alış maliyeti kayıtlı olmayan satışlar ve gerekçeli maliyet düzeltmeleri." aktif="finans" genis basari={q.get('ok')} {hatalar}>
   <FinansNav aktif="karlilik" />
+  {urunFiltresi && <p class="y-help">{urunAdi.get(urunFiltresi) ?? 'Seçilen ürün'} · <a class="y-link" href="/yonetim/finans/maliyet-gecmisi">Tüm maliyet kayıtlarına dön</a></p>}
 
   <p class="y-help">
     Kâr, satışın yapıldığı gün geçerli olan alış maliyetiyle hesaplanır. Bir ürünün maliyeti bugün girildiyse, ondan
@@ -87,7 +91,7 @@ const muhasebeci = Astro.locals.rol === 'muhasebeci';
   </p>
 
   {eksikler.length === 0 ? (
-    <p class="y-bos">Maliyeti eksik satış yok. Bütün satışların kârı satış anındaki maliyetle hesaplanıyor.</p>
+    <p class="y-bos">{urunFiltresi ? 'Bu ürün için satış maliyeti düzeltmesi bekleyen kayıt yok.' : 'Satış maliyeti düzeltmesi bekleyen eşleşmiş ürün yok.'}</p>
   ) : (
     <div class="y-tablo-kap fn-tablo-kap">
       <table class="y-tablo fn-tablo">
@@ -96,10 +100,10 @@ const muhasebeci = Astro.locals.rol === 'muhasebeci';
         </thead>
         <tbody>
           {eksikler.map((e) => {
-            const alis = sonAlis(e.urunId);
+            const alis = sonAlis(e.urunId, e.ilkGun);
             const guncel = finans.hbUrunler[e.urunId]?.maliyet;
             const eski = eskiKayit(e.urunId);
-            const varsayilanTarih = alis && alis.fatura.tarih <= e.ilkGun ? alis.fatura.tarih : e.ilkGun;
+            const varsayilanTarih = alis?.fatura.tarih ?? '';
             const varsayilanMaliyet = alis?.kalem.birimNet ?? guncel ?? eski;
             const varsayilanGerekce = alis ? `Alış faturası ${alis.fatura.no} (${gun(alis.fatura.tarih)}, ${tedarikci.get(alis.fatura.tedarikciId) ?? 'tedarikçi'})` : '';
             const bu = taslak && metin(taslak, 'urun') === e.urunId;
@@ -109,8 +113,8 @@ const muhasebeci = Astro.locals.rol === 'muhasebeci';
                 <td data-etiket="Eksik satış">{e.satir} satır · {e.adet} adet<br /><small>{gun(e.ilkGun)} – {gun(e.sonGun)}</small></td>
                 <td data-etiket="Ciro" class="y-sayi">{finansPara(e.gelir)}</td>
                 <td data-etiket="Öneri">
-                  {alis && <small>Son alış faturası: {alis.fatura.no} · {gun(alis.fatura.tarih)} · {finansPara(alis.kalem.birimNet)} (KDV hariç)<br /></small>}
-                  {guncel !== undefined && <small>Güncel kayıtlı maliyet: {finansPara(guncel)}<br /></small>}
+                  {alis && <small>Satış gününe uygun alış faturası: {alis.fatura.no} · {gun(alis.fatura.tarih)} · {finansPara(alis.kalem.birimNet)} (KDV hariç)<br /></small>}
+                  {guncel !== undefined && <small>Güncel kayıtlı maliyet: {finansPara(guncel)} · geçerlilik tarihini doğrulayın<br /></small>}
                   {eski !== undefined && <small>Eski sürümün belgesiz başlangıç kaydı: {finansPara(eski)} (kanıt sayılmadı)</small>}
                 </td>
                 <td data-etiket="Kayıt">

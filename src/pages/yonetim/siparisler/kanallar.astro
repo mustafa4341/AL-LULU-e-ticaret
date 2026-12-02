@@ -214,6 +214,7 @@ if (Astro.request.method === 'POST' && depoHazir) {
       const kod = String(f.get('kod') ?? '').trim();
       const satista = f.get('satista') === 'on';
       const fiyatTakip = f.get('fiyatTakip') === 'on';
+      const fiyatAlaniGonderildi = f.has('ozelFiyat');
       const ozelFiyatHam = String(f.get('ozelFiyat') ?? '').trim().replace(/\s/g, '').replace(',', '.');
       const ozelFiyat = ozelFiyatHam ? Number(ozelFiyatHam) : undefined;
       if (ozelFiyat !== undefined && (!Number.isFinite(ozelFiyat) || ozelFiyat <= 0 || ozelFiyat > 10_000_000)) {
@@ -232,8 +233,10 @@ if (Astro.request.method === 'POST' && depoHazir) {
         if (onceki?.kod && onceki.kod !== kod && (onceki.bildirilen ?? 0) > 0) {
           throw new DogrulamaHatasi(['İlan kodunu değiştirmeden önce mevcut ilanı satışa kapatın ve stok onayını bekleyin.']);
         }
-        k.urunler[urunId] = onceki?.kod === kod ? { ...onceki, kod, satista, ozelFiyat, fiyatTakip } : { kod, satista, ozelFiyat, fiyatTakip };
-        if (k.ilanlar[urunId]) k.ilanlar[urunId].fiyat = ozelFiyat;
+        // Eski form fiyat gönderebilir. Yeni eşleştirme formu merkezdeki fiyatı korur.
+        const fiyat = fiyatAlaniGonderildi ? ozelFiyat : onceki?.ozelFiyat ?? k.ilanlar[urunId]?.fiyat;
+        k.urunler[urunId] = onceki?.kod === kod ? { ...onceki, kod, satista, ozelFiyat: fiyat, fiyatTakip } : { kod, satista, ozelFiyat: fiyat, fiyatTakip };
+        if (fiyatAlaniGonderildi && k.ilanlar[urunId]) k.ilanlar[urunId].fiyat = ozelFiyat;
         a.eslesmeler[kodNormal(kod)] = urunId;
       });
       if (f.get('sonra') === 'fiyat') {
@@ -929,7 +932,9 @@ const gosterilecekEslesmeKanallari = aktifGorunum === 'trendyol' ? (['trendyol']
                             <small class="muted">Mağaza SKU: {u.sku} · Depo: {u.stok} adet</small>
                           </div>
                           <div class="sk-oneri-alt">
-                            <input class="y-girdi" name="kod" value={gorunenKod} placeholder={kanal === 'trendyol' ? 'Trendyol 13 haneli barkodu girin…' : 'Hepsiburada satıcı stok kodunu girin…'} maxlength="120" required disabled={!depoHazir || Boolean(k.bekleyenStok)} autocomplete="off" />
+                            <label class="y-alan">{kanal === 'trendyol' ? 'Trendyol barkodu' : 'Hepsiburada stok kodu'} · {u.kisaAd}
+                              <input class="y-girdi" name="kod" value={gorunenKod} placeholder={kanal === 'trendyol' ? 'Trendyol 13 haneli barkodu girin…' : 'Hepsiburada satıcı stok kodunu girin…'} maxlength="120" required disabled={!depoHazir || Boolean(k.bekleyenStok)} autocomplete="off" />
+                            </label>
                             <button class="btn btn--sepet btn--kucuk" type="submit" disabled={!depoHazir || Boolean(k.bekleyenStok)}><PIkon ad="zincir" boyut={15} />Eşleştir</button>
                           </div>
                         </form>
@@ -959,23 +964,23 @@ const gosterilecekEslesmeKanallari = aktifGorunum === 'trendyol' ? (['trendyol']
                       )}
 
                       <details class="sk-duzenle-ac">
-                        <summary class="btn btn--cizgi btn--kucuk" aria-label="Eşleştirme ve fiyat ayarları">•••</summary>
+                        <summary class="btn btn--cizgi btn--kucuk" aria-label="İlan eşleştirme ayarlarını aç">•••</summary>
                         <form method="post" class="sk-duzenle-form">
                           <input type="hidden" name="kanal" value={kanal} />
                           <input type="hidden" name="urunId" value={u.id} />
                           <input type="hidden" name="eylem" value="urun-ayari" />
                           <strong>{u.kisaAd} · {KANALLAR[kanal]} Ayarı</strong>
-                          <label class="y-alan">{kanal === 'trendyol' ? 'Trendyol barkodu (EAN)' : 'Hepsiburada satıcı stok kodu'}
+                          <label class="y-alan">{kanal === 'trendyol' ? 'Trendyol barkodu (EAN)' : 'Hepsiburada satıcı stok kodu'} · {u.kisaAd}
                             <input name="kod" value={eslesme?.kod ?? oneri ?? ''} maxlength="120" required disabled={!depoHazir || Boolean(k.bekleyenStok)} autocomplete="off" />
                           </label>
-                          <label class="y-alan">Özel kanal fiyatı (TL, boşsa {tlYaz(fiyatBilgi.site)})
-                            <input name="ozelFiyat" inputmode="decimal" value={mevcutOzelFiyat !== undefined ? String(mevcutOzelFiyat).replace('.', ',') : ''} placeholder={`Site: ${tlYaz(fiyatBilgi.site)}`} disabled={!depoHazir || Boolean(k.bekleyenStok)} autocomplete="off" />
-                          </label>
+                          <p class="y-help">
+                            {mevcutOzelFiyat !== undefined ? <>Özel fiyat · <strong>{tlYaz(mevcutOzelFiyat)}</strong></> : <>Fiyat · mağaza kuralı</>}
+                            {' · '}<a class="y-link" href={'/yonetim/fiyatlar?gorunum=' + kanal + '#f-' + encodeURIComponent(u.id)}>Fiyatı merkezde aç</a>
+                          </p>
                           <label class="y-secim"><input type="checkbox" name="satista" checked={eslesme?.satista ?? true} disabled={!depoHazir || Boolean(k.bekleyenStok)} /> Kanalda satışa açık</label>
                           <label class="y-secim"><input type="checkbox" name="fiyatTakip" checked={eslesme?.fiyatTakip ?? false} disabled={!depoHazir || Boolean(k.bekleyenStok)} /> Otomatik fiyat takibi</label>
                           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
                             <button class="btn btn--sepet btn--kucuk" type="submit" disabled={!depoHazir || Boolean(k.bekleyenStok)}>Kaydet</button>
-                            {eslesme?.kod && <button class="btn btn--cizgi btn--kucuk" type="submit" name="sonra" value="fiyat" disabled={!depoHazir || Boolean(k.bekleyenStok) || !fiyatKanallari.includes(kanal)}>Kaydet + Fiyat Gönder</button>}
                           </div>
                         </form>
                       </details>
@@ -1058,25 +1063,25 @@ const gosterilecekEslesmeKanallari = aktifGorunum === 'trendyol' ? (['trendyol']
 
 <style>
   .sk-genel-izgara { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
-  .sk-ozet-kart { display: grid; gap: 12px; align-content: space-between; margin: 0; border-top: 4px solid #a77d51; }
+  .sk-ozet-kart { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: space-between; margin: 0; border-top: 4px solid #a77d51; }
   .sk-ozet-kart--trendyol { border-top-color: #f27a1a; }
   .sk-ozet-kart--hepsiburada { border-top-color: #6b4fbb; }
-  .sk-ozet-ust { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .sk-ozet-ust { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px; }
   .sk-ozet-kimlik { display: flex; align-items: center; gap: 12px; min-width: 0; }
   .sk-ozet-kimlik > :global(.y-kanal) { flex-shrink: 0; }
   .sk-ozet-kimlik > div { min-width: 0; }
   .sk-ozet-kimlik h2 { margin: 0; font-size: 18px; }
   .sk-ozet-kimlik small { color: var(--y-muted, #6f6559); font-size: 12.5px; display: block; }
   .sk-son-esitleme { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 9px; background: #faf7f2; border: 1px solid var(--y-border, #e5dec9); color: var(--y-ink, #231f1a); text-decoration: none; font-size: 12.5px; font-weight: 500; }
-  .sk-son-esitleme span:first-child { display: inline-flex; align-items: center; gap: 6px; }
-  .sk-sayac-ikili { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .sk-son-esitleme span:first-child { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+  .sk-sayac-ikili { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .sk-sayac-kutu { display: grid; gap: 3px; padding: 12px; border-radius: 11px; background: #faf8f4; border: 1px solid var(--y-border, #e5dec9); color: inherit; text-decoration: none; }
   .sk-sayac-kutu:hover { border-color: #aa812e; background: #fff; }
   .sk-sayac-kutu.is-uyari { background: #fdf3ee; border-color: #f4cdb8; color: #9a3412; }
   .sk-sayac-kutu strong { display: inline-flex; align-items: center; gap: 6px; font-size: 21px; font-weight: 800; }
   .sk-sayac-kutu small { font-size: 12px; color: var(--y-muted, #6f6559); }
   .sk-sayac-kutu.is-uyari small { color: #9a3412; font-weight: 600; }
-  .sk-detay-btn { width: 100%; justify-content: center; }
+  .sk-detay-btn { width: 100%; justify-content: center; white-space: normal; }
   .sk-otomasyon-bant { margin-bottom: 16px; }
   .sk-otomasyon-izgara { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
   .sk-oto-kutu { display: grid; gap: 6px; align-content: start; padding: 12px; border: 1px solid var(--y-border, #e5dec9); border-radius: 11px; background: #faf8f4; cursor: pointer; }
@@ -1146,6 +1151,15 @@ const gosterilecekEslesmeKanallari = aktifGorunum === 'trendyol' ? (['trendyol']
     .sk-otomasyon-izgara { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .sk-alt-ikili { grid-template-columns: 1fr; }
     .sk-eslesme-baslik { display: none; }
-    .sk-eslesme-satir { grid-template-columns: 1fr; gap: 10px; }
+    .sk-eslesme-satir { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  }
+  @media (max-width: 520px) {
+    .sk-kaynak-hucre { grid-template-columns: auto 46px minmax(0, 1fr); }
+    .sk-kaynak-bilgi :is(strong, small) { white-space: normal; overflow-wrap: anywhere; }
+    .sk-kaynak-stok { grid-column: 2 / -1; justify-self: start; }
+    .sk-oneri-alt, .sk-durum-hucre { flex-wrap: wrap; }
+    .sk-oneri-alt > .y-alan { flex: 1 1 100%; min-width: 0; }
+    .sk-duzenle-ac[open] { flex: 1 1 100%; min-width: 0; }
+    .sk-duzenle-form { position: static; width: 100%; margin-top: 6px; box-shadow: none; }
   }
 </style>

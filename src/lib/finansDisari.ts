@@ -1,5 +1,5 @@
 import { aralikta, belgeGecerli, finansGunu, hakEdis, hbIsaretli, hbKayitGunu, raporla, type Finans, type Gider } from './finans';
-import { KANALLAR, PY_DURUM_ADLARI, satisMi, satisTutari, type PazaryeriSiparisi } from './pazaryeri';
+import { KANALLAR, PY_DURUM_ADLARI, satisMi, satisTutari, testKaydiMi, type PazaryeriSiparisi } from './pazaryeri';
 import { HB_GRUPLAR, hbGrubu, odendi } from './hepsiburadaFinans';
 import { BELGE_DURUMLARI, BELGE_TURLERI, GIDER_KATEGORILERI } from './finans';
 import { SIPARIS_DURUM_ADLARI } from './sema';
@@ -9,7 +9,7 @@ import type { Siparis } from './sema';
 import { iadeEdildi } from './siparisAkisi';
 import { odemeEtiketi } from './yonetimRapor';
 import { TRENDYOL_BASLIK } from './trendyolDosya';
-import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, defterToplami, faaliyetOzeti, urunKarliligi, type DefterKanali, type DefterSatiri } from './satisDefteri';
+import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, defterToplami, faaliyetOzeti, karGosterilebilir, urunKarliligi, type DefterKanali, type DefterSatiri } from './satisDefteri';
 import { CETELE_TUR_ADLARI, cariHesaplar, ceteleHareketleri, kdvTablosu } from './onMuhasebe';
 import { TAHSILAT_KANALLARI } from './finans';
 import type { Magaza } from './sema';
@@ -240,7 +240,7 @@ export const muhasebeTablolari = (
 ) => {
   const r = raporla(f, siparisler, bas, son, pazaryeri);
   const pySatirlari = pazaryeri
-    .filter((s) => !Number.isNaN(Date.parse(s.tarih)) && aralikta(finansGunu(Date.parse(s.tarih)), bas, son))
+    .filter((s) => !testKaydiMi(s) && !Number.isNaN(Date.parse(s.tarih)) && aralikta(finansGunu(Date.parse(s.tarih)), bas, son))
     .sort((a, b) => a.tarih.localeCompare(b.tarih))
     .map((s) => [KANALLAR[s.kanal], s.siparisNo, s.paketNo ?? '', saat.format(new Date(s.tarih)), PY_DURUM_ADLARI[s.durum],
       s.kalemler.map((k) => `${k.adet} × ${k.ad}`).join('; '), s.kalemler.reduce((t, k) => t + k.adet, 0),
@@ -250,9 +250,10 @@ export const muhasebeTablolari = (
   const odemeTarihi = (s: Siparis) => s.gecmis.find((e) => e.durum === 'odendi')?.tarih;
   const aylik = aylar(bas, son).map((a) => {
     const x = faaliyetOzeti(defter.filter((r) => r.gun >= a.bas && r.gun <= a.son), kanal ? [] : f.giderler, a.bas, a.son);
+    const karVar = karGosterilebilir(x);
     // Döküm satırda tutsun (denetim F-04): KDV hariç gelir − eksik bilgili satışlar − maliyet − kesinti = ürün satış kârı
-    return [a.ad, a.bas, a.son, x.siparis, x.adet, tl(x.musteriOdedigi), tl(x.kdvHaricGelir), tl(x.eksikGelir), tl(x.karliMaliyet), tl(x.karliKesinti), tl(x.netKar), yuzde(x.marj),
-      kanal ? '' : tl(x.faaliyetGideri), kanal ? '' : tl(x.faaliyetKari), tl(x.stopaj), x.eksikSatir, x.tahminiSatir,
+    return [a.ad, a.bas, a.son, x.siparis, x.adet, tl(x.musteriOdedigi), tl(x.kdvHaricGelir), tl(x.eksikGelir), tl(x.karliMaliyet), tl(x.karliKesinti), karVar ? tl(x.netKar) : '', yuzde(x.marj),
+      kanal ? '' : tl(x.faaliyetGideri), kanal || !karVar ? '' : tl(x.faaliyetKari), tl(x.stopaj), x.eksikSatir, x.tahminiSatir,
       [kanal ? 'Yalnız ' + DEFTER_KANAL_ADLARI[kanal] + '; genel giderler kanala dağıtılmaz' : '',
         x.eksikSatir ? x.eksikSatir + ' satırda maliyet/komisyon eksik: kâr bu satırlar olmadan' : x.tahminiSatir ? 'Ekstresi gelmeyen satışlar tahmini' : ''].filter(Boolean).join(' · ')];
   });
