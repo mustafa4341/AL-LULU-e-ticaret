@@ -345,6 +345,8 @@ try {
     const paytr = await vite.ssrLoadModule('/src/lib/paytr.ts');
     const env = { ...HB, ...TY, SMTP_HOST: 'smtp.x', SMTP_PAROLA: 'x', PAYTR_MOD: 'canli', PAYTR_MERCHANT_ID: '1', PAYTR_MERCHANT_KEY: 'k', PAYTR_MERCHANT_SALT: 's', PAYTR_SITE_URL: 'https://ornek.com' };
     await ortamla(env, () => { assert.equal(altyapi.epostaBagli(), true); assert.ok(paytr.paytrAyari()); });
+    await ortamla({ ...env, VERCEL_ENV: 'preview' }, () => assert.equal(paytr.paytrAyari(), null, 'önizleme gerçek tahsilat başlatamaz'));
+    await ortamla({ ...env, VERCEL_ENV: 'production' }, () => assert.ok(paytr.paytrAyari()));
     await ortamla({ ...env, DIS_SERVISLER_KAPALI: '1' }, () => {
       assert.equal(altyapi.epostaBagli(), false);
       assert.equal(paytr.paytrAyari(), null);

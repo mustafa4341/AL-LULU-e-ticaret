@@ -12,6 +12,8 @@ export function paytrAyari() {
   const mod = ayar('PAYTR_MOD');
   if (mod !== 'test' && mod !== 'canli') return null;
   if (ayar('DIS_SERVISLER_KAPALI') === '1') return null; // geri yükleme/test kopyası ödeme başlatmaz
+  // Önizleme/geliştirme dağıtımı gerçek kart tahsilatı başlatamaz (QA02-006)
+  if (mod === 'canli' && process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') return null;
   const id = ayar('PAYTR_MERCHANT_ID');
   const key = ayar('PAYTR_MERCHANT_KEY');
   const salt = ayar('PAYTR_MERCHANT_SALT');
