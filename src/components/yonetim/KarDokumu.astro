@@ -4,17 +4,10 @@
  * Finans Özeti (ay hesabı) ve Muhasebe Raporu sekmesi aynı bileşeni kullanır; İş Merkezi, Satış ve Kârlılık
  * ekranı ve Excel ile aynı sonucu verir. Tutarlar kuruş.
  */
-import { finansPara, GIDER_KATEGORILERI, type Gider } from '../../lib/finans';
-import { DEFTER_KANAL_ADLARI, karGosterilebilir, type DefterKanali, type faaliyetOzeti } from '../../lib/satisDefteri';
+import { finansPara, GIDER_KATEGORILERI } from '../../lib/finans';
+import type { KarDokumuVerisi } from '../../lib/finansPanel';
+import { DEFTER_KANAL_ADLARI, karGosterilebilir, type DefterKanali } from '../../lib/satisDefteri';
 
-export type KarDokumuVerisi = ReturnType<typeof faaliyetOzeti> & {
-  /** Müşterinin ödediği (KDV dahil) kanal kırılımı */
-  kanallar: Partial<Record<DefterKanali, number>>;
-  /** Kâr düşen giderlerin kategori kırılımı (KDV hariç) */
-  giderKategori: [Gider['kategori'], number][];
-  // eksikGelir, karliMaliyet, karliKesinti satış defterinin kendi toplamından gelir (defterToplami):
-  // gelir − eksik − maliyet − kesinti = ürün kârı
-};
 interface Props { veri: KarDokumuVerisi; karlilikHref: string }
 const { veri: v, karlilikHref } = Astro.props;
 const karVar = karGosterilebilir(v);
@@ -35,6 +28,7 @@ const kesintiNotu = 'KDV hariç' + (v.tahminiSatir > 0 ? ' · ' + v.tahminiSatir
   {v.eksikSatir > 0 && <div class="eksi"><dt>Maliyeti veya komisyonu eksik satışlar <small>{v.eksikSatir} satır · bilgisi tamamlanınca kâra katılır</small></dt><dd>{eksi(v.eksikGelir)}</dd></div>}
   <div class="eksi"><dt>Satılan ürünlerin alış maliyeti <small>satış anındaki maliyetle</small></dt><dd>{eksi(v.karliMaliyet)}</dd></div>
   <div class="eksi"><dt>Komisyon, kargo ve hizmet kesintileri <small>{kesintiNotu}</small></dt><dd>{eksi(v.karliKesinti)}</dd></div>
+  {([['Komisyon', v.karliKomisyon], ['Kargo', v.karliKargo], ['Hizmet ve işlem bedeli', v.karliHizmet]] as const).filter(([, n]) => n !== 0).map(([ad, n]) => <div class="alt"><dt>{ad}</dt><dd>{eksi(n)}</dd></div>)}
   <div class="ara"><dt>Ürün kârı</dt><dd>{karVar ? isaretli(v.netKar) : '—'}</dd></div>
   <div class="eksi"><dt>Giderler <small>reklam, koli, iade kargosu, diğer · KDV hariç</small></dt><dd>{eksi(v.faaliyetGideri)}</dd></div>
   {v.giderKategori.map(([k, n]) => <div class="alt"><dt>{GIDER_KATEGORILERI[k]}</dt><dd>−{finansPara(n)}</dd></div>)}

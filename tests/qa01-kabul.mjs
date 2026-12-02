@@ -45,6 +45,27 @@ try {
   const disari = await vite.ssrLoadModule('/src/lib/finansDisari.ts');
   const arsiv = await vite.ssrLoadModule('/src/lib/finansArsiv.ts');
 
+  await test('Rapor filtresi eşit tarihleri kabul eder ve geçersiz kapsamı reddeder', () => {
+    const secim = (query) => F.finansRaporSecimi(new URLSearchParams(query));
+    for (const gun of ['2024-02-29', '2026-01-01', '2026-11-30', '2026-12-31']) {
+      const sonuc = secim('baslangic=' + gun + '&bitis=' + gun + '&kanal=hepsiburada');
+      assert.deepEqual(sonuc.hatalar, []);
+      assert.equal(sonuc.bas, gun);
+      assert.equal(sonuc.son, gun);
+      assert.equal(sonuc.kanal, 'hepsiburada');
+    }
+    for (const query of [
+      'baslangic=2026-12-01&bitis=2026-11-30',
+      'baslangic=2026-02-29&bitis=2026-03-01',
+      'baslangic=&bitis=2026-11-30',
+      'baslangic=30/11/2026&bitis=2026-11-30',
+      'kanal=gecersiz',
+    ]) assert(secim(query).hatalar.length, query);
+    const ters = secim('baslangic=2026-12-01&bitis=2026-11-30');
+    assert.equal(ters.bas, '2026-12-01');
+    assert.equal(ters.son, '2026-11-30');
+  });
+
   const T = '2026-11-30T20:59:59.000Z'; // 30.11.2026 23:59:59 İstanbul
   const SONRA = '2026-11-30T21:00:00.000Z'; // 01.12.2026 00:00 İstanbul
   const magaza = { urunler: [{ id: 'u1', marka: 'QA', kisaAd: 'Sentetik', kategoriler: [] }, { id: 'u2', marka: 'QA', kisaAd: 'İkinci', kategoriler: [] }], setler: [] };
@@ -274,6 +295,27 @@ try {
     const rows = def(f, [], [s]);
     assert.deepEqual(rows.map((r) => [r.tur, r.gun]).sort(), [['iade', '2026-12-01'], ['iade-kaybi', '2026-12-01'], ['satis', '2026-11-30']]);
     assert.equal(rows.reduce((t, r) => t + r.musteriOdedigi, 0), 0);
+  });
+
+  await test('Tüm kanallar muhasebe dosyası gerçek siparişi içerir, açık SIT kaydını dışarıda tutar', () => {
+    const gercek = { ...py({ kanal: 'hepsiburada', paketNo: 'qa-hb-gercek' }), ortam: 'canli', siparisNo: 'QA-HB-GERCEK' };
+    const sit = { ...py({ kanal: 'hepsiburada', paketNo: 'qa-hb-sit' }), ortam: 'test', siparisNo: 'QA-HB-SIT' };
+    const tablolar = disari.muhasebeTablolari(fin(), [], '2026-11-01', '2026-11-30', [gercek, sit]);
+    const pazar = tablolar.find((x) => x.kod === 'pazaryeri').satirlar;
+    assert(pazar.some((s) => s.includes('QA-HB-GERCEK')));
+    assert(!pazar.some((s) => s.includes('QA-HB-SIT')));
+    assert.equal(pazar.length, 2);
+  });
+
+  await test('Maliyeti eksik tek satışın aylık kârı Excel’de boş, satış geliri dolu kalır', () => {
+    const f = fin({ maliyetGecmisi: {} });
+    const w = web();
+    const d = def(f, [], [w]);
+    const t = disari.muhasebeTablolari(f, [w], '2026-11-01', '2026-11-30', [], d);
+    const aylik = t.find((x) => x.kod === 'aylik').satirlar;
+    assert(aylik[1][aylik[0].indexOf('Müşterinin ödediği (TL, KDV dahil)')] > 0);
+    assert.equal(aylik[1][aylik[0].indexOf('Ürün satış kârı (TL)')], '');
+    assert.equal(aylik[1][aylik[0].indexOf('Faaliyet kârı (TL)')], '');
   });
 
   // ─────────────── P1-03 Kanal filtresi ───────────────

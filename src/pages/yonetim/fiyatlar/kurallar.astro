@@ -1,0 +1,158 @@
+---
+import Yonetim from '../../../layouts/Yonetim.astro';
+import FiyatSekmeleri from '../../../components/yonetim/FiyatSekmeleri.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import { formatTL } from '../../../lib/fiyat';
+import { paraOku } from '../../../lib/finans';
+import { finansOku, hbAyarKaydet, onMuhasebeAyarKaydet } from '../../../lib/finansDepo';
+import { metin } from '../../../lib/form';
+import { tlKurus, yuzdeBp } from '../../../lib/hbPanelHesap';
+import { KARGO_FIRMALARI } from '../../../lib/hepsiburadaTarife';
+import { kanalApiHazir, kanalHatalari, kanalIslemi } from '../../../lib/kanalPanel';
+import { magazaOku } from '../../../lib/depo';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalHedefFiyati } from '../../../lib/pazaryeri';
+import { envanterAyarlariOku, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
+import { fiyatDegisimleriListesi } from '../../../lib/urunIslem';
+import { yTarih } from '../../../lib/yonetimRapor';
+
+/**
+ * Fiyat kuralları ve kesintiler: kanalın genel fiyat kuralı, otomatik fiyat takibi, kâr hesabında kullanılan komisyon/kargo
+ * ayarları ve fiyat geçmişi. Tek tek fiyat değiştirme Fiyat tablosundadır.
+ */
+const q = Astro.url.searchParams;
+const hatalar: string[] = [];
+const [depoHazir, magaza] = await Promise.all([pazaryeriHazirMi(), magazaOku()]);
+let ayar = bosAyarlar();
+try { ayar = await envanterAyarlariOku(); } catch { hatalar.push('Kanal ayarları okunamadı.'); }
+
+if (Astro.request.method === 'POST') {
+  const f = await Astro.request.formData();
+  const eylem = metin(f, 'eylem');
+  try {
+    if (eylem === 'hb-ayar') {
+      const stopaj = yuzdeBp(metin(f, 'stopaj'));
+      if (stopaj === undefined || Number.isNaN(stopaj) || stopaj < 0 || stopaj > 1000) throw new Error('Stopaj oranını % olarak girin (ör. 1).');
+      const firma = metin(f, 'kargoFirmasi');
+      if (firma && !KARGO_FIRMALARI.some((k) => k.kod === firma)) throw new Error('Kargo firmasını listeden seçin.');
+      await hbAyarKaydet({ kargoFirmasi: firma, islemBedeli: tlKurus(metin(f, 'islemBedeli')) ?? 0, hizmetBedeli: tlKurus(metin(f, 'hizmetBedeli')) ?? 0, stopajBp: stopaj });
+      return Astro.redirect(YOL.fiyatKurallari + '?ok=' + encodeURIComponent('Kargo, hizmet ve stopaj ayarları kaydedildi.') + '#kesintiler', 303);
+    }
+    if (eylem === 'web-ayar') {
+      const oranHam = metin(f, 'posOran').replace(',', '.');
+      const oran = oranHam ? Number(oranHam) : undefined;
+      if (oran !== undefined && (!Number.isFinite(oran) || oran < 0 || oran > 20)) throw new Error('POS komisyon oranı %0 ile %20 arasında olmalı.');
+      const hedefHam = metin(f, 'hedefMarj').replace(',', '.');
+      const hedef = hedefHam ? Number(hedefHam) : 10;
+      if (!Number.isFinite(hedef) || hedef < 0 || hedef > 90) throw new Error('Hedef marj %0 ile %90 arasında olmalı.');
+      const sabitHam = metin(f, 'posSabit');
+      await onMuhasebeAyarKaydet({ posOranBp: oran === undefined ? undefined : Math.round(oran * 100), posSabit: sabitHam ? paraOku(sabitHam) : 0, hedefMarjBp: Math.round(hedef * 100) });
+      return Astro.redirect(YOL.fiyatKurallari + '?ok=' + encodeURIComponent('Kart komisyonu ve hedef kâr kaydedildi.') + '#kesintiler', 303);
+    }
+    if (!depoHazir) throw new Error('Kanal ayarları kullanılamıyor. Veritabanı bağlantısını kontrol edin.');
+    return Astro.redirect(await kanalIslemi(f, { ayar, magaza, siteAdresi: import.meta.env.SITE }), 303);
+  } catch (e) {
+    hatalar.push(...(['hb-ayar', 'web-ayar'].includes(eylem) ? [e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.'] : kanalHatalari(e)));
+  }
+}
+
+const finans = await finansOku();
+const hb = finans.hbAyar;
+const on = finans.onMuhasebe;
+const tl = (k: number) => (k / 100).toFixed(2).replace('.', ',');
+const yuzde = (bp?: number) => bp === undefined ? '' : (bp / 100).toLocaleString('tr-TR');
+const tlYaz = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
+const bagli = (k: (typeof KANAL_LISTESI)[number]) => magaza.urunler.filter((u) => ayar.kanallar[k].urunler[u.id]?.kod).sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
+const gecmis = fiyatDegisimleriListesi(magaza).slice(0, 40);
+const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
+---
+<Yonetim baslik="Fiyat Kuralları ve Kesintiler" altBaslik="Kanalın genel fiyat kuralı, otomatik takip ve kâr hesabında kullanılan kesintiler." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
+  <FiyatSekmeleri aktif="kurallar" />
+
+  <div class="y-iki-sutun">
+    <section class="y-kart" id="fiyatlar">
+      <div class="y-kart__bas"><div><h2><PIkon ad="etiket" /> Kanal fiyat kuralı</h2><p class="y-kart__alt">Ürüne özel fiyat girilmediyse kanal fiyatı, web fiyatına bu kural uygulanarak bulunur.</p></div></div>
+      <form method="post" class="y-izgara">
+        <input type="hidden" name="eylem" value="fiyat-kurali" />
+        {KANAL_LISTESI.map((k) => <fieldset class="fk-kural">
+          <legend><KanalLogo kanal={k} boyut="kucuk" /> {KANALLAR[k]}</legend>
+          <div class="y-izgara y-izgara--2">
+            <label class="y-alan">Yüzde fark (%)<input name={KURAL[k] + '_yuzde'} inputmode="decimal" value={ayar.kanallar[k].fiyatKurali.yuzde} disabled={!depoHazir} /></label>
+            <label class="y-alan">Ek tutar (TL)<input name={KURAL[k] + '_ekTL'} inputmode="decimal" value={ayar.kanallar[k].fiyatKurali.ekTL} disabled={!depoHazir} /></label>
+          </div>
+          <label class="y-secim"><input type="checkbox" name={KURAL[k] + '_yuvarla'} checked={ayar.kanallar[k].fiyatKurali.yuvarla} disabled={!depoHazir} /> Sonucu ,90 TL’ye yuvarla</label>
+        </fieldset>)}
+        <label class="y-secim"><input type="checkbox" name="otoFiyat" checked={ayar.otomasyon.otoFiyat} disabled={!depoHazir} /> Takibi açık ürünlerin fiyatını 5 dakikada bir hedefte tut (zararına düşüş onaya bırakılır)</label>
+        <button class="btn btn--sepet" type="submit" disabled={!depoHazir}>Kuralları kaydet</button>
+      </form>
+    </section>
+
+    <section class="y-kart" id="kesintiler">
+      <div class="y-kart__bas"><div><h2><PIkon ad="yuzde" /> Kâr hesabındaki kesintiler</h2><p class="y-kart__alt">Pazaryeri komisyonları kanaldan okunur; burada yalnız sabit kalemler vardır.</p></div></div>
+      <form method="post" class="y-izgara">
+        <input type="hidden" name="eylem" value="hb-ayar" />
+        <label class="y-alan">Kargo firması (desi tarifesi)<select name="kargoFirmasi" required><option value="">Seçin</option>{KARGO_FIRMALARI.map((k) => <option value={k.kod} selected={k.kod === hb.kargoFirmasi}>{k.ad}</option>)}</select></label>
+        <div class="y-izgara y-izgara--2">
+          <label class="y-alan">Hepsiburada işlem bedeli (TL, KDV hariç)<input name="islemBedeli" inputmode="decimal" value={tl(hb.islemBedeli)} /></label>
+          <label class="y-alan">Hepsiburada hizmet bedeli (TL, KDV hariç)<input name="hizmetBedeli" inputmode="decimal" value={tl(hb.hizmetBedeli)} /></label>
+        </div>
+        <label class="y-alan">E-ticaret stopajı (%)<input name="stopaj" inputmode="decimal" value={yuzde(hb.stopajBp)} /></label>
+        <button class="btn btn--cizgi" type="submit">Kargo ve hizmeti kaydet</button>
+      </form>
+      <hr class="fk-ayrac" />
+      <form method="post" class="y-izgara">
+        <input type="hidden" name="eylem" value="web-ayar" />
+        <div class="y-izgara y-izgara--2">
+          <label class="y-alan">PayTR kart komisyonu (%)<input name="posOran" inputmode="decimal" placeholder="Ör. 2,49" value={yuzde(on.posOranBp)} /></label>
+          <label class="y-alan">İşlem başı sabit ücret (TL)<input name="posSabit" inputmode="decimal" placeholder="0,00" value={on.posSabit ? tl(on.posSabit) : ''} /></label>
+        </div>
+        <label class="y-alan">Hedef kâr marjı (%)<input name="hedefMarj" inputmode="decimal" value={yuzde(on.hedefMarjBp)} /><small class="muted">Fiyat tablosundaki “hedef kâr fiyatı” ve düşük marj uyarısı bununla hesaplanır.</small></label>
+        <button class="btn btn--cizgi" type="submit">Kart komisyonu ve hedefi kaydet</button>
+      </form>
+    </section>
+  </div>
+
+  <section class="y-kart" id="takip">
+    <div class="y-kart__bas"><div><h2><PIkon ad="yenile" /> Otomatik fiyat takibi</h2><p class="y-kart__alt">Takibi açık ürünün kanal fiyatı hedefle aynı tutulur: ürüne özel fiyat, yoksa kanal kuralı, yoksa web fiyatı.</p></div>
+      <form method="post"><button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="fiyat-esitle" disabled={!depoHazir || !KANAL_LISTESI.some(kanalApiHazir)}>Takiptekileri şimdi gönder</button></form></div>
+    {KANAL_LISTESI.map((k) => {
+      const liste = bagli(k);
+      return <details class="y-aciklama" open={liste.some((u) => ayar.kanallar[k].urunler[u.id]?.fiyatTakip)}>
+        <summary>{KANALLAR[k]} · {liste.filter((u) => ayar.kanallar[k].urunler[u.id]?.fiyatTakip).length} takipte / {liste.length} eşleşen</summary>
+        {liste.length ? <form method="post">
+          <input type="hidden" name="eylem" value="toplu-fiyat" /><input type="hidden" name="kanal" value={k} />
+          <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+            <thead>
+              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Ürün</th><th colspan="2" class={k === 'trendyol' ? 'bolge--ty' : 'bolge--hb'}><KanalLogo kanal={k} boyut="kucuk" />{KANALLAR[k]} fiyatı</th><th class="bolge--islem">Takip</th></tr>
+              <tr><th>Seç</th><th>Ürün</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Hedef fiyat</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Kanaldaki fiyat</th><th class="bolge--islem">Otomatik takip</th></tr>
+            </thead>
+            <tbody>{liste.map((u) => { const e = ayar.kanallar[k].urunler[u.id]!; return <tr>
+              <td data-etiket="Seç"><input type="checkbox" name="secili" value={u.id} aria-label={`${u.kisaAd} seç`} /></td>
+              <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk" href={`${YOL.fiyatlar}?gorunum=${k}#f-${encodeURIComponent(u.id)}`} /></td>
+              <td data-etiket="Hedef fiyat" class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}><strong class="y-tutar">{tlYaz(kanalHedefFiyati(u, ayar.kanallar[k]).hedef)}</strong></td>
+              <td data-etiket="Kanaldaki fiyat" class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>{tlYaz(e.kanalFiyat)}</td>
+              <td data-etiket="Takip" class="bolge--islem"><span class:list={['y-chip', e.fiyatTakip ? 'y-chip--yesil' : 'y-chip--gri']}>{e.fiyatTakip ? 'Açık' : 'Kapalı'}</span></td>
+            </tr>; })}</tbody>
+          </table></div>
+          <div class="y-ust-aksiyonlar" style="margin-top:10px">
+            <button class="btn btn--sepet btn--kucuk" type="submit" name="islem" value="gonder" disabled={!depoHazir || !kanalApiHazir(k)} data-onayla={`Seçilen ürünlerin fiyatı ${KANALLAR[k]}’a gönderilsin mi? Fiyat canlıda değişir.`}>Seçilenlerin fiyatını gönder</button>
+            <button class="btn btn--cizgi btn--kucuk" type="submit" name="islem" value="takip-ac" disabled={!depoHazir}>Takibi aç</button>
+            <button class="btn btn--cizgi btn--kucuk" type="submit" name="islem" value="takip-kapat" disabled={!depoHazir}>Takibi kapat</button>
+          </div>
+        </form> : <p class="y-help">Eşleşen ürün yok. <a class="y-link" href={YOL.eslestirme + '?kanal=' + k}>Ürün eşleştirme</a></p>}
+      </details>;
+    })}
+  </section>
+
+  <details class="y-kart" id="fiyat-gecmisi">
+    <summary>Web fiyat geçmişi ({gecmis.length})</summary>
+    {gecmis.length ? <ul class="y-is-listesi" style="margin-top:10px">{gecmis.map((g) => <li><UrunHucre urun={magaza.urunler.find((u) => u.id === g.urunId)} ad={magaza.urunler.some((u) => u.id === g.urunId) ? undefined : g.urunAd} boyut="kucuk" href={null}><small>{yTarih.format(new Date(g.tarih))}</small></UrunHucre><span>{g.eskiFiyat ? <><s class="muted">{formatTL(g.eskiFiyat)}</s> → </> : ''}<strong>{formatTL(g.yeniFiyat)}</strong></span></li>)}</ul> : <p class="y-bos">Fiyat değişikliği kaydı yok.</p>}
+  </details>
+</Yonetim>
+<style>
+  .fk-kural { border: 1px solid var(--y-border); border-radius: 12px; padding: 10px 14px; display: grid; gap: 8px; margin: 0; }
+  .fk-kural legend { font-weight: 700; padding: 0 6px; }
+  .fk-ayrac { border: 0; border-top: 1px solid var(--y-border); margin: 16px 0; }
+</style>

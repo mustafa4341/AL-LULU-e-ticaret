@@ -3,6 +3,7 @@ import { siparisleriOku } from '../../../lib/depo';
 import { alisEki, belgeAyarKaydet, belgeGonderildi, belgeHazirla, belgeOku, belgeOnizle, finansOku, giderEki } from '../../../lib/finansDepo';
 import { dosyaYaniti } from '../../../lib/finansDisari';
 import { siparisTuru, type BelgeTuru } from '../../../lib/finans';
+import { koliBelgeleriYolu } from '../../../lib/panelNavigasyon';
 import { metin } from '../../../lib/form';
 import { zipOlustur } from '../../../lib/finansArsiv';
 import { onayliSatis } from '../../../lib/yonetimRapor';
@@ -58,13 +59,13 @@ export const POST: APIRoute = async ({ request, redirect, url }) => {
   const f = await request.formData();
   const islem = metin(f, 'islem');
   const geri = URL.parse(metin(f, 'geri'), url.origin);
-  const hedef = geri?.origin === url.origin && geri.pathname.startsWith('/yonetim/') ? geri.pathname + geri.search : '/yonetim/finans?sekme=belgeler';
+  const hedef = geri?.origin === url.origin && geri.pathname.startsWith('/yonetim/') ? geri.pathname + geri.search : koliBelgeleriYolu;
   const bildir = (mesaj: string, hata = false) => {
     const u = new URL(hedef, url.origin);
     u.searchParams.delete('ok');
     u.searchParams.delete('hata');
     u.searchParams.set(hata ? 'hata' : 'ok', mesaj);
-    const hash = geri?.origin === url.origin && geri.hash ? geri.hash : (u.pathname.startsWith('/yonetim/siparisler/') ? '#belgeler' : '');
+    const hash = geri?.origin === url.origin && geri.hash ? geri.hash : (u.pathname !== koliBelgeleriYolu && u.pathname.startsWith('/yonetim/siparisler/') ? '#belgeler' : '');
     return redirect(u.pathname + u.search + hash, 303);
   };
   try {

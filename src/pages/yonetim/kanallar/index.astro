@@ -1,0 +1,141 @@
+---
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import { KANALLAR, KANAL_LISTESI } from '../../../lib/pazaryeri';
+import { BAGLANTI_ADI, kanalHatalari, kanalIslemi, kanalPanelVerisi, stokYazmaAcik, zamanlayiciAcik } from '../../../lib/kanalPanel';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { yTarih } from '../../../lib/yonetimRapor';
+
+/** Kanal durumu: üç kanalın bağlantısı, son eşitlemesi ve bekleyen işleri. Eşleştirme, ilan ve fiyat kendi ekranlarındadır. */
+const q = Astro.url.searchParams;
+const hatalar: string[] = [];
+let v = await kanalPanelVerisi(hatalar);
+if (Astro.request.method === 'POST') {
+  try {
+    if (!v.depoHazir) throw new Error('depo');
+    return Astro.redirect(await kanalIslemi(await Astro.request.formData(), { ayar: v.ayar, magaza: v.magaza, siteAdresi: import.meta.env.SITE }), 303);
+  } catch (e) {
+    hatalar.push(...kanalHatalari(e));
+    v = await kanalPanelVerisi([]);
+  }
+}
+const { depoHazir, magaza, urunler, webDurum } = v;
+const zaman = (t?: string) => t ? yTarih.format(new Date(t)) : 'Henüz yok';
+const sayi = (n?: number) => n === undefined ? '—' : String(n);
+const yerelSaat = (t?: string) => t ? new Date(Date.parse(t) + 3 * 3600e3).toISOString().slice(0, 16) : '';
+const acikKanal = q.get('kanal');
+const SATICI_PANELI = { trendyol: 'https://partner.trendyol.com/', hepsiburada: 'https://merchant.hepsiburada.com/' } as const;
+const API_YARDIM = {
+  trendyol: 'Satıcı panelinde Hesap Bilgilerim → Entegrasyon Bilgileri. Satıcı ID, API Key ve API Secret Vercel ortam ayarlarına girilir.',
+  hepsiburada: 'Satıcı panelinden kendi yazılımınız için entegrasyon erişimi istenir. Merchant ID, kullanıcı adı, parola ve User-Agent Vercel ortam ayarlarına girilir.',
+} as const;
+const yazmaAcik = stokYazmaAcik();
+const zamanlayici = zamanlayiciAcik();
+---
+<Yonetim baslik="Kanal Durumu" altBaslik="Web sitesi, Trendyol ve Hepsiburada bağlantısı, son eşitleme ve bekleyen işler." basari={q.get('ok')} {hatalar} genis>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    {depoHazir && v.ayarliKanal && <form method="post"><button class="btn btn--sepet" name="eylem" value="senkron" type="submit"><PIkon ad="yenile" boyut={18} />Şimdi eşitle</button></form>}
+  </div>
+  {!depoHazir && <p class="y-uyari" role="status">Kanal ayarları okunamıyor. Veritabanı bağlantısını <a class="y-link" href={YOL.servisKontrol}>Servis kontrolü</a>nden sınayın.</p>}
+
+  <div class="kd-izgara">
+    <section class="y-kart kd-kart kd-kart--web">
+      <header><KanalLogo kanal="web" boyut="buyuk" /><div><h2>Web sitesi</h2><small>{magaza.site.url.replace(/^https?:\/\//, '')}</small></div>
+        <span class:list={['y-chip', 'y-chip--nokta', magaza.site.tadilat.aktif ? 'y-chip--turuncu' : 'y-chip--yesil']}>{magaza.site.tadilat.aktif ? 'Bakımda' : 'Yayında'}</span></header>
+      <div class="kd-kutular">
+        <a href="/yonetim/siparisler?kanal=web&durum=islem"><small>Bekleyen sipariş</small><strong>{webDurum.hazirlanacak === undefined ? '—' : webDurum.hazirlanacak + (webDurum.kargolanacak ?? 0)}</strong></a>
+        <a href="/yonetim/urunler"><small>Yayındaki ürün</small><strong>{urunler.filter((u) => u.durum === 'yayinda').length}<i> / {urunler.length}</i></strong></a>
+        <a href="/yonetim/siparisler?kanal=web&durum=islem"><small>Stoğu ayrılamayan</small><strong class:list={{ 'y-yazi-kirmizi': !!webDurum.stokEksik }}>{sayi(webDurum.stokEksik)}</strong></a>
+        <a href="/yonetim/urunler/stok"><small>Depodaki adet</small><strong>{urunler.reduce((t, u) => t + u.stok, 0)}</strong></a>
+      </div>
+      <dl>
+        <div><dt>Stok düşümü</dt><dd><span class="y-chip y-chip--yesil">Anlık, ortak depo</span></dd></div>
+        <div><dt>Sipariş alımı</dt><dd><span class:list={['y-chip', magaza.site.tadilat.aktif ? 'y-chip--turuncu' : 'y-chip--yesil']}>{magaza.site.tadilat.aktif ? 'Bakımda, kapalı' : 'Açık'}</span></dd></div>
+        <div><dt>Ücretsiz kargo sınırı</dt><dd>{magaza.site.kargo.ucretsizEsik.toLocaleString('tr-TR')} TL</dd></div>
+      </dl>
+      <div class="kd-kisayol"><a class="btn btn--cizgi btn--kucuk" href="/yonetim/siparisler?kanal=web">Siparişler</a><a class="btn btn--cizgi btn--kucuk" href="/yonetim/site-duzeni">Mağaza görünümü</a><a class="btn btn--cizgi btn--kucuk" href="/yonetim/ayarlar?bolum=kargo">Kargo ayarı</a></div>
+    </section>
+
+    {KANAL_LISTESI.map((kanal) => {
+      const d = v.durum(kanal);
+      const k = d.k;
+      const otomatik = d.bulutBagli ? (d.gecikti ? 'Gecikiyor' : 'Çalışıyor') : !d.apiHazir || !k.stokBaslangic ? 'Kurulum bekliyor' : !zamanlayici ? 'Kapalı' : !k.sonOtomatikApi ? 'İlk çalışma bekleniyor' : d.gecikti ? 'Gecikiyor' : 'Çalışıyor';
+      const stok = d.bulutBagli ? (k.bekleyenStok ? 'Kanal onayı bekleniyor' : 'Otomatik') : !d.apiHazir || !k.stokBaslangic ? 'Kurulum bekliyor' : !yazmaAcik ? 'Elle' : k.bekleyenStok ? 'Kanal onayı bekleniyor' : 'Otomatik';
+      return (
+        <section class:list={['y-kart', 'kd-kart', 'kd-kart--' + kanal]} id={kanal}>
+          <header><KanalLogo kanal={kanal} boyut="buyuk" /><div><h2>{KANALLAR[kanal]}</h2><small>{d.bulutBagli ? 'Canlı sunucuda bağlı' : BAGLANTI_ADI[d.api]}</small></div>
+            <span class={'y-chip y-chip--nokta y-chip--' + d.renk}>{d.ad}</span></header>
+          {(k.sonApiHata || d.stokHata || d.neden) && <p class="y-uyari" role="alert">{k.sonApiHata ?? d.stokHata ?? d.neden} <a class="y-link" href={YOL.senkron}>Hataları aç</a></p>}
+          <div class="kd-kutular">
+            <a href={`/yonetim/siparisler?kanal=${kanal}&durum=islem`}><small>Bekleyen sipariş</small><strong>{sayi(d.bekleyenSiparis)}</strong></a>
+            <a href={YOL.eslestirme + '?kanal=' + kanal}><small>Eşleşen ürün</small><strong>{d.bagli.length}<i> / {urunler.length}</i></strong><span class="y-cubuk"><i style={`width:${urunler.length ? Math.round(d.bagli.length / urunler.length * 100) : 0}%`}></i></span></a>
+            <a href={YOL.eslestirme + '?kanal=' + kanal + '&filtre=bekliyor'}><small>Eşleşme bekleyen</small><strong class:list={{ 'y-yazi-turuncu': d.eslesmeyen.length > 0 }}>{d.eslesmeyen.length}</strong></a>
+            <a href={YOL.senkron + '#stok-farklari'}><small>Stok farkı</small><strong class:list={{ 'y-yazi-kirmizi': d.stokFarkli.length > 0 }}>{d.stokFarkli.length}</strong></a>
+          </div>
+          <dl>
+            <div><dt>Son başarılı eşitleme</dt><dd>{zaman(k.sonApi)}</dd></div>
+            <div><dt>Otomatik eşitleme</dt><dd><span class:list={['y-chip', d.gecikti ? 'y-chip--turuncu' : otomatik === 'Çalışıyor' ? 'y-chip--yesil' : 'y-chip--gri']}>{otomatik}</span></dd></div>
+            <div><dt>Stok gönderimi</dt><dd><span class:list={['y-chip', stok === 'Otomatik' ? 'y-chip--yesil' : stok === 'Kanal onayı bekleniyor' ? 'y-chip--turuncu' : 'y-chip--gri']}>{stok}</span></dd></div>
+            {kanal === 'trendyol' && <div><dt>Anlık sipariş bildirimi</dt><dd>{k.bildirim.kurulum ? (k.bildirim.son ? `Açık · ${zaman(k.bildirim.son)}` : 'Açık') : 'Kapalı (5 dk kontrol)'}</dd></div>}
+          </dl>
+          <div class="kd-kisayol"><a class="btn btn--cizgi btn--kucuk" href={'/yonetim/siparisler?kanal=' + kanal}>Siparişler</a><a class="btn btn--cizgi btn--kucuk" href={kanal === 'trendyol' ? YOL.tyIlanlar : YOL.hbIlanlar}>İlanlar</a><a class="btn btn--cizgi btn--kucuk" href={YOL.fiyatlar + '?gorunum=' + kanal}>Fiyatlar</a></div>
+          <details class="y-aciklama" open={acikKanal === kanal || !k.stokBaslangic}>
+            <summary>Bağlantı ayarları</summary>
+            <form method="post" class="y-izgara">
+              <input type="hidden" name="kanal" value={kanal} />
+              <label class="y-alan">Başlangıç sayımı
+                <input type="datetime-local" name="stokBaslangic" value={yerelSaat(k.stokBaslangic)} disabled={!depoHazir || Boolean(k.sonAktarim)} />
+                <small class="muted">Bu tarihten sonraki siparişler stoktan düşer. İlk aktarımdan sonra kilitlenir.</small>
+              </label>
+              <label class="y-alan">Güvenlik payı (adet)
+                <input type="number" name="guvenlikPayi" min="0" max="1000" value={k.guvenlikPayi} required disabled={!depoHazir} inputmode="numeric" />
+                <small class="muted">Depodaki adetten düşülüp kanala gönderilir. Önerilen: 0.</small>
+              </label>
+              <label class="y-alan">{KANALLAR[kanal]} panelinde stok değişirse
+                <select name="disStokPolitikasi" disabled={!depoHazir}>
+                  <option value="otomatik" selected={k.disStokPolitikasi === 'otomatik'}>Kendiliğinden siteye al</option>
+                  <option value="onayli" selected={k.disStokPolitikasi === 'onayli'}>Önce bana sor</option>
+                  <option value="kapali" selected={k.disStokPolitikasi === 'kapali'}>Siteye alma; sitedeki adet geçerli</option>
+                </select>
+              </label>
+              <button class="btn btn--cizgi" type="submit" name="eylem" value="kanal-ayari" disabled={!depoHazir}>Kaydet</button>
+            </form>
+            {kanal === 'trendyol' && d.apiHazir && depoHazir && <form method="post" class="y-ust-aksiyonlar" style="margin-top:10px">
+              <button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="bildirim-kur">{k.bildirim.kurulum ? 'Anlık bildirimi yenile' : 'Anlık bildirimi aç'}</button>
+              <button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="bildirim-kontrol">Bildirimi kontrol et</button>
+            </form>}
+            <p class="y-help">{API_YARDIM[kanal]} <a class="y-link" href={SATICI_PANELI[kanal]} target="_blank" rel="noopener noreferrer">Satıcı paneli ↗</a></p>
+          </details>
+        </section>
+      );
+    })}
+  </div>
+</Yonetim>
+
+<style>
+  .kd-izgara { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 18px; align-items: stretch; }
+  .kd-kart { margin: 0; display: flex; flex-direction: column; gap: 16px; overflow: hidden; border-color: var(--bl); }
+  .kd-kart--web { --bh: #f9efdd; --bl: #ead9bd; --alan: #b0844c; --alan-zemin: #fbf3e6; --alan-cizgi: #ead9bd; }
+  .kd-kart--trendyol { --bh: #ffeddc; --bl: #f6d9bf; --alan: #f27a1a; --alan-zemin: #fff6ee; --alan-cizgi: #f6d9bf; }
+  .kd-kart--hepsiburada { --bh: #ffe5d6; --bl: #f7d0bb; --alan: #ff6000; --alan-zemin: #fff4ee; --alan-cizgi: #f7d0bb; }
+  .kd-kart header { display: flex; align-items: center; gap: 14px; margin: -22px -24px 0; padding: 18px 22px; background: linear-gradient(100deg, var(--bh), #fff 120%); border-bottom: 1px solid var(--bl); }
+  .kd-kutular { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .kd-kutular a { display: grid; gap: 3px; align-content: start; padding: 12px 14px; border: 1px solid var(--bl); border-radius: 13px; background: var(--alan-zemin); color: var(--y-ink); text-decoration: none; }
+  .kd-kutular a:hover { border-color: var(--alan); background: #fff; }
+  .kd-kutular small { color: var(--y-muted); font-weight: 600; }
+  .kd-kutular strong { font-size: 23px; font-weight: 800; line-height: 1.15; }
+  .kd-kutular strong i { color: var(--y-muted); font-size: 15px; font-style: normal; font-weight: 650; }
+  .kd-kutular .y-cubuk { height: 6px; margin-top: 4px; background: #fff; }
+  .kd-kisayol { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+  .kd-kisayol .btn { flex: 1 1 auto; justify-content: center; }
+  @media (max-width: 760px) { .kd-kart header { margin: -16px -16px 0; padding: 14px 16px; } }
+  .kd-kart > :global(.y-aciklama) { margin: 0 !important; }
+  .kd-kart header > div { flex: 1; min-width: 0; }
+  .kd-kart h2 { margin: 0; font-size: 18px; }
+  .kd-kart header small { color: var(--y-muted); overflow-wrap: anywhere; }
+  .kd-kart dl { margin: 0; display: grid; }
+  .kd-kart dl div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--y-border); font-size: 14.5px; }
+  .kd-kart dt { color: var(--y-muted); }
+  .kd-kart dd { margin: 0; font-weight: 650; text-align: right; }
+</style>

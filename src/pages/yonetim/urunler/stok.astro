@@ -1,0 +1,85 @@
+---
+import Yonetim from '../../../layouts/Yonetim.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
+import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
+import { sayi } from '../../../lib/form';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { bosAyarlar, kritikEsik, rutinStokUyarisiVarMi } from '../../../lib/pazaryeri';
+import { envanterAyarlariGuncelle, envanterAyarlariOku, stokHareketleriOku } from '../../../lib/pazaryeriDepo';
+import { stokSebebi, yTarih } from '../../../lib/yonetimRapor';
+
+/** Stok hareketleri: satış, iptal, iade ve elle düzeltmelerin defteri + stok uyarı ayarı. Adet Tüm ürünler ekranından değişir. */
+const q = Astro.url.searchParams;
+const hatalar: string[] = [];
+if (Astro.request.method === 'POST') {
+  try {
+    const f = await Astro.request.formData();
+    const esik = sayi(f, 'kritikVarsayilan', -1);
+    if (esik < 0 || esik > 1000) throw new Error('Uyarı eşiği 0 ile 1.000 adet arasında olmalı.');
+    await envanterAyarlariGuncelle((a) => { a.kritikVarsayilan = esik; });
+    return Astro.redirect(YOL.stok + '?ok=' + encodeURIComponent('Stok uyarı ayarı kaydedildi.'), 303);
+  } catch (e) {
+    hatalar.push(...(e instanceof DogrulamaHatasi ? e.hatalar : [(e as Error).message]));
+  }
+}
+const urunId = q.get('urun') ?? '';
+const [m, siparisler, envanter, hareketler] = await Promise.all([
+  magazaOku(), siparisleriOku(),
+  envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı; uyarı eşikleri varsayılan gösteriliyor.'); return bosAyarlar(); }),
+  stokHareketleriOku(urunId ? { urunId } : {}, 200).catch(() => { hatalar.push('Stok hareketleri okunamadı.'); return []; }),
+]);
+const urunBul = new Map(m.urunler.map((u) => [u.id, u]));
+const ayrilan = webAyrilanAdetleri(siparisler, Date.now(), m.paytrStokIslemleri);
+const yayinda = m.urunler.filter((u) => u.durum === 'yayinda');
+const uyari = m.urunler.filter((u) => rutinStokUyarisiVarMi(u, envanter)).sort((a, b) => a.stok - b.stok);
+const ayrilanToplam = [...ayrilan.values()].reduce((t, n) => t + n, 0);
+const urunler = [...m.urunler].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
+---
+<Yonetim baslik="Stok Hareketleri" altBaslik="Depodaki adedin nasıl değiştiği. Stok ortaktır: satış hangi kanaldan gelirse gelsin aynı depodan düşer." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
+  <Olculer etiket="Stok özeti" kutular={[
+    { ad: 'Depodaki adet', deger: String(m.urunler.reduce((t, u) => t + u.stok, 0)), not: `${m.urunler.length} ürün`, ikon: 'kutu' },
+    { ad: 'Web siparişlerine ayrılan', deger: String(ayrilanToplam), not: 'Henüz kargolanmamış', ikon: 'katman' },
+    { ad: 'Tükenen (yayında)', deger: String(yayinda.filter((u) => u.stok === 0).length), ikon: 'carpi-daire', ton: yayinda.some((u) => u.stok === 0 && !envanter.bilerekStoktaYok[u.id]) ? 'kirmizi' : undefined, href: '/yonetim/urunler?filtre=kritik' },
+    { ad: 'Stok uyarısı', deger: String(uyari.length), not: `Eşik ${envanter.kritikVarsayilan} adet`, ikon: 'uyari', ton: uyari.length ? 'turuncu' : undefined, href: '/yonetim/urunler?filtre=kritik' },
+  ]} />
+
+  <div class="y-iki-sutun">
+    <section class="y-kart">
+      <form method="get" class="y-toolbar">
+        <label class="y-alan" style="flex:1">Ürün<select name="urun"><option value="">Tüm ürünler</option>{urunler.map((u) => <option value={u.id} selected={u.id === urunId}>{u.marka} {u.kisaAd}</option>)}</select></label>
+        <button class="btn btn--cizgi" type="submit">Göster</button>
+      </form>
+      {hareketler.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+        <thead>
+          <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th colspan="2" class="bolge--stok">Depo değişimi</th><th class="bolge--islem">Kaynak ve tarih</th></tr>
+          <tr><th>Ürün</th><th class="y-sayi bolge--stok">Değişim</th><th class="y-sayi bolge--stok">Önce → sonra</th><th class="bolge--islem">Sebep</th></tr>
+        </thead>
+        <tbody>{hareketler.map((h) => <tr>
+          <td data-etiket="Ürün"><UrunHucre urun={urunBul.get(h.urunId)} ad={urunBul.has(h.urunId) ? undefined : h.urunId} boyut="kucuk" /></td>
+          <td data-etiket="Değişim" class="y-sayi bolge--stok"><span class:list={['y-chip', h.sonraki < h.onceki ? 'y-chip--kirmizi' : 'y-chip--yesil']}>{h.sonraki > h.onceki ? '+' : ''}{h.sonraki - h.onceki}</span></td>
+          <td data-etiket="Önce → sonra" class="y-sayi y-nowrap bolge--stok"><span class="muted">{h.onceki} →</span> <strong>{h.sonraki}</strong></td>
+          <td data-etiket="Sebep" class="bolge--islem">{stokSebebi(h.sebep)}{h.siparisNo && !h.sebep.includes(h.siparisNo) ? ` · ${h.siparisNo}` : ''}<small class="y-table-note">{yTarih.format(new Date(h.tarih))}{h.yapan ? ` · ${h.yapan}` : ''}</small></td>
+        </tr>)}</tbody>
+      </table></div> : <p class="y-bos">Stok hareketi yok.</p>}
+    </section>
+    <div>
+      <section class="y-kart">
+        <div class="y-kart__bas"><h2><PIkon ad="uyari" /> Stok uyarıları ({uyari.length})</h2></div>
+        {uyari.length ? <ul class="y-is-listesi">{uyari.slice(0, 12).map((u) => <li>
+          <a href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)}><UrunHucre urun={u} boyut="kucuk" href={null}><small>Eşik {kritikEsik(envanter, u.id)}</small></UrunHucre>
+          <span class:list={['y-chip', u.stok === 0 ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{u.stok === 0 ? 'Tükendi' : `${u.stok} kaldı`}</span></a>
+        </li>)}</ul> : <p class="y-bos">Uyarı yok.</p>}
+      </section>
+      <section class="y-kart" id="stok-uyari">
+        <div class="y-kart__bas"><h2><PIkon ad="zil" /> Uyarı ayarı</h2></div>
+        <form method="post" class="y-izgara">
+          <label class="y-alan">Stok bu adede inince uyar<input name="kritikVarsayilan" type="number" min="0" max="1000" required value={envanter.kritikVarsayilan} inputmode="numeric" /></label>
+          <p class="y-help">E-posta bildirimi {envanter.epostaBildirimi ? 'açık' : 'kapalı'} · <a class="y-link" href={YOL.ayarlar + '?bolum=bildirim'}>Ayarlar › Bildirimler</a></p>
+          <button class="btn btn--cizgi" type="submit">Kaydet</button>
+        </form>
+      </section>
+    </div>
+  </div>
+</Yonetim>

@@ -3,12 +3,10 @@ import Yonetim from '../../layouts/Yonetim.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import Ikon from '../../components/Ikon.astro';
 import Onizleme from '../../components/yonetim/Onizleme.astro';
-import Sekmeler from '../../components/yonetim/Sekmeler.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { formatTL } from '../../lib/fiyat';
 import { liste, metin } from '../../lib/form';
 import { BOLUMLER, BOLUM_ADLARI, SOSYAL_ADLARI, SOSYAL_AGLAR } from '../../lib/sema';
-import { KARGO_SABLONLARI } from '../../lib/kargoTakip';
 import { SITE_SEKMELERI, siteFormu } from '../../lib/yonetimSite';
 
 const basari = Astro.url.searchParams.get('ok');
@@ -21,7 +19,8 @@ if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
   if (sekmeler.has(metin(f, 'aktifBolum'))) aktifBolum = metin(f, 'aktifBolum');
   const degisen = [...new Set(liste(f, 'degisen').filter((id) => sekmeler.has(id)))];
-  const bolumler = degisen.length ? degisen : [aktifBolum];
+  const bolumler = (degisen.length ? degisen : [aktifBolum]).filter((id) => id !== 'kargo' || f.has('kargoFirma'));
+  if (!bolumler.length) return Astro.redirect('/yonetim/ayarlar?bolum=kargo', 303);
   try {
     await magazaGuncelle((m) => siteFormu(f, m, bolumler));
     const q = new URLSearchParams({ bolum: aktifBolum, ok: bolumler.map((id) => sekmeler.get(id)).join(', ') + ' kaydedildi.' });
@@ -36,22 +35,15 @@ const s = m.site;
 const a = m.anaSayfa;
 const t = s.tadilat;
 const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.includes(b))];
-const waRakam = s.telefonGorunen.replace(/\D/g, '');
-const waBaglanti = 'https://wa.me/' + (waRakam.startsWith('90') ? waRakam : waRakam.startsWith('0') ? '9' + waRakam : '90' + waRakam);
 ---
-<Yonetim baslik="Mağaza Görünümü" altBaslik="Vitrin, kampanyalar, fiyat sunumu, kargo, iletişim ve bakım ayarları." aktif="site" basari={basari} hatalar={hatalar}>
+<Yonetim baslik={sekmeler.get(aktifBolum) ?? 'Mağaza Görünümü'} altBaslik="Vitrin, kampanyalar, fiyat sunumu ve müşterinin gördüğü metinler." aktif="site" basari={basari} hatalar={hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a class="btn btn--cizgi" href="/yonetim/fiyat-onizleme"><PIkon ad="etiket" boyut={18} />Fiyat Sunumu Önizleme</a>
     <button type="button" class="btn btn--cizgi" data-onizleme-ac aria-controls="site-onizleme" aria-expanded="false"><PIkon ad="goz" boyut={18} />Önizle</button>
-    <button type="submit" form="site-ayar-form" class="btn btn--sepet"><PIkon ad="tik" boyut={18} />Kaydet</button>
+    <button type="submit" form="site-ayar-form" class="btn btn--sepet"><PIkon ad="tik" boyut={18} />Kaydet ve yayınla</button>
   </div>
-  <form id="bakim-form" method="post" action="/yonetim/tadilat">
-    <input type="hidden" name="islem" value={t.aktif ? "kapat" : "ac"} />
-    <input type="hidden" name="geri" value="/yonetim/site-duzeni?bolum=tadilat" />
-  </form>
   <div class="y-editor-duzen mg-duzen" data-editor-duzen>
     <form method="post" id="site-ayar-form" class="y-editor-form" data-editor data-onizleme-form="site"><input type="hidden" name="aktifBolum" value={aktifBolum} />
-      <Sekmeler secenekler={SITE_SEKMELERI} aktif={aktifBolum} />
+      <p class="y-not">Önizleme yalnız size görünür. Kaydettiğiniz değişiklikler canlı mağazada yayımlanır.</p>
 
       <!-- 1. TADİLAT MODU AYARLARI -->
       <section class="y-kart" id="tadilat-bolum" data-bolum="tadilat" hidden={aktifBolum !== "tadilat"} style="border-color:#E8C860">
@@ -65,13 +57,7 @@ const waBaglanti = 'https://wa.me/' + (waRakam.startsWith('90') ? waRakam : waRa
           </span>
         </div>
 
-        <div class="y-maintenance-control" style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 16px;border-radius:10px;border:1px solid var(--y-border,#e5dec9);background:var(--y-surface-2,#faf7f2);margin-bottom:14px">
-          <div>
-            <strong>{t.aktif ? "Müşteriler şu an bakım ekranını görüyor." : "Müşteriler şu an mağazaya erişebiliyor ve sipariş verebiliyor."}</strong>
-            <p class="y-ipucu" style="margin:4px 0 0">Bakım modu açıldığında vitrin, sepet ve ödeme sayfaları kapanır; yalnızca yönetim paneli ve izin verirseniz sipariş takip sayfası açık kalır. Metin değişikliklerini kaydetmek için sağ üstteki <strong>“Kaydet”</strong> düğmesini, bakımı hemen açıp kapatmak için sağdaki düğmeyi kullanın.</p>
-          </div>
-          <button type="submit" form="bakim-form" class:list={['btn', t.aktif ? 'btn--sepet' : 'btn--tehlike']} data-onayla={t.aktif ? "Mağaza müşterilere tekrar açılsın mı?" : "Bakım modu yeni siparişleri durdurur. Site bakıma alınsın mı?"}>{t.aktif ? "Bakımı bitir ve mağazayı aç" : "Bakımı hemen başlat"}</button>
-        </div>
+        <p class="y-help">Bu bölüm bakım ekranında görünen metinleri düzenler. <a class="y-link" href="/yonetim/ayarlar?bolum=sistem">Bakım durumunu Ayarlar’dan değiştirin.</a></p>
 
         <div class="mg-alt-grup">
           <div class="mg-alt-grup__bas">
@@ -319,69 +305,6 @@ const waBaglanti = 'https://wa.me/' + (waRakam.startsWith('90') ? waRakam : waRa
         </div>
       </section>
 
-      <!-- 4. KARGO VE TESLİMAT -->
-      <section class="y-kart" id="kargo-bolum" data-bolum="kargo" hidden={aktifBolum !== "kargo"}>
-        <div class="y-kart__bas">
-          <div>
-            <h2><PIkon ad="kargo" /> Kargo ve Teslimat</h2>
-            <p class="y-kart__alt">Anlaşmalı kargo firması, ücretsiz kargo sınırı, aynı gün kargo saati ve takip bağlantısı ayarları.</p>
-          </div>
-        </div>
-
-        <div class="mg-alt-grup">
-          <div class="mg-alt-grup__bas">
-            <strong>Kargo Ücreti ve Teslimat Süreleri</strong>
-            <span>Sepet hesaplamasında ve ürün sayfalarındaki teslimat kutusunda kullanılır.</span>
-          </div>
-          <div class="y-izgara y-izgara--3">
-            <div class="y-alan"><label>Kargo Firması</label><input id="kargoFirma" name="kargoFirma" value={s.kargo.firma} data-site-demo-sekme="anasayfa" /></div>
-            <div class="y-alan"><label>Kargo Ücreti (TL)</label><input id="kargoUcret" name="kargoUcret" inputmode="numeric" value={s.kargo.ucret} data-site-demo-sekme="anasayfa" /></div>
-            <div class="y-alan">
-              <label>Kargo Bedava Sınırı (TL) </label>
-              <input
-                id="kargoEsik"
-                name="kargoEsik"
-                inputmode="numeric"
-                value={s.kargo.ucretsizEsik}
-                data-site-demo-sekme="anasayfa"
-                data-alan-ipucu="Kargo Bedava Sınırı: Fiyatı bu tutar ve üzerinde olan tüm ürünlerde otomatik 'Kargo Bedava' şeridi çıkar; sepette bu tutara ulaşılınca kargo 0 TL olur."
-              />
-            </div>
-            <div class="y-alan"><label>Aynı Gün Kargo Kesim Saati (0–23)</label><input id="kesimSaati" name="kesimSaati" inputmode="numeric" value={s.kargo.kesimSaati} data-site-demo-sekme="anasayfa" /></div>
-            <div class="y-alan"><label>Teslim Süresi En Az (İş Günü)</label><input name="teslimMin" inputmode="numeric" value={s.kargo.teslimGun[0]} /></div>
-            <div class="y-alan"><label>Teslim Süresi En Çok (İş Günü)</label><input name="teslimMax" inputmode="numeric" value={s.kargo.teslimGun[1]} /></div>
-          </div>
-        </div>
-
-        <div class="mg-alt-grup">
-          <div class="mg-alt-grup__bas">
-            <strong>Kargo Takip Bağlantısı Şablonu</strong>
-            <span><code>{'{kod}'}</code> yazan yere müşterinin kargo takip numarası otomatik yerleştirilir.</span>
-          </div>
-          <div class="y-izgara y-izgara--2">
-            <div class="y-alan">
-              <label for="takipUrl">Takip Adresi Şablonu</label>
-              <input id="takipUrl" name="takipUrl" value={s.kargo.takipUrl} />
-            </div>
-            <div class="y-alan">
-              <label>Hazır Kargo Firması Şablonu</label>
-              <select aria-label="Hazır kargo şablonu" data-kargo-sablon>
-                <option value="">Hazır şablon seçip otomatik doldurun…</option>
-                {KARGO_SABLONLARI.map((ks) => <option value={ks.url} data-ad={ks.ad}>{ks.ad}</option>)}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <div class="y-veri-not" style="margin-top:12px">
-          <PIkon ad="bilgi" boyut={18} />
-          <p>
-            <strong>Müşteriye nasıl yansır?</strong>
-            Fiyatı <strong>{formatTL(s.kargo.ucretsizEsik)}</strong> ve üzerindeki ürünlerde <em>“Kargo Bedava”</em> etiketi görünür; altındaki siparişlerde <strong>{formatTL(s.kargo.ucret)}</strong> kargo ücreti uygulanır. Saat <strong>{String(s.kargo.kesimSaati).padStart(2, '0')}:00</strong> öncesi siparişlerde <em>“Bugün kargoda”</em> sayacı, teslimatta ise <strong>{s.kargo.teslimGun[0]}–{s.kargo.teslimGun[1]} iş günü ({s.kargo.firma})</strong> bilgisi gösterilir.
-          </p>
-        </div>
-      </section>
-
       <!-- 5. İLETİŞİM VE MAĞAZA KİMLİĞİ -->
       <section class="y-kart" id="iletisim-bolum" data-bolum="iletisim" hidden={aktifBolum !== "iletisim"}>
         <div class="y-kart__bas">
@@ -506,38 +429,6 @@ const waBaglanti = 'https://wa.me/' + (waRakam.startsWith('90') ? waRakam : waRa
     </form>
 
     <div class="mg-sag-sutun">
-      <section class="y-kart mg-hizli-kart">
-        <div class="y-kart__bas" style="margin-bottom:10px">
-          <div>
-            <h2><PIkon ad="simsek" /> Hızlı İşlemler ve Önizleme</h2>
-            <p class="y-kart__alt">Fiyat sunumunu, WhatsApp hattını ve canlı mağazayı anında test edin.</p>
-          </div>
-        </div>
-        <div class="mg-hizli-izgara">
-          <a class="mg-hizli-kutu" href="/yonetim/fiyat-onizleme">
-            <PIkon ad="etiket" boyut={20} />
-            <div>
-              <strong>Fiyat Sunumu Önizleme</strong>
-              <small>3 indirim stilini karşılaştırın</small>
-            </div>
-          </a>
-          <a class="mg-hizli-kutu" href={waBaglanti} target="_blank" rel="noopener">
-            <PIkon ad="whatsapp" boyut={20} />
-            <div>
-              <strong>WhatsApp'ı Test Et</strong>
-              <small>Destek hattınızı canlı açın</small>
-            </div>
-          </a>
-          <a class="mg-hizli-kutu" href="/" target="_blank" rel="noopener">
-            <PIkon ad="dis-baglanti" boyut={20} />
-            <div>
-              <strong>Mağazada Görüntüle</strong>
-              <small>Canlı vitrini yeni sekmede açın</small>
-            </div>
-          </a>
-        </div>
-      </section>
-
       <Onizleme id="site-onizleme" tur="site" />
     </div>
   </div>
@@ -658,6 +549,4 @@ const waBaglanti = 'https://wa.me/' + (waRakam.startsWith('90') ? waRakam : waRa
     border-color: #b8894a;
     background: #fff;
   }
-  .mg-hizli-kutu strong { display: block; font-size: 12.5px; color: #261c14; line-height: 1.25; }
-  .mg-hizli-kutu small { display: block; font-size: 11px; color: #75685a; margin-top: 2px; line-height: 1.3; }
 </style>

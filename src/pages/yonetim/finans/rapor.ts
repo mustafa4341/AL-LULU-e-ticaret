@@ -8,7 +8,7 @@ import { A4, donemOzetiSvg, type OzetSatiri } from '../../../lib/belgeSablon';
 import { logoDataUri, svgdenPdf } from '../../../lib/finansPdf';
 import { TRENDYOL_BASLIK } from '../../../lib/trendyolDosya';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
-import { DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, faaliyetOzeti, karGosterilebilir, satisDefteri, type DefterKanali } from '../../../lib/satisDefteri';
+import { DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, faaliyetOzeti, karGosterilebilir, satisDefteri } from '../../../lib/satisDefteri';
 
 const gun = (s: string) => s.split('-').reverse().join('.');
 /** Düşülen tutar: sıfırsa "−0 TL" yerine "0 TL" (QA-01 P3-01) */
@@ -17,8 +17,7 @@ const eksi = (n: number) => (n > 0 ? '−' : '') + finansPara(n);
 export const GET: APIRoute = async ({ url }) => {
   const tur = url.searchParams.get('tur');
   if (tur === 'sablon') return csvYaniti([TRENDYOL_BASLIK], 'trendyol-hakedis-sablonu');
-  const { bas, son, kanal: kanalHam, hatalar } = finansRaporSecimi(url.searchParams);
-  const kanalSec = (kanalHam as DefterKanali | undefined);
+  const { bas, son, kanal: kanalSec, hatalar } = finansRaporSecimi(url.searchParams);
   if (tur === 'zip' && kanalSec) hatalar.push('Muhasebe ZIP arşivi tüm kanalları kapsar. Tek kanal için Excel, PDF veya CSV indirin.');
   if (hatalar.length) {
     return new Response(hatalar.join(' '), { status: 400, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -76,7 +75,8 @@ export const GET: APIRoute = async ({ url }) => {
         satirlar: ayTablosu.map((a) => {
           const x = faaliyetOzeti(defter.filter((d) => d.gun >= a.bas && d.gun <= a.son), kanalSec ? [] : f.giderler, a.bas, a.son);
           const ayKariVar = karGosterilebilir(x);
-          return [a.ad, finansPara(x.musteriOdedigi), finansPara(x.kdvHaricGelir), ayKariVar ? finansPara(x.netKar) : '—', kanalSec ? '—' : finansPara(x.faaliyetGideri), kanalSec || !ayKariVar ? '—' : finansPara(x.faaliyetKari)];
+          return [a.ad, finansPara(x.musteriOdedigi), finansPara(x.kdvHaricGelir), ayKariVar ? finansPara(x.netKar) : '—',
+            kanalSec ? '—' : finansPara(x.faaliyetGideri), kanalSec || !ayKariVar ? '—' : finansPara(x.faaliyetKari)];
         }),
       } : undefined,
       notlar: [
@@ -84,7 +84,7 @@ export const GET: APIRoute = async ({ url }) => {
         ...(kar.tahminiSatir ? [`${kar.tahminiSatir} satırın komisyon/kargo tutarı ekstre gelene kadar tahminidir.`] : []),
         'Stopaj kârdan düşülmez (vergiden mahsup edilir). Ürün alım faturaları stok sayılır; maliyet ürün satılınca düşülür.',
         'Satışlar ödeme tarihine, iade ve iptaller geri ödeme tarihine göre sayılır. Tutarlara KDV dahildir; KDV, banka tahsilatı ve muhasebe kârı ayrıca hesaplanır.',
-        'Ayrıntılı listeler için Finans & Belgeler > Raporlar > Excel indir.',
+        'Ayrıntılar için Finans ve Belgeler → Satış ve Kârlılık → Rapor indir.',
       ],
     });
     return dosyaYaniti(await svgdenPdf(svgler, A4.w, A4.h, 150), 'application/pdf', 'finans-ozeti-' + ad + '.pdf');

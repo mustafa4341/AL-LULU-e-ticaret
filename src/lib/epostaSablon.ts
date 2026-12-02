@@ -343,7 +343,7 @@ ${s.iptalNotu ? kutu(`<span style="font-size:11px;letter-spacing:1.5px;text-tran
 /* ───────────────────────── Mağaza: Stok uyarısı ───────────────────────── */
 export interface StokUyariSatiri { ad: string; stok: number; esik: number; tur: 'tukendi' | 'kritik' | 'fazla'; eksik?: number }
 export function stokUyariEpostasi(site: SiteAyarlari, satirlar: StokUyariSatiri[], kanallar: string[]): Eposta {
-  const panel = `${kok(site)}/yonetim/siparisler/kanallar`;
+  const panel = `${kok(site)}/yonetim/kanallar`;
   const tukenen = satirlar.filter((x) => x.tur === 'tukendi').length;
   const fazla = satirlar.filter((x) => x.tur === 'fazla').length;
   const etiket = (x: StokUyariSatiri) => x.tur === 'fazla' ? `Fazla satış: ${x.eksik} adet stokta yoktu` : x.tur === 'tukendi' ? 'Tükendi' : `Kritik (eşik ${x.esik})`;

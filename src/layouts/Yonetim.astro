@@ -9,11 +9,13 @@ import '../styles/global.css';
 import '../styles/yonetim.css';
 import '../styles/panel.css';
 import '../styles/panel-tasarim.css';
+import '../styles/panel-gorsel.css';
 import Ikonlar from '../components/Ikonlar.astro';
 import PanelIkonlar from '../components/yonetim/PanelIkonlar.astro';
 import PIkon from '../components/yonetim/PIkon.astro';
 import { supabaseDurumu } from '../lib/depo';
 import { panelRozetiOku } from '../lib/panelRozet';
+import { ALT_MENU, ANA_MENU, YOL, panelKonumu, type MenuBolumu } from '../lib/panelNavigasyon';
 import type { PanelIkonAdi } from '../components/yonetim/panelIkon';
 
 interface Props {
@@ -31,82 +33,21 @@ const baglanti = supabaseDurumu();
 const { web: bekleyenWeb, pazar: bekleyenPazar, stok: stokUyari } = await (Astro.locals.panelRozet ?? panelRozetiOku());
 const bekleyen = bekleyenWeb + bekleyenPazar;
 const dikkat = bekleyen + stokUyari;
-type MenuBolumu = NonNullable<Props['aktif']> | 'kanallar';
-const menu: [MenuBolumu, string, string, PanelIkonAdi][] = [
-  ['ozet', 'İş Merkezi', '/yonetim', 'ev'],
-  ['siparisler', 'Siparişler', '/yonetim/siparisler', 'sepet'],
-  ['urunler', 'Ürünler ve Stok', '/yonetim/urunler', 'kutu'],
-  ['kanallar', 'Satış Kanalları', '/yonetim/siparisler/kanallar', 'zincir'],
-  ['finans', 'Finans ve Belgeler', '/yonetim/finans', 'grafik'],
-  ['site', 'Mağaza Görünümü', '/yonetim/site-duzeni', 'magaza'],
-  ['ayarlar', 'Ayarlar', '/yonetim/ayarlar', 'ayar'],
-];
-const yol = Astro.url.pathname;
-const arama = Astro.url.searchParams;
-const satisKanallari = ['/yonetim/siparisler/kanallar', '/yonetim/siparisler/trendyol-urunler', '/yonetim/siparisler/trendyol-ilanlar', '/yonetim/siparisler/trendyol-iade-soru', '/yonetim/siparisler/hepsiburada-urunler', '/yonetim/siparisler/hepsiburada-ilanlar', '/yonetim/siparisler/hepsiburada-iade-soru'].includes(yol);
-const urunAlt = aktif === 'setler' || aktif === 'kategoriler' || aktif === 'yorumlar';
-const bolum = satisKanallari ? 'kanallar' : urunAlt ? 'urunler' : aktif;
-const bolumMenu = menu.find(([id]) => id === bolum);
-const sayfa = bolumMenu?.[1];
-const mobilAdlar = { ozet: 'İşler', siparisler: 'Siparişler', urunler: 'Ürünler', kanallar: 'Kanallar' };
-/* Alt menü: [ad, adres, kanal işareti (isteğe bağlı)] */
-const altMenu: Partial<Record<MenuBolumu, [string, string, string?][]>> = {
-  siparisler: [['Sipariş kuyruğu', '/yonetim/siparisler'], ['Barkodlu toplu hazırlık', '/yonetim/siparisler/hazirlik']],
-  urunler: [
-    ['Fiyat, stok ve kâr tablosu', '/yonetim/fiyatlar'],
-    ['Tüm ürünler', '/yonetim/urunler'],
-    ['Toplu Excel indir / yükle', '/yonetim/urunler/toplu'],
-    ['Setler', '/yonetim/setler'],
-    ['Kategoriler', '/yonetim/kategoriler'],
-    ['Değerlendirmeler', '/yonetim/yorumlar'],
-  ],
-  kanallar: [
-    ['Kanal özeti ve eşitleme', '/yonetim/siparisler/kanallar'],
-    ['Trendyol ilanları', '/yonetim/siparisler/trendyol-ilanlar', 'trendyol'],
-    ['Siteden Trendyol’a gönder', '/yonetim/siparisler/trendyol-urunler', 'trendyol'],
-    ['Trendyol iade ve sorular', '/yonetim/siparisler/trendyol-iade-soru', 'trendyol'],
-    ['Hepsiburada eşleştirme', '/yonetim/siparisler/kanallar?gorunum=hepsiburada', 'hepsiburada'],
-    ['Hepsiburada ilanları', '/yonetim/siparisler/hepsiburada-ilanlar', 'hepsiburada'],
-    ['Hepsiburada iade ve sorular', '/yonetim/siparisler/hepsiburada-iade-soru', 'hepsiburada'],
-    ['Hepsiburada’ya ürün yükle', '/yonetim/siparisler/hepsiburada-urunler', 'hepsiburada'],
-  ],
-  finans: [
-    ['Finans özeti', '/yonetim/finans'],
-    ['Günlük çetele', '/yonetim/finans/cetele'],
-    ['Satış ve kârlılık', '/yonetim/finans/karlilik'],
-    ['Alış faturaları ve cari', '/yonetim/finans/alis'],
-    ['Hakediş ve tahsilat', '/yonetim/finans/hakedis'],
-    ['Vergi merkezi', '/yonetim/finans/vergi'],
-    ['Faturalar (e-Arşiv)', '/yonetim/finans/faturalar'],
-    ['Dış giderler', '/yonetim/finans?sekme=giderler'],
-    ['Trendyol kârlılığı', '/yonetim/finans/karlilik?kanal=trendyol', 'trendyol'],
-    ['Hepsiburada hakediş ve kâr', '/yonetim/finans/hepsiburada', 'hepsiburada'],
-    ['Muhasebe raporu', '/yonetim/finans?sekme=raporlar'],
-  ],
-  site: [
-    ['Ana sayfa düzeni', '/yonetim/site-duzeni'],
-    ['Kampanya ve duyurular', '/yonetim/site-duzeni?bolum=duyuru'],
-    ['Fiyat sunumu önizleme', '/yonetim/fiyat-onizleme'],
-    ['Kargo ve teslimat', '/yonetim/site-duzeni?bolum=kargo'],
-    ['İletişim ve WhatsApp', '/yonetim/site-duzeni?bolum=iletisim'],
-    ['Sık sorulan sorular', '/yonetim/site-duzeni?bolum=sss'],
-    ['Bakım modu', '/yonetim/site-duzeni?bolum=tadilat'],
-  ],
-};
-/* Bulunulan alt sayfa: önce adres + sorgu tam eşleşmesi, yoksa sorgusuz adres (finans sekmeleri hariç) */
-const altAdresi = (adres: string) => {
-  const [yolKismi, sorgu] = adres.split('?');
-  return { yolKismi, sorgu: sorgu ? '?' + sorgu : '' };
-};
-const altlar = (bolum && altMenu[bolum]) || [];
-const secili = altlar.find(([, adres]) => !adres.includes('#') && altAdresi(adres).sorgu && altAdresi(adres).yolKismi === yol && altAdresi(adres).sorgu === Astro.url.search)
-  ?? altlar.find(([, adres]) => !adres.includes('#') && !altAdresi(adres).sorgu && adres === yol && !arama.has('sekme') && !arama.has('gorunum') && !arama.has('bolum'));
+const IKON: Record<MenuBolumu, PanelIkonAdi> = { ozet: 'ev', siparisler: 'sepet', urunler: 'kutu', kanallar: 'zincir', finans: 'grafik', site: 'magaza', ayarlar: 'ayar' };
+/* Menü, alt sayfa ve konum tek kaynaktan: lib/panelNavigasyon.ts */
+const konum = panelKonumu(Astro.url);
+const AKTIF_BOLUM: Partial<Record<string, MenuBolumu>> = { setler: 'urunler', kategoriler: 'urunler', yorumlar: 'site' };
+const bolum: MenuBolumu | undefined = konum.bolum ?? (aktif && (AKTIF_BOLUM[aktif] ?? aktif as MenuBolumu));
+const secili = konum.alt;
+const menu = ANA_MENU.filter((x) => Astro.locals.rol !== 'muhasebeci' || x.id === 'finans');
+const bolumMenu = menu.find((x) => x.id === bolum);
+const altlar = bolumMenu ? ALT_MENU[bolumMenu.id] : [];
 /* Konum çubuğu: Panel / Bölüm / Alt sayfa / Başlık (tekrar eden adlar atlanır) */
 const kirinti: [string, string][] = [['Panel', '/yonetim']];
-if (bolumMenu) kirinti.push([bolumMenu[1], bolumMenu[2]]);
-if (secili) kirinti.push([secili[0], secili[1]]);
 const ayni = (a?: string, b?: string) => !!a && !!b && a.toLocaleLowerCase('tr') === b.toLocaleLowerCase('tr');
-if (!ayni(baslik, sayfa) && !ayni(baslik, secili?.[0])) kirinti.push([baslik, '']);
+if (bolumMenu) kirinti.push([bolumMenu.ad, bolumMenu.adres]);
+if (secili && !ayni(secili.ad, bolumMenu?.ad)) kirinti.push([secili.ad, secili.adres]);
+if (!ayni(baslik, bolumMenu?.ad) && !ayni(baslik, secili?.ad)) kirinti.push([baslik, '']);
 const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti === 'yerel' ? 'Yerel veri deposu kullanılıyor' : 'Veritabanı okunamadı · yerel yedek gösteriliyor';
 ---
 <!doctype html>
@@ -119,7 +60,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
     <link rel="icon" href="/img/logo/favicon-64.png" type="image/png" />
     <script is:inline>try { document.documentElement.dataset.yMenu = localStorage.getItem('y-menu') || 'acik'; } catch {}</script>
   </head>
-  <body class="yonetim y-panel">
+  <body class="yonetim y-panel" data-alan={bolum}>
     <Ikonlar />
     <PanelIkonlar />
     <a class="skip-link" href="#y-icerik">İçeriğe geç</a>
@@ -138,8 +79,8 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
             <strong>Yardım ve kısayollar</strong>
             <p><kbd>Ctrl</kbd> + <kbd>K</kbd> ile her sayfadan arama açılır.</p>
             <a href="/yonetim#otomasyon"><PIkon ad="takvim-tik" boyut={17} /><span>İş Merkezi &amp; Otomasyon<small>Yapılacak işler ve arka plan kontrolleri</small></span></a>
-            <a href="/yonetim/siparisler/kanallar"><PIkon ad="zincir" boyut={17} /><span>Satış kanalları<small>Bağlantı, eşitleme ve stok eşleştirme</small></span></a>
-            <a href="/yonetim/yedek"><PIkon ad="indir" boyut={17} /><span>Veri yedeği indir<small>Tüm kayıtlar tek ZIP dosyasında</small></span></a>
+            <a href={YOL.kanallar}><PIkon ad="zincir" boyut={17} /><span>Satış kanalları<small>Bağlantı, eşitleme ve stok eşleştirme</small></span></a>
+            <a href={YOL.servisKontrol} data-astro-prefetch="false"><PIkon ad="hedef" boyut={17} /><span>Servis kontrolü<small>Bağlantıları sınar, sorunları onarır</small></span></a>
             <p class:list={['y-baglanti-satir', 'is-' + baglanti]}><i></i>{baglantiYazisi}</p>
           </div>
         </details>
@@ -157,7 +98,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
           <div>
             <a href="/" target="_blank" rel="noopener"><PIkon ad="dis-baglanti" boyut={17} /><span>Canlı siteyi aç</span></a>
             <a href="/yonetim/gorunum?m=1&amp;d=/"><PIkon ad="goz" boyut={17} /><span>Siteye müşteri gibi bak</span></a>
-            <a href="/yonetim/site-duzeni?bolum=tadilat"><PIkon ad="anahtar" boyut={17} /><span>Bakım modu ({tadilat ? 'açık' : 'kapalı'})</span></a>
+            <a href="/yonetim/ayarlar?bolum=sistem"><PIkon ad="anahtar" boyut={17} /><span>Bakım modu ({tadilat ? 'açık' : 'kapalı'})</span></a>
             <a href="/yonetim/yedek"><PIkon ad="indir" boyut={17} /><span>Veri yedeği indir</span></a>
             <form method="post" action="/yonetim/cikis"><button type="submit"><PIkon ad="cikis" boyut={17} /><span>Çıkış yap</span></button></form>
           </div>
@@ -168,19 +109,19 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
     <nav id="y-menu" class="y-sidebar" aria-label="Yönetim menüsü">
       <a href="/yonetim" class="y-sidebar-brand" title="Al Lulu Home"><span class="y-logo-halka"><img src="/img/logo/amblem.webp" alt="" width="30" height="30" /></span><span><strong>AL LULU HOME</strong><small>Yönetim Paneli</small></span></a>
       <div class="y-nav-liste">
-        {menu.filter(([id]) => Astro.locals.rol !== 'muhasebeci' || id === 'finans').map(([id, ad, href, ikon]) => <>
-          <a href={href} aria-current={yol === href && !secili ? 'page' : undefined} class:list={['y-nav-link', { 'is-grup': bolum === id, 'y-nav-settings': id === 'ayarlar' }]} title={ad}>
-            <PIkon ad={ikon} boyut={21} /><span>{ad}</span>
+        {menu.map(({ id, ad, adres }) => <>
+          <a href={adres} aria-current={bolum === id && !secili ? 'page' : undefined} class:list={['y-nav-link', { 'is-grup': bolum === id, 'y-nav-settings': id === 'ayarlar' }]} title={ad}>
+            <PIkon ad={IKON[id]} boyut={21} /><span>{ad}</span>
             {id === 'siparisler' && bekleyen > 0 && <b class="y-rozet" title={`${bekleyen} sipariş hazırlanacak veya kargolanacak (web ${bekleyenWeb}, pazaryeri ${bekleyenPazar})`}>{bekleyen}</b>}
             {id === 'urunler' && stokUyari > 0 && <b class="y-rozet y-rozet--stok" title={`${stokUyari} yayındaki ürün tükendi veya stok uyarı eşiğinde`}>{stokUyari}</b>}
           </a>
-          {bolum === id && altMenu[id] && <div class="y-sidebar-sub">
-            {altMenu[id].map(([ad, adres, kanal]) => <a href={adres} aria-current={secili?.[1] === adres ? 'page' : undefined}>{kanal && <span class:list={['y-alt-kanal', 'y-alt-kanal--' + kanal]} aria-hidden="true">{kanal === 'trendyol' ? 'ty' : 'hb'}</span>}{ad}</a>)}
+          {bolum === id && ALT_MENU[id].length > 0 && <div class="y-sidebar-sub">
+            {ALT_MENU[id].map((x) => <a href={x.adres} aria-current={secili === x ? 'page' : undefined}>{x.ad}</a>)}
           </div>}
         </>)}
       </div>
       <div class="y-sidebar-alt">
-        <a class:list={['y-magaza-durum', { 'is-bakim': tadilat }]} href="/yonetim/site-duzeni?bolum=tadilat" title="Bakım modunu yönet">
+        <a class:list={['y-magaza-durum', { 'is-bakim': tadilat }]} href="/yonetim/ayarlar?bolum=sistem" title="Bakım modunu yönet">
           <i aria-hidden="true"></i>
           <span><strong>Mağaza durumu: {tadilat ? 'Bakımda' : 'Yayında'}</strong><small>Tüm kanallar tek ortak stoktan satar</small></span>
         </a>
@@ -188,12 +129,16 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
       </div>
     </nav>
     <nav class="y-bottom-nav" aria-label="Mobil yönetim menüsü">
-      {menu.slice(0, 4).map(([id, , href, ikon]) => <a href={href} aria-current={bolum === id ? 'location' : undefined}><PIkon ad={ikon} boyut={20} /><span>{mobilAdlar[id as keyof typeof mobilAdlar]}</span>{id === 'siparisler' && bekleyen > 0 && <b class="y-rozet">{bekleyen}</b>}</a>)}
+      {menu.filter((x) => x.mobil).map(({ id, adres, mobil }) => <a href={adres} aria-current={bolum === id ? 'location' : undefined}><PIkon ad={IKON[id]} boyut={20} /><span>{mobil}</span>{id === 'siparisler' && bekleyen > 0 && <b class="y-rozet">{bekleyen}</b>}</a>)}
       <button type="button" data-menu-ac aria-controls="y-menu" aria-expanded="false" class:list={{ 'is-active': bolum === 'finans' || bolum === 'site' || bolum === 'ayarlar' }}><PIkon ad="menu" boyut={20} /><span>Diğer</span></button>
     </nav>
     <main class="y-workspace" id="y-icerik" tabindex="-1">
+      {altlar.length > 1 && <details class="y-bolum-secici">
+        <summary><PIkon ad={secili?.ikon ?? (bolum ? IKON[bolum] : 'menu')} boyut={18} /><span><small>{bolumMenu?.ad}</small>{secili?.ad ?? baslik}</span><PIkon ad="asagi" boyut={16} /></summary>
+        <nav aria-label={`${bolumMenu?.ad} bölümleri`}>{altlar.map((x) => <a href={x.adres} aria-current={secili === x ? 'page' : undefined}>{x.ad}</a>)}</nav>
+      </details>}
       <div class="y-sayfa-ust">
-        <div class="y-baslik-satiri"><slot name="baslik-onu" /><div><h1 class="y-baslik">{baslik}</h1>{altBaslik && <p class="y-alt-baslik">{altBaslik}</p>}</div></div>
+        <div class="y-baslik-satiri"><slot name="baslik-onu"><span class="y-sayfa-ikon" aria-hidden="true"><PIkon ad={secili?.ikon ?? (bolum ? IKON[bolum] : 'pano')} boyut={26} /></span></slot><div><h1 class="y-baslik">{baslik}</h1>{altBaslik && <p class="y-alt-baslik">{altBaslik}</p>}</div></div>
         <slot name="ust-sag" />
       </div>
       {basari && <p class="y-toast" role="status" data-y-toast><PIkon ad="tik" boyut={16} />{basari}</p>}

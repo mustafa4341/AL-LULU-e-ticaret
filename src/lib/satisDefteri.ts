@@ -876,10 +876,11 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
     if (r.durum === 'eksik') t.eksikSatir++;
     if (r.durum === 'tahmini') t.tahminiSatir++;
   }
+  // Kesintiler aynı KDV oranıyla faturalanır: KDV hariç toplam, KDV dahil paylarla bölünür (kuruş farkı hizmette kalır)
   const brutToplam = brut.komisyon + brut.kargo + brut.hizmet;
   if (brutToplam !== 0) {
-    t.karliKomisyon = Math.round((t.karliKesinti * brut.komisyon) / brutToplam);
-    t.karliKargo = Math.round((t.karliKesinti * brut.kargo) / brutToplam);
+    t.karliKomisyon = Math.round(t.karliKesinti * brut.komisyon / brutToplam);
+    t.karliKargo = Math.round(t.karliKesinti * brut.kargo / brutToplam);
   }
   t.karliHizmet = t.karliKesinti - t.karliKomisyon - t.karliKargo;
   return {
@@ -895,6 +896,7 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
 export const FAALIYET_GIDERLERI = ['reklam', 'paket', 'iade', 'diger'] as const;
 /** Satış satırı var ve hiçbirinin kârı hesaplanamıyorsa toplam, sıfır kâr olarak gösterilmez. */
 export const karGosterilebilir = (ozet: Pick<DefterToplami, 'karliSatir' | 'eksikSatir'>) => ozet.eksikSatir === 0 || ozet.karliSatir > 0;
+
 export function faaliyetOzeti(satirlar: DefterSatiri[], giderler: Finans['giderler'], bas: string, son: string) {
   const toplam = defterToplami(satirlar);
   const donemGider = giderler.filter((x) => x.tarih >= bas && x.tarih <= son);

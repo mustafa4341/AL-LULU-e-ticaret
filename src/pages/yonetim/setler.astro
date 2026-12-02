@@ -1,6 +1,7 @@
 ---
 import Yonetim from '../../layouts/Yonetim.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../components/yonetim/UrunHucre.astro';
 import Onizleme from '../../components/yonetim/Onizleme.astro';
 import { DogrulamaHatasi, gorselKaydet, gorselSil, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { formatTL } from '../../lib/fiyat';
@@ -202,7 +203,9 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
     </div>
     {m.setler.length ? <section class="y-kart">
       <div class="y-kart__bas"><div><h2><PIkon ad="set" /> Set listesi</h2><p class="y-kart__alt">Set fiyatı, ayrı ayrı alındığındaki tutar, müşteri kazancı ve bileşen stoklarına göre satılabilir set adedi.</p></div></div>
-      <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo"><thead><tr><th>Set</th><th>Bileşen ürünler</th><th class="y-sayi">Satılabilir</th><th class="y-sayi">Ayrı ayrı</th><th class="y-sayi">Set fiyatı</th><th class="y-sayi">Tasarruf</th><th>Durum</th><th>İşlem</th></tr></thead><tbody>
+      <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo"><thead>
+        <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Set ve içindeki ürünler</th><th class="bolge--stok">Ortak depo</th><th class="bolge--satis">Fiyat ve kazanç</th><th colspan="2" class="bolge--islem">Yayın ve işlem</th></tr>
+        <tr><th>Set</th><th>Bileşen ürünler</th><th class="y-sayi bolge--stok">Satılabilir</th><th class="y-sayi bolge--satis">Set fiyatı</th><th class="bolge--islem">Durum</th><th class="bolge--islem">İşlem</th></tr></thead><tbody>
       {m.setler.map((x) => {
         const f = k.setFiyati(x);
         const setEngelListesi = k.setEngelleri(x);
@@ -212,29 +215,18 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
         const gorsel = x.gorsel?.src ?? f.dokum[0]?.urun.gorseller[0]?.src;
         return <tr>
           <td data-etiket="Set">
-            <div class="y-tablo-urun">
-              <span class="y-tablo-urun__gorsel">{gorsel && <img src={gorsel} alt="" loading="lazy" />}</span>
-              <span>
-                <a class="y-tablo-urun__ad" href={"?duzenle=" + x.id}>{x.ad}</a>
-                <small class="y-table-note">
-                  {x.rozet && <span>{x.rozet}</span>}
-                  {x.oneCikan && <span>{x.rozet ? ' · ' : ''}Ana sayfada</span>}
-                </small>
-              </span>
-            </div>
+            <UrunHucre ad={x.ad} gorsel={gorsel} href={"?duzenle=" + x.id} etiketler={[x.rozet, x.oneCikan && 'Ana sayfada']} />
           </td>
           <td data-etiket="Bileşen ürünler" class="y-urunler">
-            <div>{f.dokum.map((d) => d.adet + " × " + d.urun.kisaAd).join(", ")}</div>
+            <div class="uh-dizi">{f.dokum.map((d) => <span class="uh-dizi__oge">{d.urun.gorseller[0] ? <img src={d.urun.gorseller[0].src} alt="" width="36" height="36" loading="lazy" /> : <span class="uh-dizi__bos"><PIkon ad="kutu" boyut={16} /></span>}<span>{d.adet > 1 && <b>{d.adet}× </b>}{d.urun.kisaAd}</span></span>)}</div>
             {engel && <small class="y-table-note" style="color:#991b1b">{setEngelListesi.join(' · ')}</small>}
           </td>
-          <td data-etiket="Satılabilir" class="y-sayi y-nowrap">
+          <td data-etiket="Satılabilir" class="y-sayi y-nowrap bolge--stok">
             <span class:list={['y-chip', satilabilir > 0 ? 'y-chip--yesil' : 'y-chip--kirmizi']}>{satilabilir} set</span>
           </td>
-          <td data-etiket="Ayrı ayrı" class="y-sayi y-nowrap"><s class="muted">{formatTL(f.ayriAyri)}</s></td>
-          <td data-etiket="Set fiyatı" class="y-sayi y-nowrap"><strong>{formatTL(f.fiyat)}</strong></td>
-          <td data-etiket="Tasarruf" class="y-sayi y-nowrap"><span class="y-chip y-chip--yesil">{formatTL(f.kazanc)}</span></td>
-          <td data-etiket="Durum"><span class:list={['y-chip', engel ? 'y-chip--kirmizi' : 'y-chip--' + (DURUM_RENGI[x.durum] ?? 'gri')]}>{engel ? (vitrinde ? 'Stok bekliyor' : 'Vitrin dışında') : YAYIN_ADLARI[x.durum]}</span></td>
-          <td class="y-islem"><a class="btn btn--cizgi btn--kucuk" href={"?duzenle=" + x.id}><PIkon ad="kalem" boyut={16} />Düzenle</a></td>
+          <td data-etiket="Set fiyatı" class="y-sayi y-nowrap bolge--satis"><strong class="y-tutar">{formatTL(f.fiyat)}</strong><small class="y-table-note"><s>{formatTL(f.ayriAyri)}</s></small><span class="y-kar-rozet" style="margin-top:5px;font-size:13px">{formatTL(f.kazanc)} tasarruf</span></td>
+          <td data-etiket="Durum" class="bolge--islem"><span class:list={['y-chip', engel ? 'y-chip--kirmizi' : 'y-chip--' + (DURUM_RENGI[x.durum] ?? 'gri')]}>{engel ? (vitrinde ? 'Stok bekliyor' : 'Vitrin dışında') : YAYIN_ADLARI[x.durum]}</span></td>
+          <td class="y-islem bolge--islem"><a class="btn btn--cizgi btn--kucuk" href={"?duzenle=" + x.id}><PIkon ad="kalem" boyut={16} />Düzenle</a></td>
         </tr>;
       })}
       </tbody></table></div>

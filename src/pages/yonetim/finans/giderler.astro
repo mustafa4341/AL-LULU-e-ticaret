@@ -1,0 +1,193 @@
+---
+import { randomUUID } from 'node:crypto';
+import Yonetim from '../../../layouts/Yonetim.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import type { PanelIkonAdi } from '../../../components/yonetim/panelIkon';
+import { GIDER_KATEGORILERI, MANUEL_GIDER_KATEGORILERI, finansGunu, finansPara, gecerliGun, paraOku, type Gider } from '../../../lib/finans';
+import { finansOku, giderEkle, giderGuncelle, giderSil } from '../../../lib/finansDepo';
+import { aySecimi } from '../../../lib/finansPanel';
+import { metin } from '../../../lib/form';
+import { reklamAvansi } from '../../../lib/onMuhasebe';
+import { YOL } from '../../../lib/panelNavigasyon';
+
+/**
+ * Giderler: işletme giderlerinin TEK kayıt ekranı (reklam, ambalaj, web kargosu, yazılım, muhasebe…).
+ * Aynı form iki kez gönderilirse (çift tıklama, yeniden deneme) işlem anahtarı sayesinde tek kayıt oluşur.
+ */
+const q0 = Astro.url.searchParams;
+const bugun = finansGunu();
+const saltOkunur = Astro.locals.rol === 'muhasebeci';
+const ay = aySecimi(q0, bugun);
+let hatalar: string[] = [];
+let taslak: FormData | undefined;
+let acik: 'ekle' | 'duzenle' | '' = '';
+
+const giderGirdisi = (f: FormData) => {
+  const tarih = metin(f, 'tarih');
+  const kategori = metin(f, 'kategori') as Gider['kategori'];
+  const tutar = paraOku(metin(f, 'tutar'));
+  if (!gecerliGun(tarih) || !Object.hasOwn(GIDER_KATEGORILERI, kategori) || tutar <= 0) throw new Error('Tarih, kategori ve sıfırdan büyük bir tutar girin.');
+  // İçindeki KDV yalnız girilirse ayrılır (belgesiz/KDV'siz giderden otomatik %20 ayrıştırılmaz)
+  const kdvHam = metin(f, 'kdv').trim();
+  const kdv = kdvHam ? paraOku(kdvHam) : undefined;
+  if (kdv !== undefined && kdv >= tutar) throw new Error('KDV tutarı gider tutarından küçük olmalı.');
+  // Reklam harcaması önceden yüklenen bakiyeden düştüyse nakit çıkışı sayılmaz (QA-01 P0-08)
+  const bakiyeden = kategori === 'reklam' && metin(f, 'bakiyeden') === 'on';
+  return { tutar, tarih, kategori, not: metin(f, 'not').slice(0, 300), ...(kdv ? { kdv } : {}), ...(bakiyeden ? { odeme: 'reklam-bakiyesi' as const } : {}) };
+};
+const git = (tarih: string, ok: string) => Astro.redirect(YOL.giderler + '?' + new URLSearchParams({ ay: tarih.slice(0, 7), ok }), 303);
+
+if (Astro.request.method === 'POST') {
+  const f = await Astro.request.formData();
+  taslak = f;
+  const eylem = metin(f, 'eylem');
+  try {
+    if (eylem === 'gider-ekle') {
+      acik = 'ekle';
+      const dosya = f.get('belge');
+      const g = giderGirdisi(f);
+      await giderEkle(g, dosya instanceof File ? dosya : undefined, metin(f, 'islemAnahtari'));
+      return git(g.tarih, 'Gider kaydedildi.');
+    }
+    if (eylem === 'gider-duzenle') {
+      acik = 'duzenle';
+      const g = giderGirdisi(f);
+      await giderGuncelle(metin(f, 'id'), g);
+      return git(g.tarih, 'Gider güncellendi.');
+    }
+    if (eylem === 'gider-sil') {
+      const g = await giderSil(metin(f, 'id'));
+      return git(g.tarih, 'Gider silindi.');
+    }
+    throw new Error('Geçersiz gider işlemi.');
+  } catch (e) {
+    hatalar = [e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.'];
+  }
+}
+
+const finans = await finansOku();
+const q = (q0.get('q') ?? '').trim();
+const kategoriSecimi = Object.hasOwn(GIDER_KATEGORILERI, q0.get('kategori') ?? '') ? q0.get('kategori') as Gider['kategori'] : undefined;
+const ayAdi = (t: string) => new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(t));
+const aranan = q.toLocaleLowerCase('tr');
+const kapsam = [...finans.giderler].sort((a, b) => b.tarih.localeCompare(a.tarih)).filter((g) => aranan
+  ? aranan.split(/\s+/).every((x) => (GIDER_KATEGORILERI[g.kategori] + ' ' + g.not + ' ' + g.tarih + ' ' + ayAdi(g.tarih)).toLocaleLowerCase('tr').includes(x))
+  : g.tarih.startsWith(ay.ay));
+const giderler = kategoriSecimi ? kapsam.filter((g) => g.kategori === kategoriSecimi) : kapsam;
+const toplam = giderler.reduce((t, g) => t + g.tutar, 0);
+const kategoriler = Object.entries(kapsam.reduce<Record<string, number>>((t, g) => ({ ...t, [g.kategori]: (t[g.kategori] ?? 0) + g.tutar }), {})).sort((a, b) => b[1] - a[1]);
+const avans = reklamAvansi(finans.giderler, ay.son);
+const belgesiz = giderler.filter((g) => !g.ek).length;
+const kdvToplam = giderler.reduce((t, g) => t + (g.kdv ?? 0), 0);
+
+const duzenlenen = finans.giderler.find((g) => g.id === q0.get('duzenle'));
+const ondalik = (n?: number) => n === undefined ? '' : (n / 100).toFixed(2).replace('.', ',');
+const t = (ad: string) => String(taslak?.get(ad) ?? '');
+const duzen = acik === 'duzenle' && taslak
+  ? { id: t('id'), tarih: t('tarih'), tutar: t('tutar'), kdv: t('kdv'), kategori: t('kategori'), not: t('not'), bakiyeden: t('bakiyeden') === 'on' }
+  : duzenlenen && !saltOkunur ? { id: duzenlenen.id, tarih: duzenlenen.tarih, tutar: ondalik(duzenlenen.tutar), kdv: ondalik(duzenlenen.kdv), kategori: duzenlenen.kategori, not: duzenlenen.not, bakiyeden: duzenlenen.odeme === 'reklam-bakiyesi' } : undefined;
+const ekle = acik === 'ekle' && taslak ? { tarih: t('tarih'), tutar: t('tutar'), kdv: t('kdv'), kategori: t('kategori'), not: t('not'), bakiyeden: t('bakiyeden') === 'on' } : undefined;
+const giderGunu = q0.get('gun') ?? '';
+const varsayilanTarih = gecerliGun(giderGunu) && giderGunu <= bugun ? giderGunu : ay.buAyMi ? bugun : ay.son;
+const form = duzen ?? ekle ?? { tarih: varsayilanTarih, tutar: '', kdv: '', kategori: q0.get('yeni') ?? '', not: '', bakiyeden: false };
+const adres = (ek: Record<string, string | undefined>) => {
+  const p = new URLSearchParams({ ay: ay.ay, ...(q ? { q } : {}), ...(kategoriSecimi ? { kategori: kategoriSecimi } : {}) });
+  for (const [k, v] of Object.entries(ek)) v === undefined ? p.delete(k) : p.set(k, v);
+  return YOL.giderler + '?' + p;
+};
+const csv = '/yonetim/finans/rapor?' + new URLSearchParams({ tur: 'giderler', baslangic: ay.bas, bitis: ay.son });
+const gunYaz = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium', timeZone: 'UTC' });
+const KATEGORI_IKON: Record<string, PanelIkonAdi> = { urun: 'kutu', kargo: 'kargo', paket: 'paket-tik', komisyon: 'yuzde', hizmet: 'yuzde', reklam: 'hedef', 'reklam-bakiye': 'simsek', iade: 'iade', diger: 'cuzdan' };
+---
+<Yonetim baslik="Giderler" altBaslik="Reklam, ambalaj, kargo, yazılım ve diğer işletme giderlerinin tek kayıt ekranı." aktif="finans" genis basari={q0.get('ok')} {hatalar}>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <a class="btn btn--cizgi" href={csv}><PIkon ad="indir" boyut={17} />CSV indir</a>
+    {!saltOkunur && <a class="btn btn--sepet" href={adres({ duzenle: undefined }) + '#gider-formu'}><PIkon ad="arti" boyut={17} />Gider ekle</a>}
+  </div>
+
+  <div class="y-ay-satiri">
+    <a class="y-icon-button" href={YOL.giderler + '?ay=' + ay.onceki} aria-label="Önceki ay">‹</a>
+    <h2>{q ? `“${q}” araması` : ay.ad}</h2>
+    {ay.sonraki ? <a class="y-icon-button" href={YOL.giderler + '?ay=' + ay.sonraki} aria-label="Sonraki ay">›</a> : <span class="y-icon-button" aria-hidden="true">›</span>}
+  </div>
+
+  <Olculer etiket="Gider özeti" kutular={[
+    { ad: kategoriSecimi ? GIDER_KATEGORILERI[kategoriSecimi] : 'Toplam gider', deger: finansPara(toplam), not: `${giderler.length} kayıt · KDV dahil`, ikon: 'cuzdan', ton: 'kirmizi' },
+    { ad: 'İndirilecek KDV', deger: finansPara(kdvToplam), not: 'Faturasında KDV girilen giderler', ikon: 'yuzde', href: YOL.vergi },
+    { ad: 'Fişi / faturası eksik', deger: `${belgesiz} kayıt`, not: belgesiz ? 'Belge muhasebe arşivine eklenir' : 'Tüm kayıtların belgesi var', ikon: 'belge', ton: belgesiz ? 'turuncu' : undefined },
+    ...(avans.yuklenen > 0 ? [{ ad: 'Kalan reklam bakiyesi', deger: finansPara(avans.kalan), not: `Yüklenen ${finansPara(avans.yuklenen)}`, ikon: 'grafik' as const }] : []),
+  ]} />
+
+  <div class="y-iki-sutun">
+    <section class="y-kart">
+      <div class="y-kart__bas"><h2><PIkon ad="liste" /> Gider kayıtları ({giderler.length})</h2></div>
+      <form class="y-toolbar" method="get" role="search">
+        <input type="hidden" name="ay" value={ay.ay} />
+        <input type="search" name="q" class="y-girdi" value={q} placeholder="Kategori, açıklama veya ay ara…" aria-label="Gider ara" />
+        <button class="btn btn--cizgi">Ara</button>
+        {q && <a class="y-link" href={adres({ q: undefined })}>Temizle</a>}
+      </form>
+      {kategoriler.length > 1 && <div class="y-suzgec__cipler" role="group" aria-label="Kategori" style="margin-bottom:12px">
+        <a href={adres({ kategori: undefined })} aria-current={!kategoriSecimi ? 'true' : undefined}>Tümü</a>
+        {kategoriler.map(([id, n]) => <a href={adres({ kategori: id })} aria-current={kategoriSecimi === id ? 'true' : undefined}>{GIDER_KATEGORILERI[id as Gider['kategori']]} · {finansPara(n)}</a>)}
+      </div>}
+      {giderler.length ? (
+        <div class="y-tablo-kap y-tablo-kap--kart">
+          <table class="y-tablo">
+            <thead>
+              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Gider ve belge</th><th class="bolge--gider">Tutar</th>{!saltOkunur && <th class="bolge--islem">İşlem</th>}</tr>
+              <tr><th>Kategori ve açıklama</th><th>Belge</th><th class="y-sayi bolge--gider">KDV dahil</th>{!saltOkunur && <th class="y-sayi bolge--islem"></th>}</tr>
+            </thead>
+            <tbody>{giderler.map((g) => (
+              <tr class:list={{ 'is-secili': duzen?.id === g.id }}>
+                <td data-etiket="Kategori"><div class="y-ikonlu"><span class="y-harf"><PIkon ad={KATEGORI_IKON[g.kategori] ?? 'cuzdan'} boyut={20} /></span><div><strong>{GIDER_KATEGORILERI[g.kategori]}</strong><small>{[g.not, gunYaz.format(new Date(g.tarih)), g.odeme === 'reklam-bakiyesi' && 'reklam bakiyesinden'].filter(Boolean).join(' · ')}</small></div></div></td>
+                <td data-etiket="Belge">{g.ek ? <a class="y-chip y-chip--yesil" href={'/yonetim/finans/belge?ek=gider&id=' + g.id} target="_blank" rel="noopener">{g.ek.tur === 'application/pdf' ? 'PDF' : 'Fotoğraf'} ↗</a> : <span class="y-chip y-chip--turuncu">Eksik</span>}</td>
+                <td data-etiket="Tutar" class="y-sayi y-nowrap bolge--gider"><strong class="y-tutar">{finansPara(g.tutar)}</strong>{g.kdv ? <small class="y-table-note">KDV {finansPara(g.kdv)}</small> : null}</td>
+                {!saltOkunur && <td class="y-islem bolge--islem">
+                  <a class="btn btn--cizgi btn--kucuk" href={adres({ duzenle: g.id }) + '#gider-formu'}>Düzenle</a>
+                  <form method="post" style="display:inline"><input type="hidden" name="eylem" value="gider-sil" /><input type="hidden" name="id" value={g.id} />
+                    <button type="submit" class="btn btn--cizgi btn--kucuk y-sil" data-onayla={'Bu gider silinsin mi?\n' + GIDER_KATEGORILERI[g.kategori] + ' · ' + finansPara(g.tutar) + ' · ' + g.tarih + '\nEklenen fiş arşivde kalır.'}>Sil</button>
+                  </form>
+                </td>}
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ) : <p class="y-bos">{q ? 'Aramaya uygun gider yok.' : `${ay.ad} için gider kaydı yok.`}</p>}
+    </section>
+
+    {!saltOkunur && <section class="y-kart" id="gider-formu">
+      <div class="y-kart__bas">
+        <h2><PIkon ad={duzen ? 'kalem' : 'arti'} /> {duzen ? 'Gideri düzenle' : 'Gider ekle'}</h2>
+        {duzen && <a class="y-link" href={adres({ duzenle: undefined })}>Vazgeç</a>}
+      </div>
+      <form method="post" action={YOL.giderler + '?ay=' + ay.ay} class="y-izgara" enctype="multipart/form-data" data-tek-gonder>
+        <input type="hidden" name="eylem" value={duzen ? 'gider-duzenle' : 'gider-ekle'} />
+        {duzen ? <input type="hidden" name="id" value={duzen.id} /> : <input type="hidden" name="islemAnahtari" value={t('islemAnahtari') || randomUUID()} />}
+        <div class="y-izgara y-izgara--2">
+          <label class="y-alan">Tarih<input name="tarih" type="date" required max={bugun} value={form.tarih} /></label>
+          <label class="y-alan">Tutar (TL, KDV dahil)<input name="tutar" inputmode="decimal" required placeholder="249,90" autocomplete="off" value={form.tutar} /></label>
+        </div>
+        <label class="y-alan">Kategori
+          <select name="kategori" required>
+            {Object.entries(duzen ? GIDER_KATEGORILERI : MANUEL_GIDER_KATEGORILERI).map(([id, ad]) => <option value={id} selected={form.kategori === id}>{ad}</option>)}
+          </select>
+        </label>
+        <label class="y-alan">Açıklama<input name="not" maxlength="300" value={form.not} placeholder="Ör. Kasım kargo faturası" /></label>
+        <label class="y-alan">İçindeki KDV (TL, faturalıysa)<input name="kdv" inputmode="decimal" placeholder="Boş: KDV’siz / belgesiz" autocomplete="off" value={form.kdv} /></label>
+        <label class="y-secim"><input type="checkbox" name="bakiyeden" checked={form.bakiyeden} /> <span>Reklam, önceden yüklenen reklam bakiyesinden düştü</span></label>
+        {!duzen && <label class="y-alan">Fiş veya fatura (PDF, JPG, PNG · en çok 4 MB)<input type="file" name="belge" accept="application/pdf,image/jpeg,image/png" capture="environment" /></label>}
+        <button class="btn btn--sepet" type="submit">{duzen ? 'Değişiklikleri kaydet' : 'Gideri kaydet'}</button>
+      </form>
+      <details class="y-aciklama">
+        <summary>Hangi gider buraya girilmez?</summary>
+        <ul>
+          <li>Pazaryeri komisyonu ve kargosu: ekstreden otomatik gelir (<a class="y-link" href={YOL.hakedis}>Hakediş ve mutabakat</a>).</li>
+          <li>Satmak için alınan ürün: <a class="y-link" href={YOL.alis}>Alış ve tedarikçiler</a>’e girilir; satıldığında maliyet olur.</li>
+          <li>Reklam bakiyesi yüklemesi nakit çıkışıdır; harcandıkça “Reklam” seçip bakiye kutusunu işaretleyin.</li>
+        </ul>
+      </details>
+    </section>}
+  </div>
+</Yonetim>

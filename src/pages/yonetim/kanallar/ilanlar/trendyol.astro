@@ -1,28 +1,31 @@
 ---
-import Yonetim from '../../../layouts/Yonetim.astro';
-import { guvenliBaglanti } from '../../../lib/istek';
-import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
-import PIkon from '../../../components/yonetim/PIkon.astro';
-import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../../lib/depo';
-import { liste, metin } from '../../../lib/form';
-import { yayinEksikleri } from '../../../lib/yonetimUrun';
-import { fiyatOzeti, pazaryeriFiyatlariEsitle, trendyolIlanlariniEsle } from '../../../lib/kanalFiyat';
-import { bosAyarlar, kanalHedefStok } from '../../../lib/pazaryeri';
-import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
-import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
+import Yonetim from '../../../../layouts/Yonetim.astro';
+import IlanSekmeleri from '../../../../components/yonetim/IlanSekmeleri.astro';
+import { YOL } from '../../../../lib/panelNavigasyon';
+import { guvenliBaglanti } from '../../../../lib/istek';
+import PIkon from '../../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../../components/yonetim/UrunHucre.astro';
+import KanalLogo from '../../../../components/yonetim/KanalLogo.astro';
+import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../../../lib/depo';
+import { liste, metin } from '../../../../lib/form';
+import { yayinEksikleri } from '../../../../lib/yonetimUrun';
+import { trendyolIlanlariniEsle } from '../../../../lib/kanalFiyat';
+import { bosAyarlar, kanalHedefStok } from '../../../../lib/pazaryeri';
+import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../../lib/pazaryeriApi';
+import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi } from '../../../../lib/pazaryeriDepo';
 import {
-  kanalFiyatiniKoru, kanalFiyatlariniKaydet, trendyolAnaIlaniSec, trendyolEkIlanBagla, tyKomisyonlariniGuncelle, trendyolIlaniniBagla, trendyolIlaniSatistanKaldir, trendyolKatalogu,
+  kanalFiyatlariniKaydet, trendyolAnaIlaniSec, trendyolEkIlanBagla, tyKomisyonlariniGuncelle, trendyolIlaniniBagla, trendyolIlaniSatistanKaldir, trendyolKatalogu,
   trendyoldanUrunCek, type TyKatalogSatiri,
-} from '../../../lib/trendyolIceAktar';
-import { tyBuybox, type TyBuybox } from '../../../lib/trendyolApi';
-import { gtinGecerli } from '../../../lib/urunKimlik';
-import { ekIlanKaldir } from '../../../lib/ekIlan';
+} from '../../../../lib/trendyolIceAktar';
+import { tyBuybox, type TyBuybox } from '../../../../lib/trendyolApi';
+import { gtinGecerli } from '../../../../lib/urunKimlik';
+import { ekIlanKaldir } from '../../../../lib/ekIlan';
 
 /**
  * Trendyol ilanları: Trendyol'daki her onaylı ilanın sitedeki karşılığı.
  * Bağla (yalnız stok ortaklığı) · siteye taslak ürün olarak çek · fiyatı gönder / Trendyol fiyatını koru.
  */
-const yol = '/yonetim/siparisler/trendyol-ilanlar';
+const yol = YOL.tyIlanlar;
 const q = Astro.url.searchParams;
 const hatalar: string[] = [];
 const api = pazaryeriApiDurumu('trendyol');
@@ -113,25 +116,6 @@ if (Astro.request.method === 'POST') {
       if (!r.eklenen.length) throw new DogrulamaHatasi(parcalar.length ? parcalar : ['Hiç ürün eklenmedi.']);
       return geri(parcalar.join(' '), '#liste');
     }
-    if (eylem === 'fiyat-gonder') {
-      const ayar = await envanterAyarlariOku();
-      const idler = (metin(f, 'urun') ? [metin(f, 'urun')] : secili.map((b) => Object.entries(ayar.kanallar.trendyol.urunler).find(([, e]) => e.kod === b)?.[0]))
-        .filter((x): x is string => !!x);
-      if (!idler.length) throw new DogrulamaHatasi(['Fiyatı gönderilecek bağlı ilan seçin.']);
-      const [r] = await pazaryeriFiyatlariEsitle({ kanallar: ['trendyol'], urunIdler: idler });
-      if (r?.hata) throw new DogrulamaHatasi([r.hata]);
-      return geri(r?.gonderilen.length ? fiyatOzeti([r]).join(' ') + ' Trendyol birkaç dakika içinde uygular.' : 'Seçilen ilanların Trendyol fiyatı zaten hedefle aynı.', '#liste');
-    }
-    if (eylem === 'fiyat-koru') {
-      const fiyat = await kanalFiyatiniKoru(metin(f, 'urun'));
-      return geri(`Trendyol’daki ${fiyat.toLocaleString('tr-TR')} TL bu ürünün Trendyol’a özel fiyatı olarak kaydedildi. Siteyi değiştirseniz de Trendyol hedefi bu kalır.`, '#liste');
-    }
-    if (eylem === 'takip') {
-      const urunId = metin(f, 'urun');
-      const ac = metin(f, 'deger') === 'ac';
-      await envanterAyarlariGuncelle((a) => { const e = a.kanallar.trendyol.urunler[urunId]; if (!e?.kod) throw new DogrulamaHatasi(['Ürün bağlı değil.']); e.fiyatTakip = ac; });
-      return geri(ac ? 'Otomatik fiyat takibi açıldı: hedef fiyat 5 dakika içinde Trendyol’a gider.' : 'Otomatik fiyat takibi kapatıldı.', '#liste');
-    }
     throw new DogrulamaHatasi(['Geçersiz işlem.']);
   } catch (e) {
     hatalar.push(...hataMetni(e));
@@ -185,36 +169,22 @@ const ciftGruplari = (() => {
   });
 })();
 ---
-<Yonetim baslik="Trendyol İlanları" altBaslik="Trendyol'daki ilanlarınızı siteye bağlayın veya sitede olmayanları taslak ürün olarak çekin." aktif="siparisler" basari={q.get('ok')} hatalar={hatalar}>
-  <KanalLogo slot="baslik-onu" kanal="trendyol" boyut="buyuk" />
+<Yonetim baslik="İlan Yönetimi" altBaslik="Kanaldaki ilanlar, sitedeki karşılıkları, çift ilanlar ve siteye çekilecek ürünler." basari={q.get('ok')} hatalar={hatalar} genis>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a class="btn btn--sepet" href="/yonetim/fiyatlar?gorunum=trendyol"><PIkon ad="etiket" boyut={18} />Trendyol Fiyat ve Kâr Tablosu</a>
-    <a class="btn btn--cizgi" href="/yonetim/siparisler/trendyol-urunler"><PIkon ad="gonder" boyut={18} />Siteden Trendyol’a Gönder</a>
-    <a class="btn btn--cizgi" href="/yonetim/siparisler/trendyol-iade-soru">İade ve Sorular</a>
-    <a class="btn btn--cizgi" href={yol}><PIkon ad="yenile" boyut={18} />Yenile</a>
-    {apiHazir && <a class="btn btn--cizgi" href={yol + '?buybox=1#liste'} data-astro-prefetch="false"><PIkon ad="hedef" boyut={18} />Buybox</a>}
+    {apiHazir && <a class="btn btn--cizgi" href={yol + '?buybox=1#liste'} data-astro-prefetch="false"><PIkon ad="hedef" boyut={18} />Buybox durumu</a>}
+    <a class="btn btn--cizgi" href={yol} data-astro-prefetch="false"><PIkon ad="yenile" boyut={18} />Yenile</a>
   </div>
+  <IlanSekmeleri kanal="trendyol" gorunum="ilanlar" />
 
   {!apiHazir && <div class="y-veri-not" role="status"><PIkon ad="bilgi" boyut={18} /><p><strong>Bu ekran canlı sitede çalışır.</strong> Trendyol anahtarları yalnız canlı sunucuda (Vercel) tanımlı; bu bilgisayarda Trendyol’a bağlanılamaz.</p></div>}
 
-  <section class="y-kart">
-    <h2><PIkon ad="bilgi" /> Nasıl çalışır?</h2>
-    <ol class="tyi-kural">
-      <li><strong>Bağla:</strong> Trendyol ilanı sitedeki ürüne bağlanır. Stok ortak olur: hangi kanaldan satılırsa satılsın depodaki adet düşer, Trendyol stoğu 5 dakikada bir depodaki satılabilir adede {k.guvenlikPayi > 0 ? `− ${k.guvenlikPayi} (güvenlik payı)` : ''} eşitlenir. <strong>Fiyata dokunulmaz.</strong></li>
-      <li><strong>Stok ve fiyat iki yönlü:</strong> adedi sitede değiştirirseniz Trendyol’a gider. Bağlı ilanın adedini Trendyol panelinden elle değiştirirseniz sistem bunu geri ezmez; aradaki siparişler aktarıldıktan sonra (yaklaşık 5–10 dakika) sitedeki toplam stoğa alır ve diğer kanallara da yansıtır. Trendyol’da elle değiştirdiğiniz fiyat da 5 dakika içinde bu ürünün Trendyol fiyatı olarak panele alınır (Fiyatlar › “Kanallardaki fiyatları çek” ile hemen).</li>
-      <li><strong>Çift ilan:</strong> aynı ürün Trendyol’da iki ayrı ilanla (farklı barkodla) açıldıysa “Çift ilanlar” bölümünden kalacak ilanı seçin (diğerinin stoğu 0 yapılır) ya da “İkisi de kalsın” deyip stoklarını ortak yapın.</li>
-      <li><strong>Siteye çek:</strong> Sitede olmayan ilan; başlık, açıklama, özellikler, barkod ve görselleriyle sitede <strong>taslak</strong> ürün olur ve aynı anda bağlanır. Kontrol edip yayınlayana kadar sitede görünmez.</li>
-      <li><strong>Fiyat:</strong> “Fiyatı gönder” sitedeki (ya da ürüne özel) hedef fiyatı Trendyol’a yollar. “Trendyol fiyatını koru” ise Trendyol’daki fiyatı o ürünün Trendyol’a özel fiyatı yapar.</li>
-      <li><strong>Buybox:</strong> aynı ürünü başka mağazalar da satıyorsa “Sepete ekle” en uygun teklife gider. “Buybox durumunu getir” hangi üründe kaçıncı sırada olduğunuzu ve en iyi fiyatı gösterir; fiyatı siz karar verip değiştirirsiniz (otomatik düşürme yok). Her gün kendiliğinden kontrol edilir, kaybedilen buybox “Bugünkü işler”e yazılır.</li>
-    </ol>
-  </section>
 
   {ciftGruplari.length > 0 && <section class="y-kart tyi-cift" id="cift">
     <div class="y-kart__bas"><h2><PIkon ad="uyari" /> Çift ilanlar ({ciftGruplari.length} ürün)</h2></div>
     <p class="y-help">Bu ürünler Trendyol’da birden fazla ilanla satışta görünüyor. Depodaki adet yalnız <strong>ana ilana</strong> gider; diğer ilanlar ayrıca stoklu kalırsa aynı ürün iki kez satılabilir. Kalacak ilanı seçin: diğerlerinin stoğu Trendyol’da 0 yapılır (ilan silinmez, fiyatı değişmez).</p>
     <div class="tyi-cift__liste">
       {ciftGruplari.map((g) => <article class="tyi-cift__grup">
-        <h3>{g.urun ? `${g.urun.marka} ${g.urun.kisaAd}` : g.urunId} <small class="muted">· depoda {g.urun?.stok ?? '—'} adet</small></h3>
+        <UrunHucre urun={g.urun} ad={g.urun ? undefined : g.urunId} etiketler={[`Depoda ${g.urun?.stok ?? '—'} adet`]} />
         <ul>
           {g.ilanlar.map((s) => <li class:list={['tyi-cift__ilan', { 'tyi-cift__ilan--ana': s.barkod === g.bagli }]}>
             <div class="tyi-cift__bilgi">
@@ -263,10 +233,9 @@ const ciftGruplari = (() => {
       <div class="tyi-toplu__satir">
         <span class="y-help">Seçilenler:</span>
         <button class="btn btn--sepet btn--kucuk" type="submit" name="eylem" value="bagla">Bağla (sitede olanlar)</button>
-        <button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="fiyat-gonder" data-onayla="Seçilen bağlı ilanların fiyatı Trendyol’a gönderilsin mi? Fiyat birkaç dakika içinde canlıda değişir.">Fiyatını gönder (bağlı olanlar)</button>
         <button class="btn btn--cizgi btn--kucuk" type="button" data-hepsini-sec>Hepsini seç</button>
       </div>
-      <details class="tyi-cek" open={say('yeni') > 0}>
+      <details class="tyi-cek">
         <summary>Seçilen “sitede yok” ilanları siteye ürün olarak çek {say('yeni') > 0 ? `(${say('yeni')} uygun ilan)` : ''}</summary>
         <div class="tyi-toplu__satir">
           <label class="y-alan">Site kategorisi
@@ -285,7 +254,11 @@ const ciftGruplari = (() => {
       <select class="y-girdi" aria-label="Durum" data-tyi-durum><option value="">Tüm durumlar</option>{Object.entries(DURUM).map(([id, [ad]]) => <option value={id}>{ad}</option>)}</select>
     </div>
     <div class="y-tablo-kap y-tablo-kap--kart tyi-kap"><table class="y-tablo tyi-tablo">
-      <thead><tr><th class="tyi-sec">Seç</th><th>Trendyol ilanı</th><th class="y-sayi tyi-fiyat">Fiyat / stok</th><th class="tyi-site">Sitedeki ürün</th><th class="tyi-durum">Durum</th><th class="tyi-islem">İşlem</th></tr></thead>
+      <colgroup><col style="width:52px" /><col /><col style="width:118px" /><col style="width:25%" /><col style="width:14%" /><col style="width:158px" /></colgroup>
+      <thead>
+        <tr class="bolge-baslik"><th colspan="3" class="bolge--ty"><KanalLogo kanal="trendyol" boyut="kucuk" />Trendyol ilanı</th><th class="bolge--web"><KanalLogo kanal="web" boyut="kucuk" />Sitedeki karşılığı</th><th colspan="2" class="bolge--islem">Durum ve işlem</th></tr>
+        <tr><th class="tyi-sec">Seç</th><th>Ürün ve barkod</th><th class="y-sayi tyi-fiyat">Fiyat / stok</th><th class="tyi-site bolge--web">Ürün ve depo</th><th class="tyi-durum bolge--islem">Durum</th><th class="tyi-islem bolge--islem">İşlem</th></tr>
+      </thead>
       <tbody>{satirlar.map((s) => {
         const [ad, renk] = DURUM[s.durum];
         const u = s.urunId ? urunMap.get(s.urunId) : undefined;
@@ -294,22 +267,20 @@ const ciftGruplari = (() => {
         return <tr data-tyi-kayit={s.durum} data-tyi-aranan={[s.baslik, s.barkod, s.stokKodu ?? '', s.marka?.ad ?? '', u?.kisaAd ?? ''].join(' ')}>
           <td data-etiket="Seç" class="tyi-sec"><input type="checkbox" name="secili" value={s.barkod} form="toplu" aria-label={'Seç: ' + s.baslik} data-tyi-secim /></td>
           <td data-etiket="Trendyol ilanı" class="tyi-ilan">
-            <div class="y-tablo-urun"><span class="y-tablo-urun__gorsel">{s.gorseller[0] && <img src={s.gorseller[0]} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />}</span>
-              <span><strong>{s.baslik}</strong><small class="y-table-note">{[s.marka?.ad, `Barkod ${s.barkod}`, s.stokKodu && s.stokKodu !== s.barkod ? `Stok kodu ${s.stokKodu}` : ''].filter(Boolean).join(' · ')}</small>
-                {s.kategori && <small class="y-table-note">{s.kategori.ad}</small>}
+            <UrunHucre ad={s.baslik} marka={s.marka?.ad} gorsel={s.gorseller[0] ?? u?.gorseller[0]?.src} href={null} etiketler={[`Barkod ${s.barkod}`, s.stokKodu && s.stokKodu !== s.barkod && `Stok kodu ${s.stokKodu}`, s.kategori?.ad]}>
                 {!s.satista && <small class="y-table-note y-yazi-turuncu">{s.kilit ? `Kilitli: ${s.kilit}` : s.arsiv ? 'Arşivde' : 'Satışta değil'}</small>}
                 {guvenliBaglanti(s.url) && <a class="y-link" href={guvenliBaglanti(s.url)} target="_blank" rel="noopener noreferrer">Trendyol’da gör ↗</a>}
-              </span></div>
+            </UrunHucre>
           </td>
-          <td data-etiket="Trendyol fiyat / stok" class="y-sayi tyi-fiyat"><strong>{para(s.fiyat)}</strong><small class="y-table-note">{s.stok ?? '—'} adet</small>{s.komisyon !== undefined && <small class="y-table-note">Komisyon %{s.komisyon.toLocaleString('tr-TR')}</small>}{e?.fiyatHata && <small class="y-table-note" style="color:var(--y-kirmizi, #b42318);white-space:normal">Son fiyat reddedildi: {e.fiyatHata}</small>}
+          <td data-etiket="Trendyol fiyat / stok" class="y-sayi tyi-fiyat"><strong class="y-tutar">{para(s.fiyat)}</strong><small class="y-table-note">{s.stok ?? '—'} adet</small>{s.komisyon !== undefined && <small class="y-table-note">Komisyon %{s.komisyon.toLocaleString('tr-TR')}</small>}{e?.fiyatHata && <small class="y-table-note" style="color:var(--y-kirmizi, #b42318);white-space:normal">Son fiyat reddedildi: {e.fiyatHata}</small>}
             {(() => { const b = buybox?.get(s.barkod); if (!b) return null;
               if (!b.cokSatici || b.sira === 1) return <small class="y-table-note y-yazi-yesil" title="Buybox: ürün sayfasında “Sepete ekle” sizin mağazanızda">Buybox sizde{b.cokSatici ? '' : ' (tek satıcı)'}</small>;
               return <small class="y-table-note y-yazi-kirmizi" title="Aynı ürünü başka mağazalar da satıyor">Buybox {b.sira ?? '?'}. sırada · en iyi {para(b.fiyat)}</small>; })()}
           </td>
-          <td data-etiket="Sitedeki ürün" class="tyi-site">
+          <td data-etiket="Sitedeki ürün" class="tyi-site bolge--web">
             {u ? <>
-              <a class="y-link" href={'/yonetim/urunler/' + encodeURIComponent(u.id)}><strong>{u.marka} {u.kisaAd}</strong></a>
-              <div style="margin:4px 0">
+              <UrunHucre urun={u} boyut="kucuk" />
+              <div style="margin:6px 0 4px">
                 {u.durum === 'yayinda'
                   ? <a class="y-chip y-chip--yesil" href={'/urun/' + encodeURIComponent(u.id)} target="_blank" rel="noopener">Yayında · Sitede gör ↗</a>
                   : <span class="y-chip y-chip--turuncu">{u.durum === 'gizli' ? 'Gizli · Sitede kapalı' : 'Taslak · Sitede görünmüyor'}</span>}
@@ -319,17 +290,13 @@ const ciftGruplari = (() => {
               {s.durum === 'bagli' && <small class="y-table-note">{e?.fiyatTakip ? 'Fiyat otomatik takipte' : 'Fiyat elle yönetiliyor'}</small>}
             </> : <span class="muted">—</span>}
           </td>
-          <td data-etiket="Durum" class="tyi-durum"><span class:list={['y-chip', 'y-chip--' + (s.cift ? 'turuncu' : s.fazlaKapali ? 'gri' : renk)]}>{s.cift ? 'Çift ilan' : s.fazlaKapali ? 'Fazla ilan (Stok 0)' : ad}</span>{s.not && <small class="y-table-note">{s.not}</small>}</td>
-          <td data-etiket="İşlem" class="tyi-islem tyi-islemler">
+          <td data-etiket="Durum" class="tyi-durum bolge--islem"><span class:list={['y-chip', 'y-chip--' + (s.cift ? 'turuncu' : s.fazlaKapali ? 'gri' : renk)]}>{s.cift ? 'Çift ilan' : s.fazlaKapali ? 'Fazla ilan (Stok 0)' : ad}</span>{s.not && <small class="y-table-note">{s.not}</small>}</td>
+          <td data-etiket="İşlem" class="tyi-islem tyi-islemler bolge--islem">
             {u && u.durum !== 'yayinda' && <form method="post"><input type="hidden" name="urun" value={u.id} /><button class="btn btn--sepet btn--kucuk" name="eylem" value="site-yayinla">Sitede Yayınla</button></form>}
             {(s.cift || s.fazlaKapali) && s.urunId && <form method="post"><input type="hidden" name="barkod" value={s.barkod} /><input type="hidden" name="urun" value={s.urunId} /><button class:list={['btn', s.fazlaKapali ? 'btn--cizgi' : 'btn--sepet', 'btn--kucuk']} name="eylem" value="ana-ilan" data-onayla={`${s.barkod} barkodlu ilan bu ürünün ana ilanı olsun mu? Aynı ürünün diğer ilanları Trendyol’da 0 stoğa çekilir.`}>Bu ilan kalsın</button></form>}
             {s.cift && <form method="post"><input type="hidden" name="barkod" value={s.barkod} /><button class="btn btn--cizgi btn--kucuk" name="eylem" value="ilan-kapat" data-onayla={`${s.barkod} barkodlu fazla ilanın Trendyol stoğu 0 yapılsın mı?`}>Fazlayı kapat (stok 0)</button></form>}
             {s.durum === 'eslesir' && <form method="post"><input type="hidden" name="barkod" value={s.barkod} /><button class="btn btn--sepet btn--kucuk" name="eylem" value="bagla">Bağla</button></form>}
-            {s.durum === 'bagli' && s.urunId && <>
-              {fiyatFarkli && <form method="post"><input type="hidden" name="urun" value={s.urunId} /><button class="btn btn--sepet btn--kucuk" name="eylem" value="fiyat-gonder" title={`Trendyol fiyatını ${para(s.siteFiyat)} yapar`} data-onayla={`Trendyol fiyatı ${para(s.siteFiyat)} yapılsın mı? Birkaç dakika içinde canlıda değişir.`}>Fiyatı gönder</button></form>}
-              {fiyatFarkli && <form method="post"><input type="hidden" name="urun" value={s.urunId} /><button class="btn btn--cizgi btn--kucuk" name="eylem" value="fiyat-koru" title="Trendyol’daki fiyatı bu ürünün Trendyol’a özel fiyatı yapar">Trendyol fiyatını koru</button></form>}
-              <form method="post"><input type="hidden" name="urun" value={s.urunId} /><input type="hidden" name="deger" value={e?.fiyatTakip ? 'kapat' : 'ac'} /><button class="btn btn--cizgi btn--kucuk" name="eylem" value="takip">{e?.fiyatTakip ? 'Fiyat takibini kapat' : 'Fiyatı otomatik takip et'}</button></form>
-            </>}
+            {s.durum === 'bagli' && s.urunId && <a class="btn btn--cizgi btn--kucuk" href={`${YOL.fiyatlar}?gorunum=trendyol#f-${encodeURIComponent(s.urunId)}`}>{fiyatFarkli ? 'Fiyat farkını aç' : 'Fiyatı aç'}</a>}
             {(s.durum === 'yeni' || (s.durum === 'cakisma' && !s.cift && !s.fazlaKapali)) && <details class="tyi-elle">
               <summary class:list={['btn', s.durum === 'yeni' ? 'btn--sepet' : 'btn--cizgi', 'btn--kucuk']}>{s.durum === 'yeni' ? 'Siteye Çek / Bağla' : 'Elle bağla'}</summary>
               {s.durum === 'yeni' && <form method="post" class="tyi-mini">
@@ -361,6 +328,17 @@ const ciftGruplari = (() => {
     {!satirlar.length && <p>Trendyol’da onaylı ilan bulunamadı.</p>}
     <p class="y-help" role="status" data-tyi-bos hidden>Bu filtreye uyan ilan yok.</p>
   </section>}
+  <details class="y-aciklama" style="margin-bottom:14px">
+    <summary>İlan işlemleri nasıl çalışır?</summary>
+    <ol class="tyi-kural">
+      <li><strong>Bağla:</strong> Trendyol ilanı sitedeki ürüne bağlanır. Stok ortak olur: hangi kanaldan satılırsa satılsın depodaki adet düşer, Trendyol stoğu 5 dakikada bir depodaki satılabilir adede {k.guvenlikPayi > 0 ? `− ${k.guvenlikPayi} (güvenlik payı)` : ''} eşitlenir. <strong>Fiyata dokunulmaz.</strong></li>
+      <li><strong>Stok ve fiyat iki yönlü:</strong> adedi sitede değiştirirseniz Trendyol’a gider. Bağlı ilanın adedini Trendyol panelinden elle değiştirirseniz sistem bunu geri ezmez; aradaki siparişler aktarıldıktan sonra (yaklaşık 5–10 dakika) sitedeki toplam stoğa alır ve diğer kanallara da yansıtır. Trendyol’da elle değiştirdiğiniz fiyat da 5 dakika içinde bu ürünün Trendyol fiyatı olarak panele alınır (Fiyatlar › “Kanallardaki fiyatları çek” ile hemen).</li>
+      <li><strong>Çift ilan:</strong> aynı ürün Trendyol’da iki ayrı ilanla (farklı barkodla) açıldıysa “Çift ilanlar” bölümünden kalacak ilanı seçin (diğerinin stoğu 0 yapılır) ya da “İkisi de kalsın” deyip stoklarını ortak yapın.</li>
+      <li><strong>Siteye çek:</strong> Sitede olmayan ilan; başlık, açıklama, özellikler, barkod ve görselleriyle sitede <strong>taslak</strong> ürün olur ve aynı anda bağlanır. Kontrol edip yayınlayana kadar sitede görünmez.</li>
+      <li><strong>Fiyat:</strong> ilan ekranından fiyat değiştirilmez; <a class="y-link" href={YOL.fiyatlar + '?gorunum=trendyol'}>Fiyatlandırma</a> ekranından gönderilir.</li>
+      <li><strong>Buybox:</strong> aynı ürünü başka mağazalar da satıyorsa “Sepete ekle” en uygun teklife gider. “Buybox durumunu getir” hangi üründe kaçıncı sırada olduğunuzu ve en iyi fiyatı gösterir; fiyatı siz karar verip değiştirirsiniz (otomatik düşürme yok). Her gün kendiliğinden kontrol edilir, kaybedilen buybox İş Merkezi’ne yazılır.</li>
+    </ol>
+  </details>
 </Yonetim>
 <script>
   // Satırdaki "Depo stoğu" kutusunda yapılan düzeltme toplu çekimde de kullanılsın (eskiden toplu form gizli alandaki
@@ -405,14 +383,16 @@ const ciftGruplari = (() => {
   .tyi-tablo { table-layout: fixed; width: 100%; }
   .tyi-tablo :is(td, th) { white-space: normal; overflow-wrap: break-word; vertical-align: top; }
   .tyi-tablo :global(small.y-table-note) { white-space: normal !important; overflow-wrap: break-word; }
-  .tyi-tablo th.tyi-sec { width: 44px; }
-  .tyi-tablo th.tyi-fiyat { width: 104px; }
-  .tyi-tablo th.tyi-site { width: 19%; }
-  .tyi-tablo th.tyi-durum { width: 16%; }
+  .tyi-tablo th.tyi-sec { width: 56px; font-size: 12px; }
+  .tyi-tablo th.tyi-fiyat { width: 116px; }
+  .tyi-tablo th.tyi-site { width: 24%; }
+  .tyi-tablo th.tyi-durum { width: 15%; }
+  .tyi-tablo td.tyi-ilan { min-width: 0 !important; }
   .tyi-tablo th.tyi-islem { width: 168px; }
   .tyi-tablo .tyi-ilan :global(.y-tablo-urun) { align-items: flex-start; }
   .tyi-tablo .tyi-ilan :global(.y-tablo-urun > span:last-child) { min-width: 0; }
-  .tyi-islemler { display: grid; gap: 6px; align-content: start; }
+  .tyi-islemler > * + * { margin-top: 6px; }
+  .tyi-tablo .tyi-durum :global(.y-chip) { white-space: normal; height: auto; }
   .tyi-islemler form { margin: 0; }
   .tyi-islemler :global(.btn) { width: 100%; white-space: normal; text-align: center; justify-content: center; line-height: 1.25; }
   .tyi-elle > summary { list-style: none; display: flex; }
@@ -434,7 +414,8 @@ const ciftGruplari = (() => {
     .tyi-tablo td.tyi-ilan { grid-column: 1 / -1; max-width: none; padding-right: 36px !important; }
     .tyi-tablo td.tyi-ilan::before { display: none; }
     .tyi-tablo td.tyi-islem { grid-column: 1 / -1; }
-    .tyi-islemler { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+    .tyi-tablo td.tyi-islem { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; }
+    .tyi-islemler > * + * { margin-top: 0; }
     .tyi-islemler > details { grid-column: 1 / -1; }
   }
   @media (max-width: 520px) { .tyi-tablo tr { grid-template-columns: minmax(0, 1fr); } }
@@ -442,8 +423,7 @@ const ciftGruplari = (() => {
   .tyi-cift { border-color: #f0c38a; }
   .tyi-cift__liste { display: grid; gap: 12px; margin-top: 10px; }
   .tyi-cift__grup { padding: 12px 14px; border: 1px solid var(--y-border); border-radius: 12px; background: #fffaf3; }
-  .tyi-cift__grup h3 { margin: 0 0 8px; font-size: 16px; }
-  .tyi-cift__grup ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .tyi-cift__grup ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
   .tyi-cift__ilan { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--y-border); border-radius: 10px; background: #fff; }
   .tyi-cift__ilan--ana { border-color: #9fd3b4; background: #f4fbf6; }
   .tyi-cift__bilgi { display: grid; gap: 3px; min-width: 0; flex: 1 1 280px; }

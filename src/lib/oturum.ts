@@ -1,3 +1,4 @@
+import { hbHesaplayiciYolu, koliBelgeleriYolu } from './panelNavigasyon';
 /**
  * Yönetim paneli oturumu.
  * Parola ve imza anahtarı .env dosyasından okunur (YONETIM_PAROLA, OTURUM_GIZLI).
@@ -40,7 +41,7 @@ export function muhasebeciParolaDogruMu(girilen: string): boolean {
 export function muhasebeciIzinli(yol: string, yontem: string): boolean {
   if (yol === '/yonetim/cikis') return yontem === 'POST';
   if (yontem !== 'GET' && yontem !== 'HEAD') return false;
-  return yol === '/yonetim/finans' || yol.startsWith('/yonetim/finans/');
+  return yol === '/yonetim/finans' || yol.startsWith('/yonetim/finans/') || yol === koliBelgeleriYolu || yol === hbHesaplayiciYolu;
 }
 
 /* ---------- Çıkışta oturumu sunucuda da kapatma (denetim AUD-019) ----------

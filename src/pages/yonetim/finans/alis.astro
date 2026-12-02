@@ -1,8 +1,10 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
-import FinansNav from '../../../components/yonetim/FinansNav.astro';
-import { magazaGuncelle, magazaOku } from '../../../lib/depo';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../../lib/depo';
 import { finansGunu, finansPara, gecerliGun, paraOku, type AlisFaturasi } from '../../../lib/finans';
 import {
   alisFaturasiIptal, alisFaturasiKaydet, alisFaturasiOnayla, alisStogaIslendiIsaretle, alisXmlMetni, finansOku, tedarikciKaydet, tedarikciOdemesiEkle, tedarikciOdemesiSil,
@@ -26,12 +28,40 @@ let taslak: FormData | undefined;
 
 const [magaza, envanter] = await Promise.all([magazaOku(), envanterAyarlariOku().catch(() => undefined)]);
 const urunAdi = new Map(magaza.urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`]));
+const urunBul = new Map(magaza.urunler.map((u) => [u.id, u]));
+const harf = (ad?: string) => (ad ?? '?').split(/\s+/).slice(0, 2).map((x) => x[0] ?? '').join('').toLocaleUpperCase('tr');
 const barkodlar = new Map<string, string>();
 for (const k of ['trendyol', 'hepsiburada'] as const) {
   for (const [id, v] of Object.entries(envanter?.kanallar[k].urunler ?? {})) if (v.kod) barkodlar.set(v.kod.trim().toLowerCase(), id);
   for (const [id, v] of Object.entries(envanter?.kanallar[k].ilanlar ?? {})) if (v.barkod) barkodlar.set(v.barkod.trim().toLowerCase(), id);
 }
 const git = (yol: string, ok: string) => Astro.redirect(yol + (yol.includes('?') ? '&' : '?') + 'ok=' + encodeURIComponent(ok), 303);
+
+/**
+ * Fatura adetlerini stoğa EN FAZLA BİR KEZ ekler: önce kilit yazılır. Mağaza kaydı kesin reddedildiyse (sürüm çakışması)
+ * kilit geri alınır ve tekrar denenebilir; sonuç belirsizse kilit kalır, adet ikinci kez eklenmez.
+ */
+async function stogaEkle(fatura: AlisFaturasi) {
+  const kalemler = fatura.kalemler.filter((k) => k.urunId);
+  if (!(await alisStogaIslendiIsaretle(fatura.id))) throw new Error('Bu faturanın adetleri stoğa daha önce eklendi; ikinci kez eklenmez.');
+  let artan = 0;
+  try {
+    await magazaGuncelle((m) => {
+      artan = 0;
+      for (const k of kalemler) {
+        const u = m.urunler.find((x) => x.id === k.urunId);
+        if (u) { u.stok += k.adet; artan++; }
+      }
+    }, `Alış faturası mal girişi: ${fatura.no}`);
+  } catch (e) {
+    if (e instanceof DogrulamaHatasi) {
+      await alisStogaIslendiIsaretle(fatura.id, false);
+      throw new Error('Fatura onaylandı ancak stok bu sırada değiştiği için adetler eklenmedi. Fatura ekranındaki “Adetleri stoğa ekle” ile tekrar deneyin.');
+    }
+    throw new Error('Fatura onaylandı; stok girişi doğrulanamadı. Çift artış olmasın diye tekrar eklenmeyecek: Stok hareketlerinden kontrol edin, eklenmediyse adedi ürün ekranından girin.');
+  }
+  return artan;
+}
 
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
@@ -109,25 +139,16 @@ if (Astro.request.method === 'POST') {
         { stokPolitikasi, gecmisStokOnay },
       );
       let stokArtanUrun = 0;
-      if (stogaEklenecek) {
-        const eslesenKalemler = fatura.kalemler.filter((k) => k.urunId);
-        if (eslesenKalemler.length) {
-          await magazaGuncelle((m) => {
-            stokArtanUrun = 0;
-            for (const k of eslesenKalemler) {
-              const u = m.urunler.find((x) => x.id === k.urunId);
-              if (!u) continue;
-              u.stok += k.adet;
-              stokArtanUrun++;
-            }
-          }, `Alış faturası mal girişi: ${fatura.no}`);
-        }
-        await alisStogaIslendiIsaretle(faturaId);
-      }
+      if (stogaEklenecek) stokArtanUrun = await stogaEkle(fatura);
       const stokMesaji = stogaEklenecek
         ? `${stokArtanUrun} kalemde yeni mal girişi fiziksel stoğa eklendi.`
         : 'Mevcut fiziksel stoğa dokunulmadı (ikinci kez stok artırımı engellendi).';
       return git('/yonetim/finans/alis?fatura=' + faturaId, `Fatura onaylandı. ${degisen.length} ürünün alış maliyeti (${(fatura.malGirisTarihi ?? fatura.tarih).split('-').reverse().join('.')} tarihinden itibaren) işlendi. ${stokMesaji}`);
+    }
+    if (eylem === 'stoga-ekle') {
+      const fatura = (await finansOku()).alisFaturalari.find((x) => x.id === metin(f, 'id'));
+      if (!fatura || fatura.durum !== 'onayli' || fatura.stokPolitikasi !== 'stoga-ekle' || fatura.stogaIslendi) throw new Error('Bu fatura için bekleyen stok girişi yok.');
+      return git('/yonetim/finans/alis?fatura=' + fatura.id, `${await stogaEkle(fatura)} kalemin adedi stoğa eklendi.`);
     }
     if (eylem === 'fatura-iptal') {
       await alisFaturasiIptal(metin(f, 'id'));
@@ -194,22 +215,22 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
   });
 })() : [];
 ---
-<Yonetim baslik="Alış Faturaları ve Cari Hesaplar" altBaslik="İthalatçı/tedarikçi faturaları, ürün alış maliyetleri, borçlar ve ödemeler." aktif="finans" genis basari={q.get('ok')} {hatalar}>
+<Yonetim baslik="Alış ve Tedarikçiler" altBaslik="İthalatçı/tedarikçi faturaları, ürün alış maliyetleri, borçlar ve ödemeler." aktif="finans" genis basari={q.get('ok')} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
     <a class="btn btn--sepet" href="/yonetim/finans/alis?yeni=1#fatura-form"><PIkon ad="arti" boyut={17} />Alış faturası gir</a>
   </div>
-  <FinansNav aktif="alis" />
 
-  <section class="al-kartlar">
-    <div class="al-kart"><span>Tedarikçilere toplam borç</span><strong>{finansPara(toplamBorc)}</strong><small>{cari.filter((c) => c.kalan > 0).length} tedarikçi</small></div>
-    <div class:list={['al-kart', { 'al-kart--kirmizi': vadesiGecen > 0 }]}><span>Vadesi geçen borç</span><strong>{finansPara(vadesiGecen)}</strong><small>Ödemeler önce en eski faturayı kapatır</small></div>
-    <div class="al-kart"><span>Eldeki stoğun maliyeti</span><strong>{finansPara(stokDegeri)}</strong><small>{stokMaliyetsiz ? `${stokMaliyetsiz} üründe maliyet yok` : 'KDV hariç, güncel ortalama maliyetle'}</small></div>
-    <div class="al-kart"><span>Onay bekleyen fatura</span><strong>{finans.alisFaturalari.filter((x) => x.durum === 'taslak').length}</strong><small>Onaylanmadan maliyete ve borca işlenmez</small></div>
-  </section>
+  <Olculer etiket="Alış özeti" kutular={[
+    { ad: 'Tedarikçi borcu', deger: finansPara(toplamBorc), not: `${cari.filter((c) => c.kalan > 0).length} tedarikçi`, ikon: 'cuzdan', href: YOL.alis + '?sekme=cari' },
+    { ad: 'Vadesi geçen', deger: finansPara(vadesiGecen), not: 'Ödeme önce en eski faturayı kapatır', ikon: 'takvim', ton: vadesiGecen > 0 ? 'kirmizi' : undefined, href: YOL.alis + '?sekme=cari' },
+    { ad: 'Eldeki stoğun maliyeti', deger: finansPara(stokDegeri), not: stokMaliyetsiz ? `${stokMaliyetsiz} üründe maliyet yok` : 'KDV hariç, güncel ortalama', ikon: 'kutu', href: YOL.fiyatlar },
+    { ad: 'Onay bekleyen fatura', deger: String(finans.alisFaturalari.filter((x) => x.durum === 'taslak').length), not: 'Onaylanmadan maliyete işlenmez', ikon: 'fatura', ton: finans.alisFaturalari.some((x) => x.durum === 'taslak') ? 'turuncu' : undefined },
+  ]} />
 
   <nav class="y-sekmeler" aria-label="Görünüm" style="margin:6px 0 14px">
     <a href="/yonetim/finans/alis" aria-current={sekme === 'faturalar' ? 'page' : undefined}>Alış faturaları ({finans.alisFaturalari.length})</a>
-    <a href="/yonetim/finans/alis?sekme=cari" aria-current={sekme === 'cari' ? 'page' : undefined}>Tedarikçi cari hesapları ({finans.tedarikciler.length})</a>
+    <a href="/yonetim/finans/alis?sekme=cari" aria-current={sekme === 'cari' ? 'page' : undefined}>Tedarikçiler ve borçlar ({finans.tedarikciler.length})</a>
+    <a href="/yonetim/finans/maliyet-gecmisi">Ürün maliyetleri</a>
   </nav>
 
   {sekme === 'faturalar' && <>
@@ -231,16 +252,19 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
         {secili.not && <p class="y-uyari">{secili.not}</p>}
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo">
-            <thead><tr><th>Kalem</th><th>Ürün eşleşmesi</th><th class="y-sayi">Adet</th><th class="y-sayi">Birim (KDV hariç)</th><th class="y-sayi">KDV</th><th class="y-sayi">Tutar (KDV hariç)</th></tr></thead>
+            <thead>
+              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Ürün ve fatura kalemi</th><th colspan="4" class="bolge--gider">Alış tutarı</th></tr>
+              <tr><th>Eşleşen ürün</th><th>Faturadaki ad</th><th class="y-sayi bolge--gider">Adet</th><th class="y-sayi bolge--gider">Birim (KDV hariç)</th><th class="y-sayi bolge--gider">KDV</th><th class="y-sayi bolge--gider">Tutar (KDV hariç)</th></tr>
+            </thead>
             <tbody>
               {secili.kalemler.map((k) => (
                 <tr>
+                  <td data-etiket="Ürün">{k.urunId ? <UrunHucre urun={urunBul.get(k.urunId)} ad={urunBul.has(k.urunId) ? undefined : k.urunId} boyut="kucuk" /> : <span class="y-chip y-chip--turuncu">Eşleşmedi (maliyete işlenmez)</span>}</td>
                   <td data-etiket="Kalem">{k.ad}</td>
-                  <td data-etiket="Ürün">{k.urunId ? urunAdi.get(k.urunId) ?? k.urunId : <span class="y-chip y-chip--turuncu">Eşleşmedi (maliyete işlenmez)</span>}</td>
-                  <td data-etiket="Adet" class="y-sayi">{k.adet}</td>
-                  <td data-etiket="Birim" class="y-sayi">{finansPara(k.birimNet)}</td>
-                  <td data-etiket="KDV" class="y-sayi">%{k.kdvOrani} · {finansPara(k.kdv)}</td>
-                  <td data-etiket="Tutar" class="y-sayi">{finansPara(k.toplamNet)}</td>
+                  <td data-etiket="Adet" class="y-sayi bolge--gider"><strong>{k.adet}</strong></td>
+                  <td data-etiket="Birim" class="y-sayi bolge--gider">{finansPara(k.birimNet)}</td>
+                  <td data-etiket="KDV" class="y-sayi bolge--gider">%{k.kdvOrani} · {finansPara(k.kdv)}</td>
+                  <td data-etiket="Tutar" class="y-sayi bolge--gider"><strong class="y-tutar">{finansPara(k.toplamNet)}</strong></td>
                 </tr>
               ))}
             </tbody>
@@ -252,6 +276,14 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
             </tfoot>
           </table>
         </div>
+
+        {secili.durum === 'onayli' && (
+          <p class="y-help">Stok etkisi: {secili.stogaIslendi ? 'adetler stoğa bir kez eklendi (tekrar eklenmez).' : secili.stokPolitikasi === 'stoga-ekle' ? 'adetler henüz stoğa eklenmedi.' : 'stok adedi değiştirilmedi.'}</p>
+        )}
+        {secili.durum === 'onayli' && secili.stokPolitikasi === 'stoga-ekle' && !secili.stogaIslendi && (
+          <form method="post" data-tek-gonder><input type="hidden" name="eylem" value="stoga-ekle" /><input type="hidden" name="id" value={secili.id} />
+            <button class="btn btn--cizgi btn--kucuk" type="submit"><PIkon ad="kutu" boyut={15} />Adetleri stoğa ekle</button></form>
+        )}
 
         {secili.durum === 'taslak' && (
           <form method="post" class="al-onay">
@@ -265,33 +297,25 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
             {onizleme.length > 0 && (
               <div class="y-tablo-kap y-tablo-kap--kart">
                 <table class="y-tablo">
-                  <thead><tr><th>Ürün</th><th class="y-sayi">Eldeki stok</th><th class="y-sayi">Bu parti</th><th class="y-sayi">Şu anki maliyet</th><th class="y-sayi">Parti birim maliyeti</th><th class="y-sayi">Yeni ortalama</th></tr></thead>
+                  <thead>
+                    <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th colspan="2" class="bolge--stok">Adet</th><th colspan="3" class="bolge--gider">Maliyet değişimi</th></tr>
+                    <tr><th>Ürün</th><th class="y-sayi bolge--stok">Eldeki stok</th><th class="y-sayi bolge--stok">Bu parti</th><th class="y-sayi bolge--gider">Şu an</th><th class="y-sayi bolge--gider">Parti birim</th><th class="y-sayi bolge--gider">Yeni ortalama</th></tr>
+                  </thead>
                   <tbody>{onizleme.map((o) => (
-                    <tr><td data-etiket="Ürün">{o.ad}</td><td data-etiket="Stok" class="y-sayi">{o.stok}</td><td data-etiket="Parti" class="y-sayi">{o.adet}</td>
-                      <td data-etiket="Şu an" class="y-sayi">{o.eski === undefined ? '—' : finansPara(o.eski)}</td><td data-etiket="Parti birim" class="y-sayi">{finansPara(o.birim)}</td>
-                      <td data-etiket="Yeni" class="y-sayi"><strong>{finansPara(secili.tarih < bugun ? o.yeniEklendi : o.yeni)}</strong><small class="al-alt">{secili.tarih < bugun ? 'mevcut stok korunarak' : `stoğa eklendiyse ${finansPara(o.yeniEklendi)}`}</small></td></tr>
+                    <tr><td data-etiket="Ürün"><UrunHucre urun={urunBul.get(o.id)} ad={urunBul.has(o.id) ? undefined : o.ad} boyut="kucuk" /></td><td data-etiket="Stok" class="y-sayi bolge--stok">{o.stok}</td><td data-etiket="Parti" class="y-sayi bolge--stok">{o.adet}</td>
+                      <td data-etiket="Şu an" class="y-sayi bolge--gider">{o.eski === undefined ? '—' : finansPara(o.eski)}</td><td data-etiket="Parti birim" class="y-sayi bolge--gider">{finansPara(o.birim)}</td>
+                      <td data-etiket="Yeni" class="y-sayi bolge--gider"><strong class="y-tutar">{finansPara(secili.tarih < bugun ? o.yeniEklendi : o.yeni)}</strong><small class="al-alt">{secili.tarih < bugun ? 'mevcut stok korunarak' : `stoğa eklendiyse ${finansPara(o.yeniEklendi)}`}</small></td></tr>
                   ))}</tbody>
                 </table>
               </div>
             )}
-            <fieldset class="y-alan" style="border:1px solid #cfe3d6;border-radius:10px;padding:10px 12px">
-              <legend><strong>Fiziksel Stok Etkisi (Çift Stok Artırımı Koruması)</strong></legend>
-              <label class="al-kutu">
-                <input type="radio" name="stokPolitikasi" value="dokunma" checked />
-                <span><strong>Mevcut fiziksel stoğa dokunma (Önerilen — özellikle eski faturalar için):</strong> Ürünler depoda zaten sayıldı veya satıldı; yalnız maliyet geçmişi ve cari borç işlenir, stok ikinci kez artırılmaz.</span>
-              </label>
-              <label class="al-kutu">
-                <input type="radio" name="stokPolitikasi" value="stoga-ekle" />
-                <span><strong>Yeni mal girişi — fiziksel stoğu artır:</strong> Bu faturadaki adetler depoya yeni geldi ve henüz ürün stoklarına eklenmedi (yalnız bir kez eklenir).</span>
-              </label>
-              {secili.tarih < bugun && (
-                <label class="al-kutu" style="margin-left:22px;color:#8a4b00">
-                  <input type="checkbox" name="gecmisStokOnay" />
-                  <span>Dikkat: Bu fatura geçmiş tarihlidir ({gun(secili.tarih)}). “Yeni mal girişi” seçerseniz stok artırımını bilerek onayladığınızı işaretleyin.</span>
-                </label>
-              )}
+            <fieldset class="al-stok">
+              <legend>Stok etkisi</legend>
+              <label class="al-kutu"><input type="radio" name="stokPolitikasi" value="dokunma" checked /><span><strong>Stok adedine dokunma</strong> — ürünler depoda zaten sayıldı veya satıldı (eski faturalar için bunu seçin).</span></label>
+              <label class="al-kutu"><input type="radio" name="stokPolitikasi" value="stoga-ekle" /><span><strong>Yeni mal girişi, adetleri stoğa ekle</strong> — ürünler yeni geldi, stoğa henüz girilmedi. Yalnız bir kez eklenir.</span></label>
+              {secili.tarih < bugun && <label class="al-kutu"><input type="checkbox" name="gecmisStokOnay" /><span>Fatura geçmiş tarihli ({gun(secili.tarih)}). Yeni mal girişi seçtiysem adetlerin stoğa daha önce eklenmediğini kontrol ettim.</span></label>}
             </fieldset>
-            <label class="al-kutu"><input type="checkbox" name="stokEklendi" checked={secili.tarih < bugun} /> Ortalama maliyet hesabında bu faturadaki ürünlerin eldeki stoğun içinde zaten yer aldığını dikkate al</label>
+            <label class="al-kutu"><input type="checkbox" name="stokEklendi" checked={secili.tarih < bugun} /> <span>Bu faturadaki ürünler eldeki stoğun içinde (ortalama maliyet hesabında çift sayılmaz)</span></label>
             <button class="btn btn--sepet" type="submit"><PIkon ad="tik" boyut={17} />Faturayı onayla</button>
           </form>
         )}
@@ -303,7 +327,7 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
         <div class="y-kart__bas"><div><h2><PIkon ad="indir" /> e-Fatura XML yükle</h2><p class="y-kart__alt">İthalatçının gönderdiği e-Fatura XML’i (UBL-TR) kalemleri, KDV’yi, ETTN’yi ve vadeyi otomatik okur. Taslak oluşur; siz kontrol edip onaylarsınız.</p></div></div>
         <form method="post" enctype="multipart/form-data" class="y-izgara">
           <input type="hidden" name="eylem" value="xml-yukle" />
-          <input type="file" name="xml" accept=".xml,application/xml,text/xml" required />
+          <label class="y-alan">Alış faturası XML dosyası<input type="file" name="xml" accept=".xml,application/xml,text/xml" required /></label>
           <button class="btn btn--cizgi" type="submit">XML’i oku</button>
         </form>
         <p class="y-help">PDF veya fotoğraftan otomatik okuma yapılmaz (güvenilir değil); bu faturaları aşağıdaki formla girip dosyayı ekleyin. Aynı fatura (aynı numara veya ETTN) ikinci kez kaydedilmez.</p>
@@ -378,18 +402,20 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
       {faturalar.length ? (
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo">
-            <thead><tr><th>Tarih</th><th>Tedarikçi · No</th><th class="y-sayi">Kalem</th><th class="y-sayi">KDV hariç</th><th class="y-sayi">KDV</th><th class="y-sayi">Toplam</th><th>Vade</th><th>Durum</th></tr></thead>
+            <thead>
+              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Tedarikçi ve ürünler</th><th colspan="3" class="bolge--gider">Tutar</th><th colspan="2" class="bolge--islem">Vade ve durum</th></tr>
+              <tr><th>Tedarikçi ve fatura</th><th>Ürünler</th><th class="y-sayi bolge--gider">KDV hariç</th><th class="y-sayi bolge--gider">KDV</th><th class="y-sayi bolge--gider">Toplam</th><th class="bolge--islem">Vade</th><th class="bolge--islem">Durum</th></tr>
+            </thead>
             <tbody>
               {faturalar.map((x) => (
                 <tr>
-                  <td data-etiket="Tarih">{gun(x.tarih)}</td>
-                  <td data-etiket="Fatura"><a class="y-link" href={'/yonetim/finans/alis?fatura=' + x.id + '#fatura-detay'}>{tedarikciAdi.get(x.tedarikciId) ?? '—'} · {x.no}</a>{x.kaynak === 'xml' && <small class="al-alt">XML’den</small>}</td>
-                  <td data-etiket="Kalem" class="y-sayi">{x.kalemler.reduce((t, k) => t + k.adet, 0)}</td>
-                  <td data-etiket="KDV hariç" class="y-sayi">{finansPara(x.matrah)}</td>
-                  <td data-etiket="KDV" class="y-sayi">{finansPara(x.kdv)}</td>
-                  <td data-etiket="Toplam" class="y-sayi"><strong>{finansPara(x.toplam)}</strong></td>
-                  <td data-etiket="Vade">{gun(x.vade)}</td>
-                  <td data-etiket="Durum"><span class:list={['y-chip', RENK[x.durum]]}>{DURUM[x.durum]}</span></td>
+                  <td data-etiket="Fatura"><div class="y-ikonlu"><span class="y-harf">{harf(tedarikciAdi.get(x.tedarikciId))}</span><div><a class="uh__ad" href={'/yonetim/finans/alis?fatura=' + x.id + '#fatura-detay'}>{tedarikciAdi.get(x.tedarikciId) ?? '—'}</a><small>{x.no} · {gun(x.tarih)}{x.kaynak === 'xml' ? ' · XML' : ''}</small></div></div></td>
+                  <td data-etiket="Ürünler"><div class="uh-dizi">{x.kalemler.slice(0, 3).map((k) => { const u = k.urunId ? urunBul.get(k.urunId) : undefined; return <span class="uh-dizi__oge" title={k.ad}>{u?.gorseller[0] ? <img src={u.gorseller[0].src} alt="" width="36" height="36" loading="lazy" /> : <span class="uh-dizi__bos"><PIkon ad="kutu" boyut={16} /></span>}<span>{k.adet}×</span></span>; })}{x.kalemler.length > 3 && <small class="muted">+{x.kalemler.length - 3}</small>}</div></td>
+                  <td data-etiket="KDV hariç" class="y-sayi bolge--gider">{finansPara(x.matrah)}</td>
+                  <td data-etiket="KDV" class="y-sayi bolge--gider">{finansPara(x.kdv)}</td>
+                  <td data-etiket="Toplam" class="y-sayi bolge--gider"><strong class="y-tutar">{finansPara(x.toplam)}</strong></td>
+                  <td data-etiket="Vade" class="bolge--islem">{gun(x.vade)}</td>
+                  <td data-etiket="Durum" class="bolge--islem"><span class:list={['y-chip', RENK[x.durum]]}>{DURUM[x.durum]}</span></td>
                 </tr>
               ))}
             </tbody>
@@ -405,16 +431,19 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
       {cari.length ? (
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo">
-            <thead><tr><th>Tedarikçi</th><th class="y-sayi">Toplam alış</th><th class="y-sayi">Ödenen</th><th class="y-sayi">Kalan borç</th><th class="y-sayi">Vadesi geçen</th><th>Sıradaki vade</th></tr></thead>
+            <thead>
+              <tr class="bolge-baslik"><th class="bolge--urun">Tedarikçi</th><th colspan="2" class="bolge--satis">Alış ve ödeme</th><th colspan="3" class="bolge--gider">Borç</th></tr>
+              <tr><th>Firma</th><th class="y-sayi bolge--satis">Toplam alış</th><th class="y-sayi bolge--satis">Ödenen</th><th class="y-sayi bolge--gider">Kalan borç</th><th class="y-sayi bolge--gider">Vadesi geçen</th><th class="bolge--gider">Sıradaki vade</th></tr>
+            </thead>
             <tbody>
               {cari.map((c) => (
                 <tr class:list={{ 'al-gecikti': c.vadesiGecen > 0 }}>
-                  <td data-etiket="Tedarikçi">{c.ad}<small class="al-alt">{c.faturaSayisi} fatura</small></td>
-                  <td data-etiket="Alış" class="y-sayi">{finansPara(c.alis)}</td>
-                  <td data-etiket="Ödenen" class="y-sayi">{finansPara(c.odenen)}</td>
-                  <td data-etiket="Kalan" class="y-sayi"><strong>{finansPara(c.kalan)}</strong></td>
-                  <td data-etiket="Vadesi geçen" class="y-sayi">{c.vadesiGecen ? finansPara(c.vadesiGecen) : '—'}</td>
-                  <td data-etiket="Sıradaki vade">{c.yaklasan ? `${gun(c.yaklasan.tarih)} · ${finansPara(c.yaklasan.tutar)}` : '—'}</td>
+                  <td data-etiket="Tedarikçi"><div class="y-ikonlu"><span class="y-harf">{harf(c.ad)}</span><div><strong>{c.ad}</strong><small>{c.faturaSayisi} fatura</small></div></div></td>
+                  <td data-etiket="Alış" class="y-sayi bolge--satis">{finansPara(c.alis)}</td>
+                  <td data-etiket="Ödenen" class="y-sayi bolge--satis">{finansPara(c.odenen)}</td>
+                  <td data-etiket="Kalan" class="y-sayi bolge--gider"><strong class="y-tutar">{finansPara(c.kalan)}</strong></td>
+                  <td data-etiket="Vadesi geçen" class="y-sayi bolge--gider">{c.vadesiGecen ? <span class="y-kar-rozet y-kar-rozet--zarar">{finansPara(c.vadesiGecen)}</span> : '—'}</td>
+                  <td data-etiket="Sıradaki vade" class="bolge--gider">{c.yaklasan ? `${gun(c.yaklasan.tarih)} · ${finansPara(c.yaklasan.tutar)}` : '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -491,18 +520,14 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
 </script>
 
 <style>
-  .al-kartlar { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; }
-  .al-kart { background: var(--y-kart, #fff); border: 1px solid var(--y-cizgi, #e6e1d8); border-radius: 12px; padding: 12px 14px; display: grid; gap: 4px; }
-  .al-kart span, .al-kart small { font-size: 12.5px; color: var(--y-soluk, #6b665e); }
-  .al-kart strong { font-size: 20px; font-variant-numeric: tabular-nums; }
-  .al-kart--kirmizi { border-color: #b3261e; background: #fdf1f0; }
-  .al-kart--kirmizi strong { color: #b3261e; }
   .al-iki { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin: 14px 0; }
   .al-ust-alanlar { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
   .al-kalemler input, .al-kalemler select { width: 100%; min-width: 70px; }
   .al-kalemler td:first-child select { min-width: 180px; }
   .al-kutu { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 6px 0; }
   .al-onay { margin-top: 14px; padding: 14px; border: 1px solid #2f7a4f; border-radius: 12px; background: #f1f8f3; display: grid; gap: 10px; }
+  .al-stok { border: 1px solid #cfe3d6; border-radius: 10px; padding: 8px 12px; margin: 0; }
+  .al-stok legend { font-weight: 600; font-size: 13.5px; padding: 0 4px; }
   .al-onay h3 { margin: 0; font-size: 15px; }
   .al-onay ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13.5px; }
   .al-alt { display: block; font-size: 11.5px; color: var(--y-soluk, #6b665e); }

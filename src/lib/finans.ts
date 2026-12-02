@@ -272,9 +272,9 @@ export type OnMuhasebeAyar = z.infer<typeof OnMuhasebeAyarSema>;
 /**
  * Finans kaydının veri şeması sürümü (QA02-003). Yeni alan eklenince artırılır. Veritabanı, daha düşük sürümle yazmayı reddeder
  * (migration 20261202100000): eski yayına dönülürse finans okunur ama yazılamaz, yeni alanlar silinmez.
- * 1: ön muhasebe + QA-01 alanları · 2: sürüm damgası
+ * 1: ön muhasebe + QA-01 alanları · 2: sürüm damgası · 3: alış stok kilidi, PayTR taksit matrisi, kart iadeleri, kampanyalar
  */
-export const FINANS_SEMA_SURUMU = 2;
+export const FINANS_SEMA_SURUMU = 3;
 export const FinansSema = z.looseObject({
   semaSurumu: z.number().int().min(0).default(0),
   belgeler: z.array(belge), giderler: z.array(gider).transform((giderler) => giderler.map((g) => {

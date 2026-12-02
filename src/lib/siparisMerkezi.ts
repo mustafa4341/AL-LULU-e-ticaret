@@ -73,6 +73,7 @@ export type SiparisSekmesi =
   | 'odeme-bekleyen'
   | 'faturasiz'
   | 'iptal'
+  | 'gercek'
   | 'tumu';
 
 /** Eski adres parametrelerini (`?durum=odendi|belgesiz|...`) bozmadan yeni sekmelere eşler */
@@ -103,6 +104,8 @@ export function siparisSekmesiCoz(ham: string | null | undefined): SiparisSekmes
       return 'faturasiz';
     case 'iptal':
       return 'iptal';
+    case 'gercek':
+      return 'gercek';
     case 'tumu':
       return 'tumu';
     default:
@@ -511,7 +514,7 @@ export function webKazancHesapla(
     urunMaliyeti: maliyetEksik ? undefined : urunMaliyeti,
     maliyetEksik: tamEksik,
     eksikNeden: maliyetEksik
-      ? (siteMaliyetiTarihBekliyor ? 'Maliyet sitede kayıtlı; geçmiş satış tarihi onayı bekliyor' : 'Ürün alış maliyeti girilmemiş')
+      ? (siteMaliyetiTarihBekliyor ? 'Güncel maliyet kayıtlı; satış tarihi için doğrulama gerekiyor' : 'Satış tarihindeki alış maliyeti eksik')
       : kargoMaliyeti === undefined ? kargoEksikNeden : posKomisyonu === undefined ? 'PayTR komisyonu bilinmiyor' : undefined,
     tahminiNetKar,
     netMarj: tahminiNetKar !== undefined && agirlikliHaricSatis > 0 ? tahminiNetKar / agirlikliHaricSatis : undefined,
@@ -573,9 +576,9 @@ export function pazaryeriKazancHesapla(
     const m = finans ? maliyetBul(finans, k.urunId, satisAni).maliyet : undefined;
     if (m === undefined) {
       maliyetEksik = true;
-      eksikNeden = hb?.maliyet !== undefined
-        ? 'Maliyet sitede kayıtlı; geçmiş satış tarihi onayı bekliyor'
-        : 'Ürün alış maliyeti girilmemiş';
+      eksikNeden ??= hb?.maliyet !== undefined
+        ? 'Güncel maliyet kayıtlı; satış tarihi için doğrulama gerekiyor'
+        : 'Satış tarihindeki alış maliyeti eksik';
     } else {
       urunMaliyeti += m * k.adet;
     }
@@ -1463,6 +1466,8 @@ export function siparisSekmeyeUyar(s: SiparisMerkeziKaydi, sekme: SiparisSekmesi
       return s.fatura.asama === 'kesilecek' || s.fatura.asama === 'kaydedildi';
     case 'iptal':
       return s.asama === 'iptal-iade';
+    case 'gercek':
+      return !s.entegrasyon.testSiparisi;
     case 'tumu':
       return true;
   }

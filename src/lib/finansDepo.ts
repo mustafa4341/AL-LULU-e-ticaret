@@ -786,15 +786,15 @@ export function alisFaturasiOnayla(
     return { fatura: x, degisen, stogaEklenecek: politika === 'stoga-ekle' && !x.stogaIslendi };
   });
 }
-/** Faturanın yeni mal girişi stoka başarıyla işlendiğini işaretler (ikinci kez stok artırımını kesin olarak kilitler). */
-export function alisStogaIslendiIsaretle(id: string) {
+/** Mal girişi kilidi: `true` yazılamazsa (zaten eklenmiş) false döner; stok ikinci kez artırılmaz. */
+export function alisStogaIslendiIsaretle(id: string, deger = true) {
   return sirala(async () => {
     const f = await finansOku();
     const x = f.alisFaturalari.find((a) => a.id === id);
     if (!x) throw new Error('Fatura bulunamadı.');
-    if (x.stogaIslendi) return false;
-    x.stogaIslendi = true;
-    f.olaylar.push({ tarih: simdi(), islem: `alis-stoga-eklendi:${id}` });
+    if (x.stogaIslendi === deger) return false;
+    x.stogaIslendi = deger;
+    f.olaylar.push({ tarih: simdi(), islem: `alis-stok-${deger ? 'eklendi' : 'geri'}:${id}` });
     await kaydet(f);
     return true;
   });

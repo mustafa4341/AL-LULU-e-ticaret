@@ -1,11 +1,33 @@
-import { ciftler, evet, liste, metin, satirlar, sayi } from './form';
+import { ciftler, evet, liste, metin, satirlar, sayi, sayiCoz } from './form';
 import { takipBaglantisi } from './kargoTakip';
 import { BOLUMLER, SOSYAL_ADLARI, SOSYAL_AGLAR, type Magaza } from './sema';
 
 export const SITE_SEKMELERI: [string, string][] = [
-  ['anasayfa', 'Ana Sayfa'], ['duyuru', 'Duyurular'], ['kargo', 'Kargo & Teslimat'],
-  ['iletisim', 'WhatsApp & İletişim'], ['sss', 'Sık Sorulan Sorular'], ['tadilat', 'Bakım Modu'],
+  ['anasayfa', 'Ana Sayfa Düzeni'], ['duyuru', 'Kampanya ve Duyurular'], ['kargo', 'Kargo & Teslimat'],
+  ['iletisim', 'İletişim, SEO ve Metinler'], ['sss', 'Sık Sorulan Sorular'], ['tadilat', 'Bakım Sayfası'],
 ];
+
+export function kargoFormu(f: FormData, dogrula = true): Magaza['site']['kargo'] {
+  const firma = metin(f, 'kargoFirma');
+  const takipUrl = metin(f, 'takipUrl');
+  const ucret = sayiCoz(metin(f, 'kargoUcret'));
+  const ucretsizEsik = sayiCoz(metin(f, 'kargoEsik'));
+  const kesimSaati = sayiCoz(metin(f, 'kesimSaati'));
+  const min = sayiCoz(metin(f, 'teslimMin'));
+  const max = sayiCoz(metin(f, 'teslimMax'));
+  if (dogrula) {
+    if (!firma || !takipBaglantisi(takipUrl, '123456789')) {
+      throw new Error('Kargo firması ve {kod} içeren bir HTTPS takip bağlantısı girin.');
+    }
+    const uygun = (n: number | undefined): n is number => n !== undefined && n >= 0 && Number.isSafeInteger(n);
+    if (!uygun(ucret) || !uygun(ucretsizEsik) || !uygun(kesimSaati) || !uygun(min) || !uygun(max)) {
+      throw new Error('Kargo ücreti, ücretsiz kargo sınırı, kesim saati ve teslim sürelerini sıfır veya pozitif tam sayı olarak girin.');
+    }
+    if (kesimSaati > 23) throw new Error('Aynı gün kargo kesim saati 0 ile 23 arasında olmalı.');
+    if (min > max) throw new Error('En kısa teslim süresi en uzun süreden büyük olamaz.');
+  }
+  return { firma, takipUrl, ucret: ucret ?? 0, ucretsizEsik: ucretsizEsik ?? 0, kesimSaati: kesimSaati ?? 14, teslimGun: [min ?? 1, max ?? 3] };
+}
 
 export function siteFormu(f: FormData, m: Magaza, bolumler: string[], onizleme = false) {
   const s = m.site;
@@ -46,20 +68,8 @@ export function siteFormu(f: FormData, m: Magaza, bolumler: string[], onizleme =
     const taksit = sayi(f, 'taksit');
     s.taksit = { pesinFiyatinaTaksit: taksit >= 2 ? taksit : null, genelMetin: metin(f, 'taksitMetin') };
   }
-  if (bolumler.includes('kargo')) {
-    const url = metin(f, 'takipUrl');
-    const min = sayi(f, 'teslimMin', 1);
-    const max = sayi(f, 'teslimMax', 3);
-    if (!onizleme && (!metin(f, 'kargoFirma') || !takipBaglantisi(url, '123456789'))) {
-      throw new Error('Kargo firması ve {kod} içeren bir HTTPS takip bağlantısı girin.');
-    }
-    if (!onizleme && min > max) throw new Error('En kısa teslim süresi en uzun süreden büyük olamaz.');
-    s.kargo = {
-      firma: metin(f, 'kargoFirma'), takipUrl: url,
-      ucret: sayi(f, 'kargoUcret'), ucretsizEsik: sayi(f, 'kargoEsik'),
-      kesimSaati: sayi(f, 'kesimSaati', 14), teslimGun: [min, max],
-    };
-  }
+  // Önceki düzenleyicilerin açık kopyaları eski alanlarla gönderilebilir.
+  if (bolumler.includes('kargo') && f.has('kargoFirma')) s.kargo = kargoFormu(f, !onizleme);
   if (bolumler.includes('anasayfa')) {
     const sira = liste(f, 'bolum_sira').map(Number);
     const acik = new Set(liste(f, 'bolum'));

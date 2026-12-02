@@ -3,6 +3,7 @@ import Yonetim from '../../layouts/Yonetim.astro';
 import { epostaBagli } from '../../lib/altyapi';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku, supabaseBagliMi } from '../../lib/depo';
+import { KARGO_SABLONLARI } from '../../lib/kargoTakip';
 import { metin, sayi } from '../../lib/form';
 import { paytrAyari } from '../../lib/paytr';
 import { pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
@@ -10,7 +11,17 @@ import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../lib/pazarye
 import { SOZLESME_SURUMU, YASAL_SAYFALAR } from '../../lib/yasal';
 import { sonYedekTarihi, tamYedekDurumu } from '../../lib/yedek';
 import { yTarih } from '../../lib/yonetimRapor';
-import { bosYasalBilgi } from '../../lib/yonetimSite';
+import { bosYasalBilgi, kargoFormu } from '../../lib/yonetimSite';
+
+/** Arka plan kuralları: anahtar, başlık, açıklama (tek düzenleme yeri burasıdır) */
+const OTOMASYON_KURALLARI = [
+  ['yeniSiparisBildir', 'Yeni pazaryeri siparişinde e-posta gönder', 'Web siparişleri zaten e-postayla bildirilir.'],
+  ['otoToplama', 'Yeni Trendyol siparişini hemen “toplanıyor” yap', 'Müşteri iptali kapanır ve kargo barkodu oluşur. Stoksuz ürün satmıyorsanız açabilirsiniz.'],
+  ['faturaYenidenDene', 'İletilemeyen faturaları otomatik tekrar dene', '30 dakikada bir Trendyol’a veya müşteriye yeniden gönderilir.'],
+  ['gunlukIsler', 'Her gün Trendyol hakedişini, komisyonları ve ilan onaylarını yenile', 'Finans ve fiyat tablosu güncel kalır.'],
+  ['otoBagla', 'Aynı barkodlu Trendyol ilanlarını otomatik eşleştir', 'Yalnız stok ortak olur, fiyata dokunulmaz.'],
+  ['otoTaslak', 'Trendyol’a eklenen yeni ürünü siteye taslak olarak ekle', 'Siz yayına alana kadar müşteriye görünmez; sildiğiniz taslak tekrar eklenmez.'],
+] as const;
 
 const [magaza, envAyar, sonYedek, tamYedek] = await Promise.all([
   magazaOku(),
@@ -23,19 +34,31 @@ let satici = mevcut.satici;
 let iade = mevcut.iadeGun;
 let havale = mevcut.havale;
 let hatalar: string[] = [];
+let kargoTaslagi: FormData | undefined;
+
+const BOLUMLER = { sirket: 'Şirket ve Yasal Bilgiler', kargo: 'Kargo ve Teslimat', bildirim: 'Bildirimler', guvenlik: 'Kullanıcı ve Güvenlik', sistem: 'Sistem ve Yedek' } as const;
+type Bolum = keyof typeof BOLUMLER;
+let bolum: Bolum = Object.hasOwn(BOLUMLER, Astro.url.searchParams.get('bolum') ?? '') ? Astro.url.searchParams.get('bolum') as Bolum : 'sirket';
 
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
   const eylem = metin(f, 'eylem');
+  bolum = eylem === 'kargo-kaydet' ? 'kargo' : eylem === 'bildirim-kaydet' ? 'bildirim' : 'sirket';
   try {
+    if (eylem === 'kargo-kaydet') {
+      kargoTaslagi = f;
+      const kargo = kargoFormu(f);
+      await magazaGuncelle((m) => { m.site.kargo = kargo; });
+      return Astro.redirect('/yonetim/ayarlar?bolum=kargo&ok=' + encodeURIComponent('Kargo ve teslimat ayarları kaydedildi.'), 303);
+    }
+
     if (eylem === 'bildirim-kaydet') {
       await envanterAyarlariGuncelle((ayar) => {
         ayar.epostaBildirimi = f.get('epostaBildirimi') === '1';
-        ayar.otomasyon.yeniSiparisBildir = f.get('yeniSiparisBildir') === '1';
-        ayar.otomasyon.faturaYenidenDene = f.get('faturaYenidenDene') === '1';
-        ayar.otomasyon.gunlukIsler = f.get('gunlukIsler') === '1';
+        // Otomatik fiyat takibi (otoFiyat) Fiyatlandırma › Kurallar ekranına aittir; burada değişmez
+        for (const [k] of OTOMASYON_KURALLARI) ayar.otomasyon[k] = f.get(k) === '1';
       });
-      return Astro.redirect('/yonetim/ayarlar?ok=' + encodeURIComponent('Bildirim ve otomasyon tercihleri kaydedildi.') + '#bildirimler', 303);
+      return Astro.redirect('/yonetim/ayarlar?bolum=bildirim&ok=' + encodeURIComponent('Bildirim ve otomasyon tercihleri kaydedildi.'), 303);
     }
 
     satici = {
@@ -60,6 +83,7 @@ if (Astro.request.method === 'POST') {
   }
 }
 
+const kargoDegeri = (ad: string, mevcutDeger: string | number) => kargoTaslagi ? metin(kargoTaslagi, ad) : mevcutDeger;
 const sirketAlanlari = [
   ['unvan', 'Ticari Unvan', 'Sözleşmelerde, fatura ve sipariş belgelerinde satıcı unvanı olarak görünür.'],
   ['vergiDairesiNo', 'Vergi Dairesi ve Vergi No', 'Örn. Başkent VD · 1234567890'],
@@ -81,25 +105,13 @@ const paytr = paytrAyari();
 const smtpHazir = epostaBagli();
 const bulutBagli = supabaseBagliMi();
 ---
-<Yonetim baslik="Ayarlar" altBaslik="Şirket künyesi, yasal sözleşmeler, bildirim tercihleri, sistem bağlantıları ve tam veri yedeği." aktif="ayarlar" basari={Astro.url.searchParams.get('ok')} hatalar={hatalar}>
+<Yonetim baslik={BOLUMLER[bolum]} altBaslik="Ayarlar" aktif="ayarlar" basari={Astro.url.searchParams.get('ok')} hatalar={hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a class="btn btn--cizgi" href="/yonetim/servis-kontrol" data-astro-prefetch="false"><PIkon ad="hedef" boyut={18} />Servis ve API Tanılama</a>
-    <a class="btn btn--cizgi" href="/yonetim/yedek"><PIkon ad="indir" boyut={18} />Yedek İndir (ZIP)</a>
-    <button type="submit" form="yasal-form" class="btn btn--sepet"><PIkon ad="tik" boyut={18} />Şirket ve Yasal Bilgileri Kaydet</button>
+    {bolum === 'sirket' && <button type="submit" form="yasal-form" class="btn btn--sepet"><PIkon ad="tik" boyut={18} />Kaydet</button>}
   </div>
 
-  <nav class="ay-bolum-cubuk" aria-label="Ayarlar bölümleri">
-    <a href="#sirket">Şirket Bilgileri</a>
-    <a href="#yasal">Yasal ve Sözleşmeler</a>
-    <a href="#bildirimler">Bildirimler</a>
-    <a href="#guvenlik">Güvenlik</a>
-    <a href="#yedekleme">Sistem ve Yedekleme</a>
-    <a href="/yonetim/servis-kontrol" data-astro-prefetch="false">⚡ Canlı Servis / API Tanılama</a>
-  </nav>
-
-  <div class="ay-iki-sutun">
-    <div class="ay-sutun">
-      <form method="post" id="yasal-form" class="ay-sutun" data-editor>
+  <div class="ay-sutun">
+      <form method="post" action="/yonetim/ayarlar" id="yasal-form" class="ay-sutun" data-editor hidden={bolum !== 'sirket'}>
         <section class="y-kart" id="sirket">
           <div class="y-kart__bas">
             <div>
@@ -198,21 +210,52 @@ const bulutBagli = supabaseBagliMi();
 
           <div class="y-modal__alt" style="margin-top:12px">
             <p class="y-form-state" data-kayit-durum role="status" style="margin-right:auto"></p>
-            <button type="submit" class="btn btn--sepet"><PIkon ad="tik" boyut={17} />Şirket ve Yasal Bilgileri Kaydet</button>
+            <button type="submit" class="btn btn--sepet"><PIkon ad="tik" boyut={17} />Kaydet</button>
           </div>
         </section>
       </form>
 
-      <section class="y-kart" id="bildirimler">
+      <section class="y-kart" id="kargo" hidden={bolum !== 'kargo'}>
+        <div class="y-kart__bas">
+          <div>
+            <h2><PIkon ad="kargo" /> Kargo ve Teslimat</h2>
+            <p class="y-kart__alt">Bu tutarlar ve süreler sepet, ödeme ve mağazadaki kargo bilgilerine uygulanır.</p>
+          </div>
+        </div>
+        <form method="post" action="/yonetim/ayarlar?bolum=kargo" class="y-izgara" data-editor>
+          <input type="hidden" name="eylem" value="kargo-kaydet" />
+          <div class="y-izgara y-izgara--2">
+            <label class="y-alan">Kargo firması<input name="kargoFirma" value={kargoDegeri('kargoFirma', mevcut.kargo.firma)} required /></label>
+            <label class="y-alan">Hazır takip şablonu
+              <select data-kargo-sablon>
+                <option value="">Firma seçip otomatik doldurun</option>
+                {KARGO_SABLONLARI.map((ks) => <option value={ks.url} data-ad={ks.ad}>{ks.ad}</option>)}
+              </select>
+            </label>
+            <label class="y-alan">Kargo ücreti (TL)<input name="kargoUcret" type="number" min="0" step="1" value={kargoDegeri('kargoUcret', mevcut.kargo.ucret)} required /></label>
+            <label class="y-alan">Ücretsiz kargo sınırı (TL)<input name="kargoEsik" type="number" min="0" step="1" value={kargoDegeri('kargoEsik', mevcut.kargo.ucretsizEsik)} required /></label>
+            <label class="y-alan">En kısa teslim (iş günü)<input name="teslimMin" type="number" min="0" step="1" value={kargoDegeri('teslimMin', mevcut.kargo.teslimGun[0])} required /></label>
+            <label class="y-alan">En uzun teslim (iş günü)<input name="teslimMax" type="number" min="0" step="1" value={kargoDegeri('teslimMax', mevcut.kargo.teslimGun[1])} required /></label>
+            <label class="y-alan">Aynı gün kargo kesim saati (0–23)<input name="kesimSaati" type="number" min="0" max="23" step="1" value={kargoDegeri('kesimSaati', mevcut.kargo.kesimSaati)} required /></label>
+            <label class="y-alan">Takip adresi şablonu<input name="takipUrl" value={kargoDegeri('takipUrl', mevcut.kargo.takipUrl)} required /></label>
+          </div>
+          <p class="y-help">Ücretsiz kargo sınırı 0 TL ise her siparişte kargo ücretsizdir. Takip adresinde <code>{'{kod}'}</code> yer tutucusunu kullanın.</p>
+          <div class="y-modal__alt">
+            <p class="y-form-state" data-kayit-durum role="status" style="margin-right:auto"></p>
+            <button class="btn btn--sepet" type="submit"><PIkon ad="tik" boyut={17} />Kargo Ayarlarını Kaydet</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="y-kart" id="bildirimler" hidden={bolum !== 'bildirim'}>
         <div class="y-kart__bas">
           <div>
             <h2><PIkon ad="zil" /> Bildirim ve Otomasyon Tercihleri</h2>
             <p class="y-kart__alt">Yeni sipariş, kritik stok ve otomatik fatura/hakediş işlerinin çalışma kuralları.</p>
           </div>
-          <a class="btn btn--cizgi btn--kucuk" href="/yonetim/isler">Bugünkü İşler</a>
         </div>
 
-        <form method="post" class="y-izgara">
+        <form method="post" action="/yonetim/ayarlar?bolum=bildirim" class="y-izgara">
           <input type="hidden" name="eylem" value="bildirim-kaydet" />
           <div class="ay-anahtar-liste">
             <label class="ay-anahtar-satir">
@@ -222,28 +265,12 @@ const bulutBagli = supabaseBagliMi();
               </div>
               <input type="checkbox" name="epostaBildirimi" value="1" checked={envAyar?.epostaBildirimi ?? true} disabled={!bulutBagli} />
             </label>
-            <label class="ay-anahtar-satir">
-              <div>
-                <strong>Yeni Pazaryeri Sipariş Bildirimi</strong>
-                <small>Trendyol veya Hepsiburada'dan yeni sipariş geldiğinde anında e-posta ile haber verir.</small>
-              </div>
-              <input type="checkbox" name="yeniSiparisBildir" value="1" checked={envAyar?.otomasyon.yeniSiparisBildir ?? true} disabled={!bulutBagli} />
-            </label>
-            <label class="ay-anahtar-satir">
-              <div>
-                <strong>Bekleyen e-Arşiv Fatura İletimini Otomatik Yeniden Dene</strong>
-                <small>Sisteme yüklenmiş ama pazaryerine veya müşteriye iletilememiş faturaları arka planda tekrar dener.</small>
-              </div>
-              <input type="checkbox" name="faturaYenidenDene" value="1" checked={envAyar?.otomasyon.faturaYenidenDene ?? true} disabled={!bulutBagli} />
-            </label>
-            <label class="ay-anahtar-satir">
-              <div>
-                <strong>Günlük Otomatik Hakediş ve İlan Kontrolü</strong>
-                <small>Her gün Trendyol cari hakediş kayıtlarını ve ilan onay durumlarını otomatik eşitler.</small>
-              </div>
-              <input type="checkbox" name="gunlukIsler" value="1" checked={envAyar?.otomasyon.gunlukIsler ?? true} disabled={!bulutBagli} />
-            </label>
+            {OTOMASYON_KURALLARI.map(([k, ad, aciklama]) => <label class="ay-anahtar-satir">
+              <div><strong>{ad}</strong><small>{aciklama}</small></div>
+              <input type="checkbox" name={k} value="1" checked={envAyar?.otomasyon[k] ?? false} disabled={!bulutBagli} />
+            </label>)}
           </div>
+          <p class="y-help">Fiyat takibi: <a class="y-link" href="/yonetim/fiyatlar/kurallar">Fiyatlandırma › Kurallar</a>. Çalışma günlüğü: <a class="y-link" href="/yonetim/kanallar/senkron#gunluk">Senkronizasyon ve hatalar</a>.</p>
           {!bulutBagli ? (
             <p class="y-help" style="margin:4px 0 0">Yerel dosya modunda çalışıyorsunuz; pazaryeri bildirim ve otomasyon anahtarları Supabase bulut bağlantısı aktifken kaydedilir.</p>
           ) : (
@@ -254,7 +281,7 @@ const bulutBagli = supabaseBagliMi();
         </form>
       </section>
 
-      <section class="y-kart" id="guvenlik">
+      <section class="y-kart" id="guvenlik" hidden={bolum !== 'guvenlik'}>
         <div class="y-kart__bas">
           <div>
             <h2><PIkon ad="kilit" /> Güvenlik ve Oturum Koruması</h2>
@@ -283,10 +310,23 @@ const bulutBagli = supabaseBagliMi();
           <button type="submit" class="btn btn--cizgi btn--kucuk"><PIkon ad="cikis" boyut={16} />Bu Cihazda Oturumu Kapat</button>
         </form>
       </section>
-    </div>
-
-    <aside class="ay-sutun" id="yedekleme">
-      <section class="y-kart">
+      <section class="y-kart" id="bakim" hidden={bolum !== 'sistem'}>
+        <div class="y-kart__bas">
+          <div>
+            <h2><PIkon ad="anahtar" /> Bakım Modu</h2>
+            <p class="y-kart__alt">{mevcut.tadilat.aktif ? 'Bakım ekranı açık. Yeni sipariş alınmıyor.' : 'Mağaza açık. Müşteriler sipariş verebiliyor.'}</p>
+          </div>
+        </div>
+        <form method="post" action="/yonetim/tadilat" class="y-izgara">
+          <input type="hidden" name="islem" value={mevcut.tadilat.aktif ? 'kapat' : 'ac'} />
+          <input type="hidden" name="geri" value="/yonetim/ayarlar?bolum=sistem" />
+          <button type="submit" class:list={['btn', mevcut.tadilat.aktif ? 'btn--sepet' : 'btn--tehlike']} data-onayla={mevcut.tadilat.aktif ? 'Mağaza müşterilere tekrar açılsın mı?' : 'Bakım modu yeni siparişleri durdurur. Site bakıma alınsın mı?'}>
+            {mevcut.tadilat.aktif ? 'Bakımı bitir ve mağazayı aç' : 'Bakımı başlat'}
+          </button>
+          <a class="y-link" href="/yonetim/site-duzeni?bolum=tadilat">Bakım ekranı metinleri</a>
+        </form>
+      </section>
+      <section class="y-kart" id="yedekleme" hidden={bolum !== 'sistem'}>
         <div class="y-kart__bas">
           <div>
             <h2><PIkon ad="veritabani" /> Sistem Durumu</h2>
@@ -340,7 +380,7 @@ const bulutBagli = supabaseBagliMi();
         </ul>
       </section>
 
-      <section class="y-kart ay-yedek-kart">
+      <section class="y-kart ay-yedek-kart" hidden={bolum !== 'sistem'}>
         <div class="y-kart__bas">
           <div>
             <h2><PIkon ad="indir" /> Son Yedek ve Veri Arşivi</h2>
@@ -377,9 +417,14 @@ const bulutBagli = supabaseBagliMi();
         </a>
         <p class="y-help" style="margin:8px 0 0">Toplu fiyat/katalog değişikliklerinden önce ve her ay sonunda bir yedek indirip bilgisayarınızda saklamanız önerilir.</p>
       </section>
-    </aside>
   </div>
 </Yonetim>
+<script>
+  // Eski bölüm bağlantıları (#kargo, #bakim…) yeni bölüm adresine gider
+  const ESKI: Record<string, string> = { '#kargo': 'kargo', '#bildirimler': 'bildirim', '#guvenlik': 'guvenlik', '#bakim': 'sistem', '#yedekleme': 'sistem' };
+  const hedef = ESKI[location.hash];
+  if (hedef && new URLSearchParams(location.search).get('bolum') !== hedef) location.replace('/yonetim/ayarlar?bolum=' + hedef);
+</script>
 
 <style>
   .ay-bolum-cubuk {
@@ -421,7 +466,7 @@ const bulutBagli = supabaseBagliMi();
     min-width: 0;
   }
   @media (max-width: 1080px) {
-    .ay-iki-sutun { grid-template-columns: 1fr; }
+    .ay-iki-sutun { grid-template-columns: minmax(0, 1fr); }
   }
 
   .ay-sozlesme-kutu {
@@ -452,6 +497,10 @@ const bulutBagli = supabaseBagliMi();
     color: #36281c;
     text-decoration: none;
     transition: border-color .15s, background .15s;
+  }
+  @media (max-width: 520px) {
+    .ay-sozlesme-pil { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    .ay-sozlesme-pil svg { flex-shrink: 0; }
   }
   .ay-sozlesme-pil:hover { border-color: #9c6b30; background: #fcf8f2; }
 

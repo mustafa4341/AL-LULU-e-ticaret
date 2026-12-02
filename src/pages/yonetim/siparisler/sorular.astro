@@ -1,0 +1,126 @@
+---
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
+import { magazaOku } from '../../../lib/depo';
+import { hbSorular, type HbSoru } from '../../../lib/hepsiburadaTalep';
+import { CEVAP_SABLONLARI, iadeSoruHatasi, iadeSoruIslemi, kalanSure, saatOnce } from '../../../lib/iadeSoru';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { KANALLAR } from '../../../lib/pazaryeri';
+import { PazaryeriApiHatasi, kanalYazmaKapaliNedeni, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
+import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
+import { tySorular, type TySoru } from '../../../lib/trendyolApi';
+import { urunBulucu } from '../../../lib/urunBul';
+import { yTarih } from '../../../lib/yonetimRapor';
+
+/** Müşteri soruları: Trendyol ve Hepsiburada’da cevap bekleyen sorular tek kuyrukta (en eski üstte). */
+const q = Astro.url.searchParams;
+const kanal = (['trendyol', 'hepsiburada'] as const).find((k) => k === q.get('kanal'));
+const hatalar: string[] = [];
+const acik = (k: 'trendyol' | 'hepsiburada') => ['canli', 'test'].includes(pazaryeriApiDurumu(k));
+
+if (Astro.request.method === 'POST') {
+  try {
+    return Astro.redirect(await iadeSoruIslemi(await Astro.request.formData(), kanal), 303);
+  } catch (e) {
+    hatalar.push(iadeSoruHatasi(e));
+  }
+}
+
+const oku = (k: 'trendyol' | 'hepsiburada') => acik(k) && (!kanal || kanal === k);
+const [ty, hb, cevaplanan] = await Promise.all([
+  oku('trendyol') ? tySorular('WAITING_FOR_ANSWER', 14).catch((e) => { hatalar.push('Trendyol: ' + iadeSoruHatasi(e, 'Trendyol')); return undefined; }) : Promise.resolve(undefined),
+  oku('hepsiburada') ? hbSorular().catch((e) => {
+    hatalar.push(e instanceof PazaryeriApiHatasi && [401, 403].includes(e.status ?? 0)
+      ? 'Hepsiburada bu hesaba “Satıcıya Sor” servis yetkisi vermemiş. Soruları satıcı panelinden yanıtlayın.' : 'Hepsiburada: ' + iadeSoruHatasi(e, 'Hepsiburada'));
+    return undefined;
+  }) : Promise.resolve(undefined),
+  oku('hepsiburada') ? hbSorular(2, 1).catch(() => [] as HbSoru[]) : Promise.resolve([] as HbSoru[]),
+]);
+// İş Merkezi'ndeki "cevap bekleyen soru" sayısı sayfa açılınca tazelenir
+if (ty || (hb && pazaryeriApiDurumu('hepsiburada') === 'canli')) {
+  if (await pazaryeriHazirMi()) await envanterAyarlariGuncelle((a) => {
+    const tarih = new Date().toISOString();
+    if (ty) a.kanallar.trendyol.soru = { bekleyen: ty.length, tarih };
+    if (hb && pazaryeriApiDurumu('hepsiburada') === 'canli') a.kanallar.hepsiburada.soru = { bekleyen: hb.length, tarih };
+  }).catch(() => undefined);
+}
+type Soru = { kanal: 'trendyol' | 'hepsiburada'; id: number; baslik: string; metin: string; tarih: number; gorsel?: string; alt: string; link?: string; ty?: TySoru; hb?: HbSoru };
+const sorular: Soru[] = [
+  ...(ty ?? []).map((s): Soru => ({ kanal: 'trendyol', id: s.id, baslik: s.urun, metin: s.metin, tarih: s.tarih, gorsel: s.gorsel, alt: s.kullanici ?? '', link: s.webUrl })),
+  ...(hb ?? []).map((s): Soru => ({ kanal: 'hepsiburada', id: s.no, baslik: s.urun ?? s.konu ?? 'Genel soru', metin: s.metin, tarih: s.tarih, gorsel: s.gorsel, alt: [s.urun && s.konu, s.siparisNo && 'Sipariş ' + s.siparisNo, s.sonTarih && kalanSure(s.sonTarih)].filter(Boolean).join(' · ') })),
+].sort((a, b) => a.tarih - b.tarih);
+const urunBul = urunBulucu((await magazaOku()).urunler, await envanterAyarlariOku().catch(() => undefined));
+const hbKapali = kanalYazmaKapaliNedeni('hepsiburada');
+const adres = (k?: string) => k ? YOL.sorular + '?kanal=' + k : YOL.sorular;
+const son = cevaplanan.sort((a, b) => b.tarih - a.tarih).slice(0, 15);
+---
+<Yonetim baslik="Müşteri Soruları" altBaslik="Trendyol ve Hepsiburada’da cevap bekleyen sorular. En eski soru üstte." aktif="siparisler" basari={q.get('ok')} {hatalar} genis>
+  <div class="y-suzgec"><div class="y-suzgec__govde"><div class="y-suzgec__cipler" role="group" aria-label="Kanal">
+    <a href={adres()} aria-current={!kanal ? 'true' : undefined}>İki kanal</a>
+    {(['trendyol', 'hepsiburada'] as const).map((k) => <a href={adres(k)} aria-current={kanal === k ? 'true' : undefined}><KanalLogo kanal={k} boyut="kucuk" />{KANALLAR[k]}</a>)}
+  </div></div></div>
+  {(['trendyol', 'hepsiburada'] as const).filter((k) => (!kanal || kanal === k) && !acik(k)).map((k) => <p class="y-help">{KANALLAR[k]} bağlantısı bu sunucuda kapalı; soruları listelenemiyor.</p>)}
+
+  {sorular.length ? <div class="ms-liste">{sorular.map((s) => { const u = urunBul({ ad: s.baslik }); return <form method="post" class="y-kart ms-soru" data-tek-gonder>
+    <input type="hidden" name="kanal" value={s.kanal} /><input type="hidden" name="soru" value={s.id} /><input type="hidden" name="gorulen" value={s.metin} /><input type="hidden" name="suzKanal" value={kanal ?? ''} />
+    <aside class="ms-urun">
+      <span class="ms-foto">{s.gorsel ?? u?.gorseller[0]?.src ? <img src={s.gorsel ?? u?.gorseller[0]?.src} alt="" width="150" height="150" loading="lazy" referrerpolicy="no-referrer" /> : <PIkon ad="kutu" boyut={40} />}</span>
+      <KanalLogo kanal={s.kanal} boyut="kucuk" ad />
+      <strong>{u?.kisaAd ?? s.baslik}</strong>
+      {s.alt && <small>{s.alt}</small>}
+      {u && <span class="y-chip y-chip--gri">Depoda {u.stok} adet</span>}
+      {s.link && <a class="y-link" href={s.link} target="_blank" rel="noopener noreferrer">Kanalda gör ↗</a>}
+    </aside>
+    <div class="ms-govde">
+      <div class="ms-balon"><small><PIkon ad="sohbet" boyut={15} />Müşteri sordu · {saatOnce(s.tarih)}</small><p>{s.metin}</p></div>
+      <div class="ms-cevap">
+        <div class="ms-sablon"><span>Hazır cevap:</span>{CEVAP_SABLONLARI.map((t, i) => <button type="button" class="btn btn--cizgi btn--kucuk" data-sablon={t} title={t}>{i + 1}</button>)}</div>
+        <label class="y-alan">Cevabınız<textarea name="cevap" rows="4" minlength="10" maxlength="2000" required placeholder="Merhaba, …"></textarea></label>
+        <div class="ms-alt"><small class="muted">10–2000 karakter; telefon, e-posta ve site adresi yazmayın.</small>
+          <button class="btn btn--sepet" type="submit" name="eylem" value="soru-cevapla" disabled={s.kanal === 'hepsiburada' && !!hbKapali} title={s.kanal === 'hepsiburada' ? hbKapali : undefined}><PIkon ad="gonder" boyut={17} />Cevabı gönder</button></div>
+      </div>
+    </div>
+  </form>; })}</div> : <section class="y-kart"><p class="y-bos">Cevap bekleyen soru yok.</p></section>}
+  {son.length > 0 && <details class="y-kart"><summary>Son cevaplanan Hepsiburada soruları ({son.length})</summary>
+    <div class="ms-gecmis">{son.map((s) => <article><UrunHucre urun={urunBul({ ad: s.urun })} ad={s.urun ?? s.konu ?? 'Genel soru'} gorsel={s.gorsel} href={null} kanal="hepsiburada" boyut="kucuk" />{s.gecmis.map((c) => <p class:list={['ms-metin', { 'ms-metin--biz': c.kimden === 'satici' }]}><small>{c.kimden === 'satici' ? 'Siz' : 'Müşteri'}{c.tarih ? ' · ' + yTarih.format(new Date(c.tarih)) : ''}</small>{c.metin}</p>)}</article>)}</div>
+  </details>}
+</Yonetim>
+<script>
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sablon]')) {
+    b.addEventListener('click', () => {
+      const alan = b.closest('form')?.querySelector<HTMLTextAreaElement>('textarea');
+      if (alan) { alan.value = b.dataset.sablon ?? ''; alan.focus(); }
+    });
+  }
+</script>
+<style>
+  .ms-liste { display: grid; gap: 18px; }
+  .ms-soru { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 0; margin: 0; padding: 0; overflow: hidden; }
+  .ms-urun { display: grid; justify-items: center; align-content: center; gap: 8px; padding: 20px; border-right: 1px solid var(--alan-cizgi); background: var(--alan-zemin); text-align: center; }
+  .ms-urun strong { font-size: 15px; line-height: 1.3; }
+  .ms-urun small { color: var(--y-muted); }
+  .ms-foto { display: grid; place-items: center; width: 130px; height: 130px; border: 1px solid var(--alan-cizgi); border-radius: 18px; background: #fff; color: #b6a48e; }
+  .ms-foto img { width: 100%; height: 100%; padding: 8px; object-fit: contain; border-radius: 18px; }
+  .ms-govde { display: grid; gap: 16px; padding: 20px 24px; align-content: start; }
+  .ms-balon { position: relative; max-width: 860px; padding: 14px 18px; border: 1px solid #d5e1f2; border-radius: 6px 18px 18px 18px; background: #f2f6fd; }
+  .ms-balon small { display: flex; align-items: center; gap: 6px; color: #24508f; font-weight: 700; }
+  .ms-balon p { margin: 6px 0 0; font-size: 17px; font-weight: 600; line-height: 1.45; }
+  .ms-cevap { display: grid; gap: 10px; }
+  .ms-sablon, .ms-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ms-sablon span { color: var(--y-muted); font-size: 13.5px; font-weight: 600; }
+  .ms-alt { justify-content: space-between; }
+  .ms-gecmis { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 14px; }
+  .ms-gecmis article { display: grid; gap: 8px; align-content: start; padding: 14px; border: 1px solid var(--y-border); border-radius: 14px; }
+  .ms-metin { margin: 0; padding: 10px 12px; border-radius: 4px 14px 14px 14px; background: #f2f6fd; font-size: 14.5px; }
+  .ms-metin small { display: block; color: var(--y-muted); font-weight: 600; }
+  .ms-metin--biz { border-radius: 14px 14px 4px 14px; background: #eaf6ee; }
+  @media (max-width: 800px) {
+    .ms-soru { grid-template-columns: minmax(0, 1fr); }
+    .ms-urun { grid-template-columns: auto minmax(0, 1fr); justify-items: start; text-align: left; gap: 2px 12px; padding: 14px; border-right: 0; border-bottom: 1px solid var(--alan-cizgi); }
+    .ms-urun > :not(.ms-foto) { grid-column: 2; }
+    .ms-foto { grid-row: 1 / span 5; width: 72px; height: 72px; border-radius: 14px; }
+    .ms-govde { padding: 14px; }
+  }
+</style>
