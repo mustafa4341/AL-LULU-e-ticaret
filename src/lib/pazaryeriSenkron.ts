@@ -1,3 +1,4 @@
+import { SET_ON, setAnahtari, setSatilabilir } from './setKalem';
 import { randomUUID } from 'node:crypto';
 import { arkaPlanda } from './arkaPlan';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku, siparisleriOku, supabaseIstemci, webAyrilanAdetleri } from './depo';
@@ -59,10 +60,14 @@ function cekimBaslangici(kanal: Kanal, a: KanalAyari, bitis: number) {
 async function katalogStogu() {
   const magaza = await magazaOku(true);
   const ayrilan = webAyrilanAdetleri(await siparisleriOku(true), Date.now(), magaza.paytrStokIslemleri);
+  const satilabilir = new Map(magaza.urunler.map((u) => [u.id, Math.max(0, u.stok - (ayrilan.get(u.id) ?? 0))]));
+  const urunAdlari = new Map(magaza.urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`]));
+  // Set ilanının adedi: parçaların yettiği set sayısı
+  for (const s of magaza.setler) { satilabilir.set(setAnahtari(s.id), setSatilabilir(s.kalemler, satilabilir)); urunAdlari.set(setAnahtari(s.id), 'Set: ' + s.ad); }
   return {
     surum: magaza.surum,
-    satilabilir: new Map(magaza.urunler.map((u) => [u.id, Math.max(0, u.stok - (ayrilan.get(u.id) ?? 0))])),
-    urunAdlari: new Map(magaza.urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`])),
+    satilabilir,
+    urunAdlari,
     urunler: new Map(magaza.urunler.map((u) => [u.id, u])),
   };
 }
@@ -107,6 +112,17 @@ export function stokHedefleri(
       hedefler.push({ urunId, kod: ekKod, stok: listeleme.satista && ek.satista ? hedef : 0 });
     }
   }
+  // Sanal setlerin ilanları: silinmiş set satılmasın diye 0 yazılır
+  for (const [setId, e] of Object.entries(a.setIlanlari ?? {})) {
+    const anahtar = setAnahtari(setId);
+    const stok = stoklar.get(anahtar);
+    const ad = urunAdlari?.get(anahtar) ?? anahtar;
+    if (kanal === 'trendyol' && /[,\s]/.test(e.kod)) { uyarilar.push(`${ad}: geçersiz set ilan kodu (${e.kod})`); continue; }
+    if (kodlar.has(e.kod)) { uyarilar.push(`${ad}: tekrarlı ilan kodu (${e.kod})`); continue; }
+    if (stok === undefined) uyarilar.push(`${ad} (${e.kod}): set katalogda yok, ilana 0 adet yazılıyor`);
+    kodlar.add(e.kod);
+    hedefler.push({ urunId: anahtar, kod: e.kod, stok: e.satista && stok !== undefined ? Math.min(20_000, kanalHedefStok(stok, a)) : 0 });
+  }
   return { hedefler, uyarilar };
 }
 
@@ -145,7 +161,7 @@ async function stokSonuclandir(kanal: Kanal, bekleyen: BekleyenStok, sinyal: Abo
     const tarih = new Date().toISOString();
     for (const k of bekleyen.kalemler) {
       const urun = a.urunler[k.urunId];
-      if (urun && urun.kod !== k.kod && sonuc.basarili.has(k.kod)) {
+      if ((k.urunId.startsWith(SET_ON) || (urun && urun.kod !== k.kod)) && sonuc.basarili.has(k.kod)) {
         const ek = ilanKaydi(a, k.urunId, k.kod);
         if (ek) { ek.bildirilen = k.stok; ek.sonHedef = k.stok; ek.tarih = tarih; }
       }
@@ -219,10 +235,12 @@ async function stokYayimla(
       for (const k of hedefler) {
         const urun = taze.urunler[k.urunId];
         const ilan = ilanlar.get(k.kod)!;
-        if (urun && urun.kod !== k.kod) {
-          // Ek ilan: yalnız okunan adet yazılır; fiyatı panel tarafından izlenmez
+        if (k.urunId.startsWith(SET_ON) || (urun && urun.kod !== k.kod)) {
+          // Ek ilan / set ilanı: yalnız okunan adet yazılır; fiyatı panel tarafından yönetilmez
           const ek = ilanKaydi(taze, k.urunId, k.kod);
           if (ek) { ek.bildirilen = ilan.stok; ek.tarih = tarih; if (ek.bildirilen === k.stok) ek.sonHedef = k.stok; }
+          const set = k.urunId.startsWith(SET_ON) ? taze.setIlanlari[k.urunId.slice(SET_ON.length)] : undefined;
+          if (set && canliKanal && ilan.fiyat !== undefined) set.kanalFiyat = ilan.fiyat;
           continue;
         }
         if (!urun) continue;

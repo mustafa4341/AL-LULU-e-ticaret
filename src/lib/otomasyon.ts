@@ -8,6 +8,7 @@
  *  4. "Otomatik fiyat takibi" açık ürünlerde kanal fiyatı hedeften farklıysa hedef gönderilir (kanalFiyat.ts)
  *  5. Günde bir: ilan onay durumları, aynı barkodlu Trendyol ilanlarını bağlama (stok ortak), Trendyol hakedişi (son 15 gün)
  */
+import { trendyolSatirlari } from './setKalem';
 import { siparisleriOku } from './depo';
 import { pazaryeriSiparisBildir } from './bildirim';
 import { finansGunu } from './finans';
@@ -76,7 +77,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
         if (r === 'gonderildi') ozet.push(`Yeni sipariş bildirildi: ${s.siparisNo}`);
       }
       if (ot.otoToplama && tyBagli && s.kanal === 'trendyol' && s.paketNo && ['Created', 'ReadyToShip'].includes(s.hamDurum)) {
-        const satirlar = s.kalemler.filter((k) => k.satirId && /^\d+$/.test(k.satirId)).map((k) => ({ lineId: Number(k.satirId), quantity: k.adet }));
+        const satirlar = trendyolSatirlari(s.kalemler);
         await tyPaketDurumu(s.paketNo, satirlar, 'Picking');
         await pazaryeriGecmiseEkle(s.id, 'Otomatik: Trendyol’a “toplanıyor” bildirildi').catch(() => undefined);
         ozet.push(`Trendyol ${s.siparisNo}: “toplanıyor” bildirildi`);

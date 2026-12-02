@@ -3,6 +3,7 @@
  * Fiziksel stok tektir; kanal başına bir "ana ilan" ve isteğe bağlı ek ilanlar aynı stok hedefini alır. Fiyat ilanın kendisinde kalır.
  */
 import { DogrulamaHatasi } from './depo';
+import { setKoduMu } from './setKalem';
 import { ilanKodlari, kodNormal, type EnvanterAyarlari, type Kanal } from './pazaryeri';
 
 export function ekIlanEkle(a: EnvanterAyarlari, kanal: Kanal, urunId: string, kod: string, esKodlar: string[] = []): void {
@@ -12,6 +13,7 @@ export function ekIlanEkle(a: EnvanterAyarlari, kanal: Kanal, urunId: string, ko
   if (!u?.kod) throw new DogrulamaHatasi(['Önce bu ürünün ana ilanını bağlayın; ek ilan ana ilanın yanına eklenir.']);
   if (!temiz || temiz.length > 120 || (kanal === 'trendyol' && /[,\s]/.test(temiz))) throw new DogrulamaHatasi(['İlan kodu geçersiz.']);
   if (k.bekleyenStok) throw new DogrulamaHatasi(['Önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
+  if (setKoduMu(k, temiz)) throw new DogrulamaHatasi(['Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).']);
   const normal = kodNormal(temiz);
   const sahip = Object.entries(k.urunler).find(([, e]) => ilanKodlari(e).some((x) => kodNormal(x) === normal));
   if (sahip) throw new DogrulamaHatasi([sahip[0] === urunId ? 'Bu ilan zaten ürüne bağlı.' : `Bu ilan başka bir site ürününe (${sahip[0]}) bağlı.`]);

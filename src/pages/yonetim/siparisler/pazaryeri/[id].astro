@@ -1,4 +1,5 @@
 ---
+import { kanalSatirlari, trendyolSatirlari } from '../../../../lib/setKalem';
 import Ikon from '../../../../components/Ikon.astro';
 import KanalLogo from '../../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../../components/yonetim/PIkon.astro';
@@ -43,7 +44,7 @@ if (kayit && Astro.request.method === 'POST') {
     if (tur.startsWith('ty-')) {
       if (kayit.kanal !== 'trendyol' || !kayit.paketNo) throw new DogrulamaHatasi(['Bu işlem yalnız Trendyol paketlerinde yapılabilir.']);
       if (!['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'))) throw new DogrulamaHatasi(['Trendyol bağlantısı kurulmamış.']);
-      const satirlar = kayit.kalemler.filter((k) => k.satirId && /^\d+$/.test(k.satirId)).map((k) => ({ lineId: Number(k.satirId), quantity: k.adet }));
+      const satirlar = trendyolSatirlari(kayit.kalemler);
       let mesaj: string;
       try {
         if (tur === 'ty-toplama') {
@@ -587,15 +588,15 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
                 <form method="post" style="display:grid;gap:8px">
                   <input type="hidden" name="eylem" value="hb-kalem-iptal" />
                   <small class="y-yazi-kirmizi">Dikkat: Satıcı kaynaklı iptallerde Hepsiburada tedarik edememe cezası uygulayabilir. Paketlenmiş kalemleri iptal etmeden önce yukarıdan paketi bozmanız gerekir.</small>
-                  {s.kalemler.length > 1 ? (
+                  {kanalSatirlari(s.kalemler).length > 1 ? (
                     <label class="y-alan">İptal edilecek kalem
                       <select name="satirId" required>
                         <option value="">Kalem seçin…</option>
-                        {s.kalemler.filter((k) => k.satirId).map((k) => <option value={k.satirId}>{k.adet}× {k.ad}</option>)}
+                        {kanalSatirlari(s.kalemler).map((k) => <option value={k.satirId}>{k.adet}× {k.ad}</option>)}
                       </select>
                     </label>
-                  ) : s.kalemler[0]?.satirId ? (
-                    <input type="hidden" name="satirId" value={s.kalemler[0].satirId} />
+                  ) : kanalSatirlari(s.kalemler)[0] ? (
+                    <input type="hidden" name="satirId" value={kanalSatirlari(s.kalemler)[0]!.satirId} />
                   ) : null}
                   <label class="y-alan">İptal nedeni
                     <select name="nedenId" required>

@@ -6,11 +6,12 @@ import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
-import { magazaOku } from '../../../lib/depo';
+import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, gecerliGun, paraOku, type Kampanya } from '../../../lib/finans';
 import { finansOku, kampanyaKaydet, kampanyaSil } from '../../../lib/finansDepo';
 import { metin } from '../../../lib/form';
-import { INDIRIM_TURLERI, KAMPANYA_TURLERI, gerceklesenIndirimler, kampanyaDurumu, kampanyaHesabi, kampanyaKapsar, kampanyaOzeti, kanalGirdisi } from '../../../lib/kampanya';
+import { INDIRIM_TURLERI, KAMPANYA_TURLERI, indirimOlcumu, kampanyaDurumu, kampanyaHesabi, kampanyaKapsar, kampanyaOzeti, kampanyaSonucu, kanalGirdisi } from '../../../lib/kampanya';
+import { DEFTER_KANAL_ADLARI, satisDefteri } from '../../../lib/satisDefteri';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { KANALLAR, bosAyarlar } from '../../../lib/pazaryeri';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
@@ -84,11 +85,23 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const [magaza, finans, envanter, py] = await Promise.all([
+const [magaza, finans, envanter, py, web] = await Promise.all([
   magazaOku(), finansOku(),
   envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı.'); return bosAyarlar(); }),
   pazaryeriSiparisleriOku().catch(() => { hatalar.push('Pazaryeri siparişleri okunamadı.'); return []; }),
+  siparisleriOku().catch(() => { hatalar.push('Web siparişleri okunamadı.'); return []; }),
 ]);
+/* Ölçüm dönemi: son 30 / 90 / 365 gün; tanımlı kampanyaların sonucu için en eski kampanyanın başlangıcı da kapsanır */
+const OLCUM_GUNLERI = [30, 90, 365] as const;
+const olcumGun = OLCUM_GUNLERI.find((g) => String(g) === q.get('gun')) ?? 30;
+const olcumBas = finansGunu(Date.now() - olcumGun * 86_400_000);
+const enEski = finans.kampanyalar.reduce((t, k) => (k.bas < t ? k.bas : t), olcumBas);
+const defter = satisDefteri({ webSiparisleri: web, pazaryeriSiparisleri: py, magaza, finans, envanter, bas: enEski, son: bugun });
+const indirimAdlari = new Map(py.filter((s) => s.indirimler?.length).map((s) => [s.kanal + ':' + s.siparisNo, s.indirimler!.map((x) => x.ad)]));
+for (const s of web) {
+  const adlar = [s.setIndirimi > 0 && 'Set indirimi', s.sepetIndirimi > 0 && 'Sepette indirim'].filter((x): x is string => !!x);
+  if (adlar.length) indirimAdlari.set('web:' + s.no, adlar);
+}
 const urunBul = new Map(magaza.urunler.map((u) => [u.id, u]));
 const satistaki = magaza.urunler.filter((u) => u.durum !== 'gizli').sort((a, b) => `${a.marka} ${a.kisaAd}`.localeCompare(`${b.marka} ${b.kisaAd}`, 'tr'));
 
@@ -101,7 +114,7 @@ const etki = (k: Kampanya) => satistaki.filter((u) => kampanyaKapsar(k, k.kanal,
 const liste = finans.kampanyalar.map((k) => {
   const e = etki(k);
   const karlar = e.flatMap((x) => x.sonuc.netKar === undefined ? [] : [x.sonuc.netKar]);
-  return { k, durum: kampanyaDurumu(k), urun: e.length, zarar: e.filter((x) => (x.sonuc.netKar ?? 0) < 0).map((x) => x.u.kisaAd), enAz: karlar.length ? Math.min(...karlar) : undefined, enCok: karlar.length ? Math.max(...karlar) : undefined };
+  return { k, durum: kampanyaDurumu(k), urun: e.length, sonuc: kampanyaSonucu(k, defter, bugun), zarar: e.filter((x) => (x.sonuc.netKar ?? 0) < 0).map((x) => x.u.kisaAd), enAz: karlar.length ? Math.min(...karlar) : undefined, enCok: karlar.length ? Math.max(...karlar) : undefined };
 }).sort((a, b) => ['aktif', 'planli', 'kapali', 'bitti'].indexOf(a.durum) - ['aktif', 'planli', 'kapali', 'bitti'].indexOf(b.durum) || b.k.bas.localeCompare(a.k.bas));
 
 const vitrin = satistaki.flatMap((u) => {
@@ -111,7 +124,8 @@ const vitrin = satistaki.flatMap((u) => {
   const komisyonDegisti = e.komisyonOncekiBp !== undefined && e.komisyonDegisim && Date.now() - Date.parse(e.komisyonDegisim) < 30 * 86_400_000;
   return o?.gorunen || komisyonDegisti ? [{ u, e, gorunen: o?.gorunen, komisyonDegisti }] : [];
 });
-const gerceklesen = gerceklesenIndirimler(py).filter((x) => x.saticiIndirimi + x.kanalIndirimi > 0);
+const gerceklesen = indirimOlcumu(defter.filter((r) => r.gun >= olcumBas), indirimAdlari);
+const ortalama = (kar: number, adet: number) => adet > 0 ? finansPara(Math.round(kar / adet)) : '—';
 const saticiToplam = gerceklesen.reduce((t, x) => t + x.saticiIndirimi, 0);
 const kanalToplam = gerceklesen.reduce((t, x) => t + x.kanalIndirimi, 0);
 const aktifSayi = liste.filter((x) => x.durum === 'aktif').length;
@@ -137,7 +151,7 @@ const formAcik = !!duzenle || !!onUrun || (!!taslak && hatalar.length > 0) || !f
   <Olculer etiket="Kampanya özeti" kutular={[
     { ad: 'Aktif kampanya', deger: String(aktifSayi), not: `${liste.length} tanım`, ikon: 'simsek' },
     { ad: 'Zarar ettiren kampanya', deger: String(zararli), not: zararli ? 'En az bir üründe kâr eksiye düşüyor' : 'Zararlı kampanya yok', ikon: 'uyari', ton: zararli ? 'kirmizi' : 'yesil' },
-    { ad: 'Sizin karşıladığınız indirim', deger: finansPara(saticiToplam), not: 'Son 30 gün, siparişlerden', ikon: 'cuzdan' },
+    { ad: 'Sizin karşıladığınız indirim', deger: finansPara(saticiToplam), not: `Son ${olcumGun} gün · kâra etkisi ${finansPara(gerceklesen.reduce((t, x) => t + x.karEtkisi, 0))}`, ikon: 'cuzdan' },
     { ad: 'Kanalın karşıladığı indirim', deger: finansPara(kanalToplam), not: 'Gelirinizden düşmez', ikon: 'yuzde' },
   ]} />
 
@@ -176,10 +190,10 @@ const formAcik = !!duzenle || !!onUrun || (!!taslak && hatalar.length > 0) || !f
     {liste.length === 0 ? <p class="y-bos y-bos--satir">Tanımlı kampanya yok. Pazaryerinde katıldığınız kampanya ve kuponları ekleyin.</p> : (
       <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
         <thead>
-          <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Kampanya</th><th colspan="3" class="bolge--satis">İndirim ve komisyon</th><th class="bolge--gider">Tahmini net kâr</th><th class="bolge--islem">İşlem</th></tr>
-          <tr><th>Ad ve tarih</th><th>Durum</th><th class="bolge--satis">İndirim</th><th class="bolge--satis">Kim karşılıyor</th><th class="bolge--satis">Özel komisyon</th><th class="bolge--gider">Ürün başına</th><th class="bolge--islem"></th></tr>
+          <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Kampanya</th><th colspan="3" class="bolge--satis">İndirim ve komisyon</th><th colspan="2" class="bolge--gider">Net kâr</th><th class="bolge--islem">İşlem</th></tr>
+          <tr><th>Ad ve tarih</th><th>Durum</th><th class="bolge--satis">İndirim</th><th class="bolge--satis">Kim karşılıyor</th><th class="bolge--satis">Özel komisyon</th><th class="bolge--gider">Tahmin (ürün başına)</th><th class="bolge--gider">Gerçekleşen satış</th><th class="bolge--islem"></th></tr>
         </thead>
-        <tbody>{liste.map(({ k, durum, urun, zarar, enAz, enCok }) => (
+        <tbody>{liste.map(({ k, durum, urun, zarar, enAz, enCok, sonuc }) => (
           <tr>
             <td data-etiket="Kampanya"><KanalLogo kanal={k.kanal} boyut="kucuk" /> <strong>{k.ad}</strong><small class="y-table-note">{KAMPANYA_TURLERI[k.tur]} · {gun(k.bas)} – {k.son ? gun(k.son) : 'süresiz'} · {k.urunler.length ? `${k.urunler.length} ürün` : 'bütün ürünler'}{k.not ? ` · ${k.not}` : ''}</small></td>
             <td data-etiket="Durum"><span class:list={['y-chip', 'y-chip--' + RENK[durum]]}>{DURUM[durum]}</span></td>
@@ -187,6 +201,7 @@ const formAcik = !!duzenle || !!onUrun || (!!taslak && hatalar.length > 0) || !f
             <td data-etiket="Karşılayan" class="bolge--satis">{k.indirimTur === 'yok' ? '—' : k.saticiPayiBp === 10_000 ? 'Siz' : k.saticiPayiBp === 0 ? KANAL_ADI[k.kanal] : `Siz %${oran(k.saticiPayiBp)} · kanal %${oran(10_000 - k.saticiPayiBp)}`}</td>
             <td data-etiket="Komisyon" class="bolge--satis">{k.komisyonBp === undefined ? 'Değişmiyor' : '%' + oran(k.komisyonBp)}{k.fiyatUst && <small class="y-table-note">{finansPara(k.fiyatUst)} altında</small>}</td>
             <td data-etiket="Net kâr" class="bolge--gider">{enAz === undefined ? <span class="muted">{urun ? 'Maliyet/komisyon eksik' : 'Satışta ürün yok'}</span> : <><strong class:list={['y-tutar', { 'y-yazi-kirmizi': enAz < 0 }]}>{finansPara(enAz)}{enCok !== enAz && ` – ${finansPara(enCok!)}`}</strong>{zarar.length > 0 && <small class="y-table-note y-yazi-kirmizi">Zarar: {zarar.slice(0, 3).join(', ')}{zarar.length > 3 ? ` +${zarar.length - 3}` : ''}</small>}</>}</td>
+            <td data-etiket="Gerçekleşen" class="bolge--gider">{sonuc.adet === 0 ? <span class="muted">Henüz indirimli satış yok</span> : <><strong>{sonuc.adet} adet</strong><small class="y-table-note">{sonuc.karliAdet ? `net kâr ${finansPara(sonuc.netKar)} (adet başı ${finansPara(Math.round(sonuc.netKar / sonuc.karliAdet))})` : 'kâr bilgisi eksik'}{sonuc.karEtkisi > 0 ? ` · indiriminiz kârı ${finansPara(sonuc.karEtkisi)} azalttı` : ''}</small></>}</td>
             <td data-etiket="İşlem" class="bolge--islem"><div class="y-ust-aksiyonlar">
               <a class="btn btn--cizgi btn--kucuk" href={`${YOL.kampanyalar}?duzenle=${k.id}#yeni`}>Düzenle</a>
               <form method="post"><input type="hidden" name="id" value={k.id} /><button class="btn btn--cizgi btn--kucuk" name="eylem" value="ac-kapat">{k.kapali ? 'Aç' : 'Kapat'}</button></form>
@@ -215,17 +230,23 @@ const formAcik = !!duzenle || !!onUrun || (!!taslak && hatalar.length > 0) || !f
     )}
   </section>
 
-  <section class="y-kart">
-    <div class="y-kart__bas"><div><h2><PIkon ad="gecmis" /> Son 30 günde gerçekleşen indirimler ({gerceklesen.length})</h2><p class="y-kart__alt">Siparişlerden okunur; bu satışların kârı zaten gerçek indirimle hesaplanır.</p></div></div>
-    {gerceklesen.length === 0 ? <p class="y-bos y-bos--satir">İndirimli pazaryeri satışı yok.</p> : (
+  <section class="y-kart" id="olcum">
+    <div class="y-kart__bas"><div><h2><PIkon ad="gecmis" /> İndirimli satışların sonucu · son {olcumGun} gün ({gerceklesen.length})</h2><p class="y-kart__alt">Satış defterinden: indirimli satış kimin bütçesinden yapıldı, indirimli ve indirimsiz satışta adet başı net kâr, sizin indiriminizin kâra etkisi. Kupon/sepette ayrımı Trendyol’un bildirdiği indirim adından gelir.</p></div>
+      <nav class="y-sekmeler" aria-label="Dönem">{OLCUM_GUNLERI.map((g) => <a href={`${YOL.kampanyalar}?gun=${g}#olcum`} aria-current={g === olcumGun ? 'page' : undefined}>{g} gün</a>)}</nav></div>
+    {gerceklesen.length === 0 ? <p class="y-bos y-bos--satir">Bu dönemde indirimli satış yok.</p> : (
       <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-        <thead><tr><th>Ürün</th><th class="y-sayi">İndirimli / toplam adet</th><th class="y-sayi">Siz karşıladınız</th><th class="y-sayi">Kanal karşıladı</th><th class="y-sayi">Satış anı komisyonu</th></tr></thead>
+        <thead>
+          <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Ürün ve indirim</th><th colspan="2" class="bolge--satis">Kim karşıladı</th><th colspan="3" class="bolge--gider">Net kâr</th></tr>
+          <tr><th>Ürün</th><th>İndirimli / toplam adet</th><th class="y-sayi bolge--satis">Siz</th><th class="y-sayi bolge--satis">Kanal</th><th class="y-sayi bolge--gider">İndirimli satış (adet başı)</th><th class="y-sayi bolge--gider">İndirimsiz satış (adet başı)</th><th class="y-sayi bolge--gider">İndiriminizin kâra etkisi</th></tr>
+        </thead>
         <tbody>{gerceklesen.map((x) => <tr>
-          <td data-etiket="Ürün"><UrunHucre urun={urunBul.get(x.urunId)} ad={urunBul.has(x.urunId) ? undefined : x.urunId} boyut="kucuk" kanal={x.kanal} /></td>
-          <td data-etiket="Adet" class="y-sayi">{x.indirimliAdet} / {x.adet}<small class="y-table-note">son {gun(x.sonGun)}</small></td>
-          <td data-etiket="Siz" class="y-sayi">{finansPara(x.saticiIndirimi)}{x.saticiIndirimi > 0 && <small class="y-table-note">%{oran(Math.round(x.saticiIndirimi * 10_000 / x.brut))}</small>}</td>
-          <td data-etiket="Kanal" class="y-sayi">{finansPara(x.kanalIndirimi)}{x.kanalIndirimi > 0 && <small class="y-table-note">%{oran(Math.round(x.kanalIndirimi * 10_000 / x.brut))}</small>}</td>
-          <td data-etiket="Komisyon" class="y-sayi">{x.sonKomisyonBp === undefined ? '—' : '%' + oran(x.sonKomisyonBp)}</td>
+          <td data-etiket="Ürün"><UrunHucre urun={urunBul.get(x.urunId)} ad={urunBul.has(x.urunId) ? undefined : x.urunId} boyut="kucuk" kanal={x.kanal === 'web' ? undefined : x.kanal} etiketler={[DEFTER_KANAL_ADLARI[x.kanal]]} /></td>
+          <td data-etiket="Adet">{x.indirimliAdet} / {x.adet}{x.adlar.length > 0 && <small class="y-table-note">{x.adlar.join(' · ')}</small>}</td>
+          <td data-etiket="Siz" class="y-sayi bolge--satis">{finansPara(x.saticiIndirimi)}</td>
+          <td data-etiket="Kanal" class="y-sayi bolge--satis">{finansPara(x.kanalIndirimi)}</td>
+          <td data-etiket="İndirimli" class="y-sayi bolge--gider">{ortalama(x.indirimliKar, x.indirimliKarAdet)}{x.indirimliKarAdet < x.indirimliAdet && <small class="y-table-note">{x.indirimliAdet - x.indirimliKarAdet} satışta bilgi eksik</small>}</td>
+          <td data-etiket="İndirimsiz" class="y-sayi bolge--gider">{ortalama(x.indirimsizKar, x.indirimsizKarAdet)}</td>
+          <td data-etiket="Kâra etkisi" class="y-sayi bolge--gider">{x.karEtkisi > 0 ? '−' + finansPara(x.karEtkisi) : '—'}</td>
         </tr>)}</tbody>
       </table></div>
     )}

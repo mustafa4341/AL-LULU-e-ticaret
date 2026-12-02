@@ -6,6 +6,7 @@
  *  • Görseller Trendyol'un görsel sunucusundan indirilip sitenin kendi medya deposuna WebP olarak kaydedilir.
  *  • İlan aynı anda ürüne bağlanır: stok ortaktır (depodaki adet), Trendyol fiyatına dokunulmaz (fiyat takibi kapalı).
  */
+import { setKoduMu } from './setKalem';
 import { DogrulamaHatasi, gorselKaydet, gorselSil, magazaGuncelle, magazaOku } from './depo';
 import { benzersizKod } from './form';
 import { kanalHedefFiyati, kodNormal, ilanKodlari } from './pazaryeri';
@@ -234,6 +235,7 @@ export async function trendyolIlaniniBagla(barkod: string, urunId: string): Prom
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.trendyol;
     if (k.bekleyenStok) throw new DogrulamaHatasi(['Trendyol’un önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
+    if (setKoduMu(k, kod)) throw new DogrulamaHatasi(['Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).']);
     const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && ilanKodlari(e).includes(kod));
     if (baska) throw new DogrulamaHatasi(['Bu barkod başka bir site ürününe bağlı. Önce o bağlantıyı değiştirin.']);
     const onceki = k.urunler[urunId];
@@ -263,6 +265,7 @@ export async function trendyolAnaIlaniSec(urunId: string, barkod: string): Promi
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.trendyol;
     if (k.bekleyenStok) throw new DogrulamaHatasi(['Trendyol’un önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
+    if (setKoduMu(k, kod)) throw new DogrulamaHatasi(['Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).']);
     const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && ilanKodlari(e).includes(kod));
     if (baska) throw new DogrulamaHatasi([`Bu ilan başka bir site ürününe (${baska[0]}) bağlı. Önce o bağlantıyı değiştirin.`]);
     const onceki = k.urunler[urunId];

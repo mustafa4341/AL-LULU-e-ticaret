@@ -7,6 +7,7 @@
  *    statüler NewRequest, AwaitingAction, AwaitingPreApproval, InDispute, Accepted, Rejected, Refunded, Cancelled; SIT'te [] döndü).
  *    Talep onayı/reddi ve müşteri sorusu cevabı: hepsiburadaTalep.ts + Hepsiburada iade ve sorular ekranı.
  */
+import { setKoduMu } from './setKalem';
 import { ilanKodlari, kodNormal } from './pazaryeri';
 import { PazaryeriApiHatasi, hbTumIlanlar, hepsiburadaCagir, type HbIlani } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
@@ -41,7 +42,7 @@ export async function hepsiburadaKatalogu(): Promise<HbIlanSatiri[]> {
     if (u.sku) kodlar.set(kodNormal(u.sku), u.id);
   }
   const bagliKod = new Map(Object.entries(k.urunler).flatMap(([id, e]) => ilanKodlari(e).map((kod) => [kodNormal(kod), id] as const)));
-  const satirlar: HbIlanSatiri[] = ilanlar.map((i) => {
+  const satirlar: HbIlanSatiri[] = ilanlar.filter((i) => !setKoduMu(k, i.merchantSku) && !setKoduMu(k, i.hbSku)).map((i) => {
     const m = kodNormal(i.merchantSku), h = kodNormal(i.hbSku);
     const bagli = bagliKod.get(m) ?? bagliKod.get(h);
     const urunId = bagli ?? ayar.eslesmeler[m] ?? ayar.eslesmeler[h] ?? kodlar.get(m);
@@ -179,6 +180,7 @@ export async function hbAnaIlaniSec(urunId: string, merchantSku: string): Promis
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.hepsiburada;
     if (k.bekleyenStok) throw new Error('Hepsiburada’nın önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).');
+    if (setKoduMu(k, merchantSku)) throw new Error('Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).');
     const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && e.kod === merchantSku);
     if (baska) throw new Error(`Bu ilan başka bir site ürününe (${baska[0]}) bağlı.`);
     const onceki = k.urunler[urunId];

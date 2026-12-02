@@ -181,6 +181,10 @@ export type SiparisKazancOzeti = {
   kanalIndirimi?: number;
   /** Satıcının karşıladığı kampanya indirimi (kuruş): müşterinin ödediği tutardan zaten düşülmüş */
   saticiIndirimi?: number;
+  /** Uygulanan indirimlerin adları (kanal bildiriyorsa) */
+  indirimAdlari?: string[];
+  /** Sizin karşıladığınız indirim olmasaydı net kâr bu kadar yüksek olurdu (yaklaşık, KDV ve oransal komisyon düşülmüş) */
+  indirimKarEtkisi?: number;
   /** Satıcıya yatması beklenen tutar (kuruş) */
   beklenenHakedis?: number;
   /** Ekstre / muhasebe servisinde kesinleşen tutar (kuruş) */
@@ -535,6 +539,11 @@ export function webKazancHesapla(
     kesintiKdvHaric,
     beklenenHakedis: posKomisyonu === undefined ? undefined : musteriOdedigi - posKomisyonu,
     kaynak: 'web-hesabi',
+    // Set ve sepette indirimi sitenin kendi indirimidir (satıcı karşılar); üstü çizili kampanya farkı indirim sayılmaz
+    ...(s.setIndirimi + s.sepetIndirimi > 0 ? {
+      indirimAdlari: [s.setIndirimi > 0 && 'Set indirimi', s.sepetIndirimi > 0 && 'Sepette indirim'].filter((x): x is string => !!x),
+      ...(musteriOdedigi > 0 ? { indirimKarEtkisi: Math.round((s.setIndirimi + s.sepetIndirimi) * 100 * agirlikliHaricSatis / musteriOdedigi) } : {}),
+    } : {}),
     ...(posKomisyonu === undefined ? { not: 'PayTR komisyon oranı girilmedi ve kesinti PayTR’den okunmadı; kâr ve hakediş eksik.' } : {}),
   };
 }
@@ -561,6 +570,15 @@ export function pazaryeriKazancHesapla(
   const kanalIndirimi = aktifKalemler.reduce((t, k) => t + (k.kanalIndirimi ?? 0), 0);
   const saticiIndirimi = aktifKalemler.reduce((t, k) => t + (k.saticiIndirimi ?? 0), 0);
   const saticiGeliri = musteriOdedigi + kanalIndirimi;
+  // İndirim olmasaydı: KDV hariç gelir artar, oransal komisyon da artar (Trendyol komisyonu KDV dahil, HB'de +KDV)
+  const indirimKarEtkisi = saticiIndirimi > 0 ? aktifKalemler.reduce((t, k) => {
+    const sk = k.saticiIndirimi ?? 0;
+    if (!sk) return t;
+    const kdv = k.kdvOrani ?? kdvBul(k.urunId);
+    const komNet = k.komisyonBp === undefined ? 0 : (sk * k.komisyonBp) / 10_000 / (s.kanal === 'trendyol' ? 1 + HIZMET_KDV / 100 : 1);
+    return t + Math.round((sk * 100) / (100 + kdv) - komNet);
+  }, 0) : undefined;
+  const indirimAdlari = s.indirimler?.map((x) => x.ad);
   const indirimNotu = kanalIndirimi > 0
     ? `Müşteri ${KANALLAR[s.kanal]} indirimiyle ödedi; ${finansPara(kanalIndirimi)} indirimi ${KANALLAR[s.kanal]} karşılar, kâr indirimsiz tutar üzerinden hesaplandı.`
     : undefined;
@@ -684,7 +702,8 @@ export function pazaryeriKazancHesapla(
         ...(karFarki !== undefined ? { karFarki } : {}),
         ...(!kargoKesinlesti ? { kargoTahmini: true } : {}),
         ...(kanalIndirimi ? { kanalIndirimi } : {}),
-        ...(saticiIndirimi ? { saticiIndirimi } : {}),
+        ...(saticiIndirimi ? { saticiIndirimi, ...(indirimKarEtkisi !== undefined ? { indirimKarEtkisi } : {}) } : {}),
+        ...(indirimAdlari?.length ? { indirimAdlari } : {}),
         kaynak: kargoKesinlesti ? 'kesinlesen-ekstre' : 'tahmini-tarife',
         not: !kargoKesinlesti
           ? [indirimNotu, 'Komisyon ekstrede kesinleşti; kargo kesinti faturası bekleniyor (desi tarifesiyle tahmini hesaplandı).'].filter(Boolean).join(' ')
@@ -702,7 +721,8 @@ export function pazaryeriKazancHesapla(
         eksikNeden: eksikNeden ?? 'Satış anı Trendyol komisyon oranı kayıtlı değil (ekstre gelince kesinleşir)',
         kdvHaricGelir: satisKdvHaric,
         ...(kanalIndirimi ? { kanalIndirimi } : {}),
-        ...(saticiIndirimi ? { saticiIndirimi } : {}),
+        ...(saticiIndirimi ? { saticiIndirimi, ...(indirimKarEtkisi !== undefined ? { indirimKarEtkisi } : {}) } : {}),
+        ...(indirimAdlari?.length ? { indirimAdlari } : {}),
         kaynak: 'tahmini-tarife',
         not: indirimNotu,
       };
@@ -730,7 +750,8 @@ export function pazaryeriKazancHesapla(
       beklenenHakedis: hesabaYatan,
       ...(tahminiNetKar !== undefined ? { ilkTahminiNetKar: tahminiNetKar } : {}),
       ...(kanalIndirimi ? { kanalIndirimi } : {}),
-      ...(saticiIndirimi ? { saticiIndirimi } : {}),
+      ...(saticiIndirimi ? { saticiIndirimi, ...(indirimKarEtkisi !== undefined ? { indirimKarEtkisi } : {}) } : {}),
+      ...(indirimAdlari?.length ? { indirimAdlari } : {}),
       kaynak: 'tahmini-tarife',
       not: [indirimNotu, 'Ekstre kesinleşene kadar kayıtlı komisyon ve kargo tarifesiyle tahmini hesaplandı.'].filter(Boolean).join(' '),
     };
@@ -837,7 +858,8 @@ export function pazaryeriKazancHesapla(
       ...(karFarki !== undefined ? { karFarki } : {}),
       ...(kargoTahmini ? { kargoTahmini: true } : {}),
       ...(kanalIndirimi ? { kanalIndirimi } : {}),
-      ...(saticiIndirimi ? { saticiIndirimi } : {}),
+      ...(saticiIndirimi ? { saticiIndirimi, ...(indirimKarEtkisi !== undefined ? { indirimKarEtkisi } : {}) } : {}),
+      ...(indirimAdlari?.length ? { indirimAdlari } : {}),
       kaynak: kargoTahmini ? 'tahmini-tarife' : 'kesinlesen-ekstre',
       not: [
         indirimNotu,
@@ -857,7 +879,8 @@ export function pazaryeriKazancHesapla(
       eksikNeden: eksikNeden ?? 'Satış anı Hepsiburada komisyon oranı kayıtlı değil (muhasebe kaydı gelince kesinleşir)',
       kdvHaricGelir: satisKdvHaric,
       ...(kanalIndirimi ? { kanalIndirimi } : {}),
-      ...(saticiIndirimi ? { saticiIndirimi } : {}),
+      ...(saticiIndirimi ? { saticiIndirimi, ...(indirimKarEtkisi !== undefined ? { indirimKarEtkisi } : {}) } : {}),
+      ...(indirimAdlari?.length ? { indirimAdlari } : {}),
       kaynak: 'tahmini-tarife',
       not: indirimNotu,
     };
@@ -891,7 +914,8 @@ export function pazaryeriKazancHesapla(
     beklenenHakedis: hbHesabaYatan,
     ...(hbIlkTahminiNetKar !== undefined ? { ilkTahminiNetKar: hbIlkTahminiNetKar } : {}),
     ...(kanalIndirimi ? { kanalIndirimi } : {}),
-    ...(saticiIndirimi ? { saticiIndirimi } : {}),
+    ...(saticiIndirimi ? { saticiIndirimi, ...(indirimKarEtkisi !== undefined ? { indirimKarEtkisi } : {}) } : {}),
+    ...(indirimAdlari?.length ? { indirimAdlari } : {}),
     kaynak: 'tahmini-tarife',
     not: [indirimNotu, 'Kayıtlı tarife üzerinden tahmini hesaplandı.'].filter(Boolean).join(' '),
   };

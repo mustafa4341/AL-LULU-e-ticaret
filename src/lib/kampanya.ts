@@ -11,8 +11,9 @@
  */
 import { finansGunu, type Finans, type Kampanya } from './finans';
 import { hbKategori, kategoriOnerisi, satisHesabi, type HesapGirdisi } from './hepsiburadaTarife';
-import { SATIS_DURUMLARI, kanalHedefFiyati, testKaydiMi, type EnvanterAyarlari, type Kanal, type PazaryeriSiparisi } from './pazaryeri';
-import type { Urun } from './sema';
+import { kanalHedefFiyati, type EnvanterAyarlari, type Kanal } from './pazaryeri';
+import type { DefterKanali, DefterSatiri } from './satisDefteri';
+import type { Urun, UrunSeti } from './sema';
 
 export const KAMPANYA_TURLERI = { kampanya: 'Kampanya / flaş fiyat', sepet: 'Sepette indirim', kupon: 'Kupon', komisyon: 'Yalnız özel komisyon' } as const;
 export const INDIRIM_TURLERI = { yuzde: 'Yüzde (%)', tutar: 'Tutar (TL)', fiyat: 'Kampanyalı fiyat (TL)', yok: 'İndirim yok' } as const;
@@ -91,34 +92,55 @@ export function kampanyaHesabi(
   return { ...sonuc, efektifBp: Math.round((komisyon * 10_000) / saticiGeliri), netKar: h.netKar, marj: h.marj, hesabaYatan: h.hesabaYatan };
 }
 
-export type GerceklesenIndirim = {
-  kanal: Kanal; urunId: string; adet: number; indirimliAdet: number; saticiIndirimi: number; kanalIndirimi: number;
-  /** İndirimsiz brüt (müşteri ödemesi + iki indirim) */
-  brut: number; sonGun: string; sonKomisyonBp?: number;
+/** Satıcının karşıladığı indirimin net kâra etkisi (yaklaşık): indirimsiz satılsaydı KDV hariç gelir artar, oransal komisyon da artardı. */
+export function indirimKarEtkisi(r: Pick<DefterSatiri, 'kanal' | 'saticiIndirimi' | 'saticiGeliri' | 'kdvHaricGelir' | 'komisyon'>): number {
+  if (r.saticiIndirimi <= 0 || r.saticiGeliri <= 0) return 0;
+  const komisyonNet = r.kanal === 'web' ? 0 : (r.komisyon * 100) / 120;
+  return Math.round((r.saticiIndirimi * (r.kdvHaricGelir - komisyonNet)) / r.saticiGeliri);
+}
+
+export type IndirimOlcumu = {
+  kanal: DefterKanali; urunId: string; adet: number; indirimliAdet: number; saticiIndirimi: number; kanalIndirimi: number;
+  /** Kârı hesaplanabilen indirimli / indirimsiz satışların net kârı ve adedi */
+  indirimliKar: number; indirimliKarAdet: number; indirimsizKar: number; indirimsizKarAdet: number;
+  /** Sizin indiriminiz olmasaydı toplam net kâr bu kadar yüksek olurdu (yaklaşık) */
+  karEtkisi: number; adlar: string[]; sonGun: string;
 };
-/** Son `gun` gündeki siparişlerde ürün başına gerçekleşen indirim: kim karşıladı (kanal servisinden, elle girilmez). */
-export function gerceklesenIndirimler(siparisler: PazaryeriSiparisi[], gun = 30, simdi = Date.now()): GerceklesenIndirim[] {
-  const sinir = simdi - gun * 86_400_000;
-  const m = new Map<string, GerceklesenIndirim & { sonAn: number }>();
-  for (const s of siparisler) {
-    const an = Date.parse(s.tarih);
-    if (testKaydiMi(s) || !Number.isFinite(an) || an < sinir) continue;
-    for (const k of s.kalemler) {
-      if (!k.urunId || !SATIS_DURUMLARI.has(k.durum)) continue;
-      const anahtar = s.kanal + '|' + k.urunId;
-      const x = m.get(anahtar) ?? { kanal: s.kanal, urunId: k.urunId, adet: 0, indirimliAdet: 0, saticiIndirimi: 0, kanalIndirimi: 0, brut: 0, sonGun: '', sonAn: 0 };
-      const satici = k.saticiIndirimi ?? 0;
-      const platform = k.kanalIndirimi ?? 0;
-      x.adet += k.adet;
-      if (satici + platform > 0) x.indirimliAdet += k.adet;
-      x.saticiIndirimi += satici;
-      x.kanalIndirimi += platform;
-      x.brut += k.tutar + satici + platform;
-      if (an >= x.sonAn) { x.sonAn = an; x.sonGun = finansGunu(an); if (k.komisyonBp !== undefined) x.sonKomisyonBp = k.komisyonBp; }
-      m.set(anahtar, x);
+/**
+ * Satış defterinden (kesin/tahmini net kâr dahil) ürün + kanal başına indirim ölçümü: kaç satış indirimli, kim karşıladı,
+ * indirimli ve indirimsiz satışların adet başı kârı. İndirim adları kanalın sipariş bildiriminden gelir.
+ */
+export function indirimOlcumu(defter: DefterSatiri[], adlar: ReadonlyMap<string, string[]> = new Map()): IndirimOlcumu[] {
+  const m = new Map<string, IndirimOlcumu>();
+  for (const r of defter) {
+    if (r.tur !== 'satis' || !r.urunId) continue;
+    const anahtar = r.kanal + '|' + r.urunId;
+    const x = m.get(anahtar) ?? { kanal: r.kanal, urunId: r.urunId, adet: 0, indirimliAdet: 0, saticiIndirimi: 0, kanalIndirimi: 0, indirimliKar: 0, indirimliKarAdet: 0, indirimsizKar: 0, indirimsizKarAdet: 0, karEtkisi: 0, adlar: [], sonGun: '' };
+    const indirimli = r.saticiIndirimi + r.kanalIndirimi > 0;
+    x.adet += r.adet;
+    if (indirimli) {
+      x.indirimliAdet += r.adet; x.saticiIndirimi += r.saticiIndirimi; x.kanalIndirimi += r.kanalIndirimi; x.karEtkisi += indirimKarEtkisi(r);
+      if (r.gun > x.sonGun) x.sonGun = r.gun;
+      for (const ad of adlar.get(r.kanal + ':' + r.siparisNo) ?? []) if (!x.adlar.includes(ad) && x.adlar.length < 6) x.adlar.push(ad);
     }
+    if (r.netKar !== undefined) {
+      if (indirimli) { x.indirimliKar += r.netKar; x.indirimliKarAdet += r.adet; } else { x.indirimsizKar += r.netKar; x.indirimsizKarAdet += r.adet; }
+    }
+    m.set(anahtar, x);
   }
-  return [...m.values()].map(({ sonAn: _, ...x }) => x).sort((a, b) => b.saticiIndirimi + b.kanalIndirimi - a.saticiIndirimi - a.kanalIndirimi);
+  return [...m.values()].filter((x) => x.indirimliAdet > 0).sort((a, b) => b.saticiIndirimi + b.kanalIndirimi - a.saticiIndirimi - a.kanalIndirimi);
+}
+
+/** Tanımlı kampanyanın gerçekleşen sonucu: süresi içinde, kapsadığı ürünlerin o kanaldaki indirimli satışları */
+export function kampanyaSonucu(k: Pick<Kampanya, 'kanal' | 'urunler' | 'bas' | 'son'>, defter: DefterSatiri[], bugun = finansGunu()) {
+  const satirlar = defter.filter((r) => r.tur === 'satis' && r.kanal === k.kanal && r.urunId && kampanyaKapsar(k, k.kanal, r.urunId)
+    && r.gun >= k.bas && r.gun <= (k.son ?? bugun) && r.saticiIndirimi + r.kanalIndirimi > 0);
+  const karli = satirlar.filter((r) => r.netKar !== undefined);
+  return {
+    adet: satirlar.reduce((t, r) => t + r.adet, 0), indirim: satirlar.reduce((t, r) => t + r.saticiIndirimi + r.kanalIndirimi, 0),
+    netKar: karli.reduce((t, r) => t + r.netKar!, 0), karliAdet: karli.reduce((t, r) => t + r.adet, 0),
+    karEtkisi: satirlar.reduce((t, r) => t + indirimKarEtkisi(r), 0),
+  };
 }
 
 /** Trendyol'da müşteri, kanal fiyatından düşük görüyor mu (panelde aktif bir kampanya var demektir; kimin karşıladığı servisten gelmez) */
@@ -154,6 +176,21 @@ export function kanalGirdisi(u: Urun, kanal: Kampanya['kanal'], f: Finans, a: En
       oranBp: hb ? (hb.kategori === 'elle' ? hb.oranBp : hbKategori(hb.kategori)?.oranBp) : hbKategori(kategoriOnerisi(u.kategoriler))?.oranBp,
     };
   return { bagli, ...(tl ? { fiyat: Math.round(tl * 100) } : {}), girdi };
+}
+
+/** Set ilanının kanaldaki kâr girdisi: maliyet ve desi toplam, komisyon parçaların en yükseği (ihtiyatlı). Eksik parça varsa maliyet/oran boş. */
+export function setGirdisi(set: Pick<UrunSeti, 'kalemler'>, kanal: Kanal, f: Finans, a: EnvanterAyarlari, urunler: ReadonlyMap<string, Urun>): Girdi {
+  const g = set.kalemler.map((k) => ({ adet: k.adet, girdi: urunler.has(k.urunId) ? kanalGirdisi(urunler.get(k.urunId)!, kanal, f, a).girdi : undefined }));
+  const ilk = g.find((x) => x.girdi)?.girdi;
+  const tam = g.every((x) => x.girdi);
+  const oranlar = g.flatMap((x) => x.girdi?.oranBp === undefined ? [] : [x.girdi.oranBp]);
+  return {
+    urunKdv: Math.max(0, ...g.map((x) => x.girdi?.urunKdv ?? 20)), desi: g.reduce((t, x) => t + (x.girdi?.desi ?? 0) * x.adet, 0),
+    kargoFirmasi: f.hbAyar.kargoFirmasi || 'aras', komisyonKdvDahil: kanal === 'trendyol', islemBedeli: ilk?.islemBedeli ?? 0,
+    hizmetBedeli: ilk?.hizmetBedeli ?? 0, stopajBp: ilk?.stopajBp ?? 100,
+    ...(tam && g.every((x) => x.girdi!.maliyet !== undefined) ? { maliyet: g.reduce((t, x) => t + x.girdi!.maliyet! * x.adet, 0) } : {}),
+    ...(oranlar.length ? { oranBp: Math.max(...oranlar) } : {}),
+  };
 }
 
 export type KampanyaOzeti = {
