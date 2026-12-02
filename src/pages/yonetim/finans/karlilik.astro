@@ -7,7 +7,7 @@ import { finansGunu, finansPara, gecerliGun } from '../../../lib/finans';
 import { finansOku } from '../../../lib/finansDepo';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import {
-  DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, faaliyetOzeti, satisDefteri, urunKarliligi, type DefterKanali,
+  DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, faaliyetOzeti, karGosterilebilir, satisDefteri, urunKarliligi, type DefterKanali,
 } from '../../../lib/satisDefteri';
 
 /**
@@ -50,6 +50,7 @@ const [magaza, finans, web, py, envanter] = await Promise.all([
 const defter = finans && aralikGecerli ? satisDefteri({ webSiparisleri: web, pazaryeriSiparisleri: py, magaza, finans, envanter, bas, son, kanal }) : [];
 // Genel giderler kanala dağıtılmaz (QA-01 P1-03): kanal seçiliyken faaliyet kârı hesaplanmaz, yalnız ürün satış kârı gösterilir
 const ozet = faaliyetOzeti(defter, kanal || !aralikGecerli ? [] : finans?.giderler ?? [], bas, son);
+const karVar = karGosterilebilir(ozet);
 const urunler = urunKarliligi(defter);
 const yuzde = (x?: number) => x === undefined ? '—' : '%' + (Math.round(x * 1000) / 10).toLocaleString('tr-TR');
 const isaretli = (k?: number) => k === undefined ? '—' : (k < 0 ? '−' : '') + finansPara(Math.abs(k));
@@ -105,10 +106,10 @@ const tySiparisDisi = (!kanal || kanal === 'trendyol') && finans
     {ozet.eksikSatir > 0 && <div class="sk-kart sk-kart--uyari"><span>Bilgisi eksik satışlar</span><strong>{eksi(ozet.eksikGelir)}</strong><small>{ozet.eksikSatir} satır · maliyet girilince kâra katılır</small></div>}
     <div class="sk-kart"><span>Ürün maliyeti</span><strong>{eksi(ozet.karliMaliyet)}</strong><small>Satış anındaki alış maliyeti (KDV hariç)</small></div>
     <div class="sk-kart"><span>Komisyon, kargo, hizmet</span><strong>{eksi(ozet.karliKesinti)}</strong><small>KDV hariç</small></div>
-    <div class:list={['sk-kart', 'sk-kart--vurgu', { 'sk-kart--zarar': ozet.netKar < 0 }]}><span>Ürün satış kârı</span><strong>{isaretli(ozet.netKar)}</strong><small>Marj {yuzde(ozet.marj)} · kesin {isaretli(ozet.kesinKar)} · tahmini {isaretli(ozet.tahminiKar)}</small></div>
+    <div class:list={['sk-kart', 'sk-kart--vurgu', { 'sk-kart--zarar': karVar && ozet.netKar < 0 }]}><span>Ürün satış kârı</span><strong>{karVar ? isaretli(ozet.netKar) : '—'}</strong><small>{karVar ? `Marj ${yuzde(ozet.marj)} · kesin ${isaretli(ozet.kesinKar)} · tahmini ${isaretli(ozet.tahminiKar)}` : 'Tüm satışlarda maliyet/komisyon eksik'}</small></div>
     {kanal
       ? <div class="sk-kart"><span>Faaliyet kârı</span><strong>—</strong><small>Kanal bazında hesaplanmaz: reklam, paketleme ve diğer genel giderler kanallara dağıtılmaz. “Tüm kanallar”da düşülür.</small></div>
-      : <div class:list={['sk-kart', { 'sk-kart--zarar': ozet.faaliyetKari < 0 }]}><span>Faaliyet kârı</span><strong>{isaretli(ozet.faaliyetKari)}</strong><small>{giderNotu}</small></div>}
+      : <div class:list={['sk-kart', { 'sk-kart--zarar': karVar && ozet.faaliyetKari < 0 }]}><span>Faaliyet kârı</span><strong>{karVar ? isaretli(ozet.faaliyetKari) : '—'}</strong><small>{karVar ? giderNotu : 'Satış maliyetleri onaylandığında hesaplanır'}</small></div>}
   </section>
 
   {ozet.eksikSatir > 0 && (
@@ -171,9 +172,9 @@ const tySiparisDisi = (!kanal || kanal === 'trendyol') && finans
               <th class="y-sayi" data-etiket="Satılan adet">{ozet.adet}</th>
               <th class="y-sayi" data-etiket="Ort. satış fiyatı">{ozet.adet ? finansPara(Math.round(ozet.musteriOdedigi / ozet.adet)) : '—'}</th>
               <th class="y-sayi" data-etiket="Toplam satış">{finansPara(ozet.musteriOdedigi)}</th>
-              <th class="y-sayi" data-etiket="Maliyet">{finansPara(ozet.maliyet)}</th>
-              <th class="y-sayi" data-etiket="Komisyon + kargo">{finansPara(ozet.kesintiKdvHaric)}</th>
-              <th class="y-sayi" data-etiket="Net kâr">{isaretli(ozet.netKar)}</th>
+              <th class="y-sayi" data-etiket="Maliyet">{karVar ? finansPara(ozet.maliyet) : '—'}</th>
+              <th class="y-sayi" data-etiket="Komisyon + kargo">{karVar || ozet.kesintiKdvHaric > 0 ? finansPara(ozet.kesintiKdvHaric) : '—'}</th>
+              <th class="y-sayi" data-etiket="Net kâr">{karVar ? isaretli(ozet.netKar) : '—'}</th>
               <th class="y-sayi" data-etiket="Marj">{yuzde(ozet.marj)}</th>
               <th class="y-sayi"></th>
             </tr>

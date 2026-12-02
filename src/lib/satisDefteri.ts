@@ -135,6 +135,10 @@ export type DefterToplami = Omit<
   eksikGelir: number;
   karliMaliyet: number;
   karliKesinti: number;
+  /** karliKesinti'nin KDV hariç kırılımı; üçünün toplamı her zaman karliKesinti'ye eşittir */
+  karliKomisyon: number;
+  karliKargo: number;
+  karliHizmet: number;
 };
 
 export type DefterGirdisi = {
@@ -837,7 +841,11 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
     eksikGelir: 0,
     karliMaliyet: 0,
     karliKesinti: 0,
+    karliKomisyon: 0,
+    karliKargo: 0,
+    karliHizmet: 0,
   };
+  const brut = { komisyon: 0, kargo: 0, hizmet: 0 };
   for (const r of satirlar) {
     t.adet += r.adet;
     t.urunSatisTutari += r.urunSatisTutari;
@@ -854,6 +862,9 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
       t.netKar += r.netKar;
       t.karliMaliyet += r.maliyet ?? 0;
       t.karliKesinti += r.kesintiKdvHaric ?? 0;
+      brut.komisyon += r.komisyon;
+      brut.kargo += r.kargo;
+      brut.hizmet += r.hizmet;
       t.karliGelir += r.kdvHaricGelir;
       t.karliSaticiGeliri += r.saticiGeliri;
       t.karliAdet += r.adet;
@@ -865,6 +876,12 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
     if (r.durum === 'eksik') t.eksikSatir++;
     if (r.durum === 'tahmini') t.tahminiSatir++;
   }
+  const brutToplam = brut.komisyon + brut.kargo + brut.hizmet;
+  if (brutToplam !== 0) {
+    t.karliKomisyon = Math.round((t.karliKesinti * brut.komisyon) / brutToplam);
+    t.karliKargo = Math.round((t.karliKesinti * brut.kargo) / brutToplam);
+  }
+  t.karliHizmet = t.karliKesinti - t.karliKomisyon - t.karliKargo;
   return {
     ...t,
     marj: t.karliGelir > 0 ? t.netKar / t.karliGelir : undefined,
@@ -876,6 +893,8 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
  *  web kargo faturası (satırlarda tahmini kargo olarak) zaten satış defterinde olduğundan burada ikinci kez düşülmez.
  *  Reklam bakiyesi yüklemesi ön ödemedir: yalnız "Reklam (harcanan)" kâr düşürür. */
 export const FAALIYET_GIDERLERI = ['reklam', 'paket', 'iade', 'diger'] as const;
+/** Satış satırı var ve hiçbirinin kârı hesaplanamıyorsa toplam, sıfır kâr olarak gösterilmez. */
+export const karGosterilebilir = (ozet: Pick<DefterToplami, 'karliSatir' | 'eksikSatir'>) => ozet.eksikSatir === 0 || ozet.karliSatir > 0;
 export function faaliyetOzeti(satirlar: DefterSatiri[], giderler: Finans['giderler'], bas: string, son: string) {
   const toplam = defterToplami(satirlar);
   const donemGider = giderler.filter((x) => x.tarih >= bas && x.tarih <= son);

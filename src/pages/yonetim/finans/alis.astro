@@ -2,10 +2,10 @@
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import FinansNav from '../../../components/yonetim/FinansNav.astro';
-import { magazaOku } from '../../../lib/depo';
+import { magazaGuncelle, magazaOku } from '../../../lib/depo';
 import { finansGunu, finansPara, gecerliGun, paraOku, type AlisFaturasi } from '../../../lib/finans';
 import {
-  alisFaturasiIptal, alisFaturasiKaydet, alisFaturasiOnayla, alisXmlMetni, finansOku, tedarikciKaydet, tedarikciOdemesiEkle, tedarikciOdemesiSil,
+  alisFaturasiIptal, alisFaturasiKaydet, alisFaturasiOnayla, alisStogaIslendiIsaretle, alisXmlMetni, finansOku, tedarikciKaydet, tedarikciOdemesiEkle, tedarikciOdemesiSil,
 } from '../../../lib/finansDepo';
 import { metin } from '../../../lib/form';
 import { kategoriOnerisi } from '../../../lib/hepsiburadaTarife';
@@ -80,22 +80,54 @@ if (Astro.request.method === 'POST') {
       if (!kalemler.length) throw new Error('En az bir kalem girin.');
       const tarih = metin(f, 'tarih');
       const vade = metin(f, 'vade') || undefined;
-      if (!gecerliGun(tarih) || (vade && !gecerliGun(vade))) throw new Error('Fatura tarihini (ve varsa vadeyi) seçin.');
+      const malGirisTarihi = metin(f, 'malGirisTarihi') || undefined;
+      if (!gecerliGun(tarih) || (vade && !gecerliGun(vade)) || (malGirisTarihi && !gecerliGun(malGirisTarihi))) {
+        throw new Error('Fatura tarihini (ve varsa irsaliye/vade tarihini) geçerli seçin.');
+      }
+      if (malGirisTarihi && malGirisTarihi > tarih) throw new Error('Mal giriş (irsaliye) tarihi fatura tarihinden sonra olamaz.');
       const ekHam = metin(f, 'ekMaliyet');
       const ekMaliyet = ekHam ? paraOku(ekHam) : 0;
       const ekKdvHam = metin(f, 'ekMaliyetKdv');
       const dosya = f.get('dosya');
       const kayit = await alisFaturasiKaydet({
-        tedarikciId: metin(f, 'tedarikciId'), no: metin(f, 'no'), tarih, vade, ettn: metin(f, 'ettn') || undefined, kalemler,
+        tedarikciId: metin(f, 'tedarikciId'), no: metin(f, 'no'), tarih, vade, malGirisTarihi, ettn: metin(f, 'ettn') || undefined, kalemler,
         ekMaliyet, ekMaliyetKdv: ekKdvHam ? paraOku(ekKdvHam) : 0, not: metin(f, 'not').slice(0, 400) || undefined,
       }, dosya instanceof File && dosya.size ? dosya : undefined, metin(f, 'id') || undefined);
       return git('/yonetim/finans/alis?fatura=' + kayit.id, 'Fatura taslak olarak kaydedildi. Kontrol edip onaylayın.');
     }
     if (eylem === 'fatura-onayla') {
-      const stoklar = Object.fromEntries(magaza.urunler.map((u) => [u.id, u.stok]));
-      const { degisen } = await alisFaturasiOnayla(metin(f, 'id'), stoklar, f.get('stokEklendi') === 'on',
-        (urunId) => kategoriOnerisi(magaza.urunler.find((u) => u.id === urunId)?.kategoriler ?? []));
-      return git('/yonetim/finans/alis?fatura=' + metin(f, 'id'), `Fatura onaylandı. ${degisen.length} ürünün alış maliyeti güncellendi (geçmiş satışlar eski maliyetle kalır).`);
+      const faturaId = metin(f, 'id');
+      const stokPolitikasi = metin(f, 'stokPolitikasi') === 'stoga-ekle' ? 'stoga-ekle' : 'dokunma';
+      const gecmisStokOnay = f.get('gecmisStokOnay') === 'on';
+      const tazeMagaza = await magazaOku(true);
+      const stoklar = Object.fromEntries(tazeMagaza.urunler.map((u) => [u.id, u.stok]));
+      const { fatura, degisen, stogaEklenecek } = await alisFaturasiOnayla(
+        faturaId,
+        stoklar,
+        f.get('stokEklendi') === 'on',
+        (urunId) => kategoriOnerisi(tazeMagaza.urunler.find((u) => u.id === urunId)?.kategoriler ?? []),
+        { stokPolitikasi, gecmisStokOnay },
+      );
+      let stokArtanUrun = 0;
+      if (stogaEklenecek) {
+        const eslesenKalemler = fatura.kalemler.filter((k) => k.urunId);
+        if (eslesenKalemler.length) {
+          await magazaGuncelle((m) => {
+            stokArtanUrun = 0;
+            for (const k of eslesenKalemler) {
+              const u = m.urunler.find((x) => x.id === k.urunId);
+              if (!u) continue;
+              u.stok += k.adet;
+              stokArtanUrun++;
+            }
+          }, `Alış faturası mal girişi: ${fatura.no}`);
+        }
+        await alisStogaIslendiIsaretle(faturaId);
+      }
+      const stokMesaji = stogaEklenecek
+        ? `${stokArtanUrun} kalemde yeni mal girişi fiziksel stoğa eklendi.`
+        : 'Mevcut fiziksel stoğa dokunulmadı (ikinci kez stok artırımı engellendi).';
+      return git('/yonetim/finans/alis?fatura=' + faturaId, `Fatura onaylandı. ${degisen.length} ürünün alış maliyeti (${(fatura.malGirisTarihi ?? fatura.tarih).split('-').reverse().join('.')} tarihinden itibaren) işlendi. ${stokMesaji}`);
     }
     if (eylem === 'fatura-iptal') {
       await alisFaturasiIptal(metin(f, 'id'));
@@ -228,7 +260,7 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
             <ul>
               <li>{tedarikciAdi.get(secili.tedarikciId)} hesabına <strong>{finansPara(secili.toplam)}</strong> borç yazılır{secili.vade ? ` (vade ${gun(secili.vade)})` : ''}.</li>
               <li><strong>{finansPara(secili.kdv)}</strong> {secili.tarih.slice(0, 7)} dönemi indirilecek KDV olur.</li>
-              <li>Fatura gider sayılmaz; ürünler satıldıkça maliyetleri kârdan düşülür. Stok adedi değişmez (stoğu ürün ekranından güncelleyin).</li>
+              <li>Fatura gider sayılmaz; ürünler satıldıkça maliyetleri (<strong>{gun(secili.malGirisTarihi ?? secili.tarih)}</strong> tarihinden itibaren) kârdan düşülür.</li>
             </ul>
             {onizleme.length > 0 && (
               <div class="y-tablo-kap y-tablo-kap--kart">
@@ -237,12 +269,29 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
                   <tbody>{onizleme.map((o) => (
                     <tr><td data-etiket="Ürün">{o.ad}</td><td data-etiket="Stok" class="y-sayi">{o.stok}</td><td data-etiket="Parti" class="y-sayi">{o.adet}</td>
                       <td data-etiket="Şu an" class="y-sayi">{o.eski === undefined ? '—' : finansPara(o.eski)}</td><td data-etiket="Parti birim" class="y-sayi">{finansPara(o.birim)}</td>
-                      <td data-etiket="Yeni" class="y-sayi"><strong>{finansPara(o.yeni)}</strong><small class="al-alt">stoğa eklendiyse {finansPara(o.yeniEklendi)}</small></td></tr>
+                      <td data-etiket="Yeni" class="y-sayi"><strong>{finansPara(secili.tarih < bugun ? o.yeniEklendi : o.yeni)}</strong><small class="al-alt">{secili.tarih < bugun ? 'mevcut stok korunarak' : `stoğa eklendiyse ${finansPara(o.yeniEklendi)}`}</small></td></tr>
                   ))}</tbody>
                 </table>
               </div>
             )}
-            <label class="al-kutu"><input type="checkbox" name="stokEklendi" /> Bu faturadaki ürünleri stoğa <strong>zaten ekledim</strong> (ortalama hesabında eldeki stoktan düşülür)</label>
+            <fieldset class="y-alan" style="border:1px solid #cfe3d6;border-radius:10px;padding:10px 12px">
+              <legend><strong>Fiziksel Stok Etkisi (Çift Stok Artırımı Koruması)</strong></legend>
+              <label class="al-kutu">
+                <input type="radio" name="stokPolitikasi" value="dokunma" checked />
+                <span><strong>Mevcut fiziksel stoğa dokunma (Önerilen — özellikle eski faturalar için):</strong> Ürünler depoda zaten sayıldı veya satıldı; yalnız maliyet geçmişi ve cari borç işlenir, stok ikinci kez artırılmaz.</span>
+              </label>
+              <label class="al-kutu">
+                <input type="radio" name="stokPolitikasi" value="stoga-ekle" />
+                <span><strong>Yeni mal girişi — fiziksel stoğu artır:</strong> Bu faturadaki adetler depoya yeni geldi ve henüz ürün stoklarına eklenmedi (yalnız bir kez eklenir).</span>
+              </label>
+              {secili.tarih < bugun && (
+                <label class="al-kutu" style="margin-left:22px;color:#8a4b00">
+                  <input type="checkbox" name="gecmisStokOnay" />
+                  <span>Dikkat: Bu fatura geçmiş tarihlidir ({gun(secili.tarih)}). “Yeni mal girişi” seçerseniz stok artırımını bilerek onayladığınızı işaretleyin.</span>
+                </label>
+              )}
+            </fieldset>
+            <label class="al-kutu"><input type="checkbox" name="stokEklendi" checked={secili.tarih < bugun} /> Ortalama maliyet hesabında bu faturadaki ürünlerin eldeki stoğun içinde zaten yer aldığını dikkate al</label>
             <button class="btn btn--sepet" type="submit"><PIkon ad="tik" boyut={17} />Faturayı onayla</button>
           </form>
         )}
@@ -286,6 +335,7 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
                 </select></label>
               <label class="y-alan">Fatura no<input name="no" required maxlength="40" value={deger('no', duzenle?.no)} /></label>
               <label class="y-alan">Fatura tarihi<input name="tarih" type="date" required max={bugun} value={deger('tarih', duzenle?.tarih ?? bugun)} /></label>
+              <label class="y-alan">Fiili mal giriş / irsaliye tarihi<input name="malGirisTarihi" type="date" max={bugun} value={deger('malGirisTarihi', duzenle?.malGirisTarihi ?? '')} /><small class="muted">Boşsa fatura tarihi kullanılır</small></label>
               <label class="y-alan">Vade (ödeme tarihi)<input name="vade" type="date" value={deger('vade', duzenle?.vade)} /></label>
               <label class="y-alan">ETTN (varsa)<input name="ettn" maxlength="40" value={deger('ettn', duzenle?.ettn)} /></label>
             </div>

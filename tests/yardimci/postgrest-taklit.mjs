@@ -103,6 +103,11 @@ export async function baslat(db, port) {
         return gonder(200, cikti || 'null');
       }
       if (!tablolar.has(yol)) return gonder(404, { code: 'PGRST205', message: 'Could not find the table public.' + yol });
+      // Gerçek Supabase PostgREST'te uygulama SUPABASE_KEY (anon JWT) ile bağlanır; anon rolünden REVOKE edilmiş tablo (ör. zamanlayici_ayari)
+      // x-sunucu-anahtari başlığı taşısa bile PostgREST katmanında HTTP 401 (42501 permission denied) döndürür.
+      const izin = istek.method === 'GET' || istek.method === 'HEAD' ? 'SELECT' : istek.method === 'POST' ? 'INSERT' : istek.method === 'PATCH' ? 'UPDATE' : 'DELETE';
+      const anonIzinli = await psql(db, `select has_table_privilege('anon', 'public.' || ${q(ad(yol))}, ${q(izin)});`);
+      if (anonIzinli !== 't') return gonder(401, { code: '42501', message: `permission denied for table ${yol}`, details: null, hint: null });
       const sp = u.searchParams;
       const tercih = istek.headers.prefer ?? '';
       const tek = (istek.headers.accept ?? '').includes('vnd.pgrst.object');

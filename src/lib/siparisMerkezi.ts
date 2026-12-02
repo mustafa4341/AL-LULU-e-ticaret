@@ -439,6 +439,7 @@ export function webKazancHesapla(
   }
   let urunMaliyeti = 0;
   let maliyetEksik = !finans;
+  let siteMaliyetiTarihBekliyor = false;
   let desiEksik = false;
   let toplamDesi = 0;
   let agirlikliHaricSatis = 0;
@@ -458,8 +459,10 @@ export function webKazancHesapla(
         for (const p of k.parcalar) {
           const hb = finans.hbUrunler[p.urunId];
           const m = maliyetBul(finans, p.urunId, satisAni).maliyet;
-          if (m === undefined) maliyetEksik = true;
-          else urunMaliyeti += m * p.adet * k.adet;
+          if (m === undefined) {
+            maliyetEksik = true;
+            if (hb?.maliyet !== undefined) siteMaliyetiTarihBekliyor = true;
+          } else urunMaliyeti += m * p.adet * k.adet;
           if (hb?.desi === undefined) desiEksik = true;
           else toplamDesi += hb.desi * p.adet * k.adet;
         }
@@ -469,8 +472,10 @@ export function webKazancHesapla(
         agirlikliHaricSatis += Math.round((kalemKurus * 100) / (100 + kdv));
         const hb = urunId ? finans.hbUrunler[urunId] : undefined;
         const m = maliyetBul(finans, urunId, satisAni).maliyet;
-        if (m === undefined) maliyetEksik = true;
-        else urunMaliyeti += m * k.adet;
+        if (m === undefined) {
+          maliyetEksik = true;
+          if (hb?.maliyet !== undefined) siteMaliyetiTarihBekliyor = true;
+        } else urunMaliyeti += m * k.adet;
         if (hb?.desi === undefined) desiEksik = true;
         else toplamDesi += hb.desi * k.adet;
       }
@@ -505,7 +510,9 @@ export function webKazancHesapla(
     kargoKesintisi: kargoMaliyeti !== undefined ? Math.round(kargoMaliyeti * 1.2) : undefined,
     urunMaliyeti: maliyetEksik ? undefined : urunMaliyeti,
     maliyetEksik: tamEksik,
-    eksikNeden: maliyetEksik ? 'Ürün alış maliyeti girilmemiş' : kargoMaliyeti === undefined ? kargoEksikNeden : posKomisyonu === undefined ? 'PayTR komisyonu bilinmiyor' : undefined,
+    eksikNeden: maliyetEksik
+      ? (siteMaliyetiTarihBekliyor ? 'Maliyet sitede kayıtlı; geçmiş satış tarihi onayı bekliyor' : 'Ürün alış maliyeti girilmemiş')
+      : kargoMaliyeti === undefined ? kargoEksikNeden : posKomisyonu === undefined ? 'PayTR komisyonu bilinmiyor' : undefined,
     tahminiNetKar,
     netMarj: tahminiNetKar !== undefined && agirlikliHaricSatis > 0 ? tahminiNetKar / agirlikliHaricSatis : undefined,
     kdvHaricGelir: agirlikliHaricSatis,
@@ -566,7 +573,9 @@ export function pazaryeriKazancHesapla(
     const m = finans ? maliyetBul(finans, k.urunId, satisAni).maliyet : undefined;
     if (m === undefined) {
       maliyetEksik = true;
-      eksikNeden = 'Ürün alış maliyeti girilmemiş';
+      eksikNeden = hb?.maliyet !== undefined
+        ? 'Maliyet sitede kayıtlı; geçmiş satış tarihi onayı bekliyor'
+        : 'Ürün alış maliyeti girilmemiş';
     } else {
       urunMaliyeti += m * k.adet;
     }

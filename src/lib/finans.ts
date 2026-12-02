@@ -201,6 +201,8 @@ export const AlisKalemiSema = z.object({
 });
 export const AlisFaturasiSema = z.object({
   id: uuid, tedarikciId: uuid, no: z.string().trim().min(1).max(40), tarih, vade: tarih.optional(),
+  /** Sevk irsaliyesi / malın fiilen depoya girdiği gün (faturadan önce teslim alındıysa maliyet bu günden başlar) */
+  malGirisTarihi: tarih.optional(),
   /** e-Fatura evrensel kimliği (UBL-TR XML'den) — mükerrer yüklemeyi yakalar */
   ettn: z.string().trim().max(40).optional(),
   kalemler: z.array(AlisKalemiSema).min(1).max(300),
@@ -211,6 +213,9 @@ export const AlisFaturasiSema = z.object({
   durum: z.enum(['taslak', 'onayli', 'iptal']).default('taslak'),
   /** Onayda ürün alış maliyetleri bu faturayla güncellendi mi (iki kez işlenmez) */
   maliyeteIslendi: z.boolean().default(false),
+  /** Eski alış faturası girilirken mevcut stoğun ikinci kez artırılmasını önleyen politika ve tekillik kilidi */
+  stokPolitikasi: z.enum(['dokunma', 'stoga-ekle']).default('dokunma'),
+  stogaIslendi: z.boolean().default(false),
   not: z.string().max(400).optional(), olusturma: z.string(), onay: z.string().optional(),
 });
 export const TedarikciOdemesiSema = z.object({
@@ -229,7 +234,9 @@ export const GunKapanisiSema = z.object({
 });
 export const OnMuhasebeAyarSema = z.object({
   /** Web sanal POS (PayTR) komisyonu: oran (baz puan, 249 = %2,49) + işlem başı sabit (kuruş, KDV hariç). Boş = girilmedi. */
-  posOranBp: z.number().int().min(0).max(2000).optional(),
+  posOranBp: z.number().int().min(0).max(4000).optional(),
+  /** PayTR taksit sayısına göre komisyon oranı matrisi (baz puan: "1", "2", "3", "6", "9", "12" vb.) */
+  posTaksitOranlari: z.record(z.string(), z.number().int().min(0).max(4000)).default({}),
   posSabit: k.default(0),
   /** Kâr hedefi (marj, baz puan) — altına düşen ürün uyarısı */
   hedefMarjBp: z.number().int().min(0).max(9000).default(1000),
@@ -239,6 +246,21 @@ export const OnMuhasebeAyarSema = z.object({
   /** Sistem öncesi dönemden devreden başlangıç KDV'si (kuruş; QA-01 P1-10) */
   devredenKdvBaslangic: k.default(0),
 });
+
+/** Taksit sayısına göre geçerli PayTR POS komisyon oranını (baz puan) çözer. */
+export function posKomisyonOraniBul(
+  ayar: Pick<z.infer<typeof OnMuhasebeAyarSema>, 'posOranBp' | 'posTaksitOranlari'> | undefined,
+  taksitSayisi?: number,
+): { oranBp?: number; kaynak: 'taksit-matrisi' | 'tek-cekim' | 'eksik' } {
+  if (!ayar) return { kaynak: 'eksik' };
+  const taksit = taksitSayisi && taksitSayisi >= 2 ? taksitSayisi : 1;
+  const matrisOran = ayar.posTaksitOranlari?.[String(taksit)];
+  if (matrisOran !== undefined) return { oranBp: matrisOran, kaynak: 'taksit-matrisi' };
+  if (taksit === 1 && ayar.posOranBp !== undefined) return { oranBp: ayar.posOranBp, kaynak: 'tek-cekim' };
+  // Taksitli işlemde taksit matrisi girilmemişse tek çekim oranını sessizce varsaymak kârı şişirir; açıkça eksik döner
+  if (taksit >= 2) return { kaynak: 'eksik' };
+  return { kaynak: 'eksik' };
+}
 export type Tedarikci = z.infer<typeof TedarikciSema>;
 export type AlisKalemi = z.infer<typeof AlisKalemiSema>;
 export type AlisFaturasi = z.infer<typeof AlisFaturasiSema>;
@@ -383,6 +405,18 @@ export function donem(q: URLSearchParams) {
   const bas = q.get('baslangic') ?? bugun.slice(0, 7) + '-01';
   const son = q.get('bitis') ?? bugun;
   return gecerliGun(bas) && gecerliGun(son) && bas <= son ? { bas, son } : { bas: bugun.slice(0, 7) + '-01', son: bugun };
+}
+export function finansRaporSecimi(q: URLSearchParams, baslangic?: string) {
+  const bugun = finansGunu();
+  const bas = q.get('baslangic') ?? baslangic ?? bugun.slice(0, 7) + '-01';
+  const son = q.get('bitis') ?? bugun;
+  const kanalHam = q.get('kanal');
+  const kanal = (['web', 'trendyol', 'hepsiburada'] as const).find((x) => x === kanalHam);
+  const tarihHatasi = !gecerliGun(bas) || !gecerliGun(son)
+    ? 'Geçerli bir başlangıç ve bitiş tarihi seçin.'
+    : bas > son ? 'Başlangıç tarihi bitiş tarihinden sonra olamaz.' : undefined;
+  const kanalHatasi = kanalHam && kanalHam !== 'tumu' && !kanal ? 'Geçerli bir satış kanalı seçin.' : undefined;
+  return { bas, son, kanal, tarihHatasi, hatalar: [tarihHatasi, kanalHatasi].filter((x): x is string => Boolean(x)) };
 }
 export const aralikta = (gun: string, bas: string, son: string) => gun >= bas && gun <= son;
 const gunu = (t: string) => Number.isNaN(Date.parse(t)) ? '' : finansGunu(Date.parse(t));
