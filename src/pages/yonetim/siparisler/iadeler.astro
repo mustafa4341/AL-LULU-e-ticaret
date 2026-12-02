@@ -1,0 +1,222 @@
+---
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import { siparisleriOku } from '../../../lib/depo';
+import { HB_TALEP_BEKLEYEN, HB_TALEP_SURUYOR, hbRetNedenleri, hbTalepler, type HbTalepKaydi } from '../../../lib/hepsiburadaTalep';
+import { iadeSoruHatasi, iadeSoruIslemi, kalanSure } from '../../../lib/iadeSoru';
+import { guvenliBaglanti } from '../../../lib/istek';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { KANALLAR, PY_DURUM_ADLARI, pazaryeriKimligi, testKaydiMi } from '../../../lib/pazaryeri';
+import { kanalYazmaKapaliNedeni, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
+import { envanterAyarlariGuncelle, pazaryeriHazirMi, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
+import { iadeEdildi } from '../../../lib/siparisAkisi';
+import { tyIadeler, type TyIade } from '../../../lib/trendyolApi';
+import { yTarih } from '../../../lib/yonetimRapor';
+
+/**
+ * İade ve iptaller: üç kanalın açık iade talepleri ve iptal/iade edilen siparişleri tek listede.
+ * Trendyol iade onayı ve Hepsiburada talep yanıtı buradan verilir; para iadesini kanal yapar.
+ */
+const q = Astro.url.searchParams;
+const KANAL_AD = { web: 'Web sitesi', ...KANALLAR } as const;
+type Kanal = keyof typeof KANAL_AD;
+const kanal = (Object.keys(KANAL_AD) as Kanal[]).find((k) => k === q.get('kanal'));
+const hatalar: string[] = [];
+const acik = (k: 'trendyol' | 'hepsiburada') => ['canli', 'test'].includes(pazaryeriApiDurumu(k));
+
+if (Astro.request.method === 'POST') {
+  try {
+    return Astro.redirect(await iadeSoruIslemi(await Astro.request.formData(), kanal === 'web' ? undefined : kanal), 303);
+  } catch (e) {
+    hatalar.push(iadeSoruHatasi(e));
+  }
+}
+
+const tyOku = acik('trendyol') && (!kanal || kanal === 'trendyol');
+const hbOku = acik('hepsiburada') && (!kanal || kanal === 'hepsiburada');
+const depoHazir = await pazaryeriHazirMi();
+const [ty, hb, web, py] = await Promise.all([
+  tyOku ? tyIadeler(30).catch((e) => { hatalar.push('Trendyol: ' + iadeSoruHatasi(e, 'Trendyol')); return undefined; }) : Promise.resolve(undefined),
+  hbOku ? hbTalepler(30).catch((e) => { hatalar.push('Hepsiburada: ' + iadeSoruHatasi(e, 'Hepsiburada')); return undefined; }) : Promise.resolve(undefined),
+  siparisleriOku(),
+  pazaryeriSiparisleriOku().catch(() => { hatalar.push('Pazaryeri siparişleri okunamadı; iptal listesi eksik.'); return []; }),
+]);
+// İş Merkezi'ndeki sayılar sayfa açılınca da tazelenir (test hesabının talepleri gerçek sayılara yazılmaz)
+if (depoHazir && (ty || (hb && pazaryeriApiDurumu('hepsiburada') === 'canli'))) {
+  await envanterAyarlariGuncelle((a) => {
+    if (ty) {
+      const kalemler = ty.flatMap((x) => x.kalemler);
+      a.kanallar.trendyol.iade.bekleyen = kalemler.filter((k) => k.durum === 'WaitingInAction').length;
+      a.kanallar.trendyol.iade.acik = kalemler.filter((k) => ['Created', 'WaitingFraudCheck', 'InAnalysis'].includes(k.durum)).length;
+    }
+    if (hb && pazaryeriApiDurumu('hepsiburada') === 'canli') {
+      a.kanallar.hepsiburada.iade.bekleyen = hb.filter((x) => HB_TALEP_BEKLEYEN.includes(x.durum)).length;
+      a.kanallar.hepsiburada.iade.acik = hb.filter((x) => HB_TALEP_SURUYOR.includes(x.durum)).length;
+      a.kanallar.hepsiburada.iade.tarih = new Date().toISOString();
+    }
+  }).catch(() => undefined);
+}
+
+const TY_DURUM: Record<string, [string, string]> = {
+  Created: ['Müşteri iade başlattı', 'gri'], WaitingInAction: ['Depoya ulaştı, onayınız bekleniyor', 'turuncu'],
+  WaitingFraudCheck: ['Trendyol kontrol ediyor', 'gri'], Accepted: ['Onaylandı', 'yesil'], Rejected: ['Reddedildi', 'kirmizi'],
+  Cancelled: ['İptal', 'gri'], Unresolved: ['Çözülemedi (Trendyol inceliyor)', 'kirmizi'], InAnalysis: ['Trendyol inceliyor', 'gri'],
+};
+const HB_DURUM: Record<string, [string, string]> = {
+  NewRequest: ['Müşteri talep açtı', 'gri'], AwaitingAction: ['Onayınız bekleniyor', 'turuncu'], AwaitingPreApproval: ['Ön onayınız bekleniyor', 'turuncu'],
+  InDispute: ['İhtilaflı (Hepsiburada inceliyor)', 'kirmizi'], Accepted: ['Kabul edildi', 'yesil'], Rejected: ['Reddedildi', 'kirmizi'],
+  Refunded: ['Müşteriye ödeme yapıldı', 'yesil'], Cancelled: ['Talep kapatıldı', 'gri'],
+};
+const TUR: Record<string, string> = {
+  return: 'İade', missingpart: 'Eksik parça', missingitem: 'Eksik ürün', damagedwithreport: 'Hasarlı ürün (tutanaklı)', wrongproduct: 'Yanlış ürün',
+  undeliveredproduct: 'Teslim edilemeyen ürün', missinginvoice: 'Eksik fatura', missingwarranty: 'Eksik garanti belgesi', missingwaranty: 'Eksik garanti belgesi',
+  extraproduct: 'Fazla gönderilen ürün', renewproduct: 'Yeni ürün talebi', change: 'Değişim talebi',
+};
+const SEBEP: Record<string, string> = {
+  PoorQuality: 'Kalitesiz buldum', ChangedMindOrUnlikedIt: 'Vazgeçtim / beğenmedim', ProductIsBroken: 'Ürün arızalı geldi', ProductIsDamaged: 'Ürün hasarlı geldi',
+  SizeTooSmall: 'Bedeni / boyutu küçük', SizeTooLarge: 'Bedeni / boyutu büyük', MissingProduct: 'Ürünün parçası eksik', WrongProductOrderedByCustomer: 'Yanlış sipariş verdim',
+  WrongProductSentByMerchant: 'Siparişimden farklı ürün gönderildi', NotArrivedInvoice: 'Faturam gelmedi', IncorrectInvoice: 'Faturamda hata var', MissingInvoice: 'Faturamı kaybettim',
+  ProductHasExpired: 'Son kullanma tarihi geçmiş', ProductIsWrongWeight: 'Farklı gramajda geldi', FoundCheaper: 'Daha ucuzunu buldum', IncompatiblyProduct: 'Bedeni / boyutu uymadı',
+  ProductIsBrokenOrDamaged: 'Bozuk / hasarlı geldi', WrongProduct: 'Yanlış ürün geldi', NotArrivedWhenNeeded: 'İhtiyacım olan zamanda gelmedi', Other: 'Diğer',
+};
+const tur = (t: string) => TUR[t.toLowerCase()] ?? (t || 'Talep');
+const zaman = (ms?: number) => ms ? yTarih.format(new Date(ms)) : '—';
+const para = (n?: number) => n === undefined ? '' : n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
+const hbSiparis = (no?: string) => { try { return no ? '/yonetim/siparisler/pazaryeri/' + encodeURIComponent(pazaryeriKimligi('hepsiburada', no)) : undefined; } catch { return undefined; } };
+const degisimMi = (t: HbTalepKaydi) => /renew|change/i.test(t.tur) || t.durum === 'AwaitingPreApproval';
+const hbKapali = kanalYazmaKapaliNedeni('hepsiburada');
+
+type Talep = { kanal: 'trendyol' | 'hepsiburada'; siparis: string; tarih: number; musteri: string; bekliyor: boolean; durum: [string, string]; ty?: TyIade; hb?: HbTalepKaydi };
+const talepler: Talep[] = [
+  ...(ty ?? []).map((c): Talep => {
+    const bekliyor = c.kalemler.some((k) => k.durum === 'WaitingInAction');
+    const ana = bekliyor ? 'WaitingInAction' : c.kalemler[0]?.durum ?? '';
+    return { kanal: 'trendyol', siparis: c.siparisNo, tarih: c.tarih, musteri: c.musteri, bekliyor, durum: TY_DURUM[ana] ?? [ana || '—', 'gri'], ty: c };
+  }),
+  ...(hb ?? []).map((t): Talep => ({ kanal: 'hepsiburada', siparis: t.siparisNo ?? t.no, tarih: t.tarih, musteri: t.musteri ?? '', bekliyor: HB_TALEP_BEKLEYEN.includes(t.durum), durum: HB_DURUM[t.durum] ?? [t.durum || '—', 'gri'], hb: t })),
+].sort((a, b) => Number(b.bekliyor) - Number(a.bekliyor) || b.tarih - a.tarih);
+const bekleyen = talepler.filter((t) => t.bekliyor).length;
+
+/* İptal ve iade edilmiş siparişler (son 90 gün) */
+const sinir = Date.now() - 90 * 86_400_000;
+type Iptal = { kanal: Kanal; no: string; href: string; tarih: string; ad: string; durum: string; tutar: number; kontrol: boolean };
+const iptaller: Iptal[] = [
+  ...web.filter((s) => !s.paytr?.test && (s.durum === 'iptal' || iadeEdildi(s))).map((s): Iptal => ({ kanal: 'web', no: s.no, href: '/yonetim/siparisler/' + s.no, tarih: s.gecmis.at(-1)?.tarih ?? s.tarih, ad: `${s.musteri.ad} ${s.musteri.soyad}`, durum: iadeEdildi(s) ? 'İade edildi' : 'İptal edildi', tutar: s.toplam, kontrol: s.durum === 'iptal' && !!s.kargoTakip })),
+  ...py.filter((s) => !testKaydiMi(s) && ['iptal', 'iade', 'teslim-edilemedi'].includes(s.durum)).map((s): Iptal => ({ kanal: s.kanal, no: s.siparisNo, href: '/yonetim/siparisler/pazaryeri/' + encodeURIComponent(s.id), tarih: s.gecmis.at(-1)?.tarih ?? s.tarih, ad: s.musteri ?? '—', durum: PY_DURUM_ADLARI[s.durum], tutar: s.toplam / 100, kontrol: s.kalemler.some((x) => x.donusKontrolu) })),
+].filter((x) => (!kanal || x.kanal === kanal) && Date.parse(x.tarih) >= sinir).sort((a, b) => Number(b.kontrol) - Number(a.kontrol) || Date.parse(b.tarih) - Date.parse(a.tarih));
+const adres = (k?: string) => k ? YOL.iadeler + '?kanal=' + k : YOL.iadeler;
+---
+<Yonetim baslik="İade ve İptaller" altBaslik="Üç kanalın iade talepleri ve iptal edilen siparişleri tek listede." aktif="siparisler" basari={q.get('ok')} {hatalar} genis>
+  <div class="y-suzgec__cipler" role="group" aria-label="Kanal" style="margin-bottom:16px">
+    <a href={adres()} aria-current={!kanal ? 'true' : undefined}>Tüm kanallar</a>
+    {(Object.entries(KANAL_AD)).map(([id, ad]) => <a href={adres(id)} aria-current={kanal === id ? 'true' : undefined}>{ad}</a>)}
+  </div>
+
+  <Olculer etiket="İade özeti" kutular={[
+    { ad: 'Yanıtınızı bekleyen talep', deger: String(bekleyen), not: bekleyen ? 'Süresinde yanıt verilmezse kanal sonuçlandırır' : 'Bekleyen yok', ikon: 'saat', ton: bekleyen ? 'turuncu' : 'yesil' },
+    { ad: 'Son 30 gün talep', deger: String(talepler.length), ikon: 'iade' },
+    { ad: 'Dönüşü kontrol edilecek', deger: String(iptaller.filter((x) => x.kontrol).length), not: 'İptalde kargoya verilmiş / dönen ürün', ikon: 'kutu', ton: iptaller.some((x) => x.kontrol) ? 'kirmizi' : undefined },
+  ]} />
+
+  {kanal !== 'web' && <>
+    {(['trendyol', 'hepsiburada'] as const).filter((k) => (!kanal || kanal === k) && !acik(k)).map((k) => <p class="y-help">{KANALLAR[k]} bağlantısı bu sunucuda kapalı; talepleri listelenemiyor.</p>)}
+    <section class="y-kart">
+      <div class="y-kart__bas"><div><h2><PIkon ad="iade" /> İade talepleri</h2><p class="y-kart__alt">Trendyol 48 saat içinde işlem yapılmayan iadeyi otomatik kabul eder. Hasarlı ya da eksik ürünü reddederken ne gördüğünüzü yazın.</p></div></div>
+      {talepler.length === 0 ? <p class="y-bos">Son 30 günde iade talebi yok.</p> : talepler.map((t, i) => (
+        <details class="it-talep" open={t.bekliyor && i === 0}>
+          <summary>
+            <KanalLogo kanal={t.kanal} boyut="kucuk" />
+            <span><strong>{t.siparis}</strong><small>{[t.musteri, zaman(t.tarih), t.hb && tur(t.hb.tur), t.hb?.sonTarih && t.bekliyor ? kalanSure(t.hb.sonTarih) : ''].filter(Boolean).join(' · ')}</small></span>
+            <span class={'y-chip y-chip--' + t.durum[1]}>{t.durum[0]}</span>
+          </summary>
+          {t.ty && <form method="post" class="it-form">
+            <input type="hidden" name="claim" value={t.ty.id} /><input type="hidden" name="suzKanal" value={kanal ?? ''} />
+            <p class="y-help">{[t.ty.kargo, t.ty.kargoTakip && 'Takip ' + t.ty.kargoTakip].filter(Boolean).join(' · ')}
+              {guvenliBaglanti(t.ty.kargoLink) && <> · <a class="y-link" href={guvenliBaglanti(t.ty.kargoLink)} target="_blank" rel="noopener noreferrer">Kargoyu izle ↗</a></>}
+              {t.ty.paketId && <> · <a class="y-link" href={'/yonetim/siparisler/pazaryeri/trendyol-' + encodeURIComponent(t.ty.paketId)}>Siparişi aç</a></>}</p>
+            <ul class="it-kalemler">{t.ty.kalemler.map((k) => <li>
+              {k.durum === 'WaitingInAction' ? <input type="checkbox" name="kalem" value={k.kalemId} checked aria-label={'Onaylanacak: ' + k.urun} /> : <span></span>}
+              <div><strong>{k.urun}</strong> {para(k.fiyat)}<small>{[k.sebep && 'Sebep: ' + k.sebep, k.musteriNotu && `Müşteri notu: “${k.musteriNotu}”`, k.otomatik && 'Otomatik kabul edildi'].filter(Boolean).join(' · ')}</small></div>
+              <span class={'y-chip y-chip--' + (TY_DURUM[k.durum]?.[1] ?? 'gri')}>{TY_DURUM[k.durum]?.[0] ?? k.durum}</span>
+            </li>)}</ul>
+            {t.bekliyor && <div class="it-islem">
+              <label class="y-secim"><input type="checkbox" name="kontrol" required /> Ürün depoya ulaştı, kontrol ettim; sorun yok.</label>
+              <button class="btn btn--sepet" type="submit" name="eylem" value="iade-onayla">İadeyi onayla</button>
+              <small class="muted">Ret gerekiyorsa Trendyol satıcı panelinden fotoğraflı ret talebi açın.</small>
+            </div>}
+          </form>}
+          {t.hb && (() => { const h = t.hb; const adr = hbSiparis(h.siparisNo); return <div class="it-form">
+            <p class="y-help">Talep {h.no}{h.sonTarih && t.bekliyor ? ` · yanıt için son tarih ${zaman(h.sonTarih)}` : ''}{adr && <> · <a class="y-link" href={adr}>Siparişi aç</a></>}</p>
+            <ul class="it-kalemler"><li>
+              {h.gorsel ? <img src={h.gorsel} alt="" width="44" height="44" loading="lazy" referrerpolicy="no-referrer" /> : <span></span>}
+              <div><strong>{h.urun ?? h.merchantSku ?? h.sku ?? 'Ürün'}</strong> {h.adet > 1 ? `· ${h.adet} adet` : ''} {para(h.toplam ?? h.fiyat)}
+                <small>{[h.merchantSku && 'Stok kodu ' + h.merchantSku, h.sebep && 'Sebep: ' + (SEBEP[h.sebep] ?? h.sebep), h.aciklama && `Müşteri notu: “${h.aciklama}”`].filter(Boolean).join(' · ')}</small>
+                {h.iadeTutari !== undefined && h.iadeTutari > 0 && <small>Müşteriye iade edilen: {para(h.iadeTutari)}</small>}
+                {h.saticiAciklamasi && <small>Ret açıklamanız: “{h.saticiAciklamasi}”</small>}
+                {h.sonuc && <small>Sonuç: {h.sonuc === 'Change' ? 'yeni ürün gönderilecek' : h.sonuc === 'Refund' ? 'para iadesi' : h.sonuc}</small>}</div>
+              <span></span>
+            </li></ul>
+            {t.bekliyor && <div class="it-islem">
+              {/missinginvoice/i.test(h.tur) ? <p class="y-help">Eksik fatura talebi, fatura Hepsiburada satıcı paneline yüklenerek kabul edilir.</p> : <form method="post" class="it-islem">
+                <input type="hidden" name="talep" value={h.no} /><input type="hidden" name="siparis" value={h.siparisNo ?? ''} /><input type="hidden" name="suzKanal" value={kanal ?? ''} />
+                {degisimMi(h) && <fieldset class="it-secim"><legend>Nasıl sonuçlansın?</legend>
+                  <label class="y-secim"><input type="radio" name="sonuc" value="Refund" checked /> Müşteriye para iadesi</label>
+                  <label class="y-secim"><input type="radio" name="sonuc" value="Change" /> Yeni ürün göndereceğim (kargo satıcıya aittir)</label>
+                </fieldset>}
+                <label class="y-secim"><input type="checkbox" name="kontrol" required /> {h.durum === 'AwaitingPreApproval' ? 'Talebi ve müşterinin fotoğraflarını inceledim.' : 'Ürün depoya ulaştı, kontrol ettim; sorun yok.'}</label>
+                <div class="y-ust-aksiyonlar">
+                  <button class="btn btn--sepet" type="submit" name="eylem" value="talep-kabul" disabled={!!hbKapali} title={hbKapali}>Talebi kabul et</button>
+                  {h.durum === 'AwaitingPreApproval' && <button class="btn btn--cizgi" type="submit" name="eylem" value="talep-onon" formnovalidate disabled={!!hbKapali} title={hbKapali}>Ürün bana gelsin, inceleyeyim</button>}
+                </div>
+              </form>}
+              <details class="y-aciklama"><summary>Reddet…</summary>
+                <form method="post" class="y-izgara">
+                  <input type="hidden" name="talep" value={h.no} /><input type="hidden" name="siparis" value={h.siparisNo ?? ''} /><input type="hidden" name="suzKanal" value={kanal ?? ''} />
+                  <label class="y-alan">Ret nedeni<select name="neden" required><option value="">Seçin</option>{Object.entries(hbRetNedenleri(h.tur)).map(([kod, ad]) => <option value={kod}>{ad}</option>)}</select></label>
+                  <label class="y-alan">Açıklamanız (Hepsiburada ve müşteri görür)<textarea name="aciklama" rows="3" minlength="10" maxlength="1000" required></textarea></label>
+                  <button class="btn btn--cizgi" type="submit" name="eylem" value="talep-red" disabled={!!hbKapali} title={hbKapali} data-onayla="Talep reddedilsin mi? Hepsiburada ihtilaflı süreci başlatır.">Talebi reddet</button>
+                </form>
+              </details>
+              {hbKapali && <p class="y-help">{hbKapali}</p>}
+            </div>}
+          </div>; })()}
+        </details>
+      ))}
+    </section>
+  </>}
+
+  <section class="y-kart">
+    <div class="y-kart__bas"><div><h2><PIkon ad="carpi-daire" /> İptal ve iade edilen siparişler ({iptaller.length})</h2><p class="y-kart__alt">Son 90 gün. Stok dönüşü ve geri ödeme sipariş sayfasından yönetilir.</p></div><a class="y-link" href="/yonetim/siparisler?durum=iptal">Tümü</a></div>
+    {iptaller.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+      <thead><tr><th>Sipariş</th><th>Müşteri</th><th>Durum</th><th>Tarih</th><th class="y-sayi">Tutar</th></tr></thead>
+      <tbody>{iptaller.slice(0, 100).map((x) => <tr>
+        <td data-etiket="Sipariş"><KanalLogo kanal={x.kanal} boyut="kucuk" /> <a class="y-link" href={x.href}>{x.no}</a></td>
+        <td data-etiket="Müşteri">{x.ad}</td>
+        <td data-etiket="Durum"><span class={'y-chip y-chip--' + (x.kontrol ? 'kirmizi' : 'gri')}>{x.kontrol ? x.durum + ' · kontrol et' : x.durum}</span></td>
+        <td data-etiket="Tarih">{yTarih.format(new Date(x.tarih))}</td>
+        <td data-etiket="Tutar" class="y-sayi">{para(x.tutar)}</td>
+      </tr>)}</tbody>
+    </table></div> : <p class="y-bos">Bu kanalda iptal veya iade yok.</p>}
+  </section>
+</Yonetim>
+<style>
+  .it-talep { border-top: 1px solid var(--y-border); }
+  .it-talep > summary { display: flex; align-items: center; gap: 12px; padding: 13px 0; cursor: pointer; list-style: none; }
+  .it-talep > summary::-webkit-details-marker { display: none; }
+  .it-talep > summary > span:nth-child(2) { flex: 1; min-width: 0; display: grid; }
+  .it-talep summary small { color: var(--y-muted); }
+  .it-form { display: grid; gap: 10px; padding-bottom: 16px; }
+  .it-kalemler { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .it-kalemler li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+  .it-kalemler small { display: block; color: var(--y-muted); }
+  .it-kalemler input { width: 20px; height: 20px; }
+  .it-islem { display: grid; gap: 10px; justify-items: start; }
+  .it-secim { display: grid; gap: 6px; margin: 0; padding: 8px 10px; border: 1px solid var(--y-border); border-radius: 10px; }
+  @media (max-width: 640px) {
+    .it-talep > summary { flex-wrap: wrap; }
+    .it-kalemler li { grid-template-columns: 24px minmax(0, 1fr); }
+    .it-kalemler .y-chip { grid-column: 2; justify-self: start; }
+  }
+</style>

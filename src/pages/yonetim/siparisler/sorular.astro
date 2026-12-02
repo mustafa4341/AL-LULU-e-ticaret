@@ -1,0 +1,96 @@
+---
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import { hbSorular, type HbSoru } from '../../../lib/hepsiburadaTalep';
+import { CEVAP_SABLONLARI, iadeSoruHatasi, iadeSoruIslemi, kalanSure, saatOnce } from '../../../lib/iadeSoru';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { KANALLAR } from '../../../lib/pazaryeri';
+import { PazaryeriApiHatasi, kanalYazmaKapaliNedeni, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
+import { envanterAyarlariGuncelle, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
+import { tySorular, type TySoru } from '../../../lib/trendyolApi';
+import { yTarih } from '../../../lib/yonetimRapor';
+
+/** Müşteri soruları: Trendyol ve Hepsiburada’da cevap bekleyen sorular tek kuyrukta (en eski üstte). */
+const q = Astro.url.searchParams;
+const kanal = (['trendyol', 'hepsiburada'] as const).find((k) => k === q.get('kanal'));
+const hatalar: string[] = [];
+const acik = (k: 'trendyol' | 'hepsiburada') => ['canli', 'test'].includes(pazaryeriApiDurumu(k));
+
+if (Astro.request.method === 'POST') {
+  try {
+    return Astro.redirect(await iadeSoruIslemi(await Astro.request.formData(), kanal), 303);
+  } catch (e) {
+    hatalar.push(iadeSoruHatasi(e));
+  }
+}
+
+const oku = (k: 'trendyol' | 'hepsiburada') => acik(k) && (!kanal || kanal === k);
+const [ty, hb, cevaplanan] = await Promise.all([
+  oku('trendyol') ? tySorular('WAITING_FOR_ANSWER', 14).catch((e) => { hatalar.push('Trendyol: ' + iadeSoruHatasi(e, 'Trendyol')); return undefined; }) : Promise.resolve(undefined),
+  oku('hepsiburada') ? hbSorular().catch((e) => {
+    hatalar.push(e instanceof PazaryeriApiHatasi && [401, 403].includes(e.status ?? 0)
+      ? 'Hepsiburada bu hesaba “Satıcıya Sor” servis yetkisi vermemiş. Soruları satıcı panelinden yanıtlayın.' : 'Hepsiburada: ' + iadeSoruHatasi(e, 'Hepsiburada'));
+    return undefined;
+  }) : Promise.resolve(undefined),
+  oku('hepsiburada') ? hbSorular(2, 1).catch(() => [] as HbSoru[]) : Promise.resolve([] as HbSoru[]),
+]);
+// İş Merkezi'ndeki "cevap bekleyen soru" sayısı sayfa açılınca tazelenir
+if (ty || (hb && pazaryeriApiDurumu('hepsiburada') === 'canli')) {
+  if (await pazaryeriHazirMi()) await envanterAyarlariGuncelle((a) => {
+    const tarih = new Date().toISOString();
+    if (ty) a.kanallar.trendyol.soru = { bekleyen: ty.length, tarih };
+    if (hb && pazaryeriApiDurumu('hepsiburada') === 'canli') a.kanallar.hepsiburada.soru = { bekleyen: hb.length, tarih };
+  }).catch(() => undefined);
+}
+type Soru = { kanal: 'trendyol' | 'hepsiburada'; id: number; baslik: string; metin: string; tarih: number; gorsel?: string; alt: string; link?: string; ty?: TySoru; hb?: HbSoru };
+const sorular: Soru[] = [
+  ...(ty ?? []).map((s): Soru => ({ kanal: 'trendyol', id: s.id, baslik: s.urun, metin: s.metin, tarih: s.tarih, gorsel: s.gorsel, alt: s.kullanici ?? '', link: s.webUrl })),
+  ...(hb ?? []).map((s): Soru => ({ kanal: 'hepsiburada', id: s.no, baslik: s.urun ?? s.konu ?? 'Genel soru', metin: s.metin, tarih: s.tarih, gorsel: s.gorsel, alt: [s.urun && s.konu, s.siparisNo && 'Sipariş ' + s.siparisNo, s.sonTarih && kalanSure(s.sonTarih)].filter(Boolean).join(' · ') })),
+].sort((a, b) => a.tarih - b.tarih);
+const hbKapali = kanalYazmaKapaliNedeni('hepsiburada');
+const adres = (k?: string) => k ? YOL.sorular + '?kanal=' + k : YOL.sorular;
+const son = cevaplanan.sort((a, b) => b.tarih - a.tarih).slice(0, 15);
+---
+<Yonetim baslik="Müşteri Soruları" altBaslik="Trendyol ve Hepsiburada’da cevap bekleyen sorular. En eski soru üstte." aktif="siparisler" basari={q.get('ok')} {hatalar}>
+  <div class="y-suzgec__cipler" role="group" aria-label="Kanal" style="margin-bottom:16px">
+    <a href={adres()} aria-current={!kanal ? 'true' : undefined}>İki kanal</a>
+    {(['trendyol', 'hepsiburada'] as const).map((k) => <a href={adres(k)} aria-current={kanal === k ? 'true' : undefined}>{KANALLAR[k]}</a>)}
+  </div>
+  {(['trendyol', 'hepsiburada'] as const).filter((k) => (!kanal || kanal === k) && !acik(k)).map((k) => <p class="y-help">{KANALLAR[k]} bağlantısı bu sunucuda kapalı; soruları listelenemiyor.</p>)}
+
+  <section class="y-kart">
+    <div class="y-kart__bas"><div><h2><PIkon ad="soru" /> Cevap bekleyen ({sorular.length})</h2><p class="y-kart__alt">Cevap 10–2000 karakter; telefon, e-posta ve site adresi yazmayın.</p></div></div>
+    {sorular.length ? sorular.map((s) => <form method="post" class="ms-soru" data-tek-gonder>
+      <input type="hidden" name="kanal" value={s.kanal} /><input type="hidden" name="soru" value={s.id} /><input type="hidden" name="gorulen" value={s.metin} /><input type="hidden" name="suzKanal" value={kanal ?? ''} />
+      <div class="ms-bas">
+        <KanalLogo kanal={s.kanal} boyut="kucuk" />
+        {s.gorsel && <img src={s.gorsel} alt="" width="44" height="44" loading="lazy" referrerpolicy="no-referrer" />}
+        <div><strong>{s.baslik}</strong><small class="muted">{[saatOnce(s.tarih), s.alt].filter(Boolean).join(' · ')}{s.link && <> · <a class="y-link" href={s.link} target="_blank" rel="noopener noreferrer">Kanalda gör ↗</a></>}</small></div>
+      </div>
+      <p class="ms-metin">“{s.metin}”</p>
+      <div class="y-ust-aksiyonlar">{CEVAP_SABLONLARI.map((t, i) => <button type="button" class="btn btn--cizgi btn--kucuk" data-sablon={t}>Hazır cevap {i + 1}</button>)}</div>
+      <label class="y-alan">Cevabınız<textarea name="cevap" rows="3" minlength="10" maxlength="2000" required placeholder="Merhaba, …"></textarea></label>
+      <button class="btn btn--sepet" type="submit" name="eylem" value="soru-cevapla" disabled={s.kanal === 'hepsiburada' && !!hbKapali} title={s.kanal === 'hepsiburada' ? hbKapali : undefined}>Cevabı gönder</button>
+    </form>) : <p class="y-bos">Cevap bekleyen soru yok.</p>}
+  </section>
+  {son.length > 0 && <details class="y-kart"><summary><strong>Son cevaplanan Hepsiburada soruları ({son.length})</strong></summary>
+    {son.map((s) => <div class="ms-soru"><strong>{s.urun ?? s.konu ?? 'Genel soru'}</strong>{s.gecmis.map((c) => <p class="ms-metin"><small class="muted">{c.kimden === 'satici' ? 'Siz' : 'Müşteri'}{c.tarih ? ' · ' + yTarih.format(new Date(c.tarih)) : ''}</small><br />{c.metin}</p>)}</div>)}
+  </details>}
+</Yonetim>
+<script>
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sablon]')) {
+    b.addEventListener('click', () => {
+      const alan = b.closest('form')?.querySelector<HTMLTextAreaElement>('textarea');
+      if (alan) { alan.value = b.dataset.sablon ?? ''; alan.focus(); }
+    });
+  }
+</script>
+<style>
+  .ms-soru { display: grid; gap: 10px; padding: 14px 0; border-top: 1px solid var(--y-border); justify-items: start; }
+  .ms-soru > .y-alan, .ms-soru > .ms-metin { justify-self: stretch; }
+  .ms-bas { display: flex; gap: 10px; align-items: center; }
+  .ms-bas img { object-fit: contain; border: 1px solid var(--y-border); border-radius: 8px; background: #fff; }
+  .ms-bas div { display: grid; }
+  .ms-metin { margin: 0; padding: 10px 12px; background: var(--y-bg); border-radius: 10px; font-size: 15px; }
+</style>

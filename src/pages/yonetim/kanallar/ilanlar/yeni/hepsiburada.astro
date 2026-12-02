@@ -4,24 +4,26 @@
  * HB kategorisi ve zorunlu özellikleri seçilir, katalog API'siyle gönderilir; HB'nin kontrol/onay durumu burada izlenir.
  * Aynı model kodundaki renk seçenekleri (ör. 4 renk sehpa) tek seferde aynı kategori/özelliklerle gönderilebilir.
  */
-import Yonetim from '../../../layouts/Yonetim.astro';
-import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
-import PIkon from '../../../components/yonetim/PIkon.astro';
-import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
-import { finansOku } from '../../../lib/finansDepo';
-import { liste, metin } from '../../../lib/form';
-import { bosAyarlar, kanalHedefFiyati, kanalHedefStok, type HbIlanTaslagi } from '../../../lib/pazaryeri';
-import { PazaryeriApiHatasi, hbSaticiKimligi, kanalYazmaKapaliNedeni, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
-import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
+import Yonetim from '../../../../../layouts/Yonetim.astro';
+import IlanSekmeleri from '../../../../../components/yonetim/IlanSekmeleri.astro';
+import { YOL } from '../../../../../lib/panelNavigasyon';
+import KanalLogo from '../../../../../components/yonetim/KanalLogo.astro';
+import PIkon from '../../../../../components/yonetim/PIkon.astro';
+import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../../../lib/depo';
+import { finansOku } from '../../../../../lib/finansDepo';
+import { liste, metin } from '../../../../../lib/form';
+import { bosAyarlar, kanalHedefFiyati, kanalHedefStok, type HbIlanTaslagi } from '../../../../../lib/pazaryeri';
+import { PazaryeriApiHatasi, hbSaticiKimligi, kanalYazmaKapaliNedeni, pazaryeriApiDurumu } from '../../../../../lib/pazaryeriApi';
+import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi } from '../../../../../lib/pazaryeriDepo';
 import {
   hbEksikler, hbEslesmeKarari, hbIlanAnahtari, hbIlanDurumlariniYenile, hbKategoriAra, hbKategoriOzellikleri, hbOzellikleriOner,
   hbTaslakBul, hbTaslakSitedenOlustur, hbTaslakTrendyoldanOlustur, hbUrunleriGonder, type HbKategori, type HbOzellik,
-} from '../../../lib/hepsiburadaKatalog';
-import { trendyolKatalogu, type TyKatalogSatiri } from '../../../lib/trendyolIceAktar';
-import { tyOnayliIcerikler } from '../../../lib/trendyolApi';
-import { yTarih } from '../../../lib/yonetimRapor';
+} from '../../../../../lib/hepsiburadaKatalog';
+import { trendyolKatalogu, type TyKatalogSatiri } from '../../../../../lib/trendyolIceAktar';
+import { tyOnayliIcerikler } from '../../../../../lib/trendyolApi';
+import { yTarih } from '../../../../../lib/yonetimRapor';
 
-const yol = '/yonetim/siparisler/hepsiburada-urunler';
+const yol = YOL.hbYeniIlan;
 const q = Astro.url.searchParams;
 const hatalar: string[] = [];
 const api = pazaryeriApiDurumu('hepsiburada');
@@ -274,12 +276,12 @@ const para = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR',
 const taslaklar = Object.entries(k.hbIlanlar).sort(([, a], [, b]) => (a.varyantGrup + a.baslik).localeCompare(b.varyantGrup + b.baslik, 'tr'));
 const bekliyor = taslak ? ['gonderildi', 'incelemede', 'eslesen'].includes(taslak.durum) : false;
 ---
-<Yonetim baslik={taslak ? 'Hepsiburada İlan Düzenleyici' : 'Hepsiburada’ya Ürün Yükle'} altBaslik="Trendyol ilanlarınızı ya da site ürünlerinizi Hepsiburada’da satışa açın." aktif="siparisler" basari={q.get('ok')} hatalar={[...hatalar, ...(q.get('hata') ? [q.get('hata')!] : [])]}>
-  <KanalLogo slot="baslik-onu" kanal="hepsiburada" boyut="buyuk" />
+<Yonetim baslik={taslak ? 'İlanı Hazırla' : 'İlan Yönetimi'} altBaslik={taslak ? `${taslak.baslik || taslak.barkod} · Hepsiburada` : 'Site ürününü ya da Trendyol ilanını Hepsiburada’da satışa açın: taslaklar ve gönderimler.'} basari={q.get('ok')} hatalar={[...hatalar, ...(q.get('hata') ? [q.get('hata')!] : [])]} genis>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a class="btn btn--cizgi" href="/yonetim/siparisler/kanallar?gorunum=hepsiburada"><PIkon ad="zincir" boyut={18} />Satış kanalları</a>
+    {taslak && <a class="btn btn--cizgi" href={yol}><PIkon ad="ok-sol" boyut={18} />Listeye dön</a>}
     {apiHazir && depoHazir && <form method="post"><button class="btn btn--cizgi" name="eylem" value="durum-yenile" type="submit"><PIkon ad="yenile" boyut={18} />Durumları yenile</button></form>}
   </div>
+  <IlanSekmeleri kanal="hepsiburada" gorunum="yeni" />
 
   {!apiHazir && <div class="y-veri-not" role="status" style="margin-bottom:14px">
     <PIkon ad="bilgi" boyut={18} />

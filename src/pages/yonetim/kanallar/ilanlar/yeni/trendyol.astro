@@ -1,20 +1,22 @@
 ---
-import Yonetim from '../../../layouts/Yonetim.astro';
-import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
-import PIkon from '../../../components/yonetim/PIkon.astro';
-import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
-import { finansOku } from '../../../lib/finansDepo';
-import { liste, metin } from '../../../lib/form';
-import { fiyatOzeti, pazaryeriFiyatlariEsitle } from '../../../lib/kanalFiyat';
-import { bosAyarlar, kanalHedefStok, type KanalIlanTaslagi } from '../../../lib/pazaryeri';
-import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
-import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
-import { tyAdresler, tyKategoriAra, tyKategoriOzellikleri, tyMarkaAra, tyUrunGonder, type TyKategori, type TyOzellik } from '../../../lib/trendyolApi';
-import { ilanAciklamasi, ilanFiyati, ilanGorselleri, ilanIstegi, ilanVarsayilani, kategoriAramaTerimi, ozellikOnerileri, ozellikleriTamamla, sade, tahminiDesi } from '../../../lib/trendyolIlan';
-import { ilanBekliyor, ilanDurumlariniYenile } from '../../../lib/trendyolIlanIslem';
-import { yTarih } from '../../../lib/yonetimRapor';
+import Yonetim from '../../../../../layouts/Yonetim.astro';
+import IlanSekmeleri from '../../../../../components/yonetim/IlanSekmeleri.astro';
+import { YOL } from '../../../../../lib/panelNavigasyon';
+import KanalLogo from '../../../../../components/yonetim/KanalLogo.astro';
+import PIkon from '../../../../../components/yonetim/PIkon.astro';
+import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../../../lib/depo';
+import { finansOku } from '../../../../../lib/finansDepo';
+import { liste, metin } from '../../../../../lib/form';
+import { fiyatOzeti, pazaryeriFiyatlariEsitle } from '../../../../../lib/kanalFiyat';
+import { bosAyarlar, kanalHedefStok, type KanalIlanTaslagi } from '../../../../../lib/pazaryeri';
+import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../../../lib/pazaryeriApi';
+import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi } from '../../../../../lib/pazaryeriDepo';
+import { tyAdresler, tyKategoriAra, tyKategoriOzellikleri, tyMarkaAra, tyUrunGonder, type TyKategori, type TyOzellik } from '../../../../../lib/trendyolApi';
+import { ilanAciklamasi, ilanFiyati, ilanGorselleri, ilanIstegi, ilanVarsayilani, kategoriAramaTerimi, ozellikOnerileri, ozellikleriTamamla, sade, tahminiDesi } from '../../../../../lib/trendyolIlan';
+import { ilanBekliyor, ilanDurumlariniYenile } from '../../../../../lib/trendyolIlanIslem';
+import { yTarih } from '../../../../../lib/yonetimRapor';
 
-const yol = '/yonetim/siparisler/trendyol-urunler';
+const yol = YOL.tyYeniIlan;
 const q = Astro.url.searchParams;
 const hatalar: string[] = [];
 const api = pazaryeriApiDurumu('trendyol');
@@ -81,27 +83,6 @@ if (Astro.request.method === 'POST') {
     if (!depoHazir) throw new DogrulamaHatasi(['Kanal ayarları kullanılamıyor. Veritabanı bağlantısını kontrol edin.']);
     const f = await Astro.request.formData();
     const eylem = metin(f, 'eylem');
-    if (eylem === 'fiyat-kurali') {
-      const otoFiyat = f.get('otoFiyat') === 'on';
-      const yuzde = Number(String(f.get('yuzde') ?? '0').replace(',', '.'));
-      const ekTL = Number(String(f.get('ekTL') ?? '0').replace(',', '.'));
-      const yuvarla = f.get('yuvarla') === 'on';
-      if (!Number.isFinite(yuzde) || !Number.isFinite(ekTL) || yuzde < -50 || yuzde > 300 || ekTL < 0 || ekTL > 100_000) {
-        throw new DogrulamaHatasi(['Yüzde farkı -%50 ile +%300, ek tutar 0 ile 100.000 TL arasında olmalı.']);
-      }
-      await envanterAyarlariGuncelle((a) => {
-        a.otomasyon.otoFiyat = otoFiyat;
-        a.kanallar.trendyol.fiyatKurali = { yuzde, ekTL, yuvarla };
-      });
-      return geri({ ok: 'Trendyol fiyat kuralı ve otomatik eşitleme tercihi kaydedildi.' }, '#fiyat');
-    }
-    if (!apiHazir && !['kaydet', 'taslak-sil'].includes(eylem)) throw new DogrulamaHatasi(['Bu işlem için bu sunucuda Trendyol API anahtarlarının tanımlı olması gerekir.']);
-    if (eylem === 'fiyat-gonder') {
-      const [r] = await pazaryeriFiyatlariEsitle({ kanallar: ['trendyol'] });
-      if (r?.hata) throw new DogrulamaHatasi([r.hata]);
-      const ozet = fiyatOzeti(r ? [r] : []).join(' ');
-      return geri({ ok: r?.gonderilen.length ? ozet + ' Trendyol birkaç dakika içinde uygular.' : `Takipteki ürünlerin Trendyol fiyatı hedefle aynı (${r?.ayni ?? 0} ürün). Takipte olmayan bir ürünün fiyatını göndermek için o ürünü açıp “Fiyatı şimdi gönder”e basın.${ozet ? ' ' + ozet : ''}` }, '#fiyat');
-    }
     if (eylem === 'durum-yenile') {
       const notlar = await ilanDurumlariniYenile(undefined, 12);
       return geri(notlar.length ? { hata: notlar.join(' ') } : { ok: 'Durumlar Trendyol’dan güncellendi.' });
@@ -137,7 +118,7 @@ if (Astro.request.method === 'POST') {
       await envanterAyarlariGuncelle((a) => { a.kanallar.trendyol.ilanlar[urunId] = { ...t, markaId: id, markaAdi: metin(f, 'markaAdi').slice(0, 120) }; });
       return geri({ urun: urunId, ok: 'Marka seçildi.' }, '#ozellikler');
     }
-    if (eylem === 'kaydet' || eylem === 'gonder' || eylem === 'kaydet-fiyat') {
+    if (eylem === 'kaydet' || eylem === 'gonder') {
       const oz = await ozellikleriOku(t.kategoriId);
       const yeni = formdanTaslak(f, t, oz);
       if (!yeni.markaId && u.marka && apiHazir) {
@@ -145,19 +126,12 @@ if (Astro.request.method === 'POST') {
         const tamMarka = markalar.find((m) => sade(m.ad) === sade(u.marka));
         if (tamMarka) { yeni.markaId = tamMarka.id; yeni.markaAdi = tamMarka.ad; }
       }
-      if (eylem === 'kaydet' || eylem === 'kaydet-fiyat') {
+      if (eylem === 'kaydet') {
         await envanterAyarlariGuncelle((a) => {
           a.kanallar.trendyol.ilanlar[urunId] = yeni;
           if (a.kanallar.trendyol.urunler[urunId]) a.kanallar.trendyol.urunler[urunId].ozelFiyat = yeni.fiyat;
         });
-        if (eylem === 'kaydet-fiyat') {
-          if (!apiHazir) throw new DogrulamaHatasi(['Kaydedildi; fiyat göndermek için bu sunucuda Trendyol bağlantısı gerekir.']);
-          if (!k.urunler[urunId]?.kod) throw new DogrulamaHatasi(['Kaydedildi; ürün henüz bir Trendyol ilanına bağlı değil, fiyat gönderilemedi.']);
-          const [r] = await pazaryeriFiyatlariEsitle({ kanallar: ['trendyol'], urunIdler: [urunId] });
-          if (r?.hata) throw new DogrulamaHatasi(['Kaydedildi ama fiyat gönderilemedi: ' + r.hata]);
-          return geri({ urun: urunId, ok: r?.gonderilen.length ? 'Kaydedildi. ' + fiyatOzeti([r]).join(' ') + ' Trendyol birkaç dakika içinde uygular.' : 'Kaydedildi. Trendyol fiyatı zaten hedefle aynı.' }, '#ilan');
-        }
-        return geri({ urun: urunId, ok: t.durum === 'onaylandi' ? 'Kaydedildi. Fiyat Trendyol’a gitmedi; göndermek için “Kaydet ve fiyatı şimdi gönder”e basın.' : 'Taslak kaydedildi.' }, '#ilan');
+        return geri({ urun: urunId, ok: 'Taslak kaydedildi.' }, '#ilan');
       }
       if (ilanBekliyor(t)) throw new DogrulamaHatasi(['Bu ürün zaten gönderildi, Trendyol’un yanıtı bekleniyor. “Durumları yenile”ye basın.']);
       if (Object.entries(k.urunler).some(([id, x]) => id !== urunId && x.kod === yeni.barkod)) throw new DogrulamaHatasi(['Bu barkod Trendyol’da başka bir ürüne bağlı.']);
@@ -259,14 +233,12 @@ const zorunluOz = ozellikler?.filter((o) => o.zorunlu) ?? [];
 const istegeOz = ozellikler?.filter((o) => !o.zorunlu) ?? [];
 const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik: true }, { baslik: `İsteğe bağlı özellikler (${istegeOz.length})`, liste: istegeOz, acik: false }];
 ---
-<Yonetim baslik={secili ? 'Trendyol İlan Düzenleyici' : 'Trendyol Ürünleri'} altBaslik="Sitedeki ürünlerinizi Trendyol'da satışa açın; fiyat ve stok buradan yönetilir." aktif="siparisler" basari={q.get('ok')} hatalar={[...hatalar, ...(q.get('hata') ? [q.get('hata')!] : [])]}>
-  <KanalLogo slot="baslik-onu" kanal="trendyol" boyut="buyuk" />
+<Yonetim baslik={secili ? 'İlanı Hazırla' : 'İlan Yönetimi'} altBaslik={secili ? `${secili.marka} ${secili.kisaAd} · Trendyol` : 'Site ürününü Trendyol’da satışa açın: taslak, onay bekleyen ve reddedilen ilanlar.'} basari={q.get('ok')} hatalar={[...hatalar, ...(q.get('hata') ? [q.get('hata')!] : [])]} genis>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a class="btn btn--cizgi" href="/yonetim/siparisler/kanallar#trendyol"><PIkon ad="zincir" boyut={18} />Satış kanalları</a>
-    <a class="btn btn--cizgi" href="/yonetim/siparisler/trendyol-ilanlar"><PIkon ad="indir" boyut={18} />Trendyol’dan siteye ürün çek</a>
-    {!secili && <a class="btn btn--cizgi" href="#fiyat" data-ac="fiyat"><PIkon ad="etiket" boyut={18} />Fiyatlar</a>}
+    {secili && <a class="btn btn--cizgi" href={yol}><PIkon ad="ok-sol" boyut={18} />Listeye dön</a>}
     {apiHazir && depoHazir && <form method="post"><button class="btn btn--cizgi" name="eylem" value="durum-yenile" type="submit"><PIkon ad="yenile" boyut={18} />Durumları yenile</button></form>}
   </div>
+  <IlanSekmeleri kanal="trendyol" gorunum="yeni" />
 
   {!apiHazir && (k.sonApi || k.sonOtomatikApi ? (
     <div class="y-veri-not" role="status" style="margin-bottom:14px">
@@ -277,7 +249,7 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
       </p>
     </div>
   ) : (
-    <p class="y-uyari-satir" role="status">Trendyol bağlantısı kurulmamış. Satış kanalları sayfasındaki “Mağazayı bağlama” adımlarını izleyin.</p>
+    <p class="y-uyari-satir" role="status">Trendyol bağlantısı kurulmamış. <a class="y-link" href={YOL.kanallar}>Kanal durumu</a> ekranındaki bağlantı ayarlarını tamamlayın.</p>
   ))}
   {api === 'test' && <p class="y-uyari-satir" role="status">Test ortamına bağlısınız. Gönderilen ürünler canlı mağazada görünmez.</p>}
 
@@ -400,16 +372,8 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
 
       {hazirlik && hazirlik.eksikler.length > 0 && taslak.durum !== 'onaylandi' && <p class="y-uyari">Göndermeden önce tamamlanacak: {hazirlik.eksikler.join(', ')}.</p>}
       {hazirlik?.istek && taslak.durum !== 'onaylandi' && <p class="y-help">Hazır: {para(hazirlik.istek.salePrice)} · {hazirlik.istek.quantity} adet · {hazirlik.istek.images.length} görsel · {hazirlik.istek.attributes.length} özellik.</p>}
-      {taslak.durum === 'onaylandi' && k.urunler[secili.id]?.kod
+      {taslak.durum === 'onaylandi'
         ? <p class="y-help">İlan onaylı. Fiyat ve ortak stok için <a class="y-link" href={'/yonetim/fiyatlar?gorunum=trendyol#f-' + encodeURIComponent(secili.id)}>Fiyat, Stok ve Kâr Merkezi</a>’ni kullanın.</p>
-        : taslak.durum === 'onaylandi'
-        ? <>
-            <p class="y-help">Ürün Trendyol’da onaylı ve “Ürün eşleştirmeleri”ne bağlı. Stok ortak depodan otomatik gider. Fiyat yalnız aşağıdaki düğmeyle (ya da ürüne otomatik fiyat takibi açtıysanız kendiliğinden) gider. Başlık, açıklama ve görseli Trendyol satıcı panelinden değiştirin.</p>
-            <div class="y-modal__alt">
-              <button class="btn btn--cizgi" type="submit" name="eylem" value="kaydet" disabled={!depoHazir}>Özel fiyatı kaydet</button>
-              <button class="btn btn--sepet" type="submit" name="eylem" value="kaydet-fiyat" disabled={!depoHazir || !apiHazir}>Kaydet ve fiyatı şimdi gönder</button>
-            </div>
-          </>
         : <div class="y-modal__alt">
             <button class="btn btn--cizgi" type="submit" name="eylem" value="kaydet" disabled={!depoHazir}>Kaydet</button>
             <button class="btn btn--sepet" type="submit" name="eylem" value="gonder" disabled={!depoHazir || !apiHazir || ilanBekliyor(taslak)}>{taslak.durum === 'reddedildi' || taslak.durum === 'hata' ? 'Düzeltip yeniden gönder' : 'Kaydet ve Trendyol’a gönder'}</button>
@@ -442,16 +406,8 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
   </aside>
   </div>}
 
-  <section class="y-kart" id="fiyat">
-    <h2>Trendyol fiyatı ve fiyat kuralları</h2>
-    <div class="y-ust-aksiyonlar">
-      <a class="btn btn--cizgi" href="/yonetim/fiyatlar?gorunum=trendyol">Trendyol fiyatlarını aç</a>
-      <a class="btn btn--cizgi" href="/yonetim/siparisler/kanallar?gorunum=fiyatlar#fiyatlar">Kanal fiyat kurallarını aç</a>
-    </div>
-  </section>
-
   <section class="y-kart" id="liste">
-    <div class="y-kart__bas"><h2><PIkon ad="liste" /> Trendyol ürün kataloğu</h2><span class="y-help" data-ty-adet>{urunler.length} ürün</span></div>
+    <div class="y-kart__bas"><h2><PIkon ad="liste" /> Ürünler ve ilan durumu</h2><span class="y-help" data-ty-adet>{urunler.length} ürün</span></div>
     <div class="y-toolbar" data-ty-filtre hidden>
       <input class="y-girdi" type="search" placeholder="Ürün, SKU veya barkod ara" aria-label="Trendyol ürünü ara" data-ty-ara />
       <select class="y-girdi" aria-label="Trendyol ilan durumu" data-ty-durum><option value="">Tüm ilan durumları</option>{Object.entries(DURUM).map(([id, [ad]]) => <option value={id}>{ad}</option>)}<option value="elle">Bağlı (elle)</option><option value="gonderilmedi">Gönderilmedi</option></select>

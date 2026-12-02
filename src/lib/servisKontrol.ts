@@ -53,7 +53,7 @@ function eslestirmeBulgulari(kanal: Kanal, envanter: EnvanterAyarlari, urunler: 
       siddet: 'hata',
       baslik: `${KANALLAR[kanal]}: aynı ilan kodu (${kod}) ${idler.length} site ürününe bağlı`,
       detay: `${idler.map((id) => { const u = urunler.get(id); return u ? `${u.marka} ${u.kisaAd}` : id; }).join(', ')}. Stok bu ilana gönderilemez; yanlış bağlantıyı düzeltin.`,
-      aksiyon: { ad: 'Eşleştirmeyi Aç', url: `/yonetim/siparisler/kanallar?eslestirme=${kanal}#eslestirme-${kanal}` },
+      aksiyon: { ad: 'Eşleştirmeyi Aç', url: `/yonetim/kanallar?eslestirme=${kanal}#eslestirme-${kanal}` },
     });
   }
   return bulgular;
@@ -462,7 +462,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         siddet: 'hata',
         baslik: 'Trendyol stok başlangıç tarihi seçilmemiş',
         detay: 'Sayım sonrası stok başlangıç zamanı kaydedilmeden otomatik sipariş ve stok eşitlemesi başlamaz.',
-        aksiyon: { ad: 'Satış Kanallarında Ayarla', url: '/yonetim/siparisler/kanallar#trendyol' },
+        aksiyon: { ad: 'Satış Kanallarında Ayarla', url: '/yonetim/kanallar#trendyol' },
       });
     }
 
@@ -480,7 +480,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         siddet: 'uyari',
         baslik: 'Trendyol stok gönderim kuyruğu onay bekliyor',
         detay: `${tarihYazi(k.bekleyenStok.tarih)} tarihli stok isteği (${k.bekleyenStok.kalemler.length} kalem) henüz sonuçlanmadı.`,
-        aksiyon: { ad: 'Satış Kanallarında Kontrol Et', url: '/yonetim/siparisler/kanallar#trendyol' },
+        aksiyon: { ad: 'Satış Kanallarında Kontrol Et', url: '/yonetim/kanallar#trendyol' },
       });
     }
 
@@ -542,7 +542,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
               siddet: 'uyari',
               baslik: `Trendyol fiyat gönderimini reddetti: ${urunAd}`,
               detay: bag.fiyatHata,
-              aksiyon: { ad: 'Ürünü İncele', url: `/yonetim/siparisler/trendyol-urunler?urun=${encodeURIComponent(urunId)}#ilan` },
+              aksiyon: { ad: 'Ürünü İncele', url: `/yonetim/kanallar/ilanlar/yeni/trendyol?urun=${encodeURIComponent(urunId)}#ilan` },
             });
           }
         }
@@ -562,7 +562,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         baslik: `Trendyol’da ${k.ciftIlanlar.length} ürün birden fazla ilanla satışta (çift ilan)`,
         detay: k.ciftIlanlar.slice(0, 5).map((c) => { const u = urunHaritasi.get(c.urunId); return `${u ? `${u.marka} ${u.kisaAd}` : c.urunId}: ${c.barkodlar.join(' + ')}`; }).join(' · '),
         cozum: 'Depodaki adet yalnız ana ilana gider; fazla ilan da stoklu kalırsa aynı ürün iki kez satılabilir. Kalacak ilanı seçin, diğerinin stoğu 0 yapılır.',
-        aksiyon: { ad: 'Çift İlanları Çöz', url: '/yonetim/siparisler/trendyol-ilanlar#cift' },
+        aksiyon: { ad: 'Çift İlanları Çöz', url: '/yonetim/kanallar/ilanlar/trendyol#cift' },
       });
     }
     bulgular.push(...eslestirmeBulgulari('trendyol', envanter, urunHaritasi));
@@ -575,7 +575,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         siddet: 'uyari',
         baslik: `Trendyol ürün gönderimi ${ilan.durum === 'reddedildi' ? 'reddedildi' : 'hatalı'}: ${u ? `${u.marka} ${u.kisaAd}` : urunId}`,
         detay: ilan.mesajlar.join(' · ') || 'Trendyol ret/hata detayı için ilan düzenleyiciyi açın.',
-        aksiyon: { ad: 'İlan Düzenleyicide Düzelt', url: `/yonetim/siparisler/trendyol-urunler?urun=${encodeURIComponent(urunId)}#ilan` },
+        aksiyon: { ad: 'İlan Düzenleyicide Düzelt', url: `/yonetim/kanallar/ilanlar/yeni/trendyol?urun=${encodeURIComponent(urunId)}#ilan` },
       });
     }
 
@@ -734,7 +734,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         siddet: 'hata',
         baslik: 'Hepsiburada stok başlangıç tarihi seçilmemiş',
         detay: 'Sipariş ve stok eşitlemesinin başlaması için stok başlangıç zamanı girilmelidir.',
-        aksiyon: { ad: 'Satış Kanallarında Ayarla', url: '/yonetim/siparisler/kanallar#hepsiburada' },
+        aksiyon: { ad: 'Satış Kanallarında Ayarla', url: '/yonetim/kanallar#hepsiburada' },
       });
     }
 
@@ -763,7 +763,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         baslik: `Hepsiburada’da ${k.ciftIlanlar.length} ürün birden fazla ilanla satışta (çift ilan)`,
         detay: k.ciftIlanlar.slice(0, 5).map((c) => { const u = urunHaritasi.get(c.urunId); return `${u ? `${u.marka} ${u.kisaAd}` : c.urunId}: ${c.barkodlar.join(' + ')}`; }).join(' · '),
         cozum: 'Depodaki adet yalnız ana ilana gider; fazla ilan da stoklu kalırsa aynı ürün iki kez satılabilir. Kalacak ilanı seçin, diğerinin stoğu 0 yapılır.',
-        aksiyon: { ad: 'Çift İlanları Çöz', url: '/yonetim/siparisler/hepsiburada-ilanlar#cift' },
+        aksiyon: { ad: 'Çift İlanları Çöz', url: '/yonetim/kanallar/ilanlar/hepsiburada#cift' },
       });
     }
     // Hepsiburada'ya yüklenip reddedilen veya yükleme hatası alan ürünler
@@ -773,7 +773,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         siddet: 'uyari',
         baslik: `Hepsiburada ürün yüklemesi ${ilan.durum === 'reddedildi' ? 'reddedildi' : 'hatalı'}: ${ilan.baslik.slice(0, 80)}`,
         detay: ilan.mesajlar.join(' · ') || 'Hepsiburada ret/hata detayı için ilan düzenleyiciyi açın.',
-        aksiyon: { ad: 'İlan Düzenleyicide Düzelt', url: `/yonetim/siparisler/hepsiburada-urunler?t=${encodeURIComponent(anahtar)}#ilan` },
+        aksiyon: { ad: 'İlan Düzenleyicide Düzelt', url: `/yonetim/kanallar/ilanlar/yeni/hepsiburada?t=${encodeURIComponent(anahtar)}#ilan` },
       });
     }
     if (hbDurum === 'test') {
@@ -796,7 +796,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
           detay: bulunamayan.slice(0, 6).map(([id, e]) => { const u = urunHaritasi.get(id); return `${u ? `${u.marka} ${u.kisaAd}` : id} (${e.kod})`; }).join(' · ')
             + '. Hepsiburada stoğu yalnız satıcı stok koduyla (merchantSku) eşleşen ilana yazılır.',
           cozum: 'Hepsiburada satıcı panelinde ilanın “Satıcı stok kodu” alanını sitedeki eşleştirme koduyla aynı yapın ya da Satış kanalları › Ürün eşleştirme’de kodu Hepsiburada’daki stok koduyla değiştirin.',
-          aksiyon: { ad: 'Eşleştirmeyi Aç', url: '/yonetim/siparisler/kanallar?eslestirme=hepsiburada#eslestirme-hepsiburada' },
+          aksiyon: { ad: 'Eşleştirmeyi Aç', url: '/yonetim/kanallar/eslestirme?kanal=hepsiburada#eslestirme-hepsiburada' },
         });
       }
     }
@@ -808,7 +808,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         siddet: 'uyari',
         baslik: `Hepsiburada fiyat kilidi / ret uyarısı: ${u ? `${u.marka} ${u.kisaAd}` : urunId}`,
         detay: bag.fiyatHata,
-        aksiyon: { ad: 'Eşleştirmede İncele', url: `/yonetim/siparisler/kanallar?eslestirme=hepsiburada#eslestirme-hepsiburada` },
+        aksiyon: { ad: 'Eşleştirmede İncele', url: `/yonetim/kanallar/eslestirme?kanal=hepsiburada#eslestirme-hepsiburada` },
       });
     }
 
