@@ -447,6 +447,12 @@ const KanalAyarSema = z.object({
     /** Kanalın bu ilan için uyguladığı komisyon oranı (baz puan, 1300 = %13) ve okunduğu an — kâr hesapları kullanır */
     komisyonBp: z.number().int().min(0).max(6000).optional(),
     komisyonTarih: z.string().optional(),
+    /** Oran değiştiyse önceki oran ve değişimin okunduğu an (özel komisyon fırsatı / artışı panelde görünür) */
+    komisyonOncekiBp: z.number().int().min(0).max(6000).optional(),
+    komisyonDegisim: z.string().optional(),
+    /** Kanalda müşterinin gördüğü fiyat (Trendyol priceSeenByCustomer; kampanya/kupon dahil) ve okunduğu an */
+    gorunenFiyat: z.number().nonnegative().optional(),
+    gorunenFiyatTarih: z.string().optional(),
     /** Kanalda en son okunan satış fiyatı (TL) ve zamanı — panelde "kanaldaki fiyat" olarak gösterilir */
     kanalFiyat: z.number().nonnegative().optional(),
     kanalFiyatTarih: z.string().optional(),

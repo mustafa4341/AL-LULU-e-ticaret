@@ -3,7 +3,7 @@
  * veritabanı şemasını veya ham kanal durumlarını bozmadan tek bir operasyonel
  * görünüm modelinde (lojistik aşama + 9 bağımsız iş boyutu + tek birincil işlem + kâr/hakediş) birleştirir.
  */
-import { belgeGecerli, finansGunu, finansPara, hakEdis, hbIsaretli, hbKomisyonBul, maliyetBul, type Belge, type FaturaKaydi, type Finans } from './finans';
+import { belgeGecerli, finansGunu, finansPara, hakEdis, hbIsaretli, hbKomisyonBul, maliyetBul, posKomisyonOraniBul, type Belge, type FaturaKaydi, type Finans } from './finans';
 import { faturaAdaylari, kdvBulucu, type FaturaAdayi, type FaturaKanali } from './faturaMerkezi';
 import { hbGrubu, odendi as hbOdendi } from './hepsiburadaFinans';
 import { HIZMET_KDV, KARGO_FIRMALARI, KARGO_TABLO_TARIHI, kargoUcretiTarihli } from './hepsiburadaTarife';
@@ -26,6 +26,7 @@ import {
 import { pazaryeriApiDurumu } from './pazaryeriApi';
 import { SIPARIS_DURUM_ADLARI, type Magaza, type Siparis } from './sema';
 import { iadeEdildi, stokAyrilamadi } from './siparisAkisi';
+import { TAKSIT_ACIK } from './taksit';
 import { odemeEtiketi, onayliSatis } from './yonetimRapor';
 
 export type RozetRenk = 'yesil' | 'turuncu' | 'kirmizi' | 'altin' | 'gri';
@@ -425,6 +426,22 @@ const siparisKargoKodu = (ad?: string) => {
   })?.kod;
 };
 
+/**
+ * Kartlı web satışında PayTR'nin kestiği tutar (kuruş): önce PayTR'den okunan gerçek kesinti, yoksa girilen oran. Taksit açıkken
+ * taksit sayısı bilinmeden oran varsayılmaz. Havalede 0. Vade farkını müşteri ödediyse satıcının gerçek kaybı sayılır.
+ */
+export function webPosKesintisi(s: Pick<Siparis, 'no' | 'toplam' | 'paytr'>, finans: Pick<Finans, 'onMuhasebe' | 'paytrIslemleri'> | undefined): {
+  tutar?: number; kaynak: 'paytr' | 'taksit-matrisi' | 'tek-cekim' | 'havale' | 'eksik'; taksit?: number;
+} {
+  if (s.paytr?.sonuc !== 'odendi') return { tutar: 0, kaynak: 'havale' };
+  const odenen = Math.round(s.toplam * 100);
+  const p = finans?.paytrIslemleri[s.no];
+  if (p) return { tutar: Math.max(0, odenen - (p.tahsilat - p.kesinti)), kaynak: 'paytr', taksit: p.taksit };
+  if (TAKSIT_ACIK) return { kaynak: 'eksik' };
+  const o = posKomisyonOraniBul(finans?.onMuhasebe, 1);
+  return o.oranBp === undefined ? { kaynak: 'eksik' } : { tutar: Math.round(odenen * o.oranBp / 10_000) + (finans?.onMuhasebe.posSabit ?? 0), kaynak: o.kaynak, taksit: 0 };
+}
+
 export function webKazancHesapla(
   s: Siparis,
   finans: Finans | undefined,
@@ -489,11 +506,7 @@ export function webKazancHesapla(
   const webFirma = siparisKargoKodu(s.kargoFirma) ?? (finans?.onMuhasebe.webKargoFirmasi || kargoFirmasi || 'aras');
   const satisGunu = Number.isFinite(satisAni) ? finansGunu(satisAni) : undefined;
   const kargoMaliyeti = desiEksik ? undefined : kargoUcretiTarihli(webFirma, Math.max(1, toplamDesi), satisGunu);
-  const kartli = s.paytr?.sonuc === 'odendi';
-  const posOran = finans?.onMuhasebe.posOranBp;
-  const posKomisyonu = kartli && posOran === undefined
-    ? undefined
-    : kartli ? Math.round(musteriOdedigi * posOran! / 10_000) + (finans?.onMuhasebe.posSabit ?? 0) : 0;
+  const posKomisyonu = webPosKesintisi(s, finans).tutar;
   const kesintiKdvHaric = kargoMaliyeti === undefined || posKomisyonu === undefined
     ? undefined
     : kargoMaliyeti + posKomisyonu;
@@ -522,7 +535,7 @@ export function webKazancHesapla(
     kesintiKdvHaric,
     beklenenHakedis: posKomisyonu === undefined ? undefined : musteriOdedigi - posKomisyonu,
     kaynak: 'web-hesabi',
-    ...(posKomisyonu === undefined ? { not: 'PayTR komisyon oranı girilmedi; kâr ve hakediş eksik.' } : {}),
+    ...(posKomisyonu === undefined ? { not: 'PayTR komisyon oranı girilmedi ve kesinti PayTR’den okunmadı; kâr ve hakediş eksik.' } : {}),
   };
 }
 

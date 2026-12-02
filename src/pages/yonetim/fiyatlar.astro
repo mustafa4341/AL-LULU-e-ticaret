@@ -4,6 +4,7 @@ import FiyatSekmeleri from '../../components/yonetim/FiyatSekmeleri.astro';
 import Olculer from '../../components/yonetim/Olculer.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import KanalLogo from '../../components/yonetim/KanalLogo.astro';
+import KampanyaSatiri from '../../components/yonetim/KampanyaSatiri.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { finansPara, paraOku } from '../../lib/finans';
 import { finansOku, hbUrunleriGuncelle } from '../../lib/finansDepo';
@@ -11,6 +12,7 @@ import { metin } from '../../lib/form';
 import { fiyatGuvenlikKontrolu, fiyatOzeti, kanalFiyatlariniYenile, pazaryeriFiyatlariEsitle } from '../../lib/kanalFiyat';
 import { hbKategori, hedefFiyat, kargoUcreti, kategoriOnerisi, marjFiyati, satisHesabi } from '../../lib/hepsiburadaTarife';
 import { hbKomisyonlariniGuncelle } from '../../lib/hepsiburadaKomisyon';
+import { kampanyaOzeti } from '../../lib/kampanya';
 import { KANAL_LISTESI, KANALLAR, bosAyarlar, kanalHedefFiyati, type KanalAyari } from '../../lib/pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../lib/pazaryeriDepo';
@@ -513,6 +515,11 @@ const satirlar = urunler.map((u) => {
 
   return {
     u, urunKdv, desi, maliyet, kargoNet,
+    kampanya: {
+      web: kampanyaOzeti(u, 'web', finans, envanter),
+      ty: tyBagli ? kampanyaOzeti(u, 'trendyol', finans, envanter) : undefined,
+      hb: hbBagli ? kampanyaOzeti(u, 'hepsiburada', finans, envanter) : undefined,
+    },
     bilerekSifir: Boolean(envanter.bilerekStoktaYok[u.id]),
     webNetKar, webMarj, webPos, webBasaBas: hedefFiyat(webGirdi, 0), webHedef: marjFiyati(webGirdi, hedefMarj),
     ty: {
@@ -743,8 +750,8 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                         <div><dt>Zararsız en düşük</dt><dd>{para(s.webBasaBas)}</dd></div>
                         <div><dt>Hedef kâr fiyatı</dt><dd>{para(s.webHedef)}</dd></div>
                         <div><dt>Kart komisyonu</dt><dd>{posOran === undefined ? 'Oran girilmedi' : para(s.webPos)}</dd></div>
-                        {u.sepetteIndirim > 0 && <div><dt>Sepette indirim</dt><dd>%{u.sepetteIndirim} (hesaba katılmadı)</dd></div>}
                       </dl></details>
+                      <KampanyaSatiri ozet={s.kampanya.web} urunId={u.id} kanal="web" />
                     </td>
                   )}
 
@@ -807,6 +814,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             <div><dt>Hedef kâr fiyatı</dt><dd>{para(ty.hedef)}</dd></div>
                             {ty.kanaldakiKar !== undefined && <div><dt>Trendyol’daki {tlYaz(ty.kanalFiyat!)} ile kâr</dt><dd class:list={{ 'y-yazi-kirmizi': ty.kanaldakiKar < 0 }}>{para(ty.kanaldakiKar)}</dd></div>}
                           </dl>{ty.farkVar && <button type="submit" name="eylem" value={'fiyat-koru:' + u.id} class="btn btn--cizgi btn--kucuk">Trendyol’daki fiyatı kullan</button>}</details>}
+                          <KampanyaSatiri ozet={s.kampanya.ty} urunId={u.id} kanal="trendyol" />
                         </>
                       )}
                     </td>
@@ -903,6 +911,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             {hb.kanaldakiKar !== undefined && <div><dt>O fiyatla kâr</dt><dd class:list={{ 'y-yazi-kirmizi': hb.kanaldakiKar < 0 }}>{para(hb.kanaldakiKar)}</dd></div>}
                             {hb.vadeGun !== undefined && <div><dt>Ödeme vadesi</dt><dd>{hb.vadeGun} gün</dd></div>}
                           </dl></details>}
+                          <KampanyaSatiri ozet={s.kampanya.hb} urunId={u.id} kanal="hepsiburada" />
                         </>
                       )}
                     </td>

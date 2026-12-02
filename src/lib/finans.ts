@@ -256,11 +256,50 @@ export function posKomisyonOraniBul(
   const taksit = taksitSayisi && taksitSayisi >= 2 ? taksitSayisi : 1;
   const matrisOran = ayar.posTaksitOranlari?.[String(taksit)];
   if (matrisOran !== undefined) return { oranBp: matrisOran, kaynak: 'taksit-matrisi' };
+  // Taksitli işlemde matris girilmemişse tek çekim oranı varsayılmaz (kâr şişer); eksik döner
   if (taksit === 1 && ayar.posOranBp !== undefined) return { oranBp: ayar.posOranBp, kaynak: 'tek-cekim' };
-  // Taksitli işlemde taksit matrisi girilmemişse tek çekim oranını sessizce varsaymak kârı şişirir; açıkça eksik döner
-  if (taksit >= 2) return { kaynak: 'eksik' };
   return { kaynak: 'eksik' };
 }
+/** PayTR durum sorgusundan okunan gerçek kesinti (kuruş). Kartlı web satışının komisyonu tahmin yerine bununla hesaplanır. */
+export const PaytrIslemSema = z.object({
+  /** 0: tek çekim */
+  taksit: z.number().int().min(0).max(36).default(0),
+  /** Müşteriden çekilen tutar (taksitte vade farkı dahil) ve PayTR'nin kestiği tutar */
+  tahsilat: k, kesinti: k,
+  odemeTarihi: z.string().max(40).optional(), kart: z.string().max(40).optional(), sorgu: z.string(),
+});
+/** Panelden başlatılan karta para iadesi. `id` form anahtarıdır: aynı form ikinci kez gelirse PayTR'ye ikinci istek gitmez. */
+export const KartIadesiSema = z.object({
+  id: uuid, siparisNo: z.string().min(1).max(60), ref: z.string().max(64), referansNo: z.string().regex(/^[A-Za-z0-9]{8,64}$/),
+  tutar: z.number().int().positive(), neden: z.string().max(300),
+  /** bekliyor: istek gönderiliyor · belirsiz: yanıt alınamadı, PayTR'den sorgulanmadan yeni iade açılmaz */
+  durum: z.enum(['bekliyor', 'tamam', 'reddedildi', 'belirsiz']), hata: z.string().max(300).optional(),
+  test: z.boolean().default(false), tarih: z.string(), sonuc: z.string().optional(), yapan: z.string().max(60).optional(),
+});
+/** Elle tanımlanan kanal kampanyası / kuponu / özel komisyonu (satış öncesi kâr tahmini için; gerçekleşen satışa uygulanmaz). */
+export const KampanyaSema = z.object({
+  id: uuid, kanal: z.enum(['web', 'trendyol', 'hepsiburada']), ad: z.string().trim().min(2).max(120),
+  tur: z.enum(['kampanya', 'sepet', 'kupon', 'komisyon']),
+  indirimTur: z.enum(['yuzde', 'tutar', 'fiyat', 'yok']),
+  /** yuzde: baz puan · tutar/fiyat: kuruş */
+  deger: z.number().int().min(0).max(1_000_000_000).default(0),
+  /** İndirim tavanı ve alt limit (kuruş) */
+  enCok: z.number().int().positive().optional(), altLimit: z.number().int().positive().optional(),
+  /** İndirimin satıcının karşıladığı payı (10000 = tamamı satıcı, 0 = tamamı platform) */
+  saticiPayiBp: z.number().int().min(0).max(10_000).default(10_000),
+  /** Kampanya süresince geçerli özel komisyon ve (varsa) geçerli olduğu en yüksek satış fiyatı (kuruş) */
+  komisyonBp: z.number().int().min(0).max(6000).optional(), fiyatUst: z.number().int().positive().optional(),
+  /** Boş: kanaldaki bütün ürünler */
+  urunler: z.array(z.string().max(120)).max(500).default([]),
+  bas: tarih, son: tarih.optional(), kapali: z.boolean().default(false),
+  not: z.string().max(300).optional(), olusturma: z.string(),
+}).refine((x) => !x.son || x.son >= x.bas, 'Bitiş başlangıçtan önce olamaz.')
+  .refine((x) => x.indirimTur !== 'yuzde' || (x.deger > 0 && x.deger <= 10_000), 'İndirim yüzdesi 0 ile 100 arasında olmalı.')
+  .refine((x) => !['tutar', 'fiyat'].includes(x.indirimTur) || x.deger > 0, 'İndirim tutarını girin.')
+  .refine((x) => x.indirimTur !== 'yok' || x.komisyonBp !== undefined, 'İndirim yoksa özel komisyon oranı girin.');
+export type Kampanya = z.infer<typeof KampanyaSema>;
+export type PaytrIslem = z.infer<typeof PaytrIslemSema>;
+export type KartIadesi = z.infer<typeof KartIadesiSema>;
 export type Tedarikci = z.infer<typeof TedarikciSema>;
 export type AlisKalemi = z.infer<typeof AlisKalemiSema>;
 export type AlisFaturasi = z.infer<typeof AlisFaturasiSema>;
@@ -320,6 +359,10 @@ export const FinansSema = z.looseObject({
   tahsilatlar: z.array(TahsilatSema).default([]),
   kapaliGunler: z.array(GunKapanisiSema).default([]),
   onMuhasebe: bosIseVarsayilan(OnMuhasebeAyarSema),
+  /** Sipariş no → PayTR'nin bildirdiği gerçek kesinti */
+  paytrIslemleri: z.record(z.string(), PaytrIslemSema).default({}),
+  kartIadeleri: z.array(KartIadesiSema).default([]),
+  kampanyalar: z.array(KampanyaSema).default([]),
 });
 export type Finans = z.infer<typeof FinansSema>;
 /**

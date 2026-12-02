@@ -4,6 +4,7 @@ import { magazaOku, paytrSonuclandir, sozlesmeOku } from '../../../lib/depo';
 import { paytrAyari, paytrBildirimDogrula } from '../../../lib/paytr';
 import { arkaPlanda } from '../../../lib/arkaPlan';
 import { pazaryeriSenkron } from '../../../lib/pazaryeriSenkron';
+import { paytrKesintiCek } from '../../../lib/kartIadesi';
 
 const yanit = (metin: string, status: number) => new Response(metin, {
   status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -47,6 +48,8 @@ export const POST: APIRoute = async ({ request }) => {
       // Ortak stok: web satışı düşen adet pazaryerlerine hemen gitsin (5 dakikalık zamanlayıcıyı beklemesin, denetim AUD-018).
       // Kilitliyse (başka eşitleme sürüyor) o eşitleme ya da bir sonraki tur zaten gönderir.
       arkaPlanda(pazaryeriSenkron('bildirim'), 'web satışı sonrası pazaryeri stoğu');
+      // Satışın gerçek PayTR kesintisi (kâr tahminsiz hesaplansın); okunamazsa sipariş ya da Kesintiler ekranından tekrar okunur
+      arkaPlanda(paytrKesintiCek(s.no), 'PayTR kesintisi');
     }
     return yanit('OK', 200);
   } catch (e) {

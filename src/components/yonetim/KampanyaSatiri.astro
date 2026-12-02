@@ -1,0 +1,28 @@
+---
+/** Fiyat tablosu hücresinde: kampanya/kupon sonrası müşteri fiyatı, efektif komisyon ve tahmini net kâr. */
+import { finansPara } from '../../lib/finans';
+import type { KampanyaOzeti } from '../../lib/kampanya';
+import { YOL } from '../../lib/panelNavigasyon';
+
+interface Props { ozet?: KampanyaOzeti; urunId: string; kanal: string }
+const { ozet, urunId, kanal } = Astro.props;
+const s = ozet?.sonuc;
+const var_ = !!s && (s.uygulanan.length > 0 || s.ozelOran);
+const oran = (bp?: number) => bp === undefined ? '—' : '%' + (bp / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 });
+const tanimla = YOL.kampanyalar + '?' + new URLSearchParams({ kanal, urun: urunId, ...(ozet?.gorunen ? { fiyat: String(ozet.gorunen.fiyat / 100) } : {}) }) + '#yeni';
+---
+{var_ && (
+  <details class="y-aciklama kmp">
+    <summary>Kampanyayla {finansPara(s!.musteri)} · {s!.netKar === undefined ? 'kâr —' : <span class={s!.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>kâr {finansPara(s!.netKar)}</span>}</summary>
+    <dl class="fkm-ayrinti">
+      {s!.uygulanan.map((x) => <div><dt>{x.ad}</dt><dd>−{finansPara(x.indirim)}{x.platform > 0 ? ` (${x.satici > 0 ? 'siz ' + finansPara(x.satici) + ', ' : ''}kanal ${finansPara(x.platform)})` : ' (siz)'}</dd></div>)}
+      <div><dt>Müşterinin ödeyeceği</dt><dd>{finansPara(s!.musteri)}</dd></div>
+      <div><dt>Satıcı geliri</dt><dd>{finansPara(s!.saticiGeliri)}</dd></div>
+      <div><dt>{s!.ozelOran ? 'Özel komisyon' : 'Komisyon'}</dt><dd>{oran(s!.oranBp)}{s!.efektifBp !== undefined && s!.efektifBp !== s!.oranBp ? ` · KDV dahil ${oran(s!.efektifBp)}` : ''}</dd></div>
+      <div><dt>Tahmini net kâr</dt><dd class:list={{ 'y-yazi-kirmizi': (s!.netKar ?? 0) < 0 }}>{s!.netKar === undefined ? '—' : finansPara(s!.netKar)}</dd></div>
+    </dl>
+  </details>
+)}
+{ozet?.gorunen && (
+  <small class="y-table-note y-yazi-turuncu">Vitrinde müşteri {finansPara(ozet.gorunen.fiyat)} görüyor{ozet.gorunen.saticiKarsilarsa !== undefined && <> · indirimi siz karşılıyorsanız kâr {finansPara(ozet.gorunen.saticiKarsilarsa)}</>}. <a class="y-link" href={tanimla}>Kampanyayı tanımla</a></small>
+)}

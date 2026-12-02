@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { cakismaHatasi, magazaOku, siparisleriOku, supabaseIstemci, VERI_KOKU } from './depo';
-import { AlisFaturasiSema, GunKapanisiSema, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, FINANS_SEMA_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, ESKI_MALIYET_BASLANGICI, finansGunu, maliyetBul } from './finans';
+import { AlisFaturasiSema, GunKapanisiSema, KampanyaSema, KartIadesiSema, PaytrIslemSema, type Kampanya, type KartIadesi, type PaytrIslem, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, FINANS_SEMA_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, ESKI_MALIYET_BASLANGICI, finansGunu, maliyetBul } from './finans';
 import { hbKategori } from './hepsiburadaTarife';
 import { logoDataUri, svgdenPdf, svgdenPng } from './finansPdf';
 import { A4, siparisBelgesiSvg, type SaticiBilgisi } from './belgeSablon';
@@ -951,6 +951,72 @@ export function gunRevizeOnayla(gun: string, ozet: Record<string, number>) {
     await kaydet(f);
   });
 }
+export function kampanyaKaydet(girdi: Omit<Kampanya, 'olusturma'>) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const eski = f.kampanyalar.find((x) => x.id === girdi.id);
+    const kayit = KampanyaSema.parse({ ...girdi, olusturma: eski?.olusturma ?? simdi() });
+    if (eski) f.kampanyalar[f.kampanyalar.indexOf(eski)] = kayit;
+    else {
+      if (f.kampanyalar.length >= 1000) throw new Error('En fazla 1.000 kampanya saklanır; bitmiş olanları silin.');
+      f.kampanyalar.push(kayit);
+    }
+    f.olaylar.push({ tarih: simdi(), islem: `kampanya-${eski ? 'degisti' : 'eklendi'}:${kayit.kanal}:${kayit.id}` });
+    await kaydet(f);
+    return kayit;
+  });
+}
+export function kampanyaSil(id: string) {
+  return sirala(async () => {
+    const f = await finansOku();
+    if (!f.kampanyalar.some((x) => x.id === id)) throw new Error('Kampanya bulunamadı.');
+    f.kampanyalar = f.kampanyalar.filter((x) => x.id !== id);
+    f.olaylar.push({ tarih: simdi(), islem: `kampanya-silindi:${id}` });
+    await kaydet(f);
+  });
+}
+
+export function paytrIslemKaydet(siparisNo: string, islem: PaytrIslem) {
+  return sirala(async () => {
+    const f = await finansOku();
+    f.paytrIslemleri[siparisNo] = PaytrIslemSema.parse(islem);
+    await kaydet(f);
+  });
+}
+
+/** Kart iadesini PayTR isteğinden önce kayda açar. Aynı `id` varsa var olanı döner (`yeni: false` → istek gönderilmez). */
+export function kartIadesiAc(g: Omit<KartIadesi, 'durum' | 'tarih'>, odenen: number) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const onceki = f.kartIadeleri.find((x) => x.id === g.id);
+    if (onceki) return { kayit: onceki, yeni: false };
+    const bu = f.kartIadeleri.filter((x) => x.siparisNo === g.siparisNo && x.durum !== 'reddedildi');
+    if (bu.some((x) => x.durum !== 'tamam')) throw new Error('Bu siparişte sonucu belirsiz bir iade var. Önce PayTR’den sorgulayın.');
+    const kalan = odenen - bu.reduce((t, x) => t + x.tutar, 0);
+    if (g.tutar > kalan) throw new Error(`İade edilebilir tutar ${(Math.max(0, kalan) / 100).toFixed(2).replace('.', ',')} TL.`);
+    const kayit = KartIadesiSema.parse({ ...g, durum: 'bekliyor', tarih: simdi() });
+    f.kartIadeleri.push(kayit);
+    f.olaylar.push({ tarih: kayit.tarih, islem: `kart-iade-baslatildi:${g.siparisNo}:${g.tutar}` });
+    await kaydet(f);
+    return { kayit, yeni: true };
+  });
+}
+/** Sonucu yazar; kesinleşmiş (tamam/reddedildi) kayıt değiştirilmez. */
+export function kartIadesiSonuclandir(id: string, durum: KartIadesi['durum'], hata?: string): Promise<KartIadesi> {
+  return sirala(async () => {
+    const f = await finansOku();
+    const x = f.kartIadeleri.find((k) => k.id === id);
+    if (!x) throw new Error('İade kaydı bulunamadı.');
+    if (x.durum === 'tamam' || x.durum === 'reddedildi') return x;
+    x.durum = durum;
+    x.sonuc = simdi();
+    if (hata) x.hata = hata.slice(0, 300); else delete x.hata;
+    f.olaylar.push({ tarih: x.sonuc, islem: `kart-iade-${durum}:${x.siparisNo}:${x.tutar}` });
+    await kaydet(f);
+    return x;
+  });
+}
+
 export function onMuhasebeAyarKaydet(ayar: Partial<OnMuhasebeAyar>) {
   return sirala(async () => {
     const f = await finansOku();

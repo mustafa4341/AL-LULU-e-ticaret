@@ -184,6 +184,8 @@ export type TyIcerik = {
   satista: boolean; kilit?: string; arsiv: boolean;
   /** Bu ilan için Trendyol komisyon oranı (%, ör. 13) — filterApprovedProducts variants[].commission */
   komisyon?: number;
+  /** Müşterinin vitrinde gördüğü fiyat (variants[].price.priceSeenByCustomer); kampanya varsa satış fiyatından düşüktür */
+  gorunenFiyat?: number;
 };
 
 function ozellikOku(a: Ham): TyIcerik['ozellikler'][number] | undefined {
@@ -239,6 +241,7 @@ function icerikSatirlari(c: Ham): TyIcerik[] {
       url: yazi(v.productUrl) ?? yazi(c.productUrl),
       satista: v.onSale !== false && v.archived !== true && v.locked !== true && v.blacklisted !== true,
       kilit: v.locked === true ? (yazi(v.lockReason) ?? 'Kilitli') : undefined, arsiv: v.archived === true,
+      gorunenFiyat: pozitifPara(fiyat.priceSeenByCustomer) ?? pozitifPara(v.priceSeenByCustomer) ?? pozitifPara(c.priceSeenByCustomer),
       komisyon: (() => { const k = para(v.commission) ?? para(c.commission); return k !== undefined && k <= 60 ? k : undefined; })(),
     }];
   });
