@@ -149,6 +149,19 @@ export function hedefFiyat(g: Omit<HesapGirdisi, 'fiyat'>, hedefKar: number): nu
   return fiyat;
 }
 
+/** Hedef kâr marjına (net kâr / KDV hariç satış) ulaşan en düşük fiyat; tam liraya yukarı yuvarlanır. Ulaşılamıyorsa undefined. */
+export function marjFiyati(g: Omit<HesapGirdisi, 'fiyat'>, marj: number): number | undefined {
+  if (g.maliyet === undefined) return undefined;
+  const kargo = kargoUcreti(g.kargoFirmasi, g.desi);
+  if (kargo === undefined) return undefined;
+  const oran = g.komisyonKdvDahil ? (g.oranBp / 10_000) * (100 / (100 + HIZMET_KDV)) : g.oranBp / 10_000;
+  const payda = (1 - marj) * 100 / (100 + g.urunKdv) - oran;
+  if (payda <= 0) return undefined;
+  let fiyat = Math.ceil((kargo + g.islemBedeli + g.hizmetBedeli + g.maliyet) / payda / 100) * 100;
+  for (let i = 0; i < 5 && (satisHesabi({ ...g, fiyat }).marj ?? -1) < marj; i++) fiyat += 100;
+  return fiyat;
+}
+
 /** Hafta sonunu atlayarak iş günü ekler. Resmi tatiller dahil değildir (tatil varsa ödeme birkaç gün kayar). */
 export function isGunuEkle(tarih: Date, gun: number) {
   const d = new Date(tarih);

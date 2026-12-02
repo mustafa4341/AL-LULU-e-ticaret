@@ -455,7 +455,7 @@ export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'uru
     if (c.vadesiGecen > 0) g.push({ kod: 'vade-gecti:' + c.tedarikciId, seviye: 'kirmizi', metin: `${c.ad}: vadesi geçmiş borç`, href: '/yonetim/finans/alis?sekme=cari' });
     else if (c.yaklasan && c.yaklasan.tarih <= yedi) g.push({ kod: 'vade:' + c.tedarikciId, seviye: 'turuncu', metin: `${c.ad}: ${c.yaklasan.tarih.split('-').reverse().join('.')} vadeli ödeme`, href: '/yonetim/finans/alis?sekme=cari' });
   }
-  if (f.onMuhasebe.posOranBp === undefined && defter.some((r) => r.kanal === 'web')) g.push({ kod: 'pos', seviye: 'bilgi', metin: 'Kartlı web satışlarında PayTR komisyon oranını doğrulayın; eksik kesintiyle kâr gösterilmez', href: '/yonetim/finans/hakedis#ayarlar' });
+  if (f.onMuhasebe.posOranBp === undefined && defter.some((r) => r.kanal === 'web')) g.push({ kod: 'pos', seviye: 'bilgi', metin: 'Kartlı web satışlarında PayTR komisyon oranını doğrulayın; eksik kesintiyle kâr gösterilmez', href: '/yonetim/fiyatlar/kurallar#kesintiler' });
   const dun = finansGunu(Date.now() - GUN_MS);
   if (!f.kapaliGunler.some((k) => k.gun === dun) && defter.some((r) => r.gun === dun)) g.push({ kod: 'gun', seviye: 'bilgi', metin: 'Dünün günü kapatılmadı', href: '/yonetim/finans/cetele?gun=' + dun });
   if (sonEkstre && Date.parse(sonEkstre) < Date.now() - 3 * GUN_MS) g.push({ kod: 'ekstre', seviye: 'turuncu', metin: 'Trendyol finans verisi 3 günden eski; hakedişler güncel olmayabilir', href: '/yonetim/finans/hakedis?kanal=trendyol' });
