@@ -2,6 +2,7 @@
 import Yonetim from '../../../layouts/Yonetim.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
 import { sayi } from '../../../lib/form';
 import { YOL } from '../../../lib/panelNavigasyon';
@@ -29,7 +30,7 @@ const [m, siparisler, envanter, hareketler] = await Promise.all([
   envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı; uyarı eşikleri varsayılan gösteriliyor.'); return bosAyarlar(); }),
   stokHareketleriOku(urunId ? { urunId } : {}, 200).catch(() => { hatalar.push('Stok hareketleri okunamadı.'); return []; }),
 ]);
-const ad = new Map(m.urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`]));
+const urunBul = new Map(m.urunler.map((u) => [u.id, u]));
 const ayrilan = webAyrilanAdetleri(siparisler, Date.now(), m.paytrStokIslemleri);
 const yayinda = m.urunler.filter((u) => u.durum === 'yayinda');
 const uyari = m.urunler.filter((u) => rutinStokUyarisiVarMi(u, envanter)).sort((a, b) => a.stok - b.stok);
@@ -51,13 +52,16 @@ const urunler = [...m.urunler].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, '
         <button class="btn btn--cizgi" type="submit">Göster</button>
       </form>
       {hareketler.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-        <thead><tr><th>Tarih</th><th>Ürün</th><th class="y-sayi">Değişim</th><th class="y-sayi">Adet</th><th>Sebep</th></tr></thead>
+        <thead>
+          <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th colspan="2" class="bolge--stok">Depo değişimi</th><th colspan="2" class="bolge--islem">Kaynak</th></tr>
+          <tr><th>Ürün</th><th class="y-sayi bolge--stok">Değişim</th><th class="y-sayi bolge--stok">Önce → sonra</th><th class="bolge--islem">Sebep</th><th class="bolge--islem">Tarih</th></tr>
+        </thead>
         <tbody>{hareketler.map((h) => <tr>
-          <td data-etiket="Tarih" class="y-nowrap">{yTarih.format(new Date(h.tarih))}</td>
-          <td data-etiket="Ürün"><a class="y-link" href={'/yonetim/urunler/' + encodeURIComponent(h.urunId)}>{ad.get(h.urunId) ?? h.urunId}</a></td>
-          <td data-etiket="Değişim" class="y-sayi"><span class:list={['y-chip', h.sonraki < h.onceki ? 'y-chip--kirmizi' : 'y-chip--yesil']}>{h.sonraki > h.onceki ? '+' : ''}{h.sonraki - h.onceki}</span></td>
-          <td data-etiket="Adet" class="y-sayi">{h.onceki} → {h.sonraki}</td>
-          <td data-etiket="Sebep">{stokSebebi(h.sebep)}{h.siparisNo && !h.sebep.includes(h.siparisNo) ? ` · ${h.siparisNo}` : ''}{h.yapan ? <small class="y-table-note">{h.yapan}</small> : null}</td>
+          <td data-etiket="Ürün"><UrunHucre urun={urunBul.get(h.urunId)} ad={urunBul.has(h.urunId) ? undefined : h.urunId} boyut="kucuk" /></td>
+          <td data-etiket="Değişim" class="y-sayi bolge--stok"><span class:list={['y-chip', h.sonraki < h.onceki ? 'y-chip--kirmizi' : 'y-chip--yesil']}>{h.sonraki > h.onceki ? '+' : ''}{h.sonraki - h.onceki}</span></td>
+          <td data-etiket="Önce → sonra" class="y-sayi y-nowrap bolge--stok"><span class="muted">{h.onceki} →</span> <strong>{h.sonraki}</strong></td>
+          <td data-etiket="Sebep" class="bolge--islem">{stokSebebi(h.sebep)}{h.siparisNo && !h.sebep.includes(h.siparisNo) ? ` · ${h.siparisNo}` : ''}{h.yapan ? <small class="y-table-note">{h.yapan}</small> : null}</td>
+          <td data-etiket="Tarih" class="y-nowrap bolge--islem">{yTarih.format(new Date(h.tarih))}</td>
         </tr>)}</tbody>
       </table></div> : <p class="y-bos">Stok hareketi yok.</p>}
     </section>
@@ -65,7 +69,7 @@ const urunler = [...m.urunler].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, '
       <section class="y-kart">
         <div class="y-kart__bas"><h2><PIkon ad="uyari" /> Stok uyarıları ({uyari.length})</h2></div>
         {uyari.length ? <ul class="y-is-listesi">{uyari.slice(0, 12).map((u) => <li>
-          <a href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)}><span><strong>{u.marka} {u.kisaAd}</strong><small class="y-table-note">Eşik {kritikEsik(envanter, u.id)}</small></span>
+          <a href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)}><UrunHucre urun={u} boyut="kucuk" href={null}><small>Eşik {kritikEsik(envanter, u.id)}</small></UrunHucre>
           <span class:list={['y-chip', u.stok === 0 ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{u.stok === 0 ? 'Tükendi' : `${u.stok} kaldı`}</span></a>
         </li>)}</ul> : <p class="y-bos">Uyarı yok.</p>}
       </section>

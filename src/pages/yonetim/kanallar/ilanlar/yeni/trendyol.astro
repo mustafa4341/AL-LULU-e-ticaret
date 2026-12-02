@@ -3,6 +3,8 @@ import Yonetim from '../../../../../layouts/Yonetim.astro';
 import IlanSekmeleri from '../../../../../components/yonetim/IlanSekmeleri.astro';
 import { YOL } from '../../../../../lib/panelNavigasyon';
 import PIkon from '../../../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../../../components/yonetim/UrunHucre.astro';
+import KanalLogo from '../../../../../components/yonetim/KanalLogo.astro';
 import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../../../lib/depo';
 import { finansOku } from '../../../../../lib/finansDepo';
 import { liste, metin } from '../../../../../lib/form';
@@ -412,19 +414,22 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
     </div>
     <p class="y-help" role="status" data-ty-bos hidden>Bu filtreye uyan ürün yok.</p>
     <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo ty-katalog-tablo">
-      <thead><tr><th>Ürün / Barkod</th><th>Trendyol kategorisi</th><th class="y-sayi">Satış fiyatı</th><th class="y-sayi">Stok</th><th>İlan durumu</th><th class="y-islem">İşlem</th></tr></thead>
+      <thead>
+        <tr class="bolge-baslik"><th class="bolge--urun">Site ürünü</th><th colspan="3" class="bolge--ty"><KanalLogo kanal="trendyol" boyut="kucuk" />Trendyol ilan bilgisi</th><th colspan="2" class="bolge--islem">Durum ve işlem</th></tr>
+        <tr><th>Ürün / Barkod</th><th class="bolge--ty">Trendyol kategorisi</th><th class="y-sayi bolge--ty">Satış fiyatı</th><th class="y-sayi bolge--ty">Stok</th><th class="bolge--islem">İlan durumu</th><th class="y-islem bolge--islem">İşlem</th></tr>
+      </thead>
       <tbody>{urunler.map((u) => {
         const [ad, renk] = satirDurumu(u.id);
         const t = k.ilanlar[u.id];
         const kod = t?.barkod || k.urunler[u.id]?.kod;
         const sonTarih = t?.kontrol ?? t?.gonderim ?? k.urunler[u.id]?.tarih;
         return <tr class:list={{ 'is-secili': u.id === secili?.id }} data-ty-kayit={t?.durum ?? (kod ? 'elle' : 'gonderilmedi')} data-ty-aranan={[u.ad, u.marka, u.kisaAd, u.sku, kod ?? '', t?.kategoriAdi ?? ''].join(' ')}>
-          <td data-etiket="Ürün" class="ty-hucre-urun"><div class="y-tablo-urun"><span class="y-tablo-urun__gorsel">{u.gorseller[0] && <img src={u.gorseller[0].src} alt="" loading="lazy" decoding="async" />}</span><span><strong>{u.marka} {u.kisaAd}</strong><small class="y-table-note">{[u.sku, kod && kod !== u.sku ? `Barkod: ${kod}` : undefined].filter(Boolean).join(' · ')}</small>{u.durum !== 'yayinda' && <small class="y-table-note y-yazi-turuncu">Sitede {u.durum === 'taslak' ? 'taslak' : 'gizli'}</small>}</span></div></td>
-          <td data-etiket="Kategori" class="ty-hucre-kategori">{t?.kategoriAdi ? <span>{t.kategoriAdi}</span> : <span class="muted">Seçilmedi</span>}</td>
-          <td data-etiket="Satış fiyatı" class="y-sayi y-nowrap"><strong>{para(ilanFiyati(u, k, t))}</strong>{(t?.fiyat ?? k.urunler[u.id]?.ozelFiyat) !== undefined ? <small class="y-table-note">Özel fiyat (Site: {para(u.fiyat)})</small> : ilanFiyati(u, k, t) !== u.fiyat && <small class="y-table-note">Site liste: {para(u.fiyat)}</small>}{(() => { const son = k.urunler[u.id]?.fiyat ?? t?.sonFiyat; return son !== undefined && son !== ilanFiyati(u, k, t) && <small class="y-table-note">Son gönderilen {para(son)}</small>; })()}</td>
-          <td data-etiket="Stok" class="y-sayi y-nowrap"><strong>{urunHedefStok(u)} adet</strong><small class="y-table-note">Depo: {u.stok}</small></td>
-          <td data-etiket="Durum" class="ty-hucre-durum"><span class:list={['y-chip', 'y-chip--' + renk]}>{ad}</span>{t?.mesajlar.length ? <small class="y-table-note y-yazi-kirmizi">{t.mesajlar[0]}</small> : null}{sonTarih && <small class="y-table-note">Son işlem: {yTarih.format(new Date(sonTarih))}</small>}</td>
-          <td data-etiket="İşlem" class="y-islem y-nowrap"><a class="btn btn--cizgi btn--kucuk" href={`${yol}?urun=${encodeURIComponent(u.id)}#ilan`}>{t?.durum === 'onaylandi' ? 'Görüntüle' : t ? 'Düzenle' : 'Hazırla'}</a></td>
+          <td data-etiket="Ürün" class="ty-hucre-urun"><UrunHucre urun={u} etiketler={[u.sku, kod && kod !== u.sku && `Barkod: ${kod}`, u.durum !== 'yayinda' && `Sitede ${u.durum === 'taslak' ? 'taslak' : 'gizli'}`]} /></td>
+          <td data-etiket="Kategori" class="ty-hucre-kategori bolge--ty">{t?.kategoriAdi ? <span>{t.kategoriAdi}</span> : <span class="muted">Seçilmedi</span>}</td>
+          <td data-etiket="Satış fiyatı" class="y-sayi y-nowrap bolge--ty"><strong>{para(ilanFiyati(u, k, t))}</strong>{(t?.fiyat ?? k.urunler[u.id]?.ozelFiyat) !== undefined ? <small class="y-table-note">Özel fiyat (Site: {para(u.fiyat)})</small> : ilanFiyati(u, k, t) !== u.fiyat && <small class="y-table-note">Site liste: {para(u.fiyat)}</small>}{(() => { const son = k.urunler[u.id]?.fiyat ?? t?.sonFiyat; return son !== undefined && son !== ilanFiyati(u, k, t) && <small class="y-table-note">Son gönderilen {para(son)}</small>; })()}</td>
+          <td data-etiket="Stok" class="y-sayi y-nowrap bolge--ty"><strong>{urunHedefStok(u)} adet</strong><small class="y-table-note">Depo: {u.stok}</small></td>
+          <td data-etiket="Durum" class="ty-hucre-durum bolge--islem"><span class:list={['y-chip', 'y-chip--' + renk]}>{ad}</span>{t?.mesajlar.length ? <small class="y-table-note y-yazi-kirmizi">{t.mesajlar[0]}</small> : null}{sonTarih && <small class="y-table-note">Son işlem: {yTarih.format(new Date(sonTarih))}</small>}</td>
+          <td data-etiket="İşlem" class="y-islem y-nowrap bolge--islem"><a class="btn btn--cizgi btn--kucuk" href={`${yol}?urun=${encodeURIComponent(u.id)}#ilan`}>{t?.durum === 'onaylandi' ? 'Görüntüle' : t ? 'Düzenle' : 'Hazırla'}</a></td>
         </tr>;
       })}</tbody>
     </table></div>

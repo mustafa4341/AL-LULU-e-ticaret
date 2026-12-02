@@ -8,6 +8,8 @@ import Yonetim from '../../../../../layouts/Yonetim.astro';
 import IlanSekmeleri from '../../../../../components/yonetim/IlanSekmeleri.astro';
 import { YOL } from '../../../../../lib/panelNavigasyon';
 import PIkon from '../../../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../../../components/yonetim/UrunHucre.astro';
+import KanalLogo from '../../../../../components/yonetim/KanalLogo.astro';
 import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../../../lib/depo';
 import { finansOku } from '../../../../../lib/finansDepo';
 import { liste, metin } from '../../../../../lib/form';
@@ -392,16 +394,16 @@ const bekliyor = taslak ? ['gonderildi', 'incelemede', 'eslesen'].includes(tasla
     </div>
     {tyListe && <form method="post" style="margin-top:14px">
       <div class="y-tablo-kap"><table class="y-tablo">
-        <thead><tr><th></th><th>Trendyol ilanı</th><th>Barkod / model</th><th class="y-sayi">Fiyat</th><th class="y-sayi">Stok</th><th>HB taslağı</th></tr></thead>
+        <thead><tr class="bolge-baslik"><th colspan="5" class="bolge--ty"><KanalLogo kanal="trendyol" boyut="kucuk" />Trendyol ilanı</th><th class="bolge--hb"><KanalLogo kanal="hepsiburada" boyut="kucuk" />Hepsiburada</th></tr><tr><th></th><th>Ürün</th><th>Barkod / model</th><th class="y-sayi">Fiyat</th><th class="y-sayi">Stok</th><th class="bolge--hb">HB taslağı</th></tr></thead>
         <tbody>{tyListe.filter((s) => !s.arsiv).map((s) => {
           const var_ = !!k.hbIlanlar[hbIlanAnahtari(s.barkod)];
           return <tr>
             <td><input type="checkbox" name="barkod" value={s.barkod} disabled={var_} aria-label={'Seç: ' + s.baslik} /></td>
-            <td><div class="y-tablo-urun"><span class="y-tablo-urun__gorsel">{s.gorseller[0] && <img src={s.gorseller[0]} alt="" loading="lazy" />}</span><span>{s.baslik}</span></div></td>
+            <td><UrunHucre ad={s.baslik} gorsel={s.gorseller[0]} href={null} kanal="trendyol" /></td>
             <td><small>{s.barkod}{s.anaKod ? ' · ' + s.anaKod : ''}</small></td>
             <td class="y-sayi">{para(s.fiyat)}</td>
             <td class="y-sayi">{s.stok ?? '—'}</td>
-            <td>{var_ ? <a href={`${yol}?t=${encodeURIComponent(hbIlanAnahtari(s.barkod))}#ilan`}>Var</a> : <span class="muted">Yok</span>}</td>
+            <td class="bolge--hb">{var_ ? <a href={`${yol}?t=${encodeURIComponent(hbIlanAnahtari(s.barkod))}#ilan`}>Var</a> : <span class="muted">Yok</span>}</td>
           </tr>;
         })}</tbody>
       </table></div>
@@ -413,14 +415,17 @@ const bekliyor = taslak ? ['gonderildi', 'incelemede', 'eslesen'].includes(tasla
     <div class="y-kart__bas"><h2><PIkon ad="liste" /> Hepsiburada taslakları ve gönderimler</h2><span class="y-help">{taslaklar.length} kayıt</span></div>
     {!taslaklar.length && <p class="y-help">Henüz taslak yok. Yukarıdan Trendyol ilanlarını aktarın ya da site ürününden oluşturun.</p>}
     {taslaklar.length > 0 && <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-      <thead><tr><th>Ürün</th><th>Kategori</th><th class="y-sayi">Fiyat</th><th class="y-sayi">Stok</th><th>Durum</th><th class="y-islem">İşlem</th></tr></thead>
+      <thead>
+        <tr class="bolge-baslik"><th class="bolge--urun">Taslak ürün</th><th colspan="3" class="bolge--hb"><KanalLogo kanal="hepsiburada" boyut="kucuk" />Hepsiburada ilan bilgisi</th><th colspan="2" class="bolge--islem">Durum ve işlem</th></tr>
+        <tr><th>Ürün</th><th class="bolge--hb">Kategori</th><th class="y-sayi bolge--hb">Fiyat</th><th class="y-sayi bolge--hb">Stok</th><th class="bolge--islem">Durum</th><th class="y-islem bolge--islem">İşlem</th></tr>
+      </thead>
       <tbody>{taslaklar.map(([ad, t]) => <tr>
-        <td data-etiket="Ürün"><div class="y-tablo-urun"><span class="y-tablo-urun__gorsel">{t.gorseller[0] && <img src={t.gorseller[0]} alt="" loading="lazy" />}</span><span><strong>{t.baslik || t.barkod}</strong><small class="y-table-note">{t.barkod}{t.varyantGrup ? ' · model ' + t.varyantGrup : ''}</small></span></div></td>
-        <td data-etiket="Kategori">{t.kategoriAdi ?? <span class="muted">Seçilmedi</span>}</td>
-        <td data-etiket="Fiyat" class="y-sayi y-nowrap">{para(t.fiyat)}</td>
-        <td data-etiket="Stok" class="y-sayi">{t.urunId ? siteStogu(t.urunId) : t.stok ?? '—'}</td>
-        <td data-etiket="Durum"><span class:list={['y-chip', 'y-chip--' + DURUM[t.durum][1]]}>{DURUM[t.durum][0]}</span>{t.mesajlar[0] && <small class="y-table-note y-yazi-kirmizi">{t.mesajlar[0]}</small>}</td>
-        <td data-etiket="İşlem" class="y-islem"><a class="btn btn--cizgi btn--kucuk" href={`${yol}?t=${encodeURIComponent(ad)}#ilan`}>{t.durum === 'taslak' ? 'Hazırla' : 'Aç'}</a></td>
+        <td data-etiket="Ürün"><UrunHucre ad={t.baslik || t.barkod} gorsel={t.gorseller[0]} href={null} etiketler={[t.barkod, t.varyantGrup && 'Model ' + t.varyantGrup]} /></td>
+        <td data-etiket="Kategori" class="bolge--hb">{t.kategoriAdi ?? <span class="muted">Seçilmedi</span>}</td>
+        <td data-etiket="Fiyat" class="y-sayi y-nowrap bolge--hb"><strong class="y-tutar">{para(t.fiyat)}</strong></td>
+        <td data-etiket="Stok" class="y-sayi bolge--hb">{t.urunId ? siteStogu(t.urunId) : t.stok ?? '—'}</td>
+        <td data-etiket="Durum" class="bolge--islem"><span class:list={['y-chip', 'y-chip--' + DURUM[t.durum][1]]}>{DURUM[t.durum][0]}</span>{t.mesajlar[0] && <small class="y-table-note y-yazi-kirmizi">{t.mesajlar[0]}</small>}</td>
+        <td data-etiket="İşlem" class="y-islem bolge--islem"><a class="btn btn--cizgi btn--kucuk" href={`${yol}?t=${encodeURIComponent(ad)}#ilan`}>{t.durum === 'taslak' ? 'Hazırla' : 'Aç'}</a></td>
       </tr>)}</tbody>
     </table></div>}
   </section>}
