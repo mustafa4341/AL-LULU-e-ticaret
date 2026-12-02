@@ -9,13 +9,14 @@ import type { Siparis } from './sema';
 import { iadeEdildi } from './siparisAkisi';
 import { odemeEtiketi } from './yonetimRapor';
 import { TRENDYOL_BASLIK } from './trendyolDosya';
-import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, faaliyetOzeti, urunKarliligi, type DefterSatiri } from './satisDefteri';
+import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, defterToplami, faaliyetOzeti, urunKarliligi, type DefterKanali, type DefterSatiri } from './satisDefteri';
 import { CETELE_TUR_ADLARI, cariHesaplar, ceteleHareketleri, kdvTablosu } from './onMuhasebe';
 import { TAHSILAT_KANALLARI } from './finans';
 import type { Magaza } from './sema';
 
 type Satirlar = (string | number)[][];
 const tl = (kurus: number) => kurus / 100;
+const yuzde = (x?: number) => x === undefined ? '' : Math.round(x * 1000) / 10;
 const saat = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul' });
 const AY = new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
@@ -33,11 +34,210 @@ export function aylar(bas: string, son: string) {
   return sonuc;
 }
 
+function satisDefteriSayfasiOlustur(defter: DefterSatiri[]): Satirlar {
+  const sirali = defter.slice().sort((a, b) => a.zamanMs - b.zamanMs);
+  const t = defterToplami(sirali);
+  const baslik: (string | number)[] = [
+    'Satış günü',
+    'Kanal',
+    'Sipariş no',
+    'Tür',
+    'Ürün',
+    'Adet',
+    'Birim satış fiyatı (TL)',
+    'Ürün tutarı (TL)',
+    'Kargo tahsilatı (TL)',
+    'Müşterinin ödediği (TL)',
+    'Satıcı indirimi (TL)',
+    'Pazaryeri indirimi (TL, platform karşılar)',
+    'Satıcı satış bedeli (TL)',
+    'KDV %',
+    'KDV hariç gelir (TL)',
+    'Birim alış maliyeti (TL, satış anı)',
+    'Ürün maliyeti (TL)',
+    'Komisyon (TL, KDV dahil)',
+    'Kargo (TL, KDV dahil)',
+    'Hizmet/diğer (TL, KDV dahil)',
+    'Kesintiler KDV hariç (TL)',
+    'Net kâr (TL, KDV hariç)',
+    'Kâr marjı (%)',
+    'Satışa göre kâr (%)',
+    'Stopaj (TL)',
+    'Beklenen hakediş (TL)',
+    'İlk tahmini kâr (TL)',
+    'Ekstre kâr farkı (TL)',
+    'Durum',
+    'Not',
+  ];
+  const veri: Satirlar = sirali.map((r) => [
+    r.gun,
+    DEFTER_KANAL_ADLARI[r.kanal],
+    r.siparisNo,
+    r.tur === 'satis' ? 'Satış' : r.tur === 'iade' ? 'İade (satışın ters kaydı)' : 'İade/iptal kaybı',
+    r.urunAdi,
+    r.adet,
+    r.adet > 0 ? tl(r.birimSatisFiyati) : '',
+    tl(r.urunSatisTutari),
+    tl(r.kargoTahsilati),
+    tl(r.musteriOdedigi),
+    tl(r.saticiIndirimi),
+    tl(r.kanalIndirimi),
+    tl(r.saticiGeliri),
+    r.kdvOrani,
+    tl(r.kdvHaricGelir),
+    r.birimMaliyet === undefined ? '' : tl(r.birimMaliyet),
+    r.maliyet === undefined ? '' : tl(r.maliyet),
+    tl(r.komisyon),
+    tl(r.kargo),
+    tl(r.hizmet),
+    r.kesintiKdvHaric === undefined ? '' : tl(r.kesintiKdvHaric),
+    r.netKar === undefined ? '' : tl(r.netKar),
+    yuzde(r.marj),
+    yuzde(r.ciroMarji),
+    tl(r.stopaj),
+    r.hakedis === undefined ? '' : tl(r.hakedis),
+    r.ilkTahminiKar === undefined ? '' : tl(r.ilkTahminiKar),
+    r.karFarki === undefined ? '' : tl(r.karFarki),
+    DEFTER_DURUM_ADLARI[r.durum],
+    r.not ?? '',
+  ]);
+  if (sirali.length > 0) {
+    const hakedisToplam = sirali.reduce((acc, r) => acc + (r.hakedis ?? 0), 0);
+    const tumuEksik = t.karliSatir === 0 && t.eksikSatir > 0;
+    veri.push([
+      'TOPLAM',
+      `${t.siparis} sipariş`,
+      '',
+      '',
+      `${sirali.length} satır`,
+      t.adet,
+      t.adet > 0 ? tl(Math.round(t.urunSatisTutari / t.adet)) : '',
+      tl(t.urunSatisTutari),
+      tl(t.musteriOdedigi - t.urunSatisTutari),
+      tl(t.musteriOdedigi),
+      tl(sirali.reduce((acc, r) => acc + r.saticiIndirimi, 0)),
+      tl(sirali.reduce((acc, r) => acc + r.kanalIndirimi, 0)),
+      tl(t.saticiGeliri),
+      '',
+      tl(t.kdvHaricGelir),
+      '',
+      tumuEksik ? '' : tl(t.maliyet),
+      tl(t.komisyon),
+      tl(t.kargo),
+      tl(t.hizmet),
+      tumuEksik && t.kesintiKdvHaric === 0 ? '' : tl(t.kesintiKdvHaric),
+      tumuEksik ? '' : tl(t.netKar),
+      yuzde(t.marj),
+      yuzde(t.ciroMarji),
+      tl(t.stopaj),
+      sirali.some((r) => r.hakedis !== undefined) ? tl(hakedisToplam) : '',
+      '',
+      '',
+      t.eksikSatir > 0 ? `${t.eksikSatir} eksik` : t.tahminiSatir > 0 ? `${t.tahminiSatir} tahmini` : 'Tam',
+      t.eksikSatir > 0 ? `${t.eksikSatir} satırda maliyet/komisyon eksik olduğu için kâr toplamına katılmadı` : '',
+    ]);
+  }
+  return [baslik, ...veri];
+}
+
+function urunKarliligiSayfasiOlustur(defter: DefterSatiri[]): Satirlar {
+  const urunler = urunKarliligi(defter);
+  const t = defterToplami(defter);
+  const baslik: (string | number)[] = [
+    'Ürün',
+    'Satılan adet',
+    'Sipariş',
+    'Web adet',
+    'Trendyol adet',
+    'Hepsiburada adet',
+    'Ortalama birim satış fiyatı (TL)',
+    'Ürün satış toplamı (TL)',
+    'Müşterinin ödediği (TL)',
+    'KDV hariç gelir (TL)',
+    'Ürün maliyeti (TL)',
+    'Komisyon (TL, KDV dahil)',
+    'Kargo + hizmet (TL, KDV dahil)',
+    'Komisyon + kargo + hizmet KDV hariç (TL)',
+    'Net kâr (TL)',
+    'Kâr marjı (%)',
+    'Satışa göre kâr (%)',
+    'Adet başı kâr (TL)',
+    'Eksik bilgili satır',
+    'Tahmini satır',
+    'Durum / Not',
+  ];
+  const veri: Satirlar = urunler.map((u) => [
+    u.urunAdi,
+    u.adet,
+    u.siparis,
+    u.kanallar.web ?? 0,
+    u.kanallar.trendyol ?? 0,
+    u.kanallar.hepsiburada ?? 0,
+    u.adet > 0 ? tl(u.ortalamaFiyat) : '',
+    tl(u.urunSatisTutari),
+    tl(u.musteriOdedigi),
+    tl(u.kdvHaricGelir),
+    // Eksik maliyetli üründe asla sahte 0 TL maliyet veya 0 TL net kâr gösterilmez (Test 11)
+    u.tumSatirlarEksik ? '' : tl(u.maliyet),
+    tl(u.komisyon),
+    tl(u.kargo + u.hizmet),
+    u.tumSatirlarEksik && u.kesintiKdvHaric === 0 ? '' : tl(u.kesintiKdvHaric),
+    u.tumSatirlarEksik ? '' : tl(u.netKar),
+    yuzde(u.marj),
+    yuzde(u.ciroMarji),
+    u.adetBasiKar === undefined ? '' : tl(u.adetBasiKar),
+    u.eksikSatir,
+    u.tahminiSatir,
+    u.tumSatirlarEksik
+      ? 'Maliyet veya komisyon eksik; sahte kâr hesaplanmadı'
+      : u.eksikSatir > 0
+        ? `${u.eksikSatir} satırda bilgi eksik (net kâra yalnız ${u.karliAdet} adet dahil)`
+        : u.tahminiSatir > 0
+          ? `${u.tahminiSatir} satır ekstre gelene kadar tahmini`
+          : 'Kesinleşti',
+  ]);
+  if (urunler.length > 0) {
+    const tumuEksik = t.karliSatir === 0 && t.eksikSatir > 0;
+    const webTop = urunler.reduce((acc, u) => acc + (u.kanallar.web ?? 0), 0);
+    const tyTop = urunler.reduce((acc, u) => acc + (u.kanallar.trendyol ?? 0), 0);
+    const hbTop = urunler.reduce((acc, u) => acc + (u.kanallar.hepsiburada ?? 0), 0);
+    veri.push([
+      'TOPLAM',
+      t.adet,
+      t.siparis,
+      webTop,
+      tyTop,
+      hbTop,
+      t.adet > 0 ? tl(Math.round(t.urunSatisTutari / t.adet)) : '',
+      tl(t.urunSatisTutari),
+      tl(t.musteriOdedigi),
+      tl(t.kdvHaricGelir),
+      tumuEksik ? '' : tl(t.maliyet),
+      tl(t.komisyon),
+      tl(t.kargo + t.hizmet),
+      tumuEksik && t.kesintiKdvHaric === 0 ? '' : tl(t.kesintiKdvHaric),
+      tumuEksik ? '' : tl(t.netKar),
+      yuzde(t.marj),
+      yuzde(t.ciroMarji),
+      t.karliAdet > 0 && t.eksikSatir === 0 ? tl(Math.round(t.netKar / t.karliAdet)) : '',
+      t.eksikSatir,
+      t.tahminiSatir,
+      t.eksikSatir > 0 ? `${t.eksikSatir} eksik satır toplama katılmadı` : '',
+    ]);
+  }
+  return [baslik, ...veri];
+}
+
 /**
  * Muhasebeci tabloları. Satışlar ÖDEME tarihine, iade/iptaller GERİ ÖDEME tarihine göre listelenir;
  * böylece "Satışlar − İadeler" panelde görünen net satışla aynı çıkar.
  */
-export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string, son: string, pazaryeri: PazaryeriSiparisi[] = [], defter: DefterSatiri[] = [], magaza?: Pick<Magaza, 'urunler'>) => {
+export const muhasebeTablolari = (
+  f: Finans, siparisler: Siparis[], bas: string, son: string, pazaryeri: PazaryeriSiparisi[] = [], defter: DefterSatiri[] = [],
+  magaza?: Pick<Magaza, 'urunler'>,
+  /** Kanal seçiliyse (QA-01 P1-03) yalnız o kanalın sayfaları üretilir; genel giderler kanala dağıtılmaz. `defter` aynı kanalla süzülmüş olmalı. */
+  kanal?: DefterKanali,
+) => {
   const r = raporla(f, siparisler, bas, son, pazaryeri);
   const pySatirlari = pazaryeri
     .filter((s) => !Number.isNaN(Date.parse(s.tarih)) && aralikta(finansGunu(Date.parse(s.tarih)), bas, son))
@@ -48,16 +248,15 @@ export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string,
   const belgeNo = (no: string) => f.belgeler.filter((b) => b.siparisNo === no && belgeGecerli(b)).map((b) => b.belgeNo ?? '').filter(Boolean).join(' ');
   const durum = (s: Siparis) => iadeEdildi(s) ? 'İade tamamlandı' : SIPARIS_DURUM_ADLARI[s.durum];
   const odemeTarihi = (s: Siparis) => s.gecmis.find((e) => e.durum === 'odendi')?.tarih;
-  const yuzde = (x?: number) => x === undefined ? '' : Math.round(x * 1000) / 10;
   const aylik = aylar(bas, son).map((a) => {
-    const x = faaliyetOzeti(defter.filter((r) => r.gun >= a.bas && r.gun <= a.son), f.giderler, a.bas, a.son);
+    const x = faaliyetOzeti(defter.filter((r) => r.gun >= a.bas && r.gun <= a.son), kanal ? [] : f.giderler, a.bas, a.son);
     // Döküm satırda tutsun (denetim F-04): KDV hariç gelir − eksik bilgili satışlar − maliyet − kesinti = ürün satış kârı
     return [a.ad, a.bas, a.son, x.siparis, x.adet, tl(x.musteriOdedigi), tl(x.kdvHaricGelir), tl(x.eksikGelir), tl(x.karliMaliyet), tl(x.karliKesinti), tl(x.netKar), yuzde(x.marj),
-      tl(x.faaliyetGideri), tl(x.faaliyetKari), tl(x.stopaj), x.eksikSatir, x.tahminiSatir,
-      x.eksikSatir ? x.eksikSatir + ' satırda maliyet/komisyon eksik: kâr bu satırlar olmadan' : x.tahminiSatir ? 'Ekstresi gelmeyen satışlar tahmini' : ''];
+      kanal ? '' : tl(x.faaliyetGideri), kanal ? '' : tl(x.faaliyetKari), tl(x.stopaj), x.eksikSatir, x.tahminiSatir,
+      [kanal ? 'Yalnız ' + DEFTER_KANAL_ADLARI[kanal] + '; genel giderler kanala dağıtılmaz' : '',
+        x.eksikSatir ? x.eksikSatir + ' satırda maliyet/komisyon eksik: kâr bu satırlar olmadan' : x.tahminiSatir ? 'Ekstresi gelmeyen satışlar tahmini' : ''].filter(Boolean).join(' · ')];
   });
-  const urunler = urunKarliligi(defter);
-  return [
+  const tablolar = [
     { ad: 'Aylık özet', kod: 'aylik', satirlar: [
       ['Ay', 'Başlangıç', 'Bitiş', 'Sipariş', 'Satılan adet', 'Müşterinin ödediği (TL, KDV dahil)', 'KDV hariç satış geliri (TL)',
         'Maliyeti/komisyonu eksik satışların geliri (TL, kâra katılmadı)', 'Satılan ürün maliyeti (TL, KDV hariç, eksik satırlar hariç)',
@@ -65,22 +264,8 @@ export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string,
         'Stopaj (TL, kârdan düşülmez, vergiden mahsup)', 'Eksik bilgili satır', 'Tahmini satır', 'Not'],
       ...aylik,
     ] },
-    { ad: 'Satış defteri', kod: 'satis-defteri', satirlar: [
-      ['Satış günü', 'Kanal', 'Sipariş no', 'Tür', 'Ürün', 'Adet', 'Müşterinin ödediği (TL)', 'Pazaryeri indirimi (TL, platform karşılar)', 'Satıcı satış bedeli (TL)',
-        'KDV %', 'KDV hariç gelir (TL)', 'Birim alış maliyeti (TL, satış anı)', 'Ürün maliyeti (TL)', 'Komisyon (TL, KDV dahil)', 'Kargo (TL, KDV dahil)', 'Hizmet/diğer (TL, KDV dahil)',
-        'Kesintiler KDV hariç (TL)', 'Net kâr (TL, KDV hariç)', 'Kâr marjı (%)', 'Stopaj (TL)', 'Beklenen hakediş (TL)', 'Durum', 'Not'],
-      ...defter.slice().sort((a, b) => a.zamanMs - b.zamanMs).map((r) => [r.gun, DEFTER_KANAL_ADLARI[r.kanal], r.siparisNo, r.tur === 'satis' ? 'Satış' : 'İade/iptal kaybı',
-        r.urunAdi, r.adet, tl(r.musteriOdedigi), tl(r.kanalIndirimi), tl(r.saticiGeliri), r.kdvOrani, tl(r.kdvHaricGelir),
-        r.birimMaliyet === undefined ? '' : tl(r.birimMaliyet), r.maliyet === undefined ? '' : tl(r.maliyet), tl(r.komisyon), tl(r.kargo), tl(r.hizmet),
-        r.kesintiKdvHaric === undefined ? '' : tl(r.kesintiKdvHaric), r.netKar === undefined ? '' : tl(r.netKar), yuzde(r.marj), tl(r.stopaj),
-        r.hakedis === undefined ? '' : tl(r.hakedis), DEFTER_DURUM_ADLARI[r.durum], r.not ?? '']),
-    ] },
-    { ad: 'Ürün kârlılığı', kod: 'urun-karliligi', satirlar: [
-      ['Ürün', 'Satılan adet', 'Sipariş', 'Web adet', 'Trendyol adet', 'Hepsiburada adet', 'Ortalama satış fiyatı (TL)', 'Müşterinin ödediği (TL)', 'KDV hariç gelir (TL)',
-        'Ürün maliyeti (TL)', 'Komisyon + kargo + hizmet KDV hariç (TL)', 'Net kâr (TL)', 'Kâr marjı (%)', 'Adet başı kâr (TL)', 'Eksik bilgili satır', 'Tahmini satır'],
-      ...urunler.map((u) => [u.urunAdi, u.adet, u.siparis, u.kanallar.web ?? 0, u.kanallar.trendyol ?? 0, u.kanallar.hepsiburada ?? 0, tl(u.ortalamaFiyat), tl(u.musteriOdedigi),
-        tl(u.kdvHaricGelir), tl(u.maliyet), tl(u.kesintiKdvHaric), tl(u.netKar), yuzde(u.marj), u.adetBasiKar === undefined ? '' : tl(u.adetBasiKar), u.eksikSatir, u.tahminiSatir]),
-    ] },
+    { ad: 'Satış defteri', kod: 'satis-defteri', satirlar: satisDefteriSayfasiOlustur(defter) },
+    { ad: 'Ürün kârlılığı', kod: 'urun-karliligi', satirlar: urunKarliligiSayfasiOlustur(defter) },
     { ad: 'Satışlar', kod: 'satislar', satirlar: [
       ['Sipariş no', 'Kanal', 'Sipariş tarihi', 'Ödeme tarihi', 'Satış günü', 'Müşteri', 'Fatura tipi', 'Firma / VKN', 'Ödeme yöntemi', 'Güncel durum',
         'Ürünler liste (TL)', 'Set indirimi (TL)', 'Sepet indirimi (TL)', 'Kargo (TL)', 'Tahsil edilen toplam (TL)', 'Belge no'],
@@ -124,10 +309,64 @@ export const muhasebeTablolari = (f: Finans, siparisler: Siparis[], bas: string,
     ] },
     ...onMuhasebeTablolari(f, defter, bas, son, magaza),
   ];
+  if (!kanal) return tablolar;
+  // Kanal dosyası: yalnız o kanalın satış/kâr sayfaları ve kanala ait ham kayıtlar. Üç kanalın toplamı yer almaz.
+  const kanalKodlari = new Set(['aylik', 'satis-defteri', 'urun-karliligi',
+    ...(kanal === 'web' ? ['satislar', 'iade-iptal'] : kanal === 'trendyol' ? ['trendyol'] : ['hepsiburada'])]);
+  return [
+    { ad: 'Kapsam', kod: 'kapsam', satirlar: [
+      ['Alan', 'Değer'],
+      ['Kanal', DEFTER_KANAL_ADLARI[kanal]],
+      ['Dönem', bas + ' – ' + son],
+      ['Not', 'Bu dosya yalnız seçilen kanalın satışlarını içerir. Reklam, paketleme ve diğer genel giderler kanallara dağıtılmadığı için faaliyet kârı bu dosyada hesaplanmaz; “Tüm kanallar” dosyasında düşülür.'],
+    ] as Satirlar },
+    ...tablolar.filter((t) => kanalKodlari.has(t.kod)),
+  ];
 };
 
 /** 0 → A, 25 → Z, 26 → AA (eskiden 26. sütundan sonra bozuk hücre adresi üretiyordu) */
 const sutunAdi = (j: number): string => (j >= 26 ? sutunAdi(Math.floor(j / 26) - 1) : '') + String.fromCharCode(65 + (j % 26));
+
+const STYLES_XML =
+  '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+  '<numFmts count="4">' +
+  '<numFmt numFmtId="164" formatCode="#,##0.00"/>' +
+  '<numFmt numFmtId="165" formatCode="#,##0.0"/>' +
+  '<numFmt numFmtId="166" formatCode="0.0%"/>' +
+  '<numFmt numFmtId="167" formatCode="dd.mm.yyyy"/>' +
+  '</numFmts>' +
+  '<fonts count="3">' +
+  '<font><sz val="11"/><color rgb="FF1F1D1A"/><name val="Calibri"/></font>' +
+  '<font><b/><sz val="11"/><color rgb="FF241A11"/><name val="Calibri"/></font>' +
+  '<font><b/><sz val="11"/><color rgb="FF155E34"/><name val="Calibri"/></font>' +
+  '</fonts>' +
+  '<fills count="4">' +
+  '<fill><patternFill patternType="none"/></fill>' +
+  '<fill><patternFill patternType="gray125"/></fill>' +
+  '<fill><patternFill patternType="solid"><fgColor rgb="FFF4EFE6"/></patternFill></fill>' +
+  '<fill><patternFill patternType="solid"><fgColor rgb="FFEAF6EE"/></patternFill></fill>' +
+  '</fills>' +
+  '<borders count="3">' +
+  '<border><left/><right/><top/><bottom/><diagonal/></border>' +
+  '<border><left/><right/><top/><bottom style="thin"><color rgb="FFD8CBB8"/></bottom><diagonal/></border>' +
+  '<border><left/><right/><top style="thin"><color rgb="FF8CB89C"/></top><bottom style="double"><color rgb="FF155E34"/></bottom><diagonal/></border>' +
+  '</borders>' +
+  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+  '<cellXfs count="10">' +
+  '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+  '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>' +
+  '<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+  '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+  '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+  '<xf numFmtId="0" fontId="2" fillId="3" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>' +
+  '<xf numFmtId="3" fontId="2" fillId="3" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>' +
+  '<xf numFmtId="164" fontId="2" fillId="3" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>' +
+  // 8: oran (%, gerçek yüzde veri türü) · 9: tarih (Excel tarih seri numarası) — QA-01 P2-01
+  '<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+  '<xf numFmtId="167" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+  '</cellXfs>' +
+  '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+  '</styleSheet>';
 
 export function xlsxOlustur(tablolar: { ad: string; satirlar: Satirlar }[]) {
   const xmlns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -135,34 +374,111 @@ export function xlsxOlustur(tablolar: { ad: string; satirlar: Satirlar }[]) {
   const rels = 'http://schemas.openxmlformats.org/package/2006/relationships';
   const dosyalar: { ad: string; veri: Buffer }[] = [];
   const ekle = (ad: string, xml: string) => dosyalar.push({ ad, veri: Buffer.from('<?xml version="1.0" encoding="UTF-8"?>' + xml) });
-  const sayfalar = tablolar.map((t, i) => ({ ...t, no: i + 1, yol: 'worksheets/sheet' + (i + 1) + '.xml' }));
-  ekle('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
-    sayfalar.map((s) => '<Override PartName="/xl/' + s.yol + '" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('') + '</Types>');
+  const sayfalar = tablolar.map((t, i) => ({ ...t, ad: t.ad.slice(0, 31), no: i + 1, yol: 'worksheets/sheet' + (i + 1) + '.xml' }));
+  ekle(
+    '[Content_Types].xml',
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      sayfalar.map((s) => '<Override PartName="/xl/' + s.yol + '" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('') +
+      '</Types>',
+  );
   ekle('_rels/.rels', '<Relationships xmlns="' + rels + '"><Relationship Id="rId1" Type="' + ns + '/officeDocument" Target="xl/workbook.xml"/></Relationships>');
-  ekle('xl/_rels/workbook.xml.rels', '<Relationships xmlns="' + rels + '">' + sayfalar.map((s) => '<Relationship Id="rId' + s.no + '" Type="' + ns + '/worksheet" Target="' + s.yol + '"/>').join('') + '</Relationships>');
-  ekle('xl/workbook.xml', '<workbook xmlns="' + xmlns + '" xmlns:r="' + ns + '"><sheets>' + sayfalar.map((s) => '<sheet name="' + htmlKacis(s.ad) + '" sheetId="' + s.no + '" r:id="rId' + s.no + '"/>').join('') + '</sheets></workbook>');
-  sayfalar.forEach((s) => ekle('xl/' + s.yol, '<worksheet xmlns="' + xmlns + '"><sheetData>' + s.satirlar.map((r, i) =>
-    '<row r="' + (i + 1) + '">' + r.map((v, j) => {
-      const a = sutunAdi(j) + (i + 1);
-      if (typeof v === 'number') return '<c r="' + a + '"><v>' + v + '</v></c>';
-      const temiz = v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
-      return '<c r="' + a + '" t="inlineStr"><is><t xml:space="preserve">' + htmlKacis(temiz) + '</t></is></c>';
-    }).join('') + '</row>').join('') + '</sheetData></worksheet>'));
+  ekle(
+    'xl/_rels/workbook.xml.rels',
+    '<Relationships xmlns="' + rels + '">' +
+      '<Relationship Id="rIdStyles" Type="' + ns + '/styles" Target="styles.xml"/>' +
+      sayfalar.map((s) => '<Relationship Id="rId' + s.no + '" Type="' + ns + '/worksheet" Target="' + s.yol + '"/>').join('') +
+      '</Relationships>',
+  );
+  ekle('xl/styles.xml', STYLES_XML);
+  ekle(
+    'xl/workbook.xml',
+    '<workbook xmlns="' + xmlns + '" xmlns:r="' + ns + '"><sheets>' +
+      sayfalar.map((s) => '<sheet name="' + htmlKacis(s.ad) + '" sheetId="' + s.no + '" r:id="rId' + s.no + '"/>').join('') +
+      '</sheets></workbook>',
+  );
+  sayfalar.forEach((s) => {
+    const baslikSatiri = s.satirlar[0] ?? [];
+    const sutunSayisi = s.satirlar.reduce((m, r) => Math.max(m, r.length), 0);
+    const yuzdeSutunu = (j: number) => String(baslikSatiri[j] ?? '').includes('(%)');
+    const adetSutunu = (j: number) => /^(Adet|Satılan adet|Sipariş|Web adet|Trendyol adet|Hepsiburada adet|KDV %|Eksik bilgili satır|Tahmini satır)$/.test(String(baslikSatiri[j] ?? ''));
+    const genislikler = Array.from({ length: sutunSayisi }, (_, j) => {
+      let enUzun = 10;
+      for (const r of s.satirlar.slice(0, 200)) {
+        const h = r[j];
+        const boy = typeof h === 'number' ? 12 : String(h ?? '').length;
+        if (boy > enUzun) enUzun = boy;
+      }
+      return Math.min(48, Math.max(11, enUzun + 3));
+    });
+    const gorunumXml = s.satirlar.length > 1
+      ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+      : '';
+    const sutunXml = sutunSayisi > 0
+      ? '<cols>' + genislikler.map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"/>`).join('') + '</cols>'
+      : '';
+    const veriXml =
+      '<sheetData>' +
+      s.satirlar
+        .map((r, i) => {
+          const baslikMi = i === 0 && s.satirlar.length > 1 && r.every((x) => typeof x === 'string');
+          const toplamMi = i > 0 && typeof r[0] === 'string' && r[0].startsWith('TOPLAM');
+          return (
+            '<row r="' +
+            (i + 1) +
+            '">' +
+            r
+              .map((v, j) => {
+                const a = sutunAdi(j) + (i + 1);
+                if (typeof v === 'number') {
+                  // Yüzde sütunları tabloda yüzde puanıdır (46,6); Excel'de oran (0,466) + "%" biçimiyle yazılır: %46,6 görünür ve hesaplanabilir
+                  if (yuzdeSutunu(j)) return '<c r="' + a + '" s="8"><v>' + Math.round(v * 10_000) / 1_000_000 + '</v></c>';
+                  const stil = toplamMi
+                    ? (adetSutunu(j) && Number.isInteger(v) ? 6 : 7)
+                    : adetSutunu(j) && Number.isInteger(v)
+                      ? 2
+                      : 3;
+                  return '<c r="' + a + '" s="' + stil + '"><v>' + v + '</v></c>';
+                }
+                // ISO gün (2026-12-01) gerçek Excel tarihi olarak yazılır (sıralanır, süzülür; QA-01 P2-01)
+                const gunEsles = !baslikMi && /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+                if (gunEsles) {
+                  const seri = (Date.UTC(+gunEsles[1]!, +gunEsles[2]! - 1, +gunEsles[3]!) - Date.UTC(1899, 11, 30)) / 86_400_000;
+                  if (Number.isFinite(seri) && seri > 0) return '<c r="' + a + '" s="9"><v>' + seri + '</v></c>';
+                }
+                const stil = baslikMi ? 1 : toplamMi ? 5 : 0;
+                const temiz = v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+                return '<c r="' + a + '" s="' + stil + '" t="inlineStr"><is><t xml:space="preserve">' + htmlKacis(temiz) + '</t></is></c>';
+              })
+              .join('') +
+            '</row>'
+          );
+        })
+        .join('') +
+      '</sheetData>';
+    ekle('xl/' + s.yol, '<worksheet xmlns="' + xmlns + '">' + gorunumXml + sutunXml + veriXml + '</worksheet>');
+  });
   return zipOlustur(dosyalar);
 }
 
 export function dosyaYaniti(veri: Uint8Array, tur: string, ad: string, onizle = false) {
-  return new Response(new Uint8Array(veri), { headers: {
-    'Content-Type': tur,
-    'Content-Disposition': (onizle ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(ad),
-    'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-    // Tarayıcıda açılan yüklenmiş görseller yalıtılmış (sandbox) çalışır; PDF'te tarayıcının PDF görüntüleyicisi bozulmasın diye uygulanmaz
-    ...(onizle && tur.startsWith('image/') ? { 'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'" } : {}),
-  } });
+  return new Response(new Uint8Array(veri), {
+    headers: {
+      'Content-Type': tur,
+      'Content-Disposition': (onizle ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(ad),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...(onizle && tur.startsWith('image/')
+        ? { 'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'" }
+        : {}),
+    },
+  });
 }
 export const csvYaniti = (satirlar: Satirlar, ad: string) => dosyaYaniti(csvOlustur(satirlar), 'text/csv; charset=utf-8', ad + '.csv');
 
-/** Ön muhasebe sayfaları: alış faturaları, cari, ödemeler, tahsilatlar, KDV, stok maliyeti, günlük çetele (panelle aynı hesap). */
 function onMuhasebeTablolari(f: Finans, defter: DefterSatiri[], bas: string, son: string, magaza?: Pick<Magaza, 'urunler'>) {
   const ted = new Map(f.tedarikciler.map((t) => [t.id, t.ad]));
   const ara = (g: string) => aralikta(g, bas, son);
@@ -192,8 +508,8 @@ function onMuhasebeTablolari(f: Finans, defter: DefterSatiri[], bas: string, son
       ...f.tahsilatlar.filter((t) => ara(t.tarih)).sort((a, b) => a.tarih.localeCompare(b.tarih)).map((t) => [t.tarih, TAHSILAT_KANALLARI[t.kanal], tl(t.tutar), t.aciklama, t.referans ?? '', t.kaynak === 'csv' ? 'Banka dosyası' : 'Elle']),
     ] },
     { ad: 'KDV çalışma tablosu', kod: 'kdv', satirlar: [
-      ['Ay', 'Hesaplanan KDV (faturalardan, TL)', 'Kesilen fatura sayısı', 'Hesaplanan KDV (satış defterinden tahmini, TL)', 'İndirilecek: alış faturaları (TL)', 'İndirilecek: pazaryeri kesintileri (TL)', 'İndirilecek: giderler (TL)', 'Önceki aydan devir (TL)', 'Ödenecek (tahmini, TL)', 'Sonraki aya devir (TL)', 'Stopaj (TL, mahsup)'],
-      ...kdv.map((x) => [x.ay, tl(x.hesaplananFatura), x.faturaSayisi, tl(x.hesaplananDefter), tl(x.indirilecekAlis), tl(x.indirilecekKesinti), tl(x.indirilecekGider), tl(x.devreden), tl(x.odenecek), tl(x.sonrakineDevir), tl(x.stopaj)]),
+      ['Ay', 'Hesaplanan KDV (faturalardan, TL)', 'Kesilen fatura sayısı', 'Hesaplanan KDV (satış defterinden tahmini, TL)', 'İndirilecek: alış faturaları (TL)', 'İndirilecek: pazaryeri kesintileri (belgeli/ekstre, TL)', 'İndirilecek: giderler (TL)', 'Önceki aydan devir (TL)', 'Ödenecek (tahmini, TL)', 'Sonraki aya devir (TL)', 'Stopaj (TL, mahsup)', 'Tahmini kesinti KDV (belge bekleniyor, indirime katılmadı, TL)'],
+      ...kdv.map((x) => [x.ay, tl(x.hesaplananFatura), x.faturaSayisi, tl(x.hesaplananDefter), tl(x.indirilecekAlis), tl(x.indirilecekKesinti), tl(x.indirilecekGider), tl(x.devreden), tl(x.odenecek), tl(x.sonrakineDevir), tl(x.stopaj), tl(x.tahminiKesintiKdv)]),
     ] },
     ...(magaza ? [{ ad: 'Stok maliyeti', kod: 'stok', satirlar: [
       ['Ürün', 'Stok adedi', 'Birim maliyet (TL, KDV hariç)', 'Stok maliyeti (TL)', 'Not'],

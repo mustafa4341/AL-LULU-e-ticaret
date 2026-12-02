@@ -2,10 +2,11 @@
 import Ikon from './Ikon.astro';
 import { formatTL } from '../lib/fiyat';
 /* Trendyol tarzı teslimat kutusu — gerçek kesim saatine göre canlı sayaç (hesap: scripts/ui.ts). */
-interface Props { kompakt?: boolean }
-const { kompakt = false } = Astro.props;
+interface Props { kompakt?: boolean; urunFiyati?: number }
+const { kompakt = false, urunFiyati } = Astro.props;
 const k = Astro.locals.katalog;
 const kargo = k.site.kargo;
+const urunKargosu = urunFiyati !== undefined && urunFiyati < kargo.ucretsizEsik ? kargo.ucret : 0;
 ---
 {kompakt ? (
   <div class="kargo-sayac kargo-sayac--kompakt" data-kargo-sayac>
@@ -21,7 +22,10 @@ const kargo = k.site.kargo;
     </div>
     <div class="teslimat__satir">
       <span class="teslimat__ikon"><Ikon ad="kargo" boyut={20} /></span>
-      <span>Tahmini <strong data-teslim-tarih>—</strong> kapınızda <span class="muted small">· {kargo.firma}</span></span>
+      <span>
+        {urunKargosu > 0 && <><strong>Tek ürün alımında {formatTL(urunKargosu)} kargo</strong><br /></>}
+        Tahmini <strong data-teslim-tarih>—</strong> kapınızda <span class="muted small">· {kargo.firma}</span>
+      </span>
     </div>
   </div>
 )}

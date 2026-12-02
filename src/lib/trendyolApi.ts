@@ -244,24 +244,57 @@ function icerikSatirlari(c: Ham): TyIcerik[] {
   });
 }
 
-/** filterApprovedProducts (Ürün V2) — onaylı ilanların başlık, açıklama, görsel, marka, kategori ve özellikleri. */
-export async function tyOnayliIcerikler(barkod?: string, enFazla = 2000): Promise<TyIcerik[]> {
+/**
+ * Sayfalı çekimin sonucu (QA-01 P1-04): servis 3 sayfa bildirip 2. sayfa boş gelirse çekim "tam" sayılmaz.
+ * Sıfır değişiklik ile eksik/boş çekim aynı şey değildir; son başarılı tam çekim zamanı yalnız `tam` iken ilerletilir.
+ */
+export type TyCekimOzeti = {
+  beklenenSayfa?: number;
+  cekilenSayfa: number;
+  beklenenKayit?: number;
+  alinanKayit: number;
+  tam: boolean;
+  neden?: string;
+};
+
+/** filterApprovedProducts (Ürün V2) — onaylı ilanların içerikleri ve çekimin tam olup olmadığı. */
+export async function tyOnayliIceriklerOzetli(barkod?: string, enFazla = 2000): Promise<{ icerikler: TyIcerik[]; cekim: TyCekimOzeti }> {
   const s = sinyal(45_000);
   const ara = async (alanAdi: 'barcode' | 'barcodes') => {
     const sonuc: TyIcerik[] = [];
-    for (let sayfa = 0; sayfa < 100 && sonuc.length < enFazla; sayfa++) {
+    const cekim: TyCekimOzeti = { cekilenSayfa: 0, alinanKayit: 0, tam: false };
+    let sayfa = 0;
+    for (; sayfa < 100 && sonuc.length < enFazla; sayfa++) {
       const y = nesne(await trendyolCagir((id) => `/product/sellers/${id}/products/approved`, 'Trendyol ilan bilgileri', s, {
         sorgu: { page: sayfa, size: 100, ...(barkod ? { [alanAdi]: barkod } : {}) },
       }));
       const icerik = dizi(y.content);
+      cekim.beklenenSayfa = tam(y.totalPages) ?? cekim.beklenenSayfa;
+      cekim.beklenenKayit = tam(y.totalElements) ?? cekim.beklenenKayit;
+      cekim.cekilenSayfa++;
+      cekim.alinanKayit += icerik.length;
       for (const c of icerik) sonuc.push(...icerikSatirlari(c));
-      if (!icerik.length || sayfa + 1 >= (tam(y.totalPages) ?? 0)) break;
+      const toplamSayfa = cekim.beklenenSayfa ?? 0;
+      if (!icerik.length) {
+        cekim.tam = sayfa + 1 >= toplamSayfa;
+        if (!cekim.tam) cekim.neden = `${sayfa + 1}. sayfa boş geldi; Trendyol ${toplamSayfa} sayfa bildirdi`;
+        break;
+      }
+      if (sayfa + 1 >= toplamSayfa) { cekim.tam = true; break; }
     }
-    return barkod ? sonuc.filter((x) => x.barkod === barkod) : sonuc;
+    if (!cekim.tam && !cekim.neden) {
+      cekim.neden = sonuc.length >= enFazla ? `En fazla ${enFazla} ilan okunabildi` : `Sayfa sınırına (${sayfa}) ulaşıldı`;
+    }
+    return { icerikler: barkod ? sonuc.filter((x) => x.barkod === barkod) : sonuc, cekim };
   };
   const ilk = await ara('barcode');
-  if (barkod && !ilk.length) return ara('barcodes').catch(() => ilk);
+  if (barkod && !ilk.icerikler.length) return ara('barcodes').catch(() => ilk);
   return ilk;
+}
+
+/** filterApprovedProducts (Ürün V2) — onaylı ilanların başlık, açıklama, görsel, marka, kategori ve özellikleri. */
+export async function tyOnayliIcerikler(barkod?: string, enFazla = 2000): Promise<TyIcerik[]> {
+  return (await tyOnayliIceriklerOzetli(barkod, enFazla)).icerikler;
 }
 
 /* ---------------- Buybox (aynı ürünü satan başka mağazalar) ---------------- */

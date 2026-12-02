@@ -12,10 +12,11 @@ interface Props {
   bilgi: FiyatBilgisi;
   boyut?: 'buyuk' | 'orta' | 'kucuk';
   vurgu?: boolean;
+  yatay?: boolean;
   /** Önizleme için; verilmezse panel ayarı kullanılır */
   sunum?: 'sade' | 'kampanya' | 'dengeli';
 }
-const { bilgi, boyut = 'orta', vurgu = false } = Astro.props;
+const { bilgi, boyut = 'orta', vurgu = false, yatay = false } = Astro.props;
 const sunum = Astro.props.sunum ?? Astro.locals.katalog?.site.fiyatSunumu ?? 'dengeli';
 const onceki = bilgi.onceki;
 const indirimli = onceki !== undefined && onceki > bilgi.fiyat;
@@ -24,7 +25,7 @@ const buyuk = boyut === 'buyuk';
 const vurgulu = vurgu && !indirimli;
 const yuzdeMetni = bilgi.yuzde ? `%${bilgi.yuzde} İndirim` : 'İndirim';
 ---
-<div class:list={['fiyat-kutu', `fiyat-kutu--${boyut}`, `fiyat-kutu--${sunum}`, { 'fiyat-kutu--indirimli': indirimli || bilgi.enDusuk, 'fiyat-kutu--vurgulu': vurgulu }]}>
+<div class:list={['fiyat-kutu', `fiyat-kutu--${boyut}`, `fiyat-kutu--${sunum}`, { 'fiyat-kutu--indirimli': indirimli || bilgi.enDusuk, 'fiyat-kutu--vurgulu': vurgulu, 'fiyat-kutu--yatay': yatay }]}>
   {indirimli && sunum === 'kampanya' && buyuk && (
     <div class="fiyat-kampanya-ust">
       <span class="fiyat-rozet-buyuk"><Ikon ad="trend" boyut={16} />{yuzdeMetni}</span>
@@ -69,4 +70,18 @@ const yuzdeMetni = bilgi.yuzde ? `%${bilgi.yuzde} İndirim` : 'İndirim';
   .fiyat--vurgulu { color: inherit; }
   .fiyat-kutu--buyuk .fiyat-vurgu { padding: 0; background: transparent; }
   .fiyat-kutu--buyuk .fiyat-vurgu__etiket { padding: 3px 8px; width: fit-content; border-radius: 5px; background: #fce9eb; }
+
+  .fiyat-kutu--yatay { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .fiyat-kutu--yatay > :is(.fiyat-satir, .fiyat-kampanya-ust) { display: contents; }
+  .fiyat-kutu--yatay .fiyat-satir > :is(.fiyat, .fiyat-vurgu) { order: -3; }
+  .fiyat-kutu--yatay .fiyat-onceki { flex-basis: auto; order: -2; }
+  .fiyat-kutu--yatay .fiyat-satir > .fiyat-eski { order: -2; }
+  .fiyat-kutu--yatay :is(.fiyat, .fiyat-eski, .fiyat-tasarruf) { white-space: nowrap; }
+  .fiyat-kutu--yatay.fiyat-kutu--buyuk .fiyat { font-size: clamp(1.75rem, 3vw, 2.25rem); line-height: 1.12; }
+  .fiyat-kutu--yatay .fiyat-eski { font-size: .9375rem; }
+  .fiyat-kutu--yatay .fiyat-rozet-buyuk { padding: 3px 7px; border-radius: 6px; font-size: .75rem; }
+  .fiyat-kutu--yatay .fiyat-tasarruf { font-size: .8125rem; }
+  .fiyat-kutu--yatay .fiyat-tasarruf--kampanya { padding: 0; background: none; color: var(--indirim); }
+  .fiyat-kutu--yatay .fiyat-endusuk { order: 1; }
+  .fiyat-kutu--yatay .fiyat-sepette { flex-basis: 100%; order: 2; padding-block: 4px; }
 </style>

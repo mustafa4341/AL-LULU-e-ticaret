@@ -48,10 +48,18 @@ if (Astro.request.method === 'POST') {
       if (!['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'))) {
         throw new DogrulamaHatasi(['Trendyol komisyonları canlı sunucuda (API anahtarları tanımlıyken) çekilir.']);
       }
-      const degisen = await tyKomisyonlariniGuncelle();
-      const mesaj = degisen.length
-        ? `${degisen.length} ürünün Trendyol komisyon oranı güncellendi.`
-        : 'Trendyol komisyon oranları kontrol edildi; tüm bağlı ürünlerin oranı güncel.';
+      const r = await tyKomisyonlariniGuncelle();
+      // Gerçek çekim sonucu (QA-01 P1-04): sıfır değişiklik ile eksik/boş çekim aynı mesajı vermez
+      const parcalar = [
+        `${r.incelenen} Trendyol ilanı incelendi`,
+        `${r.dogrulanan} bağlı ürünün oranı doğrulandı`,
+        r.eslesmeyen ? `${r.eslesmeyen} bağlı ürün listede bulunamadı (eski oranı korundu)` : '',
+        `${r.degisen.length} komisyon değişti`,
+      ].filter(Boolean);
+      if (r.tam === false) {
+        throw new DogrulamaHatasi([`Trendyol ilan listesi eksik geldi: ${r.cekim?.neden ?? 'sayfalar tamamlanmadı'}. ${parcalar.join(', ')}. Son başarılı tam çekim zamanı güncellenmedi; birkaç dakika sonra tekrar deneyin.`]);
+      }
+      const mesaj = parcalar.join(' · ') + '.';
       return Astro.redirect(`${yol}?gorunum=${donusGorunum}&ok=${encodeURIComponent(mesaj)}`, 303);
     }
 

@@ -9,6 +9,7 @@ import SSS from './SSS.astro';
 import FirsatSayaci from './FirsatSayaci.astro';
 import BirlikteAl from './BirlikteAl.astro';
 import UrunRozeti from './UrunRozeti.astro';
+import UrunDurumRozetleri from './UrunDurumRozetleri.astro';
 import FaydaBolumleri from './FaydaBolumleri.astro';
 import PisirmeSureleri from './PisirmeSureleri.astro';
 import SonCagri from './SonCagri.astro';
@@ -38,12 +39,11 @@ const ayniKategori = benzerAdaylar.filter((u) => u.kategoriler.some((id) => urun
 const marka = urun.marka.toLocaleLowerCase('tr');
 const ayniMarka = benzerAdaylar.filter((u) => u.marka.toLocaleLowerCase('tr') === marka);
 const benzerUrunler = [...new Set([...ayniKategori, ...ayniMarka])].slice(0, 4);
-const stokMetni = urun.stok <= 3 ? 'Stokta son ' + urun.stok + ' adet' : 'Stokta · hemen gönderime hazır';
 const soruUrl = k.whatsapp(`Merhaba, ${urun.marka} ${urun.kisaAd} hakkında bir sorum var.`);
 const stokHaberUrl = k.whatsapp(`${urun.kisaAd} stoğa girince haber verir misiniz?`);
 const gosterilenFiyat = bilgi.sepette?.fiyat ?? bilgi.fiyat;
 const hacim = urun.teknik.find(([e]) => e.toLocaleLowerCase('tr') === 'hacim')?.[1];
-const guvenSatiri = [...rozet.kucuk, ...(rozet.serit ? [rozet.serit] : [])].slice(0, 3);
+const guvenSatiri = rozet.kucuk.slice(0, 3);
 /* Ödeme/SMS gerçekten bağlıysa söz verilir (lib/altyapi.ts) */
 const odemeSatiri = [ODEME_BAGLI() ? 'PayTR ile kartlı ödeme' : '', SMS_BAGLI ? 'Sipariş takibi SMS ile' : 'Hesapsız sipariş takibi'].filter(Boolean).join(' · ');
 /* Teknik tablo telefonda uzun kalıyordu: ilk 6 satır açık, kalanı "Tüm teknik özellikler" altında */
@@ -152,9 +152,12 @@ const sssVerisi = urunSSS.length ? {
         )}
 
         <div class="urun-fiyat">
-          <Fiyat bilgi={bilgi} boyut="buyuk" vurgu={urun.id === k.anaSayfa.hero.urunId} />
+          <Fiyat bilgi={bilgi} boyut="buyuk" yatay vurgu={urun.id === k.anaSayfa.hero.urunId} />
           {bilgi.etiket && <span class="indirim-etiket">{bilgi.etiket}</span>}
-          <p class="urun-fiyat__alt">Vergiler dahil{rozet.serit && <> · <strong class="yesil">{rozet.serit}</strong></>}</p>
+          <div class="urun-fiyat__alt">
+            <span>Vergiler dahil</span>
+            {stokta && <UrunDurumRozetleri stok={rozet.stokSeridi} kargo={rozet.serit} />}
+          </div>
         </div>
 
         {oneriSet && oneriSetFiyati && (
@@ -182,8 +185,8 @@ const sssVerisi = urunSSS.length ? {
                 <Ikon ad="canta" boyut={20} /><span data-etiket>Sepete Ekle</span>
               </button>
             </div>
-            <p class:list={['stok', { 'stok--az': urun.stok <= 3 }]}>{stokMetni}</p>
-            <KargoSayaci />
+            {!rozet.stokSeridi && <p class="stok">Stokta · hemen gönderime hazır</p>}
+            <KargoSayaci urunFiyati={gosterilenFiyat} />
           </>
         ) : (
           <>

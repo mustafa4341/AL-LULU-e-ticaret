@@ -15,6 +15,7 @@ export interface AnaSayfaListeleri {
 }
 
 export const VITRIN_ADET = 4;
+export const VITRIN_URUN_ID = 'fissler-vitaquick-premium-6l';
 const IKINCIL_EN_AZ = 2;
 const onbellek = new WeakMap<Katalog, AnaSayfaListeleri>();
 
@@ -36,12 +37,13 @@ export function anaSayfaListeleri(k: Katalog): AnaSayfaListeleri {
   };
 
   const firsatlar = bolumler.includes('firsatlar') ? al(firsatAdaylari(k), 1) : [];
+  if (bolumler.includes('hero') && k.urunBul(VITRIN_URUN_ID)) gosterilen.add(VITRIN_URUN_ID);
 
   let oneCikanlar: Urun[] = [];
   let cokSatanlar: Urun[] = [];
   let butce: Urun[] = [];
   if (bolumler.includes('oneCikanlar')) {
-    const cok = k.cokSatanUrunler();
+    const cok = k.cokSatanUrunler().filter((u) => k.stoktaMi(u));
     const ucuz = k.butceUrunleri();
     // Kendi vitrinine girecek ürünleri "Öne çıkanlar" en sona bırakır; önce her kategoriden bir ürün
     const kendiVitrininde = new Set([...cok, ...ucuz].filter((u) => !gosterilen.has(u.id)).map((u) => u.id));

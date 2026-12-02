@@ -55,7 +55,7 @@ export function cekmeceAc(id: string, odak?: HTMLElement | null): void {
   if (!el || !perde) return;
   if (acik === el) return;
   if (acik) cekmeceKapat(true);
-  oncekiOdak = document.activeElement as HTMLElement;
+  else oncekiOdak = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   el.hidden = false;
   perde.hidden = false;
   void el.offsetWidth;

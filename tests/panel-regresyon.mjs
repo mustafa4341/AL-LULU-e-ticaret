@@ -108,6 +108,7 @@ try {
   await test('Faz 1.1: Finans ekranı net kâr ile Muhasebe Excel Aylık Özet birebir aynı olmalı (tek satış defteri)', async () => {
     const finans = finansMod.FinansSema.parse({
       belgeler: [], giderler: [], olaylar: [],
+      maliyetGecmisi: { 'fissler-vitaquick-buhar-aparati': [{ an: '2026-01-01T00:00:00Z', maliyet: 25000 }] },
       hbUrunler: { 'fissler-vitaquick-buhar-aparati': { kategori: 'elle', desi: 2, kdv: 20, maliyet: 25000, oranBp: 900 } },
       trendyol: [{ id: 'TY-11861062951', tarih: '2026-11-20', brut: 110000, indirim: 0, iade: 0, komisyon: 3190, hizmet: 1319, kargo: 11200, diger: 0, stopaj: 917, banka: 93374 }],
     });
@@ -136,6 +137,7 @@ try {
   await test('Faz 1.2: Trendyol hizmet bedeli KDV hariç hesaplanmalı ve HB kargo firması boşken sahte netKar dönmemeli', () => {
     const finans = finansMod.FinansSema.parse({
       belgeler: [], giderler: [], olaylar: [],
+      maliyetGecmisi: { 'fissler-vitaquick-buhar-aparati': [{ an: '2026-01-01T00:00:00Z', maliyet: 25000 }] },
       hbUrunler: { 'fissler-vitaquick-buhar-aparati': { kategori: 'elle', desi: 2, kdv: 20, maliyet: 25000, oranBp: 900 } },
       trendyol: [{ id: 'TY-11861062951', tarih: '2026-11-20', brut: 120000, indirim: 0, iade: 0, komisyon: 12000, hizmet: 1200, kargo: 12000, diger: 0 }],
     });
@@ -242,6 +244,8 @@ try {
         iletim: { durum: 'hata', mesaj: 'Trendyol fatura servisi zaman aşımı' },
         olusturma: '2026-11-25T12:00:00.000Z',
       }],
+      // Satış anı maliyeti kayıtlı (Veher e-Arşiv 24.11.2026: Buharda Pişirme Aparatı 22 cm, birim 250 TL KDV hariç)
+      maliyetGecmisi: { 'fissler-buhar-aparati-22': [{ an: '2026-11-24T00:00:00.000+03:00', maliyet: 25000, kaynak: 'alis' }] },
       hbUrunler: {
         'fissler-buhar-aparati-22': { kategori: 'elle', desi: 2, kdv: 20, maliyet: 25000, oranBp: 900 },
       },

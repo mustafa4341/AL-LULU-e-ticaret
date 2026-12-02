@@ -13,6 +13,7 @@
  *  - CommissionAgreementInvoice (komisyon mutabakat faturası) satış satırlarındaki komisyonun faturasıdır, tekrar sayılmaz.
  *  TyDiscount / TyCoupon (Trendyol bütçeli) bilerek çekilmez: satıcının hakedişini düşürmez.
  */
+import { createHash } from 'node:crypto';
 import { finansGunu, type TrendyolParcasi, type TrendyolSatiri } from './finans';
 
 type Ham = Record<string, unknown>;
@@ -35,6 +36,9 @@ const TR_TURLER: Record<string, string> = {
   'kısmi iade': 'ManualRefund', 'kısmi iade iptal': 'ManualRefundCancel',
   'hakediş pozitif düzeltme': 'SellerRevenuePositive', 'hakediş negatif düzeltme': 'SellerRevenueNegative',
   'komisyon pozitif düzeltme': 'CommissionPositive', 'komisyon negatif düzeltme': 'CommissionNegative',
+  'komisyon pozitif düzeltme iptal': 'CommissionPositiveCancel', 'komisyon negatif düzeltme iptal': 'CommissionNegativeCancel',
+  'hakediş pozitif düzeltme iptal': 'SellerRevenuePositiveCancel', 'hakediş negatif düzeltme iptal': 'SellerRevenueNegativeCancel',
+  'stopaj iadesi': 'StoppageRefund',
   'teslimat ücreti': 'DeliveryFee', 'teslimat ücreti iptal': 'DeliveryFeeCancel',
   'ödeme': 'PaymentOrder', 'stopaj': 'Stoppage', 'kesinti faturası': 'DeductionInvoices', 'kesinti faturaları': 'DeductionInvoices',
   'komisyon mutabakat faturası': 'CommissionAgreementInvoice', 'iade faturası': 'ReturnInvoice',
@@ -48,7 +52,12 @@ export function tyIslemTuru(ham: string): string {
 }
 const bosParca = (tarih: number, tur?: string): Parca => ({ tarih, tur, odenen: true, brut: 0, indirim: 0, iade: 0, komisyon: 0, hizmet: 0, kargo: 0, diger: 0, banka: 0, stopaj: 0 });
 
-export type TyEkstreOzeti = { satirlar: TrendyolSatiri[]; odenen: number; kayit: number; atlanan: number; turler: Record<string, number> };
+export type TyEkstreOzeti = {
+  satirlar: TrendyolSatiri[];
+  /** Kâra/hakedişe katılmayan ama silinmeyen hareketler: ödeme emri, mutabakat faturası, sınıflandırılamayan tür (QA-01 P0-06) */
+  bekleyen: Parca[];
+  odenen: number; kayit: number; atlanan: number; turler: Record<string, number>;
+};
 
 /**
  * Parçalardan sipariş satırı. Tutarlar işaretlidir: bir siparişte yalnız iade varsa (satışı daha önceki bir dönemde)
@@ -62,7 +71,7 @@ export function parcalardanSatir(id: string, parcalar: Record<string, Parca>): T
     id, tarih: finansGunu(Math.min(...p.map((x) => x.tarih))),
     brut: top('brut'), indirim: top('indirim'), iade: top('iade'), komisyon: top('komisyon'),
     hizmet: top('hizmet'), kargo: top('kargo'), diger: top('diger'),
-    ...(stopaj ? { stopaj: Math.max(0, stopaj) } : {}),
+    ...(stopaj ? { stopaj } : {}),
     // Bankaya geçen yalnız her işlemi için ödeme emri oluşmuş siparişte yazılır; diğerleri "beklenen" kalır.
     banka: p.length && p.every((x) => x.odenen) ? top('banka') : undefined,
     parcalar,
@@ -78,7 +87,7 @@ export function parcalardanSatir(id: string, parcalar: Record<string, Parca>): T
  */
 export function trendyolBirlestir(eski: TrendyolSatiri | undefined, yeni: TrendyolSatiri): TrendyolSatiri {
   if (!eski || !yeni.parcalar) return yeni;
-  const satisVar = Object.values(yeni.parcalar).some((x) => x.tur === 'Sale');
+  const satisVar = Object.values(yeni.parcalar).some((x) => x.tur === 'Sale' || x.tur === 'PayByLink');
   const taban: Record<string, Parca> = eski.parcalar ?? (satisVar ? {} : {
     _onceki: {
       tarih: Date.parse(eski.tarih + 'T12:00:00+03:00') || Date.now(), tur: 'onceki', odenen: eski.banka !== undefined,
@@ -89,56 +98,102 @@ export function trendyolBirlestir(eski: TrendyolSatiri | undefined, yeni: Trendy
   return parcalardanSatir(yeni.id, { ...taban, ...yeni.parcalar });
 }
 
+/**
+ * Borç ve alacak işareti API sütunlarından gelir. Gruba alınmaması gereken banka emri,
+ * mükerrer fatura özeti ve sınıflandırılmamış hareketlerin tutarı yalnız kaynakta saklanır.
+ */
 export function trendyolEkstreSatirlari(satislar: Ham[], diger: Ham[]): TyEkstreOzeti {
-  const siparisler = new Map<string, Record<string, Parca>>();
-  const turler: Record<string, number> = {};
+  const gruplar = new Map<string, Map<string, Parca>>();
+  const bekleyen = new Map<string, Parca>();
+  const odemeler = new Map<string, number>();
+  const turler: Record<string, number> = Object.create(null);
   let atlanan = 0;
-  for (const x of satislar) {
-    const tur = tyIslemTuru(yazi(x.transactionType) ?? '');
-    turler[tur] = (turler[tur] ?? 0) + 1;
-    const anahtar = yazi(x.orderNumber) ?? yazi(x.shipmentPackageId) ?? yazi(x.id);
-    const tarih = sayi(x.transactionDate);
-    if (!anahtar || !tarih) { atlanan++; continue; }
-    const borc = sayi(x.debt);
-    const alacak = sayi(x.credit);
-    const net = kurus(borc - alacak); // pozitif: satıcıdan düşen
-    const komisyon = kurus(Math.abs(sayi(x.commissionAmount)));
-    const hakedis = kurus(Math.abs(sayi(x.sellerRevenue)));
-    const parcalar = siparisler.get(anahtar) ?? {};
-    // İşlem kimliği yoksa tür + tarih + tutardan türetilir (aynı işlem tekrar gelince yine aynı anahtar)
-    const islemId = (yazi(x.id) ?? `${tur}-${tarih}-${borc}-${alacak}`).slice(0, 120);
-    const t = bosParca(tarih, tur.slice(0, 60));
-    t.odenen = Boolean(x.paymentOrderId);
-    if (tur === 'Sale') { t.brut = kurus(alacak - borc); t.komisyon = komisyon; t.banka = hakedis; }
-    else if (tur === 'Return') { t.iade = net; t.komisyon = -komisyon; t.banka = -hakedis; }
-    else if (tur.startsWith('ManualRefund')) t.iade = net;
-    else if (tur.startsWith('Discount') || tur.startsWith('Coupon')) t.indirim = net;
-    else if (tur.startsWith('DeliveryFee')) t.kargo = net;
-    else t.diger = net;
-    parcalar[islemId] = t;
-    siparisler.set(anahtar, parcalar);
-  }
-  const satirlar: TrendyolSatiri[] = [];
-  for (const [no, parcalar] of siparisler) satirlar.push(parcalardanSatir(('TY-' + no).slice(0, 100), parcalar));
-  let odenen = 0;
-  for (const x of diger) {
-    const tur = tyIslemTuru(yazi(x.transactionType) ?? '');
+  const isle = (x: Ham, servis: 'settlements' | 'otherfinancials') => {
+    const hamTur = (yazi(x.transactionType) ?? 'Bilinmiyor').slice(0, 120);
+    const tur = tyIslemTuru(hamTur);
     turler[tur] = (turler[tur] ?? 0) + 1;
     const tarih = sayi(x.transactionDate);
-    const id = yazi(x.id) ?? yazi(x.receiptId);
-    if (!tarih || !id) { atlanan++; continue; }
-    const net = sayi(x.debt) - sayi(x.credit);
-    if (tur === 'PaymentOrder') { odenen += Math.abs(kurus(net)); continue; }
-    if (tur !== 'DeductionInvoices' && tur !== 'Stoppage') continue;
-    const aciklama = (yazi(x.description) ?? '').toLocaleLowerCase('tr');
-    const tutar = Math.max(0, kurus(net));
-    if (!tutar) continue;
-    const alan = tur === 'Stoppage' ? 'stopaj' : /kargo|desi|gönderi|lojistik/.test(aciklama) ? 'kargo'
-      : /hizmet|platform|işlem/.test(aciklama) ? 'hizmet' : 'diger';
-    satirlar.push({
-      id: ('TY-K-' + id).slice(0, 100), tarih: finansGunu(tarih),
-      brut: 0, indirim: 0, iade: 0, komisyon: 0, hizmet: 0, kargo: 0, diger: 0, [alan]: tutar,
-    });
-  }
-  return { satirlar, odenen, kayit: satislar.length + diger.length, atlanan, turler };
+    if (!Number.isSafeInteger(tarih) || tarih <= 0 || !Number.isFinite(new Date(tarih).getTime())) { atlanan++; return; }
+    const siparisNo = yazi(x.orderNumber)?.slice(0, 100);
+    const paketNo = yazi(x.shipmentPackageId)?.slice(0, 100);
+    const faturaNo = yazi(x.invoiceNumber ?? x.invoiceNo)?.slice(0, 100);
+    const odemeEmriId = yazi(x.paymentOrderId)?.slice(0, 100);
+    const paraBirimi = yazi(x.currency ?? x.currencyCode)?.slice(0, 12);
+    const borc = kurus(sayi(x.debt));
+    const alacak = kurus(sayi(x.credit));
+    const net = borc - alacak;
+    const id = (yazi(x.id) ?? yazi(x.receiptId) ?? 'kaynak-' + createHash('sha256')
+      .update(JSON.stringify([hamTur, tarih, siparisNo, paketNo, faturaNo, borc, alacak, x.description])).digest('hex')).slice(0, 120);
+    const p = bosParca(tarih, tur.slice(0, 60));
+    p.odenen = Boolean(odemeEmriId);
+    p.kaynak = {
+      id, servis, hamTur, borc, alacak, paraBirimi, siparisNo, paketNo, faturaNo, odemeEmriId,
+      vergi: x.vatAmount == null ? undefined : kurus(sayi(x.vatAmount)),
+      duzeltmeId: yazi(x.originalTransactionId)?.slice(0, 120),
+      kalemId: yazi(x.orderLineId ?? x.lineItemId)?.slice(0, 100),
+      adet: Number.isSafeInteger(sayi(x.quantity)) && sayi(x.quantity) > 0 ? sayi(x.quantity) : undefined,
+      durum: 'islendi',
+    };
+    if (paraBirimi && !['TRY', 'TL', '949'].includes(paraBirimi.toUpperCase())) {
+      p.kaynak.durum = 'siniflandirilmadi';
+    } else if (tur === 'PaymentOrder') {
+      // Bankaya ödenen tutar (yön API'de borç ya da alacak gelebilir; ödeme tutarı mutlak değerdir). Aynı emir bir kez sayılır.
+      odemeler.set(odemeEmriId ?? id, Math.abs(net));
+      p.kaynak.durum = 'mutabakat';
+    } else if (tur === 'Sale' || tur === 'PayByLink' || tur === 'Return') {
+      const komisyon = kurus(sayi(x.commissionAmount));
+      const hakedis = kurus(sayi(x.sellerRevenue));
+      // API'nin eski pozitif komisyon biçimi ile işaretli biçimi aynı işlem yönünde saklanır.
+      if (tur === 'Return') {
+        p.iade = net;
+        p.komisyon = komisyon <= 0 ? komisyon : -komisyon;
+        p.banka = hakedis <= 0 ? hakedis : -hakedis;
+      } else {
+        p.brut = -net;
+        p.komisyon = komisyon >= 0 ? komisyon : -komisyon;
+        p.banka = hakedis;
+      }
+    } else if (tur === 'ManualRefund' || tur === 'ManualRefundCancel') {
+      p.iade = net;
+    } else if (['Discount', 'DiscountCancel', 'Coupon', 'CouponCancel'].includes(tur)) {
+      p.indirim = net;
+    } else if (tur.startsWith('Commission') && tur !== 'CommissionAgreementInvoice') {
+      p.komisyon = net;
+    } else if (tur === 'DeliveryFee' || tur === 'DeliveryFeeCancel') {
+      p.kargo = net;
+    } else if (tur === 'Stoppage' || tur === 'StoppageRefund') {
+      p.stopaj = net;
+    } else if (tur === 'DeductionInvoices') {
+      const aciklama = (yazi(x.description) ?? '').toLocaleLowerCase('tr');
+      if (/kargo|desi|gönderi|lojistik/.test(aciklama)) p.kargo = net;
+      else if (/hizmet|platform|işlem/.test(aciklama)) p.hizmet = net;
+      else p.diger = net;
+    } else if (/^(Provision|SellerRevenue)(Positive|Negative)(Cancel)?$/.test(tur)) {
+      p.diger = net;
+    } else if (['CommissionAgreementInvoice', 'ReturnInvoice', 'TyDiscount', 'TyDiscountCancel', 'TyCoupon', 'TyCouponCancel'].includes(tur)) {
+      p.kaynak.durum = 'mutabakat';
+    } else {
+      p.kaynak.durum = 'siniflandirilmadi';
+    }
+
+    if (p.kaynak.durum !== 'islendi') {
+      // Silinmez, tutarı kâra/hakedişe girmez; Finans › Trendyol'da "mutabakat / sınıflandırma bekleyen" olarak listelenir
+      bekleyen.set(id, p);
+      return;
+    }
+    // Sipariş numarası taşıyan geç kesinti (kargo/hizmet faturası, komisyon düzeltmesi) siparişin satırına bağlanır (QA-01 P1-01)
+    const no = siparisNo ? 'TY-' + siparisNo : 'TY-K-' + id;
+    const grupId = no.slice(0, 100);
+    const parcalar = gruplar.get(grupId) ?? new Map<string, Parca>();
+    const parcaId = servis === 'otherfinancials' ? ('diger:' + id).slice(0, 120) : id;
+    parcalar.set(parcaId, p);
+    gruplar.set(grupId, parcalar);
+  };
+  for (const x of satislar) isle(x, 'settlements');
+  for (const x of diger) isle(x, 'otherfinancials');
+  const satirlar = [...gruplar].map(([id, parcalar]) => parcalardanSatir(id, Object.fromEntries(parcalar)));
+  return {
+    satirlar, bekleyen: [...bekleyen.values()], odenen: [...odemeler.values()].reduce((toplam, tutar) => toplam + tutar, 0),
+    kayit: satislar.length + diger.length, atlanan, turler,
+  };
 }

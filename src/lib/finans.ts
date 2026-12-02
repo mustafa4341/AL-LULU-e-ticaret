@@ -50,6 +50,12 @@ const gider = z.object({
   ek: dosya.optional(), olusturma: z.string(),
   /** Tutarın içindeki indirilebilir KDV (kuruş). Boşsa gider KDV'siz/belgesiz sayılır; KDV otomatik ayrıştırılmaz. */
   kdv: k.optional(),
+  kdvOrani: z.number().int().min(0).max(20).optional(),
+  /**
+   * Gerçekleşen reklam harcaması önceden yüklenen reklam bakiyesinden düştüyse "reklam-bakiyesi": gider olur ama
+   * nakit çıkışı sayılmaz (para yüklemede çıkmıştı). Boşsa giderin ödemesi o gün nakit/banka ile yapılmıştır (QA-01 P0-08).
+   */
+  odeme: z.enum(['nakit', 'reklam-bakiyesi']).optional(),
 });
 /** PDF yazı tipi/şablon sürümü; eski sürümle (kutucuklu font) üretilmiş belgeler okunduğunda aynı numarayla yenilenir */
 export const BELGE_SABLON_SURUMU = 2;
@@ -87,12 +93,21 @@ const ki = z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000);
 const trendyolParca = z.object({
   tarih: z.number().int().nonnegative(), tur: z.string().max(60).optional(), odenen: z.boolean(),
   brut: ki, indirim: ki, iade: ki, komisyon: ki, hizmet: ki, kargo: ki, diger: ki, banka: ki, stopaj: ki.default(0),
+  kaynak: z.object({
+    id: z.string().max(120), servis: z.enum(['settlements', 'otherfinancials']), hamTur: z.string().max(120),
+    borc: ki, alacak: ki, paraBirimi: z.string().max(12).optional(), vergi: ki.optional(),
+    siparisNo: z.string().max(100).optional(), paketNo: z.string().max(100).optional(),
+    faturaNo: z.string().max(100).optional(), odemeEmriId: z.string().max(100).optional(),
+    duzeltmeId: z.string().max(120).optional(), kalemId: z.string().max(100).optional(),
+    adet: z.number().int().positive().optional(),
+    durum: z.enum(['islendi', 'mutabakat', 'siniflandirilmadi']),
+  }).optional(),
 });
 const trendyol = z.object({
   id: z.string().min(1).max(100), tarih, brut: ki, indirim: ki, iade: ki, komisyon: ki,
   hizmet: ki, kargo: ki, diger: ki, banka: ki.optional(),
   /** %1 e-ticaret stopajı: hakedişten düşülür ama gider değildir (gelir/kurumlar vergisinden mahsup edilir) */
-  stopaj: k.optional(),
+  stopaj: ki.optional(),
   /** API'den gelen satırlarda işlem kimliğine göre parçalar (sonraki çekimler eski satışı silmeden birleşir) */
   parcalar: z.record(z.string().max(120), trendyolParca).optional(),
 });
@@ -134,6 +149,11 @@ const faturaKaydi = z.object({
   kanalLink: z.string().max(1000).optional(),
   /** Kanaldan dosya indirmenin son denendiği an (tekrar denemeyi seyreltmek için) */
   kanalDeneme: z.string().optional(),
+  /** Numara düzeltme / iptal izi (QA-01 P2-03): eski ve yeni değer, neden, kim, ne zaman. Kayıt silinmez, üstüne yazılmaz. */
+  duzeltmeler: z.array(z.object({
+    tarih: z.string(), alan: z.enum(['no', 'iptal']), eski: z.string().max(60), yeni: z.string().max(60),
+    neden: z.string().max(300), kaydeden: z.string().max(60).optional(),
+  })).default([]),
 });
 export type FaturaKaydi = z.infer<typeof faturaKaydi>;
 export const faturaKaydiSema = faturaKaydi;
@@ -148,7 +168,8 @@ export const HbUrunAyarSema = z.object({
   kategori: z.string().max(40),
   /** Kategori "elle" ise ya da panelde farklı oran görünüyorsa */
   oranBp: z.number().int().min(0).max(5000).optional(),
-  desi: z.number().min(0).max(4500),
+  /** Ürün desisi girilmemişse undefined kalır; sessizce 3 desi varsayılmaz (QA-01 P1-07) */
+  desi: z.number().min(0).max(4500).optional(),
   maliyet: k.optional(),
   kdv: z.number().int().min(0).max(20),
   /** Komisyon oranının kaynağı: Hepsiburada API'sinden (Komisyon Bilgisi Sorgulama) ya da satıcı panelinden elle */
@@ -212,6 +233,11 @@ export const OnMuhasebeAyarSema = z.object({
   posSabit: k.default(0),
   /** Kâr hedefi (marj, baz puan) — altına düşen ürün uyarısı */
   hedefMarjBp: z.number().int().min(0).max(9000).default(1000),
+  /** Kanal bazlı varsayılan kargo firmaları (boşsa hbAyar.kargoFirmasi veya web'de aras yedeklenir; QA-01 P1-07) */
+  webKargoFirmasi: z.string().max(40).optional(),
+  tyKargoFirmasi: z.string().max(40).optional(),
+  /** Sistem öncesi dönemden devreden başlangıç KDV'si (kuruş; QA-01 P1-10) */
+  devredenKdvBaslangic: k.default(0),
 });
 export type Tedarikci = z.infer<typeof TedarikciSema>;
 export type AlisKalemi = z.infer<typeof AlisKalemiSema>;
@@ -222,7 +248,10 @@ export type GunKapanisi = z.infer<typeof GunKapanisiSema>;
 export type OnMuhasebeAyar = z.infer<typeof OnMuhasebeAyarSema>;
 
 export const FinansSema = z.object({
-  belgeler: z.array(belge), giderler: z.array(gider), trendyol: z.array(trendyol), olaylar: z.array(olay),
+  belgeler: z.array(belge), giderler: z.array(gider).transform((giderler) => giderler.map((g) => {
+    if (g.kdv !== undefined || !g.kdvOrani) return g;
+    return { ...g, kdv: g.tutar - Math.round((g.tutar * 100) / (100 + g.kdvOrani)) };
+  })), trendyol: z.array(trendyol), olaylar: z.array(olay),
   hepsiburada: z.array(hbKayit).default([]),
   hbPerformans: z.array(hbPerformans).default([]),
   hbSonCekim: z.object({ tarih: z.string(), bas: z.string(), son: z.string(), kayit: z.number().int(), performans: z.number().int() }).optional(),
@@ -236,7 +265,26 @@ export const FinansSema = z.object({
    * Ürün alış maliyeti geçmişi (KDV hariç kuruş). Her kayıt "bu andan itibaren geçerli" maliyettir; null = maliyet silindi.
    * Satışın kârı satış anındaki maliyetle hesaplanır: bugün maliyet değişse geçmiş satışların kârı değişmez.
    */
-  maliyetGecmisi: z.record(z.string(), z.array(z.object({ an: z.string(), maliyet: k.nullable() })).max(500)).default({}),
+  maliyetGecmisi: z.record(z.string(), z.array(z.object({
+    an: z.string(), maliyet: k.nullable(), oncekiMaliyet: k.nullable().optional(),
+    /** elle: panelden girildi · alis: alış faturasından · duzeltme: geçmişe dönük, gerekçeli geçerlilik düzeltmesi */
+    kaynak: z.enum(['elle', 'alis', 'duzeltme']).optional(), belgeId: z.string().uuid().optional(),
+    /** Geçmişe dönük düzeltmenin gerekçesi (fatura no, sahibin beyanı…) ve kaydın gerçekten yazıldığı an */
+    gerekce: z.string().max(300).optional(), kayitAni: z.string().optional(), kaydeden: z.string().max(60).optional(),
+  }))).default({}),
+  /**
+   * Hepsiburada ürün komisyon oranı geçmişi (baz puan). Her kayıt "bu andan itibaren geçerli" orandır; null = oran silindi.
+   * Ekstresi gelmemiş eski bir HB satışı, satış anındaki kayıtlı oranla hesaplanır; güncel oran geçmişe uygulanmaz (QA-01 P0-02).
+   */
+  komisyonGecmisi: z.record(z.string(), z.array(z.object({
+    an: z.string(), oranBp: z.number().int().min(0).max(5000).nullable(), kaynak: z.enum(['elle', 'hepsiburada', 'kategori']).optional(),
+  }))).default({}),
+  giderIslemleri: z.record(z.string().uuid(), z.object({ ozet: z.string().length(64), sonuc: gider })).default({}),
+  /**
+   * Trendyol cari hareketlerinden kâra/hakedişe katılmayanlar (ödeme emri, komisyon mutabakat faturası, TY bütçeli indirim)
+   * ve türü tanınmayanlar. Kaynak kimliğiyle saklanır; sessizce silinmez (QA-01 P0-06).
+   */
+  trendyolBekleyen: z.record(z.string().max(120), trendyolParca).default({}),
   tedarikciler: z.array(TedarikciSema).default([]),
   alisFaturalari: z.array(AlisFaturasiSema).default([]),
   tedarikciOdemeleri: z.array(TedarikciOdemesiSema).default([]),
@@ -245,24 +293,48 @@ export const FinansSema = z.object({
   onMuhasebe: bosIseVarsayilan(OnMuhasebeAyarSema),
 });
 export type Finans = z.infer<typeof FinansSema>;
-/** Geçmişin "en baştan beri" kaydının anı (ilk maliyet değişikliğinden önceki tüm satışları kapsar) */
-export const MALIYET_BASLANGICI = '2000-01-01T00:00:00.000Z';
-export type MaliyetSonucu = { maliyet?: number; kaynak: 'satis-ani' | 'guncel' | 'eksik' };
 /**
- * Ürünün verilen andaki (satış anındaki) KDV hariç birim alış maliyeti.
- * Geçmiş kaydı varsa o andaki değer ("satis-ani"); yoksa şu anki kayıtlı maliyet ("guncel"; ilk değişiklikte geçmişe sabitlenir).
+ * Eski sürümlerin (≤ fba1a2e) ilk maliyet değişikliğinde, belge olmadan "en baştan beri geçerli" diye yazdığı tarih.
+ * Bu kayıtlar kanıt sayılmaz: satış kârına girmez, yalnız "doğrulanmamış eski maliyet" önerisi olarak gösterilir.
  */
-export function maliyetBul(f: Pick<Finans, 'hbUrunler' | 'maliyetGecmisi'>, urunId: string | undefined, anMs: number): MaliyetSonucu {
-  if (!urunId) return { kaynak: 'eksik' };
-  const g = f.maliyetGecmisi?.[urunId];
-  if (g?.length) {
-    let secilen: number | null | undefined;
-    for (const x of g) if (Date.parse(x.an) <= anMs) secilen = x.maliyet;
-    if (secilen === undefined) secilen = g[0]!.maliyet;
-    return secilen === null ? { kaynak: 'eksik' } : { maliyet: secilen, kaynak: 'satis-ani' };
+export const ESKI_MALIYET_BASLANGICI = '2000-01-01T00:00:00.000Z';
+export type MaliyetSonucu = { maliyet?: number; kaynak: 'satis-ani' | 'eksik' };
+
+/**
+ * Satış anına kadar geçerli olduğu KAYITLI son birim maliyet (KDV hariç kuruş).
+ * Tarihçe yoksa güncel maliyet geçmişe uygulanmaz (QA-01 P0-01): sonuç "eksik", kâr gösterilmez.
+ * Geçmiş satışın maliyeti yalnız gerekçeli geçerlilik düzeltmesiyle (kaynak "duzeltme") tamamlanır.
+ */
+export function maliyetBul(f: Pick<Finans, 'maliyetGecmisi'>, urunId: string | undefined, anMs: number): MaliyetSonucu {
+  if (!urunId || !Number.isFinite(anMs)) return { kaynak: 'eksik' };
+  let tutar: number | null | undefined;
+  let etkiliAn = -Infinity;
+  for (const satir of f.maliyetGecmisi[urunId] ?? []) {
+    const an = Date.parse(satir.an);
+    if (satir.an !== ESKI_MALIYET_BASLANGICI && an <= anMs && an >= etkiliAn) {
+      etkiliAn = an;
+      tutar = satir.maliyet;
+    }
   }
-  const m = f.hbUrunler[urunId]?.maliyet;
-  return m === undefined ? { kaynak: 'eksik' } : { maliyet: m, kaynak: 'guncel' };
+  return tutar == null ? { kaynak: 'eksik' } : { maliyet: tutar, kaynak: 'satis-ani' };
+}
+
+/**
+ * Hepsiburada satışının satış anındaki kayıtlı komisyon oranı (baz puan). Kayıt yoksa undefined:
+ * güncel oran eski satışa uygulanmaz; ekstre (mpfinance) gelince gerçek komisyon kullanılır.
+ */
+export function hbKomisyonBul(f: Pick<Finans, 'komisyonGecmisi'>, urunId: string | undefined, anMs: number): number | undefined {
+  if (!urunId || !Number.isFinite(anMs)) return undefined;
+  let oran: number | null | undefined;
+  let etkiliAn = -Infinity;
+  for (const satir of f.komisyonGecmisi[urunId] ?? []) {
+    const an = Date.parse(satir.an);
+    if (satir.an !== ESKI_MALIYET_BASLANGICI && an <= anMs && an >= etkiliAn) {
+      etkiliAn = an;
+      oran = satir.oranBp;
+    }
+  }
+  return oran ?? undefined;
 }
 
 export type Gider = z.infer<typeof gider>;

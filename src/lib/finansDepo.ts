@@ -3,7 +3,8 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { cakismaHatasi, magazaOku, siparisleriOku, supabaseIstemci, VERI_KOKU } from './depo';
-import { AlisFaturasiSema, GunKapanisiSema, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, MALIYET_BASLANGICI, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolSatiri } from './finans';
+import { AlisFaturasiSema, GunKapanisiSema, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, maliyetBul } from './finans';
+import { hbKategori } from './hepsiburadaTarife';
 import { logoDataUri, svgdenPdf, svgdenPng } from './finansPdf';
 import { A4, siparisBelgesiSvg, type SaticiBilgisi } from './belgeSablon';
 import type { Siparis } from './sema';
@@ -73,17 +74,8 @@ async function kosulluYaz(bulutYol: string, buf: Buffer, eskiOzet: string | null
   });
   if (!error) return md5(b64);
   if (cakismaHatasi(error)) throw new FinansCakismasi();
-  if (error.code !== 'PGRST202') throw new Error(`Supabase finans kayıt hatası: ${error.message}`);
-  // Veritabanı fonksiyonu henüz kurulmamış (migration 20261124120000): yazmadan hemen önce yeniden okuyup karşılaştır.
-  const simdiki = await bulutHamOku(bulutYol);
-  if ((simdiki ? md5(simdiki) : null) !== eskiOzet) throw new FinansCakismasi();
-  const satir = { yol: bulutYol, icerik_turu: 'application/json', boyut: Math.max(1, buf.length), veri_base64: b64, aktif: true };
-  const sonuc = eskiOzet === null
-    ? await sb.from('medya_dosyalari').insert(satir)
-    : await sb.from('medya_dosyalari').update(satir).eq('yol', bulutYol);
-  if (sonuc.error?.code === '23505') throw new FinansCakismasi();
-  if (sonuc.error) throw new Error(`Supabase finans kayıt hatası: ${sonuc.error.message}`);
-  return md5(b64);
+  if (error.code === 'PGRST202') throw new Error('Finans kayıtları kaydedilemedi. Atomik finans kayıt işlevi veritabanında kurulmalı.');
+  throw new Error('Supabase finans kaydı başarısız. Yeniden deneyin.');
 }
 
 async function bulutYaz(bulutYol: string, veri: string | Buffer, icerikTuru: string): Promise<void> {
@@ -117,9 +109,7 @@ export async function finansOku(): Promise<Finans> {
   try {
     const metin = await fs.readFile(kayit, 'utf8');
     const f = FinansSema.parse(JSON.parse(metin));
-    let ozet: string | null = null;
-    if (supabaseIstemci()) ozet = await kosulluYaz(BULUT_KAYIT, Buffer.from(metin, 'utf8'), null).catch(() => null);
-    kaynakOzeti.set(f, ozet);
+    kaynakOzeti.set(f, null);
     return f;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Finans kayıtları şu anda okunamadı.');
@@ -153,7 +143,8 @@ async function kaydet(f: Finans) {
     kaynakOzeti.set(f, await kosulluYaz(BULUT_KAYIT, Buffer.from(metin, 'utf8'), eski));
   }
   // Yerel kopya yalnız bu bilgisayarda (Vercel'in geçici diskindeki eski bir kopyaya hiç güvenilmez)
-  if (!process.env.VERCEL) await yaz(kayit, metin).catch(() => undefined);
+  if (!supabaseIstemci()) await yaz(kayit, metin);
+  else if (!process.env.VERCEL) await yaz(kayit, metin).catch(() => undefined);
 }
 const yol = (klasor: string, id: string) => path.join(klasor, id);
 const idGecerli = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -287,8 +278,10 @@ export function giderGuncelle(id: string, girdi: Omit<Gider, 'id' | 'olusturma' 
     const f = await finansOku();
     const g = f.giderler.find((x) => x.id === id);
     if (!g) throw new Error('Gider bulunamadı.');
-    Object.assign(g, giderSema.pick({ tarih: true, tutar: true, kategori: true, not: true, kdv: true }).parse(girdi));
+    Object.assign(g, giderSema.pick({ tarih: true, tutar: true, kategori: true, not: true, kdv: true, odeme: true }).parse(girdi));
     if (girdi.kdv === undefined) delete g.kdv;
+    if (girdi.odeme === undefined) delete g.odeme;
+    delete g.kdvOrani;
     f.olaylar.push({ tarih: simdi(), islem: 'gider-duzenlendi:' + id });
     await kaydet(f);
     return g;
@@ -330,26 +323,34 @@ export async function belgeOku(id: string) {
   }
   return veri ? { kayit: b, veri } : undefined;
 }
-export function giderEkle(girdi: Omit<Gider, 'id' | 'olusturma' | 'ek'>, dosya?: File) {
+export async function giderEkle(girdi: Omit<Gider, 'id' | 'olusturma' | 'ek'>, dosya: File | undefined, islemAnahtari: string) {
+  if (!idGecerli(islemAnahtari)) throw new Error('Gider işlem anahtarı geçersiz. Formu yeniden açın.');
+  const id = randomUUID();
+  const gider = giderSema.parse({ ...girdi, id, olusturma: simdi() });
+  if (dosya && dosya.size > EK_SINIRI_MB * 1024 * 1024) throw new Error('Dosya en fazla 4 MB olabilir.');
+  const ozet = createHash('sha256').update(JSON.stringify({
+    tarih: gider.tarih, tutar: gider.tutar, kategori: gider.kategori, not: gider.not, kdv: gider.kdv ?? null, odeme: gider.odeme ?? null,
+    dosya: dosya?.size ? [dosya.name, dosya.type, createHash('sha256').update(Buffer.from(await dosya.arrayBuffer())).digest('hex')] : null,
+  })).digest('hex');
   return sirala(async () => {
     const f = await finansOku();
-    const id = randomUUID();
-    const gider = giderSema.parse({ ...girdi, id, olusturma: simdi() });
+    const onceki = f.giderIslemleri[islemAnahtari];
+    if (onceki) {
+      if (onceki.ozet !== ozet) throw new Error('Bu işlem anahtarı başka bir giderle kullanılmış. Yeni gider formu açın.');
+      return onceki.sonuc;
+    }
     if (dosya?.size) {
       const { veri, tur } = await ekHazirla(dosya);
       const ad = tur === 'image/jpeg' && !/\.jpe?g$/i.test(dosya.name) ? dosya.name.replace(/\.[^.]+$/, '') + '.jpg' : dosya.name;
       gider.ek = { ad: ad.slice(0, 120), boyut: veri.length, tur };
       await bulutYaz(bulutGiderEki(id), veri, tur);
-      await yaz(yol(giderDosyalari, id), veri).catch(() => undefined);
+      if (supabaseIstemci()) await yaz(yol(giderDosyalari, id), veri).catch(() => undefined);
+      else await yaz(yol(giderDosyalari, id), veri);
     }
     f.giderler.unshift(gider);
+    f.giderIslemleri[islemAnahtari] = { ozet, sonuc: gider };
     f.olaylar.push({ tarih: gider.olusturma, islem: 'gider-eklendi:' + id });
-    try {
-      await kaydet(f);
-    } catch (err) {
-      if (gider.ek) await fs.unlink(yol(giderDosyalari, id)).catch(() => undefined);
-      throw err;
-    }
+    await kaydet(f);
     return gider;
   });
 }
@@ -364,12 +365,22 @@ export async function giderEki(id: string) {
   }
   return veri ? { ...gider.ek, veri } : undefined;
 }
-export function trendyolKaydet(satirlar: TrendyolSatiri[]) {
+export function trendyolKaydet(satirlar: TrendyolSatiri[], bekleyen: TrendyolParcasi[] = []) {
   return sirala(async () => {
     const f = await finansOku();
+    for (const p of bekleyen) if (p.kaynak) f.trendyolBekleyen[p.kaynak.id] = p;
     const tablo = new Map(f.trendyol.map((s) => [s.id, s]));
     // API satırları işlem kimliğiyle birleşir: yalnız iade içeren yeni çekim eski satışı silmez (denetim AUD-003)
-    for (const kayit of satirlar) tablo.set(kayit.id, trendyolBirlestir(tablo.get(kayit.id), kayit));
+    for (const kayit of satirlar) {
+      for (const hareket of Object.values(kayit.parcalar ?? {})) {
+        const kaynak = hareket.kaynak;
+        if (kaynak?.servis !== 'otherfinancials' || kaynak.durum !== 'islendi') continue;
+        if (kaynak.siparisNo && kayit.id === ('TY-' + kaynak.siparisNo).slice(0, 100)) {
+          tablo.delete(('TY-K-' + kaynak.id).slice(0, 100));
+        }
+      }
+      tablo.set(kayit.id, trendyolBirlestir(tablo.get(kayit.id), kayit));
+    }
     f.trendyol = [...tablo.values()].sort((a, b) => b.tarih.localeCompare(a.tarih));
     f.olaylar.push({ tarih: simdi(), islem: 'trendyol-ice-aktar:' + satirlar.length });
     await kaydet(f);
@@ -399,30 +410,53 @@ export function hbAyarKaydet(ayar: HbAyar) {
     await kaydet(f);
   });
 }
+/** Ürünün o an geçerli Hepsiburada komisyon oranı (elle girilen veya kategori tarifesi; baz puan). */
+export const etkinHbOran = (a?: HbUrunAyar) =>
+  !a ? undefined : a.kategori === 'elle' ? a.oranBp : (a.oranBp ?? hbKategori(a.kategori)?.oranBp);
+
 /**
- * Alış maliyeti değişen ürünlerin geçmişine "bu andan itibaren" kaydı ekler. İlk değişiklikte eski maliyet
- * başlangıç kaydı olarak yazılır; böylece o güne kadarki satışlar eski maliyetle kalır (satış anı sabitlemesi).
+ * Maliyet ve HB komisyon değişiklikleri yalnız kayıt anından itibaren etkili olur (QA-01 P0-01/P0-02):
+ * eski değer geriye "en baştan beri" diye yazılmaz; geçmiş satış ancak gerekçeli düzeltmeyle tamamlanır.
  */
-function maliyetGecmisiniIsle(f: Finans, eski: Record<string, number | undefined>) {
+export function gecmisleriIsle(
+  f: Finans,
+  eskiMaliyet: Record<string, number | undefined>,
+  eskiOran: Record<string, number | undefined>,
+  belgeId?: string,
+) {
   const an = simdi();
-  const idler = new Set([...Object.keys(eski), ...Object.keys(f.hbUrunler)]);
-  for (const id of idler) {
-    const once = eski[id];
+  for (const id of Object.keys(eskiMaliyet)) {
+    const once = eskiMaliyet[id];
     const sonra = f.hbUrunler[id]?.maliyet;
     if (once === sonra) continue;
-    const g = (f.maliyetGecmisi[id] ??= []);
-    if (!g.length && once !== undefined) g.push({ an: MALIYET_BASLANGICI, maliyet: once });
-    g.push({ an, maliyet: sonra ?? null });
-    if (g.length > 500) g.splice(1, g.length - 500);
+    (f.maliyetGecmisi[id] ??= []).push({
+      an, maliyet: sonra ?? null, oncekiMaliyet: once ?? null,
+      kaynak: belgeId ? 'alis' : 'elle', ...(belgeId ? { belgeId } : {}),
+    });
+  }
+  for (const id of Object.keys(eskiOran)) {
+    const a = f.hbUrunler[id];
+    const sonra = etkinHbOran(a);
+    const kayitli = f.komisyonGecmisi[id]?.at(-1)?.oranBp ?? undefined;
+    // İlk kez görülen oran da kayda geçer: o andan sonraki satışlar bu oranla hesaplanır
+    if (kayitli === sonra) continue;
+    (f.komisyonGecmisi[id] ??= []).push({
+      an, oranBp: sonra ?? null,
+      kaynak: a?.oranKaynak === 'hepsiburada' ? 'hepsiburada' : a?.kategori === 'elle' ? 'elle' : 'kategori',
+    });
   }
 }
+const maliyetGecmisiniIsle = (f: Finans, eski: Record<string, number | undefined>, belgeId?: string) =>
+  gecmisleriIsle(f, eski, {}, belgeId);
+
 export function hbUrunKaydet(urunId: string, ayar: HbUrunAyar) {
   if (!/^[a-z0-9-]{1,80}$/.test(urunId)) throw new Error('Ürün bulunamadı.');
   return sirala(async () => {
     const f = await finansOku();
     const eski = { [urunId]: f.hbUrunler[urunId]?.maliyet };
+    const eskiOran = { [urunId]: etkinHbOran(f.hbUrunler[urunId]) };
     f.hbUrunler[urunId] = HbUrunAyarSema.parse(ayar);
-    maliyetGecmisiniIsle(f, eski);
+    gecmisleriIsle(f, eski, eskiOran);
     await kaydet(f);
   });
 }
@@ -431,10 +465,47 @@ export function hbUrunKaydet(urunId: string, ayar: HbUrunAyar) {
 export function hbUrunleriGuncelle(degistir: (h: Record<string, HbUrunAyar>) => void) {
   return sirala(async () => {
     const f = await finansOku();
-    const eski = Object.fromEntries(Object.entries(f.hbUrunler).map(([id, a]) => [id, a.maliyet]));
+    const eski: Record<string, number | undefined> = Object.fromEntries(Object.entries(f.hbUrunler).map(([id, a]) => [id, a.maliyet]));
+    const eskiOran: Record<string, number | undefined> = Object.fromEntries(Object.entries(f.hbUrunler).map(([id, a]) => [id, etkinHbOran(a)]));
     degistir(f.hbUrunler);
-    for (const [id, a] of Object.entries(f.hbUrunler)) f.hbUrunler[id] = HbUrunAyarSema.parse(a);
-    maliyetGecmisiniIsle(f, eski);
+    for (const [id, a] of Object.entries(f.hbUrunler)) {
+      f.hbUrunler[id] = HbUrunAyarSema.parse(a);
+      if (!(id in eski)) { eski[id] = undefined; eskiOran[id] = undefined; }
+    }
+    gecmisleriIsle(f, eski, eskiOran);
+    await kaydet(f);
+  });
+}
+
+/** İstanbul günü başlangıcı (00:00, UTC+3) ISO anı */
+const gunBasi = (gun: string) => new Date(Date.parse(gun + 'T00:00:00.000+03:00')).toISOString();
+
+/**
+ * Geçmiş satışların maliyetini gerekçeli ve izlenebilir biçimde tamamlar (QA-01 P0-01 kural 4 ve 8).
+ * "Bu maliyet şu günden beri geçerli" kaydı eklenir; eski kayıtlar silinmez, kaydeden/gerekçe/kayıt anı saklanır.
+ * Sonraki gerçek değişiklikler (daha yeni tarihli kayıtlar) kendi tarihlerinden itibaren geçerli kalır.
+ */
+export async function maliyetGecerlilikDuzelt(
+  urunId: string,
+  girdi: { gecerlilik: string; maliyet: number; gerekce: string; kaydeden?: string; belgeId?: string },
+) {
+  if (!/^[a-z0-9-]{1,80}$/.test(urunId)) throw new Error('Ürün bulunamadı.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(girdi.gecerlilik) || Number.isNaN(Date.parse(girdi.gecerlilik))) throw new Error('Geçerlilik tarihini seçin.');
+  const bugun = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
+  if (girdi.gecerlilik > bugun) throw new Error('Geçerlilik tarihi ileri bir gün olamaz.');
+  if (!Number.isSafeInteger(girdi.maliyet) || girdi.maliyet <= 0) throw new Error('Geçerli bir maliyet girin.');
+  const gerekce = girdi.gerekce.trim();
+  if (gerekce.length < 5) throw new Error('Düzeltmenin gerekçesini yazın (ör. alış faturası no veya “maliyet bu tarihten beri değişmedi”).');
+  return sirala(async () => {
+    const f = await finansOku();
+    const an = gunBasi(girdi.gecerlilik);
+    const onceki = maliyetBul(f, urunId, Date.parse(an)).maliyet;
+    (f.maliyetGecmisi[urunId] ??= []).push({
+      an, maliyet: girdi.maliyet, oncekiMaliyet: onceki ?? null, kaynak: 'duzeltme',
+      gerekce: gerekce.slice(0, 300), kayitAni: simdi(), ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden.slice(0, 60) } : {}),
+      ...(girdi.belgeId ? { belgeId: girdi.belgeId } : {}),
+    });
+    f.olaylar.push({ tarih: simdi(), islem: `maliyet-duzeltme:${urunId}:${girdi.gecerlilik}` });
     await kaydet(f);
   });
 }
@@ -467,7 +538,10 @@ async function ekHazirla(dosya: File, sinir = EK_SINIRI_MB * 1024 * 1024) {
 }
 
 /** Fatura merkezi: kesilen faturayı (no, tarih, dosya) kaydeder. Aynı siparişte geçerli fatura varsa reddeder. */
-export function faturaKaydet(girdi: Omit<FaturaKaydi, 'id' | 'olusturma' | 'ek' | 'iletim' | 'iptal'>, dosya?: File) {
+export function faturaKaydet(
+  girdi: Omit<FaturaKaydi, 'id' | 'olusturma' | 'ek' | 'iletim' | 'iptal' | 'duzeltmeler'> & { duzeltmeler?: FaturaKaydi['duzeltmeler'] },
+  dosya?: File,
+) {
   return sirala(async () => {
     const f = await finansOku();
     if (f.faturalar.some((x) => !x.iptal && x.kanal === girdi.kanal && x.kayit === girdi.kayit)) throw new Error('Bu siparişin faturası zaten kayıtlı. Yenisini kesecekseniz önce eskisini iptal edin.');
@@ -519,14 +593,27 @@ export async function ekDosyasiOku(tur: 'belge' | 'gider' | 'fatura' | 'alis', i
 export const ARSIV_SINIRI = process.env.VERCEL ? 4 * 1024 * 1024 : 45 * 1024 * 1024;
 export const ekUzantisi = (tur: string) => (tur === 'application/pdf' ? 'pdf' : tur === 'image/png' ? 'png' : tur === 'application/xml' ? 'xml' : 'jpg');
 
-export function faturaGuncelle(id: string, degistir: (k: FaturaKaydi) => void) {
+export function faturaGuncelle(id: string, degistir: (k: FaturaKaydi) => void, meta?: { neden?: string; kaydeden?: string }) {
   if (!idGecerli(id)) throw new Error('Fatura bulunamadı.');
   return sirala(async () => {
     const f = await finansOku();
     const k = f.faturalar.find((x) => x.id === id);
     if (!k) throw new Error('Fatura bulunamadı.');
+    const eskiNo = k.no;
+    const eskiIptal = Boolean(k.iptal);
+    const eskiSayi = k.duzeltmeler.length;
     degistir(k);
-    f.olaylar.push({ tarih: simdi(), islem: 'fatura-guncellendi:' + id });
+    const simdiIso = simdi();
+    const neden = meta?.neden?.trim().slice(0, 300) ?? '';
+    // Belge düzeltmeleri önceki değer, neden ve kullanıcı iziyle saklanır (QA-01 P2-03)
+    if (k.no !== eskiNo && k.duzeltmeler.length === eskiSayi) {
+      if (!eskiNo.startsWith('TY-') && neden.length < 3) throw new Error('Kayıtlı fatura numarasını değiştirmenin nedenini yazın.');
+      k.duzeltmeler.push({ tarih: simdiIso, alan: 'no', eski: eskiNo, yeni: k.no, neden: neden || 'İlk gerçek numara girildi', ...(meta?.kaydeden ? { kaydeden: meta.kaydeden } : {}) });
+    }
+    if (!eskiIptal && k.iptal && k.duzeltmeler.length === eskiSayi) {
+      k.duzeltmeler.push({ tarih: simdiIso, alan: 'iptal', eski: 'geçerli', yeni: 'iptal', neden: neden || 'Nedeni yazılmadı', ...(meta?.kaydeden ? { kaydeden: meta.kaydeden } : {}) });
+    }
+    f.olaylar.push({ tarih: simdiIso, islem: 'fatura-guncellendi:' + id });
     await kaydet(f);
     return k;
   });
@@ -656,10 +743,10 @@ export function alisMaliyetleriniIsle(f: Finans, x: AlisFaturasi, stoklar: Recor
     const yeni = ortalamaMaliyet(eldeki, mevcut?.maliyet, p.adet, birim);
     f.hbUrunler[urunId] = HbUrunAyarSema.parse(mevcut
       ? { ...mevcut, maliyet: yeni }
-      : { kategori: kategoriBul(urunId), desi: 3, kdv: x.kalemler.find((k) => k.urunId === urunId)?.kdvOrani ?? 20, maliyet: yeni });
+      : { kategori: kategoriBul(urunId), kdv: x.kalemler.find((k) => k.urunId === urunId)?.kdvOrani ?? 20, maliyet: yeni });
     degisen.push(urunId);
   }
-  maliyetGecmisiniIsle(f, eskiMaliyet);
+  maliyetGecmisiniIsle(f, eskiMaliyet, x.id);
   x.maliyeteIslendi = true;
   return degisen;
 }
@@ -769,10 +856,10 @@ export function gunRevizeOnayla(gun: string, ozet: Record<string, number>) {
     await kaydet(f);
   });
 }
-export function onMuhasebeAyarKaydet(ayar: OnMuhasebeAyar) {
+export function onMuhasebeAyarKaydet(ayar: Partial<OnMuhasebeAyar>) {
   return sirala(async () => {
     const f = await finansOku();
-    f.onMuhasebe = OnMuhasebeAyarSema.parse(ayar);
+    f.onMuhasebe = OnMuhasebeAyarSema.parse({ ...f.onMuhasebe, ...ayar });
     f.olaylar.push({ tarih: simdi(), islem: 'on-muhasebe-ayar' });
     await kaydet(f);
   });

@@ -245,6 +245,9 @@ export const SiparisKalemSema = z.object({
   toplam: tl,
   /** Sipariş anındaki kampanya öncesi birim fiyat (yalnız gerçek indirimde; üstü çizili gösterim için) */
   oncekiBirim: tl.optional(),
+  /** Kısmi iadede iade alınan adet (0..adet) ve iade işlem zamanı (QA-01 P1-02 / T11) */
+  iadeAdet: z.number().int().min(0).optional(),
+  iadeTarihi: z.string().optional(),
 });
 
 export const SiparisSema = z.object({

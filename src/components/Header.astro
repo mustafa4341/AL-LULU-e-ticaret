@@ -1,7 +1,4 @@
 ---
-/* Tek navigasyon kuralı:
-   • Mobil: üstte logo + sipariş takip + sepet; kategoriler alttaki menü çubuğundan (AltMenu).
-   • Masaüstü: sağ üstte ayrılmış "Sipariş Takip" + sepet; kategoriler başlığın altındaki satırda. */
 import Ikon from './Ikon.astro';
 import Logo from './Logo.astro';
 import { ODEME_BAGLI } from '../lib/altyapi';
@@ -15,6 +12,8 @@ interface Props {
 const { aktif, sade = false } = Astro.props;
 const k = Astro.locals.katalog;
 const kategoriler = k.gorunurKategoriler({ menu: true });
+const ustKategoriler = kategoriler.length > 5 ? kategoriler.slice(0, 4) : kategoriler;
+const dahaFazlaKategori = ustKategoriler.length < kategoriler.length;
 const setVar = k.vitrinSetleri().length > 0;
 const wa = k.whatsapp('Merhaba, bir sorum var.');
 const takipAktif = aktif === 'takip' || Astro.url.pathname.startsWith('/siparis');
@@ -39,8 +38,8 @@ const takipAktif = aktif === 'takip' || Astro.url.pathname.startsWith('/siparis'
         <button class="header-ara" type="button" data-cekmece-ac="arama-paneli" aria-controls="arama-paneli" aria-expanded="false" aria-label="Ürün ara">
           <Ikon ad="ara" boyut={20} /><span class="header-ara__metin" aria-hidden="true">Ürün, marka veya model ara</span>
         </button>
-        <a class:list={['header-takip', { 'is-active': takipAktif }]} href="/siparis-takip" aria-current={takipAktif ? 'page' : undefined}>
-          <Ikon ad="kargo" boyut={18} /><span><span class="header-takip__on">Sipariş </span>Takip</span>
+        <a class:list={['header-takip', { 'is-active': takipAktif }]} href="/siparis-takip" aria-label="Sipariş Takip" aria-current={takipAktif ? 'page' : undefined}>
+          <Ikon ad="kargo" boyut={18} /><span>Sipariş Takip</span>
         </a>
         <span class="header-ayirici" aria-hidden="true"></span>
         <button class="icon-btn cart-btn" type="button" data-cekmece-ac="sepet" aria-controls="sepet" aria-expanded="false" aria-label="Sepeti aç">
@@ -51,14 +50,14 @@ const takipAktif = aktif === 'takip' || Astro.url.pathname.startsWith('/siparis'
     </div>
     <nav class="cat-nav" aria-label="Kategoriler">
       <div class="container cat-nav__ic">
-        <div class="cat-nav__track">
-          <a href="/urunler" class:list={['cat-link', { 'is-active': aktif === 'urunler' }]} data-astro-prefetch>Tüm ürünler</a>
-          {kategoriler.map((kat) => (
-            <a href={`/kategori/${kat.id}`} class:list={['cat-link', { 'is-active': aktif === kat.id }]} data-astro-prefetch aria-current={aktif === kat.id ? 'page' : undefined}>{kat.ad}</a>
-          ))}
-        </div>
-        {/* Fırsat bağlantısı kayan satırın dışında: dar ekranda da hep görünür */}
-        {setVar && <a href="/setler" class:list={['cat-link cat-link--firsat', { 'is-active': aktif === 'setler' }]}><Ikon ad="etiket" boyut={16} />Setler & Fırsatlar</a>}
+        <a href="/urunler" class:list={['cat-link', { 'is-active': aktif === 'urunler' }]} aria-current={aktif === 'urunler' ? 'page' : undefined} data-astro-prefetch>Tüm ürünler</a>
+        {ustKategoriler.map((kat) => (
+          <a href={`/kategori/${kat.id}`} class:list={['cat-link', { 'is-active': aktif === kat.id }]} data-astro-prefetch aria-current={aktif === kat.id ? 'page' : undefined}>{kat.ad}</a>
+        ))}
+        {dahaFazlaKategori && <button class="cat-link cat-link--menu" type="button" data-cekmece-ac="kategori-paneli" aria-controls="kategori-paneli" aria-expanded="false">
+          Tüm kategoriler <Ikon ad="asagi" boyut={14} />
+        </button>}
+        {setVar && <a href="/setler" class:list={['cat-link cat-link--firsat', { 'is-active': aktif === 'setler' }]} aria-current={aktif === 'setler' ? 'page' : undefined}><Ikon ad="etiket" boyut={16} />Setler & Fırsatlar</a>}
       </div>
     </nav>
   </header>

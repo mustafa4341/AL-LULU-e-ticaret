@@ -46,13 +46,24 @@ try {
   ], setler: [] };
   const finansYap = (ek = {}) => F.FinansSema.parse({
     belgeler: [], giderler: [], trendyol: [], olaylar: [],
+    maliyetGecmisi: {
+      u1: [{ an: '2026-01-01T00:00:00Z', maliyet: 791667 }],
+      u2: [{ an: '2026-01-01T00:00:00Z', maliyet: 100000 }],
+    },
     hbUrunler: { u1: { kategori: 'elle', desi: 3, kdv: 20, maliyet: 791667 }, u2: { kategori: 'elle', desi: 2, kdv: 20, maliyet: 100000 } },
     tedarikciler: [{ id: U1, ad: 'İthalatçı A', olusturma: '2026-11-01T00:00:00Z' }],
     ...ek,
   });
+  // Sipariş aktarımında kaleme sabitlenen satış anı Trendyol komisyonu (gerçekte API lines[].commission'dan gelir).
+  // `komisyonBp: undefined` verilen kalemde oran kayıtlı değildir (QA-01 P0-02 senaryosu).
+  const SATIS_ANI_ORAN = { u1: 360, u2: 1200 };
   const ty = (siparisNo, tarih, kalemler, durum = 'teslim-edildi', ek = {}) => ({
     id: 'ty-' + siparisNo + (ek.paketNo ?? ''), kanal: 'trendyol', siparisNo, tarih, durum, hamDurum: '', toplam: kalemler.reduce((t, k) => t + k.tutar, 0),
-    kalemler: kalemler.map((k, i) => ({ anahtar: 'k' + i, stok: 'dusuldu', dusulen: k.adet, eksik: 0, durum: k.durum ?? durum, ...k })),
+    kalemler: kalemler.map((k, i) => ({
+      anahtar: 'k' + i, stok: 'dusuldu', dusulen: k.adet, eksik: 0, durum: k.durum ?? durum,
+      ...(!('komisyonBp' in k) && SATIS_ANI_ORAN[k.urunId] !== undefined ? { komisyonBp: SATIS_ANI_ORAN[k.urunId], komisyonKaynagi: 'kanal' } : {}),
+      ...k,
+    })),
     kaynak: 'api', stokDisi: false, ilkAktarim: tarih, sonAktarim: tarih, gecmis: [], ...ek,
   });
   const defter = (finans, ek) => D.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: [], magaza, finans, kanalDurumuBul: () => 'canli', ...ek });
@@ -164,6 +175,7 @@ try {
   await test('T28 Farklı fiyatlı iki parti: hareketli ortalama; eski satış eski maliyetle kalır; fatura iki kez işlenmez', () => {
     const f = finansYap();
     delete f.hbUrunler.u1.maliyet;
+    delete f.maliyetGecmisi.u1;
     const fatura = (id, birimNet, adet, ekMaliyet = 0) => F.AlisFaturasiSema.parse({ id, tedarikciId: U1, no: id.slice(0, 4), tarih: '2026-11-20', ...O.alisToplamla([{ urunId: 'u1', ad: 'T', adet, birimNet, kdvOrani: 20 }], ekMaliyet), ekMaliyet, olusturma: '' });
     const a = fatura(U1, 800000, 4, 40000); // 4 adet × 8.000 + 400 TL kargo → birim 8.100 TL
     assert.deepEqual(depo.alisMaliyetleriniIsle(f, a, { u1: 0 }, false, () => 'elle'), ['u1']);
@@ -304,21 +316,27 @@ try {
   await test('T18 İadede geri alınmayan kargo ve komisyon korunur (zarar satırı)', () => {
     const f = finansYap({ trendyol: [{ id: 'TY-18', tarih: '2026-11-15', brut: 1350000, indirim: 0, iade: 1350000, komisyon: 6000, hizmet: 0, kargo: 24000, diger: 0, stopaj: 0 }] });
     const d = defter(f, { pazaryeriSiparisleri: [ty('18', '2026-11-10T09:00:00Z', [{ urunId: 'u1', ad: 'T', adet: 1, tutar: 1350000 }], 'iade')] });
-    assert.equal(d[0].tur, 'iade-kaybi');
-    assert.equal(d[0].netKar, -25000);
+    const kayip = d.find((r) => r.tur === 'iade-kaybi');
+    assert.equal(kayip.netKar, -25000);
+    assert.equal(kayip.gun, '2026-11-15', 'zarar iade gününe yazılır');
+    assert.equal(d.find((r) => r.tur === 'satis').gun, '2026-11-10', 'satış kendi gününde kalır');
+    assert.equal(D.defterToplami(d).netKar, -25000, 'satış + ters kayıt + zarar = zarar');
   });
 
   await test('Web: PayTR komisyonu girilince web kârından ve hakedişten düşülür; girilmezse not düşülür', () => {
     const s = { no: 'W1', token: 't', tarih: '2026-11-10T10:00:00Z', durum: 'teslim-edildi', musteri: { ad: 'A', soyad: 'B', tel: '1' }, teslimat: { il: 'x', ilce: 'y', adres: 'z' }, fatura: { tip: 'bireysel' },
       kalemler: [{ tip: 'urun', id: 'u1', ad: 'T', adet: 1, birimFiyat: 13500, indirim: 0, toplam: 13500, parcalar: [] }], urunlerToplami: 13500, setIndirimi: 0, sepetIndirimi: 0, kampanyaIndirimi: 0, kargo: 0, toplam: 13500, stokDusuldu: true, gecmis: [{ tarih: '2026-11-10T10:00:00Z', durum: 'odendi' }] };
     const fsiz = finansYap();
-    const posuz = defter(fsiz, { webSiparisleri: [s] })[0];
+    const kartli = { ...s, paytr: { sonuc: 'odendi', test: false } };
+    const posuz = defter(fsiz, { webSiparisleri: [kartli] })[0];
     assert.match(posuz.not ?? '', /PayTR komisyon oranı girilmedi/);
     const fli = finansYap({ onMuhasebe: { posOranBp: 249, posSabit: 25 } });
-    const poslu = defter(fli, { webSiparisleri: [s] })[0];
+    const poslu = defter(fli, { webSiparisleri: [kartli] })[0];
     const posNet = Math.round(1350000 * 249 / 10000) + 25;
-    assert.equal(posuz.netKar - poslu.netKar, posNet);
-    assert.equal(poslu.hakedis, 1350000 - Math.round(posNet * 1.2));
+    assert.equal(posuz.netKar, undefined);
+    assert.equal(posuz.hakedis, undefined);
+    assert.equal(defter(fsiz, { webSiparisleri: [s] })[0].netKar - poslu.netKar, posNet);
+    assert.equal(poslu.hakedis, 1350000 - posNet);
   });
 
   await test('Yapılacaklar: maliyetsiz ürün, taslak alış faturası, vadesi geçen borç ve POS eksikliği görünür; çözülünce kaybolur', () => {

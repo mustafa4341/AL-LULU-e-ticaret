@@ -62,6 +62,11 @@ export function kargoUcreti(firma: string, desi: number): number | undefined {
   const fark = satir.fark ? '-0+'.indexOf(satir.fark[d - KARGO_ACIK_SINIR]!) - 1 : 0;
   return tahmin + fark;
 }
+/** Satış gününde geçerli kargo ücreti (QA-01 P1-07): mevcut tablo yalnız KARGO_TABLO_TARIHI ve sonrası için geçerlidir. */
+export function kargoUcretiTarihli(firma: string, desi: number, satisGunu?: string): number | undefined {
+  if (satisGunu && satisGunu < KARGO_TABLO_TARIHI) return undefined;
+  return kargoUcreti(firma, desi);
+}
 export const kargoUstSiniri = (firma: string) => {
   const satir = KARGO_TABLOSU.find((k) => k.kod === firma);
   return satir ? (satir.son === undefined ? satir.acik.length - 1 : KARGO_SON_DESI) : 0;

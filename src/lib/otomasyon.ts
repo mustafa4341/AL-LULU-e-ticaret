@@ -190,10 +190,15 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
 
   // 4c-2. Trendyol ilan başına komisyon oranları: hiç okunmadıysa hemen, sonra günde bir (kâr hesapları bunu kullanır)
   const tyKom = ayar.kanallar.trendyol.komisyonTarih;
-  if (tyBagli && kaldi() > 5_000 && (o.gunlukZorla || eskiMi(tyKom, 24 * 3600_000))) {
+  if (tyBagli && kaldi() > 5_000 && (o.gunlukZorla || (eskiMi(tyKom, 24 * 3600_000) && eskiMi(ayar.kanallar.trendyol.komisyonDeneme, 3 * 3600_000)))) {
     try {
-      const degisen = await tyKomisyonlariniGuncelle();
+      const r = await tyKomisyonlariniGuncelle();
+      const degisen = r.degisen;
       if (degisen.length) ozet.push(`Trendyol komisyon oranları okundu: ${degisen.length} ürün (${degisen.slice(0, 3).map((d) => `${d.urunId} %${(d.yeni / 100).toLocaleString('tr-TR')}`).join(', ')}${degisen.length > 3 ? '…' : ''})`);
+      if (r.tam === false) {
+        const m = `Trendyol komisyon listesi eksik geldi (${r.cekim?.neden ?? 'bilinmeyen neden'}); 3 saat sonra yeniden denenecek`;
+        if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
+      }
     } catch (e) { const m = `Trendyol komisyonları: ${mesaj(e)}`; if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m); }
   }
 
@@ -293,7 +298,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       const son = Date.now();
       const ham = await trendyolEkstreCek(son - 15 * 86_400_000, son, AbortSignal.timeout(Math.max(3000, Math.min(20_000, kaldi() - 2000))));
       const e = trendyolEkstreSatirlari(ham.satislar, ham.diger);
-      if (e.satirlar.length) await trendyolKaydet(e.satirlar);
+      if (e.satirlar.length || e.bekleyen.length) await trendyolKaydet(e.satirlar, e.bekleyen);
       const m = `Trendyol hakedişi yeniden okundu ve düzeltildi (${e.satirlar.length} satır)`;
       if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
     } catch (e) { const m = `Trendyol hakedişi düzeltme: ${mesaj(e)}`; if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m); }
@@ -306,7 +311,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
         const son = Date.now();
         const ham = await trendyolEkstreCek(son - 15 * 86_400_000, son, AbortSignal.timeout(Math.max(3000, Math.min(20_000, kaldi() - 2000))));
         const e = trendyolEkstreSatirlari(ham.satislar, ham.diger);
-        if (e.satirlar.length) await trendyolKaydet(e.satirlar);
+        if (e.satirlar.length || e.bekleyen.length) await trendyolKaydet(e.satirlar, e.bekleyen);
         ozet.push(e.kayit ? `Trendyol hakedişi güncellendi (${e.satirlar.length} satır)` : 'Trendyol hakedişinde yeni kayıt yok');
         gunlukBitti = true;
       } catch (e) { ozet.push(`Trendyol hakedişi: ${mesaj(e)}`); }

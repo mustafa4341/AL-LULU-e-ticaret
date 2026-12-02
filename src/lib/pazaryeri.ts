@@ -157,10 +157,18 @@ export interface GelenKalem {
   adet: number;
   /** Kalemin satıcının faturalayacağı tutarı (kuruş, indirim sonrası) */
   tutar: number;
-  /** Kanalın kendi bütçesinden karşıladığı indirim (kuruş, kalem toplamı; ör. Trendyol kuponu / "Sepette %20"): satıcının gelirinden düşmez */
+  /** Kanalın kendi bütçesinden karşıladığı indirim (kuruş, kalem toplamı; ör. Trendyol kuponu / HB indirimi): satıcının gelirinden düşmez */
   kanalIndirimi?: number;
   /** Satıcının karşıladığı indirim (kuruş, kalem toplamı; satıcı panelinden tanımlanan kampanya) */
   saticiIndirimi?: number;
+  /** Sipariş anında kanaldan gelen veya sabitlenen komisyon oranı (baz puan, ör. 1800 = %18) */
+  komisyonBp?: number;
+  /** Sipariş kaleminde doğrudan gönderilen komisyon tutarı (kuruş) */
+  komisyonTutari?: number;
+  /** Sipariş anındaki KDV oranı (%) */
+  kdvOrani?: number;
+  /** Sipariş anındaki birim desi */
+  desi?: number;
   hamDurum?: string;
 }
 export interface GelenSiparis {
@@ -216,6 +224,24 @@ export const PazaryeriKalemSema = z.object({
   kanalIndirimi: z.number().int().min(0).optional(),
   /** Satıcının karşıladığı indirim (kuruş); tutar zaten bu indirim düşülmüş hâlidir */
   saticiIndirimi: z.number().int().min(0).optional(),
+  /** Satış anında sabitlenen komisyon oranı (baz puan) — kural değişse de eski sipariş korunur */
+  komisyonBp: z.number().int().min(0).max(6000).optional(),
+  /**
+   * Sabitlenen oranın kaynağı (QA-01 P0-02): kanal = sipariş kaleminde kanalın bildirdiği oran;
+   * urun-orani = sipariş ilk 72 saat içinde aktarılırken ürünün o anki kanal oranı. Güncel oran sonradan eski siparişe yazılmaz.
+   */
+  komisyonKaynagi: z.enum(['kanal', 'urun-orani']).optional(),
+  /** Oranın kaleme sabitlendiği an */
+  komisyonAn: z.string().optional(),
+  /** Sipariş kaleminde doğrudan bildirilen komisyon tutarı (kuruş) */
+  komisyonTutari: z.number().int().min(0).optional(),
+  /** Satış anında sabitlenen KDV oranı (%) */
+  kdvOrani: z.number().int().min(0).max(20).optional(),
+  /** Satış anında sabitlenen birim desi */
+  desi: z.number().min(0).max(10_000).optional(),
+  /** Çok adetli kalemde kısmi iade alınan adet (0..adet) ve iade işlem zamanı (QA-01 P1-02 / T11) */
+  iadeAdet: z.number().int().min(0).optional(),
+  iadeTarihi: z.string().optional(),
   durum: z.enum(PY_DURUMLAR),
   hamDurum: z.string().optional(),
   urunId: z.string().optional(),
@@ -356,8 +382,10 @@ const KanalAyarSema = z.object({
    * Siparişler anlık bildirimle (webhook) geldiği için ortak stok saniyeler içinde düşer.
    */
   guvenlikPayi: z.number().int().min(0).max(1000).default(0),
-  /** Ürün başına komisyon oranlarının kanaldan en son çekildiği an (Hepsiburada Komisyon Bilgisi Sorgulama) */
+  /** Ürün başına komisyon oranlarının kanaldan en son TAM (bütün sayfalar) çekildiği an */
   komisyonTarih: z.string().optional(),
+  /** Son komisyon çekme denemesi (eksik sayfa geldiyse de yazılır; otomatik tekrar aralığı için — QA-01 P1-04) */
+  komisyonDeneme: z.string().optional(),
   /** Otomatik taslak için bir kez denenmiş ilan barkodları: taslağı silinen ilan tekrar eklenmez */
   otoCekilen: z.array(z.string().max(120)).max(2000).default([]),
   /** Stok eşitlemesinde engel olmayan notlar (ör. bağlı barkod kanalda henüz onaylı değil) — kırmızı uyarı sayılmaz */
@@ -698,11 +726,17 @@ export function trendyolPaketi(p: Ham): GelenSiparis | undefined {
     const topla = (alan: string) => detaylar.reduce((t, d) => t + (paraKurus(d[alan]) ?? 0), 0);
     const kanalIndirimi = detaylar.length ? topla('lineItemTyDiscount') : (paraKurus(l.lineTyDiscount) ?? 0) * adet;
     const saticiIndirimi = detaylar.length ? topla('lineItemSellerDiscount') : (paraKurus(l.lineSellerDiscount) ?? 0) * adet;
+    const hamKdv = sayi(l.vatRate, l.vatBaseAmount);
+    const kdvOrani = hamKdv !== undefined && [0, 1, 10, 20].includes(Math.round(hamKdv)) ? Math.round(hamKdv) : undefined;
+    const hamKomOran = sayi(l.commission);
+    const komisyonBp = hamKomOran !== undefined && hamKomOran >= 0 && hamKomOran <= 60 ? Math.round(hamKomOran * 100) : undefined;
     kalemler.push({
       barkod: yazi(l.barcode), stokKodu: yazi(l.stockCode, l.merchantSku), ad: yazi(l.productName) ?? 'Ürün',
       satirId: yazi(l.lineId, l.id), adet, tutar: Math.max(0, netBirim * adet), hamDurum: yazi(l.orderLineItemStatusName),
       ...(kanalIndirimi > 0 ? { kanalIndirimi } : {}),
       ...(saticiIndirimi > 0 ? { saticiIndirimi } : {}),
+      ...(komisyonBp !== undefined ? { komisyonBp } : {}),
+      ...(kdvOrani !== undefined ? { kdvOrani } : {}),
     });
   }
   if (!kalemler.length) return undefined;
@@ -803,11 +837,25 @@ export function hepsiburadaSatirlari(satirlar: Ham[]): GelenSiparis[] {
     if (guncelleme && (!g.guncelleme || guncelleme > g.guncelleme)) g.guncelleme = guncelleme;
     const sonKargo = tarihOku(yazi(l.dueDate));
     if (sonKargo && (!g.sonKargoTarihi || sonKargo < g.sonKargoTarihi)) g.sonKargoTarihi = sonKargo;
+    const hbInd = nesne(l.hbDiscount);
+    const saticiInd = nesne(l.merchantDiscount);
+    const kanalIndirimi = paraKurus(hbInd.totalPrice, l.hbDiscount) ?? ((paraKurus(hbInd.unitPrice) ?? 0) * adet);
+    const saticiIndirimi = paraKurus(saticiInd.totalPrice, l.merchantDiscount) ?? ((paraKurus(saticiInd.unitPrice) ?? 0) * adet);
+    const hamKomOran = sayi(l.commissionRate, nesne(l.commission).rate);
+    const komisyonBp = hamKomOran !== undefined && hamKomOran >= 0 && hamKomOran <= 60 ? Math.round(hamKomOran * 100) : undefined;
+    const komisyonTutari = paraKurus(nesne(l.commission).amount, typeof l.commission === 'object' ? nesne(l.commission).value : undefined);
+    const hamKdv = sayi(l.vatRate);
+    const kdvOrani = hamKdv !== undefined && [0, 1, 10, 20].includes(Math.round(hamKdv)) ? Math.round(hamKdv) : undefined;
     g.kalemler.push({
       stokKodu: yazi(l.merchantSKU, l.merchantSku), barkod: yazi(l.productBarcode, l.ean),
       satirId: yazi(l.lineItemId, l.id),
       ad: yazi(l.productName, l.name) ?? yazi(l.merchantSKU, l.merchantSku, l.sku) ?? 'Ürün',
       adet, tutar: Math.max(0, tutar), hamDurum: yazi(l.status),
+      ...(kanalIndirimi > 0 ? { kanalIndirimi } : {}),
+      ...(saticiIndirimi > 0 ? { saticiIndirimi } : {}),
+      ...(komisyonBp !== undefined ? { komisyonBp } : {}),
+      ...(komisyonTutari !== undefined && komisyonTutari > 0 ? { komisyonTutari } : {}),
+      ...(kdvOrani !== undefined ? { kdvOrani } : {}),
     });
   }
   for (const siparis of gruplar.values()) {
@@ -1014,11 +1062,29 @@ export function birlestir(
       const donusKontrolu = GERI_EKLE.has(k.durum) && e && kargoyaCikti(e) ? true : undefined;
       const degisti = e && (e.barkod && k.barkod && e.barkod !== k.barkod || e.stokKodu && k.stokKodu && e.stokKodu !== k.stokKodu);
       if (degisti && e.dusulen > 0) throw new Error(`${g.siparisNo} numaralı siparişin ürün kodu değişti. Kanal kaydını kontrol edin.`);
+      const eslesenUrunId = (!degisti ? e?.urunId : undefined) ?? urunEsle(k, magaza, ayar, g.kanal)?.id;
+      const kanalIlan = eslesenUrunId ? ayar.kanallar[g.kanal].ilanlar[eslesenUrunId] : undefined;
+      // Satış anı komisyonu (QA-01 P0-02): kanalın kalemde bildirdiği oran her zaman önce gelir; o yoksa yalnız
+      // sipariş ilk 72 saatte aktarılıyorsa ürünün o anki kanal oranı sabitlenir. Sabitlenen oran sonradan değişmez.
+      const siparisAni = Date.parse(g.tarih);
+      const taze = Number.isFinite(siparisAni) && Math.abs(Date.parse(simdi) - siparisAni) <= 72 * 3_600_000;
+      const urunOrani = taze && eslesenUrunId ? ayar.kanallar[g.kanal].urunler[eslesenUrunId]?.komisyonBp : undefined;
+      const komisyon = e?.komisyonBp !== undefined && (e.komisyonKaynagi === 'kanal' || k.komisyonBp === undefined)
+        ? { komisyonBp: e.komisyonBp, komisyonKaynagi: e.komisyonKaynagi, komisyonAn: e.komisyonAn }
+        : k.komisyonBp !== undefined
+          ? { komisyonBp: k.komisyonBp, komisyonKaynagi: 'kanal' as const, komisyonAn: simdi }
+          : urunOrani !== undefined
+            ? { komisyonBp: urunOrani, komisyonKaynagi: 'urun-orani' as const, komisyonAn: simdi }
+            : {};
       const kalem = PazaryeriKalemSema.parse({
         anahtar, satirId: k.satirId ?? e?.satirId, barkod: k.barkod ?? e?.barkod, stokKodu: k.stokKodu ?? e?.stokKodu,
         ad: k.ad.slice(0, 300), adet: k.adet, tutar: k.tutar, durum: k.durum, hamDurum: k.hamDurum,
         kanalIndirimi: k.kanalIndirimi ?? e?.kanalIndirimi, saticiIndirimi: k.saticiIndirimi ?? e?.saticiIndirimi,
-        urunId: (!degisti ? e?.urunId : undefined) ?? urunEsle(k, magaza, ayar, g.kanal)?.id,
+        ...komisyon,
+        komisyonTutari: e?.komisyonTutari ?? k.komisyonTutari,
+        kdvOrani: k.kdvOrani ?? e?.kdvOrani ?? (kanalIlan ? kanalIlan.kdv : undefined),
+        desi: k.desi ?? e?.desi ?? kanalIlan?.desi,
+        urunId: eslesenUrunId,
         stok: e?.stok ?? 'yok', dusulen: e?.dusulen ?? 0, eksik: e?.eksik ?? 0, donusKontrolu,
       });
       plan.push({ kalem, onceki: e });

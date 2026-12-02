@@ -88,12 +88,19 @@ function baslat(): void {
     let ok = el.checkValidity();
     if (ok && el === tel) ok = /^05\d{9}$/.test(rakam(el.value));
     if (ok && el.type === 'email' && el.value.trim()) ok = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(el.value.trim());
-    const kap = el.closest('.alan') || el.closest('.onay');
+    const kap = el.closest('.alan, .onay-alan');
     kap?.classList.toggle('hatali', !ok);
     kap?.classList.toggle('gecerli', ok && el.type !== 'checkbox' && !!el.value.trim());
     el.setAttribute('aria-invalid', String(!ok));
     const h = kap?.querySelector<HTMLElement>('.hata');
-    if (h) { if (!h.id) h.id = `${el.id || el.name}-hata`; if (!ok) el.setAttribute('aria-describedby', h.id); else el.removeAttribute('aria-describedby'); }
+    if (h) {
+      if (!h.id) h.id = `${el.id || el.name}-hata`;
+      const tanimlar = new Set(el.getAttribute('aria-describedby')?.split(/\s+/).filter(Boolean));
+      if (ok) tanimlar.delete(h.id);
+      else tanimlar.add(h.id);
+      if (tanimlar.size) el.setAttribute('aria-describedby', [...tanimlar].join(' '));
+      else el.removeAttribute('aria-describedby');
+    }
     return ok;
   };
   $$<Alan>('input, select, textarea', form).forEach((el) => {

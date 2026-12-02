@@ -44,7 +44,7 @@ export async function panelIsleriniOku() {
   const finansGorevleri = gorevler(finans, defter, m, bugun, sonTrendyolEkstresi(finans), faturasiz.length)
     .filter((g) => g.kod !== 'fatura'); // İş Merkezi'nde fatura işi zaten 1/3–3/3 adımlarıyla ayrı satırda
   const GOREV_EYLEMI: Record<string, string> = {
-    maliyet: 'Maliyet Gir', 'eksik-satis': 'Satışları Gör', zarar: 'Kârlılığı Aç', hedef: 'Kârlılığı Aç', 'alis-taslak': 'Faturaları Onayla',
+    maliyet: 'Maliyet Gir', 'maliyet-gecmisi': 'Maliyet Geçmişini Tamamla', 'eksik-satis': 'Satışları Gör', zarar: 'Kârlılığı Aç', hedef: 'Kârlılığı Aç', 'alis-taslak': 'Faturaları Onayla',
     'vade-gecti': 'Cariyi Aç', vade: 'Cariyi Aç', pos: 'Oranı Gir', gun: 'Günü Kapat', ekstre: 'Hakedişi Aç',
   };
   const gorevIsi = (g: Gorev) => ({

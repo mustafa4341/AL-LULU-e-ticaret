@@ -8,14 +8,19 @@ import { A4, donemOzetiSvg, type OzetSatiri } from '../../../lib/belgeSablon';
 import { logoDataUri, svgdenPdf } from '../../../lib/finansPdf';
 import { TRENDYOL_BASLIK } from '../../../lib/trendyolDosya';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
-import { FAALIYET_GIDERLERI, faaliyetOzeti, satisDefteri } from '../../../lib/satisDefteri';
+import { DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, faaliyetOzeti, satisDefteri, type DefterKanali } from '../../../lib/satisDefteri';
 
 const gun = (s: string) => s.split('-').reverse().join('.');
+/** Düşülen tutar: sıfırsa "−0 TL" yerine "0 TL" (QA-01 P3-01) */
+const eksi = (n: number) => (n > 0 ? '−' : '') + finansPara(n);
 
 export const GET: APIRoute = async ({ url }) => {
   const tur = url.searchParams.get('tur');
   if (tur === 'sablon') return csvYaniti([TRENDYOL_BASLIK], 'trendyol-hakedis-sablonu');
   const { bas, son } = donem(url.searchParams);
+  // Kârlılık ekranında seçilen kanal dosyaya da taşınır (QA-01 P1-03). Muhasebeci arşivi (ZIP) her zaman tüm kanallardır.
+  const kanal = (['web', 'trendyol', 'hepsiburada'] as const).find((k) => k === url.searchParams.get('kanal')) as DefterKanali | undefined;
+  const kanalSec = tur === 'zip' ? undefined : kanal;
   const [f, siparisler, pazaryeri, magaza, envanter] = await Promise.all([
     finansOku(),
     siparisleriOku(),
@@ -25,44 +30,50 @@ export const GET: APIRoute = async ({ url }) => {
   ]);
   const r = raporla(f, siparisler, bas, son, pazaryeri);
   // Tek hesap kaynağı: panel, Excel ve PDF aynı satış defterinden beslenir
-  const defter = satisDefteri({ webSiparisleri: siparisler, pazaryeriSiparisleri: pazaryeri, magaza, finans: f, envanter, bas, son });
-  const kar = faaliyetOzeti(defter, f.giderler, bas, son);
-  const ad = bas + '_' + son;
+  const defter = satisDefteri({ webSiparisleri: siparisler, pazaryeriSiparisleri: pazaryeri, magaza, finans: f, envanter, bas, son, kanal: kanalSec });
+  // Genel giderler kanala dağıtılmaz: kanal dosyasında faaliyet kârı hesaplanmaz
+  const kar = faaliyetOzeti(defter, kanalSec ? [] : f.giderler, bas, son);
+  const ad = bas + '_' + son + (kanalSec ? '_' + kanalSec : '');
   if (tur === 'pdf') {
     // Kâr bölümü satış defterinden (panel ve Excel ile aynı). Eski 'Kalan nakit' formülü kaldırıldı (denetim F-01).
     // Gider satırları KDV hariç: faaliyet kârındaki tutarla toplamı birebir tutar
-    const giderSatirlari = FAALIYET_GIDERLERI.map((k) => [k, f.giderler.filter((g) => g.kategori === k && g.tarih >= bas && g.tarih <= son).reduce((t, g) => t + g.tutar - (g.kdv ?? 0), 0)] as const)
-      .filter(([, n]) => n !== 0).map(([k, n]) => ({ ad: GIDER_KATEGORILERI[k as Gider['kategori']] + ' (KDV hariç)', tutar: '−' + finansPara(n), tur: 'alt' }) as OzetSatiri);
+    const giderSatirlari = kanalSec ? [] : FAALIYET_GIDERLERI.map((k) => [k, f.giderler.filter((g) => g.kategori === k && g.tarih >= bas && g.tarih <= son).reduce((t, g) => t + g.tutar - (g.kdv ?? 0), 0)] as const)
+      .filter(([, n]) => n !== 0).map(([k, n]) => ({ ad: GIDER_KATEGORILERI[k as Gider['kategori']] + ' (KDV hariç)', tutar: eksi(n), tur: 'alt' }) as OzetSatiri);
     const satirlar: OzetSatiri[] = [
-      { ad: 'Kâr (KDV hariç, 3 kanal — ' + kar.siparis + ' sipariş, ' + kar.adet + ' adet)', tur: 'baslik' },
+      { ad: 'Kâr (KDV hariç, ' + (kanalSec ? DEFTER_KANAL_ADLARI[kanalSec] : '3 kanal') + ' — ' + kar.siparis + ' sipariş, ' + kar.adet + ' adet)', tur: 'baslik' },
       { ad: 'Satışlar (müşterinin ödediği, KDV dahil)', tutar: finansPara(kar.musteriOdedigi), tur: 'alt' },
       { ad: 'KDV hariç satış geliri', tutar: finansPara(kar.kdvHaricGelir) },
       // Döküm toplamı tutsun (denetim F-04): eksik bilgili satışların geliri ayrı, maliyet ve kesinti yalnız kârı hesaplananlardan
-      ...(kar.eksikSatir ? [{ ad: 'Maliyeti/komisyonu eksik satışlar (' + kar.eksikSatir + ' satır, kâra katılmadı)', tutar: '−' + finansPara(kar.eksikGelir), tur: 'alt' } as OzetSatiri] : []),
-      { ad: 'Satılan ürün maliyeti (satış anındaki maliyet)', tutar: '−' + finansPara(kar.karliMaliyet), tur: 'alt' },
-      { ad: 'Komisyon, kargo, hizmet (KDV hariç)', tutar: '−' + finansPara(kar.karliKesinti), tur: 'alt' },
+      ...(kar.eksikSatir ? [{ ad: 'Maliyeti/komisyonu eksik satışlar (' + kar.eksikSatir + ' satır, kâra katılmadı)', tutar: eksi(kar.eksikGelir), tur: 'alt' } as OzetSatiri] : []),
+      { ad: 'Satılan ürün maliyeti (satış anındaki maliyet)', tutar: eksi(kar.karliMaliyet), tur: 'alt' },
+      { ad: 'Komisyon, kargo, hizmet (KDV hariç)', tutar: eksi(kar.karliKesinti), tur: 'alt' },
       { ad: 'Ürün satış kârı', tutar: finansPara(kar.netKar), tur: 'ara' },
       ...giderSatirlari,
-      { ad: 'Net kâr (faaliyet kârı)', tutar: finansPara(kar.faaliyetKari), tur: 'sonuc' },
-      { ad: 'Para akışı (kâr değildir)', tur: 'baslik' },
-      { ad: 'Onaylı web satışları (' + r.satislar.length + ' sipariş)', tutar: finansPara(r.webSatis) },
-      // Ödenmemiş (geri ödemesiz) iptaller iade sayısına katılmaz (denetim AUD-024)
-      { ad: 'İade ve iptal geri ödemeleri (' + r.iadeler.filter((x) => x.tutar > 0).length + ' kayıt)', tutar: '−' + finansPara(r.webIade) },
-      { ad: 'Web tahsilatı (iadeler düşülmüş)', tutar: finansPara(r.webSatis - r.webIade), tur: 'ara' },
-      { ad: 'Satışa dahil kargo tahsilatı', tutar: finansPara(r.kargo), tur: 'alt' },
-      { ad: 'Fiyatlara yansıyan indirimler', tutar: finansPara(r.webIndirim), tur: 'alt' },
-      ...(r.trendyol.length ? [{ ad: 'Trendyol beklenen hakediş (' + r.trendyol.length + ' kayıt)', tutar: finansPara(r.trendyolBeklenen) } as OzetSatiri] : []),
-      ...(r.hepsiburada.length ? [{ ad: 'Hepsiburada hakediş (' + r.hepsiburada.length + ' kayıt)', tutar: finansPara(r.hepsiburadaBeklenen) } as OzetSatiri] : []),
+      kanalSec
+        ? { ad: 'Faaliyet kârı: kanal bazında hesaplanmaz (genel giderler kanallara dağıtılmaz)', tur: 'sonuc' }
+        : { ad: 'Net kâr (faaliyet kârı)', tutar: finansPara(kar.faaliyetKari), tur: 'sonuc' },
+      // Para akışı tüm kanalları kapsar; kanal dosyasında gösterilmez
+      ...(kanalSec ? [] : [
+        { ad: 'Para akışı (kâr değildir)', tur: 'baslik' },
+        { ad: 'Onaylı web satışları (' + r.satislar.length + ' sipariş)', tutar: finansPara(r.webSatis) },
+        // Ödenmemiş (geri ödemesiz) iptaller iade sayısına katılmaz (denetim AUD-024)
+        { ad: 'İade ve iptal geri ödemeleri (' + r.iadeler.filter((x) => x.tutar > 0).length + ' kayıt)', tutar: eksi(r.webIade) },
+        { ad: 'Web tahsilatı (iadeler düşülmüş)', tutar: finansPara(r.webSatis - r.webIade), tur: 'ara' },
+        { ad: 'Satışa dahil kargo tahsilatı', tutar: finansPara(r.kargo), tur: 'alt' },
+        { ad: 'Fiyatlara yansıyan indirimler', tutar: finansPara(r.webIndirim), tur: 'alt' },
+        ...(r.trendyol.length ? [{ ad: 'Trendyol beklenen hakediş (' + r.trendyol.length + ' kayıt)', tutar: finansPara(r.trendyolBeklenen) } as OzetSatiri] : []),
+        ...(r.hepsiburada.length ? [{ ad: 'Hepsiburada hakediş (' + r.hepsiburada.length + ' kayıt)', tutar: finansPara(r.hepsiburadaBeklenen) } as OzetSatiri] : []),
+      ] as OzetSatiri[]),
     ];
     const ayTablosu = aylar(bas, son);
     const svgler = donemOzetiSvg({
       baslik: 'Satış ve Gider Özeti', donem: gun(bas) + ' – ' + gun(son), olusturma: new Date(),
       logo: f.ayarlar.logo ? await logoDataUri() : '', satici: await saticiBilgisi(), satirlar,
       tablo: ayTablosu.length > 1 ? {
-        baslik: 'Aylara göre (3 kanal, KDV hariç)', kolonlar: ['Ay', 'Satış (KDV dahil)', 'KDV hariç gelir', 'Ürün satış kârı', 'Diğer giderler', 'Faaliyet kârı'],
+        baslik: 'Aylara göre (' + (kanalSec ? DEFTER_KANAL_ADLARI[kanalSec] : '3 kanal') + ', KDV hariç)', kolonlar: ['Ay', 'Satış (KDV dahil)', 'KDV hariç gelir', 'Ürün satış kârı', 'Diğer giderler', 'Faaliyet kârı'],
         satirlar: ayTablosu.map((a) => {
-          const x = faaliyetOzeti(defter.filter((d) => d.gun >= a.bas && d.gun <= a.son), f.giderler, a.bas, a.son);
-          return [a.ad, finansPara(x.musteriOdedigi), finansPara(x.kdvHaricGelir), finansPara(x.netKar), finansPara(x.faaliyetGideri), finansPara(x.faaliyetKari)];
+          const x = faaliyetOzeti(defter.filter((d) => d.gun >= a.bas && d.gun <= a.son), kanalSec ? [] : f.giderler, a.bas, a.son);
+          return [a.ad, finansPara(x.musteriOdedigi), finansPara(x.kdvHaricGelir), finansPara(x.netKar), kanalSec ? '—' : finansPara(x.faaliyetGideri), kanalSec ? '—' : finansPara(x.faaliyetKari)];
         }),
       } : undefined,
       notlar: [
@@ -75,7 +86,7 @@ export const GET: APIRoute = async ({ url }) => {
     });
     return dosyaYaniti(await svgdenPdf(svgler, A4.w, A4.h, 150), 'application/pdf', 'finans-ozeti-' + ad + '.pdf');
   }
-  const tablolar = muhasebeTablolari(f, siparisler, bas, son, pazaryeri, defter, magaza);
+  const tablolar = muhasebeTablolari(f, siparisler, bas, son, pazaryeri, defter, magaza, kanalSec);
   if (tur === 'excel') return dosyaYaniti(xlsxOlustur(tablolar), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'muhasebe-' + ad + '.xlsx');
   if (tur === 'zip') {
     const dosyalar: { ad: string; veri: Buffer }[] = [];

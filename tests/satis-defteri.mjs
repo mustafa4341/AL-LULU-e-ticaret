@@ -34,6 +34,10 @@ try {
   ], setler: [] };
   const finansYap = (ek = {}) => finansMod.FinansSema.parse({
     belgeler: [], giderler: [], trendyol: [], olaylar: [],
+    maliyetGecmisi: {
+      u1: [{ an: '2026-01-01T00:00:00Z', maliyet: 791667 }],
+      u2: [{ an: '2026-01-01T00:00:00Z', maliyet: 100000 }],
+    },
     hbUrunler: { u1: { kategori: 'elle', desi: 3, kdv: 20, maliyet: 791667 }, u2: { kategori: 'elle', desi: 2, kdv: 20, maliyet: 100000 } },
     ...ek,
   });
@@ -69,7 +73,7 @@ try {
   });
 
   await test('Alış maliyeti sonradan değişince eski satışın kârı değişmez (satış anı maliyeti)', () => {
-    const gecmis = { u1: [{ an: finansMod.MALIYET_BASLANGICI, maliyet: 791667 }, { an: '2026-11-20T00:00:00.000Z', maliyet: 875000 }] };
+    const gecmis = { u1: [{ an: '2026-01-01T00:00:00Z', maliyet: 791667 }, { an: '2026-11-20T00:00:00.000Z', maliyet: 875000 }] };
     const finans = finansYap({ maliyetGecmisi: gecmis });
     finans.hbUrunler.u1.maliyet = 875000; // güncel maliyet artık yeni değer
     const once = webSiparis('W1', '2026-11-10T10:00:00Z', [{ id: 'u1', ad: 'Tencere', adet: 1, toplam: 13500 }]);
@@ -114,6 +118,7 @@ try {
   await test('Maliyeti olmayan üründe sahte kâr yok: durum eksik, toplam kâra katılmaz', () => {
     const finans = finansYap();
     delete finans.hbUrunler.u2.maliyet;
+    delete finans.maliyetGecmisi.u2;
     const d = satisDefteri(girdi({ finans, webSiparisleri: [
       webSiparis('W4', '2026-11-13T10:00:00Z', [{ id: 'u2', ad: 'Tava', adet: 2, toplam: 3000 }]),
       webSiparis('W5', '2026-11-13T11:00:00Z', [{ id: 'u1', ad: 'Tencere', adet: 1, toplam: 13500 }]),
@@ -132,6 +137,7 @@ try {
   await test('Döküm toplamı = net kâr: eksik satışlar ayrı satır, maliyet/kesinti yalnız kârı hesaplananlardan (F-04; ekran toplamı ve Excel)', () => {
     const finans = finansYap({ giderler: [{ id: '00000000-0000-4000-8000-000000000009', tarih: '2026-11-13', tutar: 12000, kdv: 2000, not: '', kategori: 'reklam', olusturma: '' }] });
     delete finans.hbUrunler.u2.maliyet;
+    delete finans.maliyetGecmisi.u2;
     const d = satisDefteri(girdi({ finans, bas: '2026-11-01', son: '2026-11-30',
       webSiparisleri: [
         webSiparis('W9', '2026-11-13T10:00:00Z', [{ id: 'u2', ad: 'Tava', adet: 1, toplam: 3000 }], 60), // maliyet yok, kargo kesintisi var
@@ -157,7 +163,7 @@ try {
   await test('Platformun karşıladığı kupon satıcı gelirini düşürmez (tahmini tarife)', () => {
     const finans = finansYap();
     const envanter = { kanallar: { trendyol: { urunler: { u1: { komisyonBp: 360 } }, ilanlar: {} } } };
-    const s = tySiparis('3003', '2026-11-14T09:00:00Z', [{ urunId: 'u1', ad: 'Tencere', adet: 1, tutar: 1250000, kanalIndirimi: 100000 }]);
+    const s = tySiparis('3003', '2026-11-14T09:00:00Z', [{ urunId: 'u1', ad: 'Tencere', adet: 1, tutar: 1250000, kanalIndirimi: 100000, komisyonBp: 360 }]);
     const d = satisDefteri(girdi({ finans, envanter, pazaryeriSiparisleri: [s] }));
     assert.equal(d[0].musteriOdedigi, 1250000);
     assert.equal(d[0].saticiGeliri, 1350000);
@@ -165,14 +171,17 @@ try {
     assert.equal(d[0].durum, 'tahmini');
   });
 
-  await test('İade edilen Trendyol siparişinde geri alınmayan kargo zarar olarak yazılır, satış sayılmaz', () => {
+  await test('İade edilen Trendyol siparişi: satış + ters kayıt net sıfır, geri alınmayan kargo zarar olarak yazılır (QA-01 P1-02)', () => {
     const finans = finansYap({ trendyol: [{ id: 'TY-4004', tarih: '2026-11-15', brut: 1350000, indirim: 0, iade: 1350000, komisyon: 0, hizmet: 0, kargo: 24000, diger: 0, stopaj: 0 }] });
     const s = tySiparis('4004', '2026-11-15T09:00:00Z', [{ urunId: 'u1', ad: 'Tencere', adet: 1, tutar: 1350000 }], 'iade');
     const d = satisDefteri(girdi({ finans, pazaryeriSiparisleri: [s] }));
-    assert.equal(d.length, 1);
-    assert.equal(d[0].tur, 'iade-kaybi');
-    assert.equal(d[0].adet, 0);
-    assert.equal(d[0].netKar, -20000);
+    assert.deepEqual(d.map((r) => r.tur).sort(), ['iade', 'iade-kaybi', 'satis']);
+    const kayip = d.find((r) => r.tur === 'iade-kaybi');
+    assert.equal(kayip.adet, 0);
+    assert.equal(kayip.netKar, -20000);
+    assert.equal(d.reduce((t, r) => t + r.adet, 0), 0, 'net satılan adet 0');
+    assert.equal(d.reduce((t, r) => t + r.musteriOdedigi, 0), 0, 'satış + iade = 0 ciro');
+    assert.equal(defterToplami(d).netKar, -20000, 'toplam kâr etkisi yalnız geri alınmayan kargo');
   });
 
   await test('Faaliyet kârı: reklam düşülür, ürün alım faturası ve web kargo faturası ikinci kez düşülmez', () => {
@@ -209,7 +218,8 @@ try {
     const defterSayfasi = tablolar.find((t) => t.kod === 'satis-defteri');
     const urunSayfasi = tablolar.find((t) => t.kod === 'urun-karliligi');
     const aylik = tablolar.find((t) => t.kod === 'aylik');
-    assert.equal(defterSayfasi.satirlar.length, 2);
+    assert.equal(defterSayfasi.satirlar.length, 3);
+    assert.equal(defterSayfasi.satirlar.at(-1)[0], 'TOPLAM');
     const karSut = defterSayfasi.satirlar[0].indexOf('Net kâr (TL, KDV hariç)');
     assert.equal(defterSayfasi.satirlar[1][karSut], 2818.33);
     assert.equal(urunSayfasi.satirlar[1][urunSayfasi.satirlar[0].indexOf('Net kâr (TL)')], 2818.33);
@@ -218,9 +228,9 @@ try {
     assert.ok(Buffer.from(xlsx).length > 0);
   });
 
-  await test('maliyetBul: geçmiş yoksa güncel maliyet, geçmiş varsa satış anındaki; silinen maliyet eksik', () => {
-    const f = finansYap({ maliyetGecmisi: { u2: [{ an: finansMod.MALIYET_BASLANGICI, maliyet: 100 }, { an: '2026-11-20T00:00:00Z', maliyet: null }] } });
-    assert.deepEqual(finansMod.maliyetBul(f, 'u1', Date.now()), { maliyet: 791667, kaynak: 'guncel' });
+  await test('maliyetBul: geçmiş yoksa eksik, geçmiş varsa satış anındaki; silinen maliyet eksik', () => {
+    const f = finansYap({ maliyetGecmisi: { u2: [{ an: '2026-01-01T00:00:00Z', maliyet: 100 }, { an: '2026-11-20T00:00:00Z', maliyet: null }] } });
+    assert.deepEqual(finansMod.maliyetBul(f, 'u1', Date.now()), { kaynak: 'eksik' });
     assert.equal(finansMod.maliyetBul(f, 'u2', Date.parse('2026-11-01')).maliyet, 100);
     assert.equal(finansMod.maliyetBul(f, 'u2', Date.parse('2026-11-21')).kaynak, 'eksik');
   });

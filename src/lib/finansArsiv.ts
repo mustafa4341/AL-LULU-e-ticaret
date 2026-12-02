@@ -89,7 +89,9 @@ export function csvOlustur(rows: (string | number)[][]) {
   const deger = (v: string | number) => {
     // Sayılar Türkçe Excel'in okuduğu biçimde: ondalık ayırıcı virgül (249,9)
     let text = typeof v === 'number' ? String(v).replace('.', ',') : String(v);
-    if (typeof v === 'string' && /^[\s\uFEFF]*[=+\-@]/.test(text)) text = "'" + text;
+    // Form\u00FCl enjeksiyonu (QA-01 P1-08, OWASP CSV Injection): = + - @ ile ya da sekme/sat\u0131r ba\u015F\u0131yla ba\u015Flayan MET\u0130N
+    // h\u00FCcreleri tek t\u0131rnakla metne zorlan\u0131r. Say\u0131sal mali veriler number olarak geldi\u011Fi i\u00E7in bozulmaz.
+    if (typeof v === 'string' && /^[\s\uFEFF]*[=+\-@\t\r]/.test(text)) text = "'" + text;
     return '"' + text.replace(/"/g, '""') + '"';
   };
   return Buffer.from('\uFEFF' + rows.map((r) => r.map(deger).join(';')).join('\r\n'), 'utf8');

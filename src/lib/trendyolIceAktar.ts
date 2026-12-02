@@ -15,7 +15,7 @@ import { kanalFiyatiniYaz, trendyolIlanlariniEsle, type IlanEslesmesi } from './
 import { BOS_URUN, yayinEksikleri } from './yonetimUrun';
 import { fiyatUygula } from './urunIslem';
 import { stokDegisimiKuyrugaAl } from './pazaryeriSenkron';
-import { tyIlanStokSifirla, tyOnayliIcerikler, type TyIcerik } from './trendyolApi';
+import { tyIlanStokSifirla, tyOnayliIcerikler, tyOnayliIceriklerOzetli, type TyCekimOzeti, type TyIcerik } from './trendyolApi';
 import { gtinGecerli } from './urunKimlik';
 import type { IkonAdi, Urun } from './sema';
 
@@ -549,17 +549,36 @@ export async function kanalFiyatiniKoru(urunId: string): Promise<number> {
   return fiyat;
 }
 
+export type TyKomisyonSonucu = {
+  degisen: { urunId: string; eski?: number; yeni: number }[];
+  /** Okunan ilan (varyant) sayısı */
+  incelenen: number;
+  /** Bağlı ürünlerden oranı Trendyol'dan doğrulananlar */
+  dogrulanan: number;
+  /** Bağlı olup Trendyol listesinde bulunamayan ya da oranı gelmeyen ürünler (oran 0 sayılmaz, eskisi korunur) */
+  eslesmeyen: number;
+  /** Kendi yaptığımız çekim tam mı (dışarıdan liste verildiyse undefined) */
+  tam?: boolean;
+  cekim?: TyCekimOzeti;
+};
+
 /**
  * Trendyol'un ilan başına uyguladığı komisyon oranlarını (filterApprovedProducts variants[].commission) bağlı ürünlere yazar.
- * Kâr hesapları (Finans › Trendyol kârlılık) bu oranı kullanır. `icerikler` verilmezse Trendyol'dan okunur.
+ * Güncel kâr tahmini bu oranı kullanır; geçmiş siparişler kaleme sabitlenmiş satış anı oranıyla kalır (QA-01 P0-02).
+ * Eksik sayfalı çekim başarı sayılmaz (QA-01 P1-04): bulunan oranlar yazılır ama "son tam çekim" zamanı ilerlemez.
  */
-export async function tyKomisyonlariniGuncelle(icerikler?: Pick<TyIcerik, 'barkod' | 'komisyon'>[]): Promise<{ urunId: string; eski?: number; yeni: number }[]> {
-  const liste = icerikler ?? await tyOnayliIcerikler();
+export async function tyKomisyonlariniGuncelle(icerikler?: Pick<TyIcerik, 'barkod' | 'komisyon'>[]): Promise<TyKomisyonSonucu> {
+  let liste: Pick<TyIcerik, 'barkod' | 'komisyon'>[];
+  let cekim: TyCekimOzeti | undefined;
+  if (icerikler) liste = icerikler;
+  else ({ icerikler: liste, cekim } = await tyOnayliIceriklerOzetli());
   const oranlar = new Map(liste.filter((c) => c.komisyon !== undefined).map((c) => [c.barkod, Math.round(c.komisyon! * 100)]));
   const ayar = await envanterAyarlariOku();
-  const degisen = Object.entries(ayar.kanallar.trendyol.urunler)
-    .filter(([, e]) => e.kod && oranlar.has(e.kod) && e.komisyonBp !== oranlar.get(e.kod))
+  const bagli = Object.entries(ayar.kanallar.trendyol.urunler).filter(([, e]) => e.kod);
+  const degisen = bagli
+    .filter(([, e]) => oranlar.has(e.kod!) && e.komisyonBp !== oranlar.get(e.kod!))
     .map(([urunId, e]) => ({ urunId, eski: e.komisyonBp, yeni: oranlar.get(e.kod!)! }));
+  const dogrulanan = bagli.filter(([, e]) => oranlar.has(e.kod!)).length;
   const tarih = new Date().toISOString();
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.trendyol;
@@ -567,9 +586,10 @@ export async function tyKomisyonlariniGuncelle(icerikler?: Pick<TyIcerik, 'barko
       const oran = e.kod ? oranlar.get(e.kod) : undefined;
       if (oran !== undefined) { e.komisyonBp = oran; e.komisyonTarih = tarih; }
     }
-    k.komisyonTarih = tarih;
+    if (cekim?.tam) k.komisyonTarih = tarih;
+    if (cekim) k.komisyonDeneme = tarih;
   });
-  return degisen;
+  return { degisen, incelenen: liste.length, dogrulanan, eslesmeyen: bagli.length - dogrulanan, tam: cekim?.tam, cekim };
 }
 
 /** Katalog satırlarından okunan güncel Trendyol fiyatlarını bağlı ürünlere yazar (panelde "kanaldaki fiyat"). */

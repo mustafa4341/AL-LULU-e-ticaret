@@ -90,7 +90,14 @@ if (Astro.request.method === 'POST') {
       const no = metin(f, 'no').toUpperCase().replace(/\s+/g, ' ');
       if (!/^[A-Z0-9][A-Z0-9 ./-]{0,39}$/.test(no)) throw new Error('Fatura numarasını faturada yazdığı gibi girin (ör. GIB2026000000012).');
       if (finans.faturalar.some((x) => x.id !== k.id && !x.iptal && x.no.toUpperCase() === no)) throw new Error('Bu fatura numarası başka bir siparişte kayıtlı.');
-      await faturaGuncelle(k.id, (x) => { x.no = no; });
+      // Gerçek bir numara değiştiriliyorsa neden zorunlu; önceki numara izde saklanır (QA-01 P2-03)
+      const neden = metin(f, 'neden').trim().slice(0, 300);
+      const gercekNo = !k.no.startsWith('TY-') && k.no !== no;
+      if (gercekNo && neden.length < 3) throw new Error('Kayıtlı fatura numarasını değiştirmenin nedenini yazın (ör. “GİB numarası yanlış yazılmıştı”).');
+      await faturaGuncelle(k.id, (x) => {
+        if (x.no !== no) x.duzeltmeler.push({ tarih: new Date().toISOString(), alan: 'no', eski: x.no, yeni: no, neden: neden || 'İlk gerçek numara girildi', kaydeden: Astro.locals.rol });
+        x.no = no;
+      });
       return don('ok', `Fatura numarası ${no} olarak düzeltildi.`, seciliVarsayilan, '#secili');
     }
     const a = adaylar.find((x) => x.kanal === k.kanal && x.kayit === k.kayit);
@@ -120,7 +127,11 @@ if (Astro.request.method === 'POST') {
     }
     if (eylem === 'iptal') {
       if (!evet(f, 'onay')) throw new Error('İptal için kutucuğu işaretleyin.');
-      await faturaGuncelle(k.id, (x) => { x.iptal = true; });
+      const neden = metin(f, 'neden').trim().slice(0, 300);
+      await faturaGuncelle(k.id, (x) => {
+        x.duzeltmeler.push({ tarih: new Date().toISOString(), alan: 'iptal', eski: 'geçerli', yeni: 'iptal', neden: neden || 'Nedeni yazılmadı', kaydeden: Astro.locals.rol });
+        x.iptal = true;
+      });
       return don('ok', 'Kayıt iptal edildi. GİB portalında da faturayı iptal etmeyi unutmayın.', seciliVarsayilan, '#secili');
     }
     throw new Error('Geçersiz işlem.');
@@ -406,15 +417,27 @@ const tamamlananSayi = adaylar.filter((a) => a.fatura && (a.fatura.iletim.durum 
                   <form method="post" class="fm-dosya-kutu">
                     <input type="hidden" name="id" value={secili.fatura.id} />
                     <label class="y-alan">Fatura numarası<input name="no" required maxlength="40" value={secili.fatura.no.startsWith('TY-') ? '' : secili.fatura.no} placeholder="GIB2026000000012" autocomplete="off" /></label>
+                    <label class="y-alan">Değişiklik nedeni<input name="neden" maxlength="300" placeholder="Kayıtlı numarayı değiştiriyorsanız zorunlu" autocomplete="off" /></label>
                     <button class="btn btn--cizgi btn--kucuk" name="eylem" value="no-duzelt" type="submit">Numarayı Güncelle</button>
                   </form>
                   <form method="post" class="fm-iptal">
                     <input type="hidden" name="id" value={secili.fatura.id} />
+                    <label class="y-alan">İptal nedeni<input name="neden" maxlength="300" placeholder="Ör. müşteri iade etti, GİB'de iptal edildi" autocomplete="off" /></label>
                     <label class="y-secim"><input type="checkbox" name="onay" required /> Faturayı GİB portalında da iptal edeceğim / ettim.</label>
                     <button class="btn btn--cizgi btn--kucuk y-yazi-kirmizi" name="eylem" value="iptal" type="submit">Fatura Kaydını İptal Et</button>
                   </form>
                 </div>
               </details>
+              {secili.fatura.duzeltmeler.length > 0 && (
+                <details class="fm-dosya-yenile">
+                  <summary>Düzeltme geçmişi ({secili.fatura.duzeltmeler.length})</summary>
+                  <ul class="y-help">
+                    {secili.fatura.duzeltmeler.map((d) => (
+                      <li>{new Date(d.tarih).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' })} · {d.alan === 'no' ? 'Numara' : 'Durum'}: {d.eski} → {d.yeni} · {d.neden}{d.kaydeden ? ` (${d.kaydeden})` : ''}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </div>
           ) : (
             <div style="display:grid;gap:12px">

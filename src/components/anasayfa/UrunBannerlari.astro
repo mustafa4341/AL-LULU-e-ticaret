@@ -1,6 +1,7 @@
 ---
 import Fiyat from '../Fiyat.astro';
 import Ikon from '../Ikon.astro';
+import UrunDurumRozetleri from '../UrunDurumRozetleri.astro';
 import { markaliUrunAdi } from '../../lib/urunKimlik';
 import type { IkonAdi } from '../../lib/sema';
 
@@ -10,107 +11,68 @@ const teklifler: { id: string; ton: string; etiket?: string; ikon?: IkonAdi }[] 
   { id: heroId, ton: 'kil' },
   { id: 'fissler-buhar-aparati-22', etiket: 'Buharda pişirme', ton: 'zeytin', ikon: 'tencere' },
 ];
-/* Telefonda büyük tanıtımın hemen altında kategori kısayolları (ürünler aşağıdaki vitrinlerde; burada tekrar edilmez) */
-const kategoriler = k.gorunurKategoriler({ anaSayfa: true }).filter((kat) => k.kategoriUrunleri(kat.id).length > 0);
+const bannerlar = teklifler.flatMap((teklif, sira) => {
+  if (sira > 0 && teklif.id === heroId) return [];
+  const urun = k.urunBul(teklif.id);
+  return urun ? [{ ...teklif, urun }] : [];
+});
 ---
-{kategoriler.length >= 2 && (
-  <nav class="container mobil-kategoriler" aria-labelledby="mobil-kat-baslik">
-    <h2 id="mobil-kat-baslik" class="visually-hidden">Kategoriler</h2>
-    <ul class="mobil-kategoriler__ray">
-      {kategoriler.map((kat) => (
-        <li><a href={`/kategori/${kat.id}`}><Ikon ad={kat.ikon} boyut={18} /><span>{kat.ad}</span></a></li>
-      ))}
-      <li><a href="/urunler"><Ikon ad="grid" boyut={18} /><span>Tüm ürünler</span></a></li>
-    </ul>
-  </nav>
+{bannerlar.length > 0 && (
+  <section class="container urun-bannerlari" aria-label="Vitrindeki ürünler">
+    {bannerlar.map(({ urun, ton, etiket, ikon }) => {
+      const gorsel = k.anaGorsel(urun);
+      const fiyat = k.fiyatBilgisi(urun);
+      const stokta = k.stoktaMi(urun);
+      const { stokSeridi, serit } = k.rozetler(urun);
+      const kategori = k.kategoriBul(urun.kategoriler[0]!);
+      return (
+        <article class:list={['urun-banner', `urun-banner--${ton}`]}>
+          <div class="urun-banner__metin">
+            <p class="urun-banner__etiket"><Ikon ad={ikon ?? kategori?.ikon ?? 'kutu'} boyut={17} />{etiket ?? kategori?.ad ?? urun.marka}</p>
+            <h2><a href={`/urun/${urun.id}`}>{markaliUrunAdi({ marka: urun.marka, ad: urun.kisaAd })}</a></h2>
+            <Fiyat bilgi={fiyat} boyut="orta" />
+            <div class="urun-banner__durum">
+              {stokta && (stokSeridi || serit)
+                ? <UrunDurumRozetleri stok={stokSeridi} kargo={serit} />
+                : <span>{stokta ? 'Stokta' : 'Şu an stokta yok'}</span>}
+            </div>
+            <span class="urun-banner__incele" aria-hidden="true">Ürünü incele</span>
+          </div>
+          {gorsel && <img src={gorsel.src} alt="" width="250" height="250" loading="lazy" decoding="async" />}
+        </article>
+      );
+    })}
+  </section>
 )}
-<div class="container urun-bannerlari" aria-label="Vitrindeki ürünler">
-  {teklifler.map(({ id, ton, etiket, ikon }, i) => {
-    const urun = k.urunBul(id);
-    if (!urun || (i > 0 && id === teklifler[0].id)) return null;
-    const gorsel = k.anaGorsel(urun);
-    const fiyat = k.fiyatBilgisi(urun);
-    const stokta = k.stoktaMi(urun);
-    const kategori = k.kategoriBul(urun.kategoriler[0]!);
-    return (
-      <article class:list={['urun-banner', `urun-banner--${ton}`]}>
-        <div class="urun-banner__metin">
-          <p class="urun-banner__etiket"><Ikon ad={ikon ?? kategori?.ikon ?? 'kutu'} boyut={17} />{etiket ?? kategori?.ad ?? urun.marka}</p>
-          <h2><a href={`/urun/${urun.id}`}>{markaliUrunAdi({ marka: urun.marka, ad: urun.kisaAd })}</a></h2>
-          <Fiyat bilgi={fiyat} boyut="orta" />
-          <p class="urun-banner__durum">{stokta ? k.rozetler(urun).serit ?? 'Stokta' : 'Şu an stokta yok'}</p>
-          <span class="urun-banner__incele">Ürünü incele</span>
-        </div>
-        {gorsel && <img src={gorsel.src} alt="" width="250" height="250" loading="lazy" decoding="async" />}
-      </article>
-    );
-  })}
-</div>
 
 <style>
-  .mobil-kategoriler { display: none; }
-  .urun-bannerlari { display: grid; gap: 12px; padding-block: 0 18px; }
-  .urun-banner { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, 36%); align-items: center; gap: 4px; border: 1px solid #e7c9bb; border-radius: var(--r-lg); overflow: clip; color: #522518; background: #f9e7db; }
-  .urun-banner--zeytin { color: #303b25; border-color: #d6ddc5; background: #edf1e4; }
-  .urun-banner__metin { padding: clamp(14px, 3vw, 28px); padding-inline-end: 0; }
-  .urun-banner h2 { margin: 6px 0 8px; font-size: clamp(1.5rem, 3vw, 2.1rem); line-height: 1.05; color: inherit; }
-  .urun-banner h2 a { color: inherit; text-decoration: none; }
-  .urun-banner h2 a::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-lg); }
-  .urun-banner:focus-within { outline: 2px solid currentColor; outline-offset: 3px; }
-  .urun-banner__etiket { display: flex; align-items: center; gap: 6px; font-size: .875rem; font-weight: 700; }
-  .urun-banner__durum { margin-block: 2px 8px; font-size: .875rem; }
-  .urun-banner :global(.fiyat) { color: #a71931; font-size: clamp(1.375rem, 2.5vw, 1.75rem); }
-  .urun-banner__incele { display: inline-block; font-size: .875rem; font-weight: 750; text-decoration: underline; text-underline-offset: 3px; }
-  .urun-banner img { width: 100%; height: auto; aspect-ratio: 1; object-fit: contain; padding: 8%; mix-blend-mode: multiply; transition: transform .25s ease; }
-  .urun-banner:hover img { transform: scale(1.04); }
-  @media (max-width: 699px) {
-    .urun-bannerlari { display: none; }
-    .mobil-kategoriler { display: block; padding-block: 0 12px; }
-    /* İki sıralı, yana kayan kısayol şeridi: tek bakışta 5–6 kategori görünür */
-    .mobil-kategoriler__ray {
-      display: grid;
-      grid-auto-flow: column;
-      grid-template-rows: repeat(2, auto);
-      gap: 8px;
-      margin: 0 calc(-1 * var(--gutter));
-      padding: 2px var(--gutter) 6px;
-      overflow-x: auto;
-      scroll-snap-type: x proximity;
-      scroll-padding-inline: var(--gutter);
-      list-style: none;
-      scrollbar-width: none;
-    }
-    .mobil-kategoriler__ray::-webkit-scrollbar { display: none; }
-    .mobil-kategoriler__ray > li { scroll-snap-align: start; }
-    .mobil-kategoriler a {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      min-height: 44px;
-      padding: 0 14px 0 10px;
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      background: var(--surface);
-      color: var(--ink);
-      font-size: .875rem;
-      font-weight: 650;
-      text-decoration: none;
-      white-space: nowrap;
-    }
-    .mobil-kategoriler a :global(svg) { color: var(--gold-ink); flex: none; }
-    .mobil-kategoriler a:active { background: var(--surface-2); }
-    .mobil-kategoriler a:focus-visible { outline: 2px solid var(--gold-ink); outline-offset: 2px; }
-  }
+  .urun-bannerlari { display: none; }
   @media (min-width: 700px) {
-    .urun-bannerlari { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-bottom: 12px; }
-    .urun-banner { grid-template-columns: minmax(0, 1fr) minmax(90px, 29%); }
-    .urun-banner__metin { padding-block: 12px; padding-inline-start: clamp(13px, 1.7vw, 20px); }
-    .urun-banner h2 { font-size: clamp(1.25rem, 2.1vw, 1.625rem); text-wrap: balance; }
+    .urun-bannerlari { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-bottom: 12px; }
+    .urun-banner {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(90px, 29%);
+      align-items: center;
+      gap: 4px;
+      border: 1px solid #e7c9bb;
+      border-radius: var(--r-lg);
+      overflow: clip;
+      color: #522518;
+      background: #f9e7db;
+    }
+    .urun-banner--zeytin { color: #303b25; border-color: #d6ddc5; background: #edf1e4; }
+    .urun-banner__metin { min-width: 0; padding: 12px 0 12px clamp(13px, 1.7vw, 20px); }
+    .urun-banner h2 { margin: 6px 0 8px; font-size: clamp(1.25rem, 2.1vw, 1.625rem); line-height: 1.05; color: inherit; text-wrap: balance; }
+    .urun-banner h2 a { color: inherit; text-decoration: none; }
+    .urun-banner h2 a::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-lg); }
+    .urun-banner:focus-within { outline: 2px solid currentColor; outline-offset: 3px; }
+    .urun-banner__etiket { display: flex; align-items: center; gap: 6px; font-size: .875rem; font-weight: 700; }
+    .urun-banner__durum { display: flex; align-items: center; min-height: 22px; margin-block: 3px 4px; font-size: .875rem; }
+    .urun-banner__incele { display: inline-block; font-size: .875rem; font-weight: 750; text-decoration: underline; text-underline-offset: 3px; }
     .urun-banner :global(.fiyat-tasarruf) { display: none; }
     .urun-banner :global(.fiyat-onceki) { flex-basis: auto; }
-    .urun-banner :global(.fiyat) { font-size: clamp(1.25rem, 2.2vw, 1.5rem); }
-    .urun-banner__durum { margin-bottom: 4px; }
-    .urun-banner img { max-width: 162px; justify-self: center; padding: 6%; }
+    .urun-banner :global(.fiyat) { color: #a71931; font-size: clamp(1.25rem, 2.2vw, 1.5rem); }
+    .urun-banner img { width: 100%; height: auto; max-width: 162px; justify-self: center; aspect-ratio: 1; object-fit: contain; padding: 6%; mix-blend-mode: multiply; }
   }
-  @media (prefers-reduced-motion: reduce) { .urun-banner img { transition: none; } }
 </style>
