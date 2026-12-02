@@ -8,13 +8,15 @@ import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '
 import { finansOku } from '../../../../lib/finansDepo';
 import { evet, metin } from '../../../../lib/form';
 import { yonetimGeriAdresi } from '../../../../lib/istek';
-import { KANALLAR, PY_DURUM_ADLARI, PY_DURUM_RENK, STOK_AKTIF, kalemIadeBekliyor, kurusTL, type PazaryeriSiparisi } from '../../../../lib/pazaryeri';
+import { KANALLAR, PY_DURUM_ADLARI, PY_DURUM_RENK, STOK_AKTIF, kalemIadeBekliyor, kurusTL, testKaydiMi, type PazaryeriSiparisi } from '../../../../lib/pazaryeri';
 import { pazaryeriGecmiseEkle, pazaryeriKalemIsle, pazaryeriSiparisiOku } from '../../../../lib/pazaryeriDepo';
+import { zipOlustur } from '../../../../lib/finansArsiv';
+import { randomUUID } from 'node:crypto';
 import { urunGtin } from '../../../../lib/urunKimlik';
 import { yTarih } from '../../../../lib/yonetimRapor';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../../lib/pazaryeriApi';
 import { tyFaturaLinki, tyKargoEtiketi, tyOrtakEtiketVar, tyPaketDurumu } from '../../../../lib/trendyolApi';
-import { HB_IPTAL_NEDENLERI, hbFaturaLinki, hbKalemIptal, hbOrtakEtiket, hbOrtakEtiketVar, hbPaketBoz, hbPaketle, hbSiparisKalemleri, hbSiparisPaketleri } from '../../../../lib/hepsiburadaApi';
+import { HB_IPTAL_NEDENLERI, hbFaturaLinki, hbKalemIptal, hbOrtakEtiketVar, hbPaketBoz, hbPaketle, hbSiparisEtiketleri, hbSiparisKalemleri, hbSiparisPaketleri } from '../../../../lib/hepsiburadaApi';
 import SiparisAdimlari from '../../../../components/yonetim/SiparisAdimlari.astro';
 import { pazaryeriYolculugu } from '../../../../lib/siparisAdimlari';
 
@@ -87,12 +89,25 @@ if (kayit && Astro.request.method === 'POST') {
         } else if (tur === 'hb-etiket') {
           const paketler = await hbSiparisPaketleri(kayit.siparisNo);
           const istenen = metin(f, 'paket');
-          const paket = paketler.includes(istenen) ? istenen : paketler[0];
-          if (!paket) throw new DogrulamaHatasi(['Sipariş henüz paketlenmedi. Önce “Kargoya Hazırla”ya basın.']);
-          const pdf = await hbOrtakEtiket(paket);
-          return new Response(new Uint8Array(pdf), { headers: {
-            'Content-Type': 'application/pdf', 'Cache-Control': 'no-store',
-            'Content-Disposition': `inline; filename="hepsiburada-etiket-${paket.replace(/[^A-Za-z0-9_-]/g, '_')}.pdf"`,
+          if (!paketler.length) throw new DogrulamaHatasi(['Sipariş henüz paketlenmedi. Önce “Kargoya Hazırla”ya basın.']);
+          // Bütün paketlerin bütün kolileri (QA02-008): tek koliyse PDF açılır, birden çoksa koli koli adlandırılmış ZIP iner
+          const etiketler = await hbSiparisEtiketleri(paketler.includes(istenen) ? [istenen] : paketler);
+          const dolu = etiketler.filter((x) => x.veri);
+          const guvenli = (v: string) => v.replace(/[^A-Za-z0-9_-]/g, '_');
+          await pazaryeriGecmiseEkle(id, `Hepsiburada kargo etiketi alındı: ${dolu.length}/${etiketler.length} koli${etiketler.some((x) => x.hata) ? ' · EKSİK: ' + etiketler.filter((x) => x.hata).map((x) => `${x.paketNo}/${x.koli}`).join(', ') : ''}`).catch(() => undefined);
+          if (etiketler.length === 1) {
+            return new Response(new Uint8Array(dolu[0]!.veri!), { headers: {
+              'Content-Type': 'application/pdf', 'Cache-Control': 'no-store',
+              'Content-Disposition': `inline; filename="hepsiburada-etiket-${guvenli(dolu[0]!.paketNo)}.pdf"`,
+            } });
+          }
+          const zip = zipOlustur([
+            ...dolu.map((x) => ({ ad: `paket-${guvenli(x.paketNo)}-koli-${x.koli}.pdf`, veri: x.veri! })),
+            { ad: 'KOLI-LISTESI.txt', veri: Buffer.from('\ufeff' + [`Sipariş ${kayit.siparisNo}: ${dolu.length}/${etiketler.length} koli etiketi alındı.`, ...etiketler.map((x) => `Paket ${x.paketNo} · koli ${x.koli}: ${x.hata ? 'ALINAMADI — ' + x.hata : 'tamam'}`)].join('\r\n'), 'utf8') },
+          ], true);
+          return new Response(new Uint8Array(zip), { headers: {
+            'Content-Type': 'application/zip', 'Cache-Control': 'no-store',
+            'Content-Disposition': `attachment; filename="hepsiburada-etiketler-${guvenli(kayit.siparisNo)}.zip"`,
           } });
         } else if (tur === 'hb-fatura-link') {
           const paketler = await hbSiparisPaketleri(kayit.siparisNo);
@@ -149,6 +164,14 @@ if (kayit && Astro.request.method === 'POST') {
       const satilabilir = karar === 'satilabilir';
       await pazaryeriKalemIsle(id, surum, kalem, { tur, satilabilir });
       mesaj = satilabilir ? 'İade stoğa eklendi.' : 'İade satılamaz olarak kaydedildi.';
+    } else if (tur === 'kismi-iade') {
+      const adet = Number(metin(f, 'adet'));
+      const karar = metin(f, 'iade-karari');
+      if (!evet(f, 'iade-onay') || (karar !== 'satilabilir' && karar !== 'hasarli')) throw new DogrulamaHatasi(['Ürün depoya geldiğinde kontrol sonucunu seçip onaylayın.']);
+      const iadeId = metin(f, 'iadeId');
+      if (!/^[0-9a-f-]{36}$/.test(iadeId)) throw new DogrulamaHatasi(['Sayfayı yenileyip işlemi tekrar deneyin.']);
+      await pazaryeriKalemIsle(id, surum, kalem, { tur, iadeId, adet, karar, not: metin(f, 'not') || undefined, yapan: 'panel', paraDurumu: 'bekliyor' });
+      mesaj = `${adet} adet kısmi iade kaydedildi${karar === 'satilabilir' ? ' ve stoğa eklendi' : ' (satılamaz)'}. Satış kaydı değişmedi; iade bugünün hareketi olarak deftere yazıldı.`;
     } else if (tur === 'stogu-tamamla') {
       const sonuc = await pazaryeriKalemIsle(id, surum, kalem, { tur });
       const eksik = sonuc.kalemler.find((k) => k.anahtar === kalem)?.eksik;
@@ -196,6 +219,8 @@ const hbIslemAcik = !!s && s.kanal === 'hepsiburada' && hbBagli && !s.stokDisi;
 const hbPaketlenecek = hbIslemAcik && !!s && s.kalemler.some((k) => ['Open', 'Unpacked'].includes(k.hamDurum ?? ''));
 const hbPaketli = hbIslemAcik && !!s && s.kalemler.some((k) => ['Packaged', 'ReadyToShip'].includes(k.hamDurum ?? ''));
 const adimSirasi = s ? ({ 'onay-bekliyor': 0, yeni: 0, bilinmiyor: 0, hazirlaniyor: 1, kargoda: 2, 'teslim-edildi': 3 } as Record<string, number>)[s.durum] : undefined;
+/** Kısmi iade: birden çok adetli, kargoya çıkmış ve tamamı iade alınmamış kalem */
+const kismiIadeAcik = (k: PazaryeriSiparisi['kalemler'][number]) => !!s && !s.stokDisi && !testKaydiMi(s) && k.adet > 1 && (k.iadeAdet ?? 0) < k.adet && ['kargoda', 'teslim-edildi'].includes(k.durum);
 const eslesmeyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && STOK_AKTIF.has(k.durum) && !k.urunId && k.stok === 'yok').length : 0;
 const eksikStokAdet = s ? s.kalemler.filter((k) => !s.stokDisi && STOK_AKTIF.has(k.durum) && k.eksik > 0).reduce((n, k) => n + k.eksik, 0) : 0;
 const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId && kalemIadeBekliyor(k)).length : 0;
@@ -215,7 +240,7 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
         <h2 id="siparis-baslik"><PIkon ad="kargo" /> Sipariş Süreci ({KANALLAR[s.kanal]})</h2>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span class:list={['y-chip', 'y-chip--' + PY_DURUM_RENK[s.durum]]}>{PY_DURUM_ADLARI[s.durum]}</span>
-          {s.stokDisi && <span class="y-chip y-chip--gri">Stok başlangıcından önce</span>}
+          {testKaydiMi(s) ? <span class="y-chip y-chip--turuncu">Test (SIT) kaydı</span> : s.stokDisi && <span class="y-chip y-chip--gri">Stok başlangıcından önce</span>}
         </div>
       </div>
 
@@ -343,6 +368,18 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
               <label class="y-secim"><input type="checkbox" name="iade-onay" required />Ürün depoya fiziksel olarak ulaştı ve kontrol edildi.</label>
               <button type="submit" class="btn btn--sepet">Fiziksel kontrol sonucunu kaydet</button>
             </form>}
+            {kismiIadeAcik(k) && <details class="y-order-secondary" style="grid-column:1/-1">
+              <summary>Kısmi iade kaydı{k.iadeAdet ? ` · ${k.iadeAdet}/${k.adet} adet iade alındı` : ''}</summary>
+              <form method="post" class="y-sonraki kalem-islem">
+                <input type="hidden" name="eylem" value="kismi-iade" /><input type="hidden" name="surum" value={s.surum} /><input type="hidden" name="kalem" value={k.anahtar} /><input type="hidden" name="iadeId" value={randomUUID()} />
+                <label class="y-alan">İade alınan adet<input type="number" name="adet" min="1" max={k.adet - (k.iadeAdet ?? 0)} value="1" required inputmode="numeric" /></label>
+                <label class="y-alan">Kontrol sonucu<select name="iade-karari" required><option value="">Sonuç seçin</option>{u && <option value="satilabilir">Satılabilir · stoğa ekle</option>}<option value="hasarli">Satılamaz / hasarlı</option></select></label>
+                <label class="y-alan">Not (isteğe bağlı)<input name="not" maxlength="300" /></label>
+                <label class="y-secim"><input type="checkbox" name="iade-onay" required />Ürün depoya fiziksel olarak ulaştı ve kontrol edildi.</label>
+                <button type="submit" class="btn btn--cizgi">Kısmi iadeyi kaydet</button>
+              </form>
+              {k.iadeler?.map((x) => <small class="y-table-note">{tarihYaz(x.tarih)} · {x.adet} adet · {x.karar === 'satilabilir' ? 'stoğa alındı' : 'satılamaz'}{x.not ? ' · ' + x.not : ''}</small>)}
+            </details>}
           </li>;
         })}
       </ul>
@@ -507,10 +544,10 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
               <strong>Fatura Yükle / Güncelle</strong>
               <small>{kesilenFatura ? kesilenFatura.no : 'Fatura kaydı oluştur'}</small>
             </a>
-            <a class="y-aksiyon-karo" href="/yonetim/siparisler/hepsiburada-ilanlar#iade">
+            <a class="y-aksiyon-karo" href="/yonetim/siparisler/hepsiburada-iade-soru">
               <PIkon ad="iade" boyut={22} />
-              <strong>İade Talepleri</strong>
-              <small>Hepsiburada iade / iptal taleplerini gör</small>
+              <strong>İade ve Sorular</strong>
+              <small>Hepsiburada taleplerini ve soruları yanıtla</small>
             </a>
             <a class="y-aksiyon-karo" href={iadeBekleyenAdet > 0 ? '#urunler' : '/yonetim/siparisler/kanallar?gorunum=hepsiburada'}>
               <PIkon ad="iade" boyut={22} />

@@ -11,7 +11,7 @@
  * Aynı fiyat 30 dakika içinde yeniden gönderilmez (Trendyol aynı isteği 15 dk reddeder).
  */
 import { magazaOku } from './depo';
-import { KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kodNormal, type Kanal, type KanalAyari } from './pazaryeri';
+import { KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kodNormal, type Kanal, type KanalAyari, ilanKodlari } from './pazaryeri';
 import { PazaryeriApiHatasi, hbTumIlanlar, kanalFiyatGonder, kanalFiyatSonucu, kanalStokOku, pazaryeriApiDurumu, trendyolTumIlanlar, type FiyatKalemi } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
 import { finansOku } from './finansDepo';
@@ -83,7 +83,8 @@ export type FiyatSecenegi = {
   disFiyatiAl?: boolean;
 };
 
-const bagliKanallar = () => KANAL_LISTESI.filter((k) => ['canli', 'test'].includes(pazaryeriApiDurumu(k)));
+/** Fiyat yalnız canlı bağlantıda okunur/gönderilir: test hesabının fiyatı gerçek ürün kaydına yazılmaz. */
+const bagliKanallar = () => KANAL_LISTESI.filter((k) => pazaryeriApiDurumu(k) === 'canli');
 const yakin = (a: number | undefined, b: number) => a !== undefined && Math.abs(a - b) < 0.005;
 
 type KanalUrunKaydi = KanalAyari['urunler'][string];
@@ -351,7 +352,7 @@ export async function trendyolIlanlariniEsle(bagla: boolean, yalniz?: string[]):
     if (g) gtin.set(g, u.id);
     if (u.sku) sku.set(kodNormal(u.sku), u.id);
   }
-  const koduBagli = new Map(Object.entries(k.urunler).filter(([, e]) => e.kod).map(([id, e]) => [e.kod!, id]));
+  const koduBagli = new Map(Object.entries(k.urunler).flatMap(([id, e]) => ilanKodlari(e).map((kod) => [kod, id] as const)));
   const kapatilanSet = new Set(k.kapatilanFazlaBarkodlar ?? []);
   const satirlar: IlanEslesmesi[] = ilanlar.map((i) => {
     const satir: IlanEslesmesi = { barkod: i.barkod, stokKodu: i.stokKodu, kanalFiyat: i.fiyat, kanalStok: i.stok, durum: 'yok' };
@@ -363,6 +364,7 @@ export async function trendyolIlanlariniEsle(bagla: boolean, yalniz?: string[]):
     Object.assign(satir, { urunId, urunAdi: `${u.marka} ${u.kisaAd}`, siteFiyat: kanalHedefFiyati(u, k).hedef });
     const mevcut = k.urunler[urunId]?.kod;
     if (mevcut === i.barkod) satir.durum = 'bagli';
+    else if (koduBagli.get(i.barkod) === urunId) { satir.durum = 'bagli'; satir.not = `Ek ilan: stoğu ana ilanla (${mevcut}) ortak; fiyatı Trendyol’daki gibi kalır.`; }
     else if (mevcut) {
       satir.bagliBarkod = mevcut;
       const stokSifir = (i.stok ?? 0) === 0;
@@ -406,7 +408,7 @@ export async function trendyolIlanlariniEsle(bagla: boolean, yalniz?: string[]):
       baglananlar.clear(); // güncelleme çakışınca yeniden çalışabilir
       const kanal = a.kanallar.trendyol;
       if (kanal.bekleyenStok) throw new PazaryeriApiHatasi('Trendyol’un önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).');
-      const kullanilan = new Set(Object.values(kanal.urunler).map((e) => e.kod).filter(Boolean));
+      const kullanilan = new Set(Object.values(kanal.urunler).flatMap(ilanKodlari));
       const tarih = new Date().toISOString();
       for (const s of yeniler) {
         if (kanal.urunler[s.urunId!]?.kod || kullanilan.has(s.barkod)) continue;
@@ -441,7 +443,7 @@ export async function hepsiburadaIlanlariniEsle(bagla = false): Promise<{ ilanSa
     if (g) gtin.set(kodNormal(g), u.id);
     if (u.sku) sku.set(kodNormal(u.sku), u.id);
   }
-  const bagliKodlar = new Set(Object.values(k.urunler).map((e) => kodNormal(e.kod)).filter(Boolean));
+  const bagliKodlar = new Set(Object.values(k.urunler).flatMap((e) => ilanKodlari(e).map(kodNormal)).filter(Boolean));
   const adaylar = new Map<string, { kod: string; hbSku: string; fiyat?: number }[]>();
   const eslesmeyenIlanlar: string[] = [];
 
@@ -468,7 +470,7 @@ export async function hepsiburadaIlanlariniEsle(bagla = false): Promise<{ ilanSa
     await envanterAyarlariGuncelle((a) => {
       baglanan = 0;
       const kanal = a.kanallar.hepsiburada;
-      const kullanilan = new Set(Object.values(kanal.urunler).map((e) => kodNormal(e.kod)).filter(Boolean));
+      const kullanilan = new Set(Object.values(kanal.urunler).flatMap((e) => ilanKodlari(e).map(kodNormal)).filter(Boolean));
       for (const [urunId, [secim]] of tekilAdaylar) {
         if (!secim || kanal.urunler[urunId]?.satista === false || kanal.urunler[urunId]?.kod) continue;
         const mNorm = kodNormal(secim.kod);

@@ -1,13 +1,46 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { KANALLAR, hepsiburadaSatirlari, tarihOku, trendyolPaketi, type GelenSiparis, type Kanal } from './pazaryeri';
 
 export const pazaryeriOrtam = (ad: string) =>
   (process.env[ad] ?? (import.meta.env as Record<string, string | undefined> | undefined)?.[ad])?.trim() || undefined;
 
 type ApiDurumu = 'kapali' | 'eksik' | 'test' | 'canli';
-type ApiAyari = { kanal: Kanal; durum: ApiDurumu } & Partial<Baglanti>;
+type ApiAyari = { kanal: Kanal; durum: ApiDurumu; neden?: string } & Partial<Baglanti>;
 type Baglanti = { kimlik: string; kullanici: string; sifre: string; temsilci: string; canli: boolean };
 type Ham = Record<string, unknown>;
+
+/** Canlı mağazanın Supabase projesi: test (SIT/stage) bağlantısı bu veritabanına hiçbir koşulda yazamaz. */
+const CANLI_VERITABANI = 'yrbvywobqnrqqvkndvqj';
+/** Hepsiburada SIT (test) mağazasının herkese açık test kimliği: canlı ortamda kullanılamaz. */
+const HB_SIT_KIMLIGI = '1865ba81-3f82-4db9-b77e-f68924e97641';
+
+/**
+ * Test (SIT/stage) bağlantısı neden açılamaz? (undefined = açılabilir) — QA02-006.
+ * Test siparişi gerçek sipariş tablosuna, stoğa ve ciroya karışmasın diye test bağlantısı yalnız
+ * (a) veritabanı hiç bağlı değilken (yerel dosya) ya da (b) ayrı bir test veritabanı olduğu PAZARYERI_TEST_VERITABANI=1 ile
+ * açıkça bildirilmişken çalışır. Yalnız VERCEL_ENV'e bakılmaz: önizleme dağıtımı ve başka sunucular da canlı veritabanını taşıyabilir.
+ */
+function testOrtamiEngeli(): string | undefined {
+  if (process.env.VERCEL_ENV === 'production') return 'Canlı yayında test (SIT) bağlantısı kullanılamaz.';
+  const veritabani = pazaryeriOrtam('SUPABASE_URL');
+  if (!veritabani) return process.env.VERCEL ? 'Test (SIT) bağlantısı için ayrı test veritabanı gerekli.' : undefined;
+  if (veritabani.includes(CANLI_VERITABANI)) return 'Bu ortam canlı veritabanına bağlı; test (SIT) bağlantısı açılamaz.';
+  if (pazaryeriOrtam('PAZARYERI_TEST_VERITABANI') !== '1') return 'Test (SIT) bağlantısı için veritabanının test veritabanı olduğu PAZARYERI_TEST_VERITABANI=1 ile bildirilmeli.';
+  return undefined;
+}
+
+/** Canlı kanal bağlantısı neden açılamaz? Önizleme/geliştirme dağıtımı gerçek mağazaya kendiliğinden yazamaz. */
+function canliOrtamEngeli(): string | undefined {
+  const dagitim = process.env.VERCEL_ENV;
+  if (dagitim && dagitim !== 'production' && pazaryeriOrtam('PAZARYERI_ONIZLEME_CANLI') !== '1') {
+    return 'Önizleme dağıtımı canlı mağazaya bağlanamaz.';
+  }
+  // Geri yüklenen/kopyalanan ortamda dış kanallar kilitlidir (bkz. scripts/tam-yedek.mjs)
+  if (disServislerKapali()) return 'Bu ortamda dış servisler kapalı (geri yükleme/test kopyası).';
+  return undefined;
+}
+/** Geri yüklenen/kopyalanan ortam: pazaryeri, ödeme, e-posta ve fatura iletimi kapalı (DIS_SERVISLER_KAPALI=1). */
+export const disServislerKapali = () => pazaryeriOrtam('DIS_SERVISLER_KAPALI') === '1';
 
 function apiAyari(kanal: Kanal): ApiAyari {
   const trendyol = kanal === 'trendyol';
@@ -18,15 +51,38 @@ function apiAyari(kanal: Kanal): ApiAyari {
   const ortam = pazaryeriOrtam(trendyol ? 'TRENDYOL_ORTAM' : 'HEPSIBURADA_ORTAM');
   if (!kimlik && !kullanici && !sifre && !temsilci) return { kanal, durum: 'kapali' };
   const kimlikGecerli = trendyol ? /^\d+$/.test(kimlik ?? '') : /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(kimlik ?? '');
-  if (!kimlik || !kimlikGecerli || !kullanici || !sifre || !temsilci
-    || /[^\x20-\x7E]/.test(temsilci) || (ortam && ![trendyol ? 'stage' : 'test', 'canli'].includes(ortam))) {
-    return { kanal, durum: 'eksik' };
+  if (!kimlik || !kimlikGecerli || !kullanici || !sifre || !temsilci || /[^\x20-\x7E]/.test(temsilci)) {
+    return { kanal, durum: 'eksik', neden: 'API bağlantı anahtarları eksik veya hatalı biçimde.' };
+  }
+  // Ortam açıkça yazılır: boş ya da tanınmayan değer hiçbir zaman kendiliğinden test ya da canlı sayılmaz.
+  const testAdi = trendyol ? 'stage' : 'test';
+  if (ortam !== 'canli' && ortam !== testAdi) {
+    return { kanal, durum: 'eksik', neden: `${trendyol ? 'TRENDYOL_ORTAM' : 'HEPSIBURADA_ORTAM'} “canli” ya da “${testAdi}” olarak açıkça girilmeli.` };
   }
   const canli = ortam === 'canli';
+  if (canli && !trendyol && kimlik.toLowerCase() === HB_SIT_KIMLIGI) {
+    return { kanal, durum: 'eksik', neden: 'Canlı ortamda Hepsiburada test (SIT) mağaza kimliği kullanılamaz.' };
+  }
+  const neden = canli ? canliOrtamEngeli() : testOrtamiEngeli();
+  if (neden) return { kanal, durum: 'eksik', neden };
   return { kanal, durum: canli ? 'canli' : 'test', kimlik, kullanici, sifre, temsilci, canli };
 }
 
 export const pazaryeriApiDurumu = (kanal: Kanal) => apiAyari(kanal).durum;
+/** Bağlantı "eksik" ise nedeni (panelde gösterilir; gizli değer içermez). */
+export const pazaryeriApiNedeni = (kanal: Kanal) => apiAyari(kanal).neden;
+/** Siparişin hangi satıcı hesabından geldiğini ayırt eden kısa parmak izi (kimliğin kendisi kayda yazılmaz). */
+export function pazaryeriHesabi(kanal: Kanal): string | undefined {
+  const a = apiAyari(kanal);
+  return a.kimlik ? createHash('sha256').update(`${kanal}:${a.kimlik.toLowerCase()}`).digest('hex').slice(0, 12) : undefined;
+}
+/** Kanala yazan işlemler neden kapalı? (undefined = açık). Test (SIT) hesabında okuma çalışır, yazma kapalıdır. */
+export function kanalYazmaKapaliNedeni(kanal: Kanal): string | undefined {
+  const a = apiAyari(kanal);
+  if (a.durum === 'canli') return undefined;
+  if (a.durum === 'test') return `${KANALLAR[kanal]} şu an test hesabıyla bağlı. Bu işlem yalnız canlı bağlantıda yapılır; test kayıtları gerçek ürün ve siparişlere yazılmaz.`;
+  return `Bu sunucuda ${KANALLAR[kanal]} canlı API bağlantısı yok.${a.neden ? ' ' + a.neden : ''}`;
+}
 /** Hepsiburada satıcı (merchant) kimliği — ürün yükleme dosyasında her ürüne yazılır. Ayar yoksa hata. */
 export const hbSaticiKimligi = () => baglanti('hepsiburada').kimlik;
 export const otomatikStokYazmaAcik = () => pazaryeriOrtam('PAZARYERI_STOK_YAZ') === '1';
@@ -46,13 +102,63 @@ export function bildirimAnahtari(kanal: Kanal): string | undefined {
 export const BILDIRIM_YOLU: Record<Kanal, string> = { trendyol: '/api/kanal-bildirim/ty', hepsiburada: '/api/kanal-bildirim/hb' };
 
 export class PazaryeriApiHatasi extends Error {
-  constructor(mesaj: string, readonly status?: number) { super(mesaj); }
+  /** `bekleMs`: kanalın "Retry-After" ile istediği bekleme. İstek bütçesini aşıyorsa işlem sonraki tura bırakılır. */
+  constructor(mesaj: string, readonly status?: number, readonly bekleMs?: number) { super(mesaj); }
+}
+
+/** Retry-After başlığı: saniye ("5") ya da HTTP tarihi. Anlaşılmazsa undefined. */
+export function retryAfterMs(baslik: string | null | undefined, simdi = Date.now()): number | undefined {
+  const v = baslik?.trim();
+  if (!v) return undefined;
+  if (/^\d{1,7}$/.test(v)) return Number(v) * 1000;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? Math.max(0, t - simdi) : undefined;
+}
+const YENIDEN_DENE = new Set([408, 429, 500, 502, 503, 504]);
+const EN_COK_DENEME = 3;
+/** Tek istekte en çok bu kadar beklenir; kanal daha uzun süre istiyorsa erken denenmez, işlem sonraki tura kalır. */
+const EN_COK_BEKLEME_MS = 12_000;
+/** Okuma (GET) isteği için bekleme süresi; undefined = bu turda yeniden denenmez. */
+function tekrarBeklemesi(deneme: number, status: number | undefined, istenen: number | undefined): number | undefined {
+  if (deneme + 1 >= EN_COK_DENEME || (status !== undefined && !YENIDEN_DENE.has(status))) return undefined;
+  if (istenen !== undefined) return istenen <= EN_COK_BEKLEME_MS ? istenen + Math.floor(Math.random() * 250) : undefined;
+  return Math.round(700 * 2 ** deneme * (0.75 + Math.random() * 0.5));
+}
+const beklemeNotu = (ms?: number) => ms !== undefined && ms > EN_COK_BEKLEME_MS ? ` ${Math.ceil(ms / 1000)} sn sonra yeniden denenebilir.` : '';
+
+/** Uç noktanın beklenen yanıt türü. Okumada JSON: HTTP 200 + HTML/bozuk gövde başarı sayılmaz (QA02-008). */
+export type YanitTuru = 'json' | 'bos-olabilir' | 'metin';
+function govdeCoz(metinGovde: string, tur: YanitTuru, islem: string, status: number): unknown {
+  if (!metinGovde.trim()) {
+    if (tur !== 'json' || status === 204) return {};
+    throw new PazaryeriApiHatasi(`${islem} boş yanıt döndürdü; sonuç doğrulanamadı.`, status);
+  }
+  try {
+    return JSON.parse(metinGovde);
+  } catch {
+    // Etiket gibi metin uçları düz metin döndürür; yazma uçlarında yalnız kısa onay sözcükleri ("OK") kabul edilir. HTML hiçbir zaman başarı değildir.
+    const html = /^\s*<(?:!doctype|html|head|body|\?xml)/i.test(metinGovde);
+    if (!html && (tur === 'metin' || (tur === 'bos-olabilir' && /^\s*(?:ok|success(?:ful)?|created|accepted)\.?\s*$/i.test(metinGovde)))) return { metin: metinGovde.slice(0, 2000) };
+    throw new PazaryeriApiHatasi(`${islem} beklenmeyen yanıt döndürdü (bakım ya da güvenlik sayfası olabilir). İşlem tamamlanmış sayılmadı.`, status);
+  }
+}
+/** HTTP 200 içinde bildirilen ret: { success: false } ya da dolu errors. Kalem kalem sonuç (batch) çağıranda okunur. */
+function govdeReddi(govde: unknown): string | undefined {
+  const g = nesne(govde);
+  const metinler = (v: unknown): string[] => Array.isArray(v)
+    ? v.map((x) => metin(nesne(x).message) ?? metin(nesne(x).errorMessage) ?? metin(nesne(x).description) ?? metin(x)).filter((x): x is string => !!x) : [];
+  const durum = alan(g, 'status');
+  const basarisiz = alan(g, 'success') === false || alan(g, 'isSuccess') === false
+    || (typeof durum === 'string' && /^(fail(ed|ure)?|error)$/i.test(durum));
+  const hatalar = metinler(alan(g, 'errors'));
+  if (!basarisiz && !hatalar.length) return undefined;
+  return (hatalar.join(' ') || metin(alan(g, 'messageTR')) || metin(alan(g, 'message')) || metin(alan(g, 'defaultMessage')) || 'işlem reddedildi').slice(0, 400);
 }
 
 function baglanti(kanal: Kanal): Baglanti {
   const a = apiAyari(kanal);
   if (!a.kimlik || !a.kullanici || !a.sifre || !a.temsilci || a.canli === undefined) {
-    throw new PazaryeriApiHatasi(`${KANALLAR[kanal]} API bağlantı ayarları eksik.`);
+    throw new PazaryeriApiHatasi(`${KANALLAR[kanal]} API bağlantı ayarları eksik.${a.neden ? ' ' + a.neden : ''}`);
   }
   return { kimlik: a.kimlik, kullanici: a.kullanici, sifre: a.sifre, temsilci: a.temsilci, canli: a.canli };
 }
@@ -85,15 +191,21 @@ async function istek(a: Baglanti, url: URL, islem: string, sinyal: AbortSignal, 
         cache: 'no-store', signal: AbortSignal.any([sinyal, AbortSignal.timeout(8000)]),
       });
       if (!yanit.ok) {
+        const istenen = retryAfterMs(yanit.headers.get('retry-after'));
         await yanit.body?.cancel().catch(() => undefined);
-        throw new PazaryeriApiHatasi(`${islem} HTTP ${yanit.status} döndürdü.`, yanit.status);
+        throw new PazaryeriApiHatasi(`${islem} HTTP ${yanit.status} döndürdü.${beklemeNotu(istenen)}`, yanit.status, istenen);
       }
-      return await yanit.json();
+      const sonuc = govdeCoz(await yanit.text(), 'json', islem, yanit.status);
+      const ret = govde !== undefined ? govdeReddi(sonuc) : undefined;
+      if (ret) throw new PazaryeriApiHatasi(`${islem} reddedildi: ${ret}`, 422);
+      return sonuc;
     } catch (e) {
       const hata = e instanceof PazaryeriApiHatasi ? e : new PazaryeriApiHatasi(`${islem} tamamlanamadı.`);
-      if (govde !== undefined || deneme > 0 || sinyal.aborted
-        || (hata.status !== undefined && hata.status < 500 && ![408, 429].includes(hata.status))) throw hata;
-      await bekle(800);
+      // Yazma isteği (POST) kendiliğinden tekrarlanmaz: karşıda uygulanmış, yalnız cevabı kaybolmuş olabilir.
+      const sure = govde !== undefined || sinyal.aborted || (hata.status !== undefined && hata.status < 300)
+        ? undefined : tekrarBeklemesi(deneme, hata.status, hata.bekleMs);
+      if (sure === undefined) throw hata;
+      await bekle(sure);
     }
   }
 }
@@ -178,6 +290,9 @@ function hbAcikSatir(satir: Ham, durum: string): Ham {
     cargoCompanyModel: { name: alan(kargo, 'name'), shortName: alan(kargo, 'shortName') }, cargoCompany: alan(satir, 'cargoCompany'),
     packageNumber: alan(satir, 'packageNumber'), barcode: alan(satir, 'barcode'),
     trackingNumber: alan(satir, 'trackingNumber'), status: metin(alan(satir, 'status')) ?? durum,
+    // İndirimi kimin karşıladığı ve satış anı oranları (QA02-007): hbDiscount = Hepsiburada, merchantDiscount = satıcı bütçesi
+    hbDiscount: alan(satir, 'hbDiscount'), merchantDiscount: alan(satir, 'merchantDiscount'),
+    commission: alan(satir, 'commission'), commissionRate: alan(satir, 'commissionRate'), vatRate: alan(satir, 'vatRate'),
     // Fatura kesmek için alıcı bilgisi (alan adları ilk gerçek bağlantıda doğrulanacak)
     invoice: alan(satir, 'invoice'), invoiceAddress: alan(satir, 'invoiceAddress') ?? alan(satir, 'billingAddress'),
     customer: alan(satir, 'customer'),
@@ -347,9 +462,9 @@ export async function hbTumIlanlar(sinyal: AbortSignal): Promise<HbIlani[]> {
       sonuc.push({ hbSku, merchantSku, fiyat: tutar(alan(x, 'price')), stok: tamsayi(alan(x, 'availableStock')), satista: alan(x, 'isSalable') !== false });
     }
     const toplam = tamsayi(alan(nesne(yanit), 'totalCount'));
-    if (sayfa.length < 100 || (toplam !== undefined && offset + 100 >= toplam)) break;
+    if (sayfa.length < 100 || (toplam !== undefined && offset + 100 >= toplam)) return sonuc;
   }
-  return sonuc;
+  throw new PazaryeriApiHatasi('Hepsiburada ilan listesi 5.000 ilan sınırına ulaştı; liste eksik olduğu için kullanılmadı.');
 }
 
 /**
@@ -510,9 +625,10 @@ export async function trendyolTumIlanlar(sinyal: AbortSignal): Promise<TrendyolI
       }
     }
     const toplamSayfa = tamsayi(yanit.totalPages) ?? 0;
-    if (!icerik.length || sayfa + 1 >= toplamSayfa) break;
+    if (!icerik.length && sayfa + 1 < toplamSayfa) throw new PazaryeriApiHatasi('Trendyol ilan listesi eksik geldi; birkaç dakika sonra yeniden denenecek.');
+    if (!icerik.length || sayfa + 1 >= toplamSayfa) return [...sonuc.values()];
   }
-  return [...sonuc.values()];
+  throw new PazaryeriApiHatasi('Trendyol ilan listesi 10.000 ilan sınırına ulaştı; liste eksik olduğu için kullanılmadı.');
 }
 
 export async function kanalStokSonucu(
@@ -561,7 +677,12 @@ export async function kanalStokSonucu(
  */
 export async function trendyolCagir(
   yol: (saticiId: string) => string, islem: string, sinyal: AbortSignal,
-  secenek: { yontem?: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; form?: FormData; sorgu?: Record<string, string | number | undefined> | ((saticiId: string) => Record<string, string | number | undefined>) } = {},
+  secenek: {
+    yontem?: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; form?: FormData;
+    sorgu?: Record<string, string | number | undefined> | ((saticiId: string) => Record<string, string | number | undefined>);
+    /** Beklenen yanıt. Okumada varsayılan JSON; yazma uçları belgede boş 200 döndürebildiği için varsayılan "bos-olabilir". */
+    yanit?: YanitTuru;
+  } = {},
 ): Promise<unknown> {
   const a = baglanti('trendyol');
   const url = new URL('/integration' + yol(a.kimlik), trendyolAdres(a));
@@ -583,12 +704,16 @@ export async function trendyolCagir(
         signal: AbortSignal.any([sinyal, AbortSignal.timeout(15_000)]),
       });
     } catch {
-      if (yontem === 'GET' && deneme === 0 && !sinyal.aborted) { await bekle(800); continue; }
+      const sure = yontem === 'GET' && !sinyal.aborted ? tekrarBeklemesi(deneme, undefined, undefined) : undefined;
+      if (sure !== undefined) { await bekle(sure); continue; }
       throw new PazaryeriApiHatasi(`${islem} tamamlanamadı. Bağlantıyı kontrol edin.`);
     }
-    const govde = await yanit.text().catch(() => '');
+    const govde = await yanit.text().catch(() => undefined);
+    if (govde === undefined) throw new PazaryeriApiHatasi(`${islem} yanıtı okunamadı; sonuç doğrulanamadı.`, yanit.status);
     if (!yanit.ok) {
-      if (yontem === 'GET' && deneme === 0 && (yanit.status >= 500 || yanit.status === 429)) { await bekle(1500); continue; }
+      const istenen = retryAfterMs(yanit.headers.get('retry-after'));
+      const sure = yontem === 'GET' && !sinyal.aborted ? tekrarBeklemesi(deneme, yanit.status, istenen) : undefined;
+      if (sure !== undefined) { await bekle(sure); continue; }
       let ayrinti = '';
       try {
         const h = nesne(JSON.parse(govde));
@@ -600,10 +725,12 @@ export async function trendyolCagir(
       } catch { /* gövde JSON değil */ }
       const genel = yanit.status === 401 || yanit.status === 403 ? ' API bilgilerini ve yetkisini kontrol edin.'
         : yanit.status === 429 ? ' Trendyol istek sınırına ulaşıldı, biraz sonra tekrar deneyin.' : '';
-      throw new PazaryeriApiHatasi(`${islem} HTTP ${yanit.status} döndürdü.${ayrinti ? ' Trendyol: ' + ayrinti : ''}${genel}`, yanit.status);
+      throw new PazaryeriApiHatasi(`${islem} HTTP ${yanit.status} döndürdü.${ayrinti ? ' Trendyol: ' + ayrinti : ''}${genel}${beklemeNotu(istenen)}`, yanit.status, istenen);
     }
-    if (!govde.trim()) return {};
-    try { return JSON.parse(govde); } catch { return { metin: govde.slice(0, 2000) }; }
+    const sonuc = govdeCoz(govde, secenek.yanit ?? (yontem === 'GET' ? 'json' : 'bos-olabilir'), islem, yanit.status);
+    const ret = yontem === 'GET' ? undefined : govdeReddi(sonuc);
+    if (ret) throw new PazaryeriApiHatasi(`${islem} reddedildi. Trendyol: ${ret}`, 422);
+    return sonuc;
   }
 }
 
@@ -674,7 +801,7 @@ export async function trendyolDosyaIndir(link: string, sinyal: AbortSignal): Pro
  */
 export async function hepsiburadaCagir(
   servis: 'oms' | 'listing' | 'mpop' | 'soru', yol: string, islem: string, sinyal: AbortSignal,
-  secenek: { yontem?: 'GET' | 'POST' | 'PUT'; json?: unknown; form?: FormData } = {},
+  secenek: { yontem?: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; form?: FormData; yanit?: YanitTuru } = {},
 ): Promise<{ status: number; govde: unknown }> {
   const a = baglanti('hepsiburada');
   const yolTam = yol.replaceAll('{M}', encodeURIComponent(a.kimlik));
@@ -701,20 +828,29 @@ export async function hepsiburadaCagir(
         signal: AbortSignal.any([sinyal, AbortSignal.timeout(15_000)]),
       });
     } catch {
-      if (yontem === 'GET' && deneme === 0 && !sinyal.aborted) { await bekle(800); continue; }
+      const sure = yontem === 'GET' && !sinyal.aborted ? tekrarBeklemesi(deneme, undefined, undefined) : undefined;
+      if (sure !== undefined) { await bekle(sure); continue; }
       throw new PazaryeriApiHatasi(`${islem} tamamlanamadı. Bağlantıyı kontrol edin.`);
     }
-    const metinGovde = await yanit.text().catch(() => '');
+    const metinGovde = await yanit.text().catch(() => undefined);
+    if (metinGovde === undefined) throw new PazaryeriApiHatasi(`${islem} yanıtı okunamadı; sonuç doğrulanamadı.`, yanit.status);
+    if (yanit.ok) {
+      const sonuc = govdeCoz(metinGovde, secenek.yanit ?? (yontem === 'GET' ? 'json' : 'bos-olabilir'), islem, yanit.status);
+      const ret = yontem === 'GET' ? undefined : govdeReddi(sonuc);
+      if (ret) throw new PazaryeriApiHatasi(`${islem} reddedildi. Hepsiburada: ${ret}`, 422);
+      return { status: yanit.status, govde: sonuc };
+    }
+    const istenen = retryAfterMs(yanit.headers.get('retry-after'));
+    const sure = yontem === 'GET' && !sinyal.aborted ? tekrarBeklemesi(deneme, yanit.status, istenen) : undefined;
+    if (sure !== undefined) { await bekle(sure); continue; }
     let govde: unknown = {};
-    if (metinGovde.trim()) { try { govde = JSON.parse(metinGovde); } catch { govde = { metin: metinGovde.slice(0, 2000) }; } }
-    if (yanit.ok) return { status: yanit.status, govde };
-    if (yontem === 'GET' && deneme === 0 && (yanit.status >= 500 || yanit.status === 429)) { await bekle(1500); continue; }
+    try { govde = JSON.parse(metinGovde); } catch { govde = { metin: metinGovde.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) }; }
     const h = nesne(govde);
     const hatalar = Array.isArray(h.errors) ? h.errors.map((x) => metin(nesne(x).message) ?? metin(x)).filter(Boolean).join(' ') : '';
     const ayrinti = (metin(h.messageTR) ?? metin(h.message) ?? metin(h.defaultMessage) ?? (hatalar || metin(h.metin)) ?? '').slice(0, 400);
     const genel = yanit.status === 401 || yanit.status === 403 ? ' API bilgilerini ve yetkisini kontrol edin.'
       : yanit.status === 429 ? ' Hepsiburada istek sınırına ulaşıldı, biraz sonra tekrar deneyin.' : '';
-    throw new PazaryeriApiHatasi(`${islem} HTTP ${yanit.status} döndürdü.${ayrinti ? ' Hepsiburada: ' + ayrinti : ''}${genel}`, yanit.status);
+    throw new PazaryeriApiHatasi(`${islem} HTTP ${yanit.status} döndürdü.${ayrinti ? ' Hepsiburada: ' + ayrinti : ''}${genel}${beklemeNotu(istenen)}`, yanit.status, istenen);
   }
 }
 

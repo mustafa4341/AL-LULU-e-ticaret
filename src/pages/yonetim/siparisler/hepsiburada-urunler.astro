@@ -11,7 +11,7 @@ import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '
 import { finansOku } from '../../../lib/finansDepo';
 import { liste, metin } from '../../../lib/form';
 import { bosAyarlar, kanalHedefFiyati, kanalHedefStok, type HbIlanTaslagi } from '../../../lib/pazaryeri';
-import { PazaryeriApiHatasi, hbSaticiKimligi, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
+import { PazaryeriApiHatasi, hbSaticiKimligi, kanalYazmaKapaliNedeni, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
 import {
   hbEksikler, hbEslesmeKarari, hbIlanAnahtari, hbIlanDurumlariniYenile, hbKategoriAra, hbKategoriOzellikleri, hbOzellikleriOner,
@@ -151,9 +151,16 @@ if (Astro.request.method === 'POST') {
       return geri({ ok: 'Taslak silindi.' });
     }
     if (eylem === 'eslesme-onay' || eylem === 'eslesme-red') {
-      await hbEslesmeKarari([t.stokKodu], hbSaticiKimligi(), eylem === 'eslesme-onay');
-      await envanterAyarlariGuncelle((a) => { const x = a.kanallar.hepsiburada.hbIlanlar[anahtar]; if (x) { x.durum = 'incelemede'; x.kontrol = undefined; } });
-      return geri({ t: anahtar, ok: eylem === 'eslesme-onay' ? 'Eşleşme onaylandı. Hepsiburada ürünü kataloğundaki ürünle birleştirir.' : 'Eşleşme reddedildi; ürün ayrı ürün olarak incelenecek.' }, '#ilan');
+      const yazmaNedeni = kanalYazmaKapaliNedeni('hepsiburada');
+      if (yazmaNedeni) throw new DogrulamaHatasi([yazmaNedeni]);
+      const r = await hbEslesmeKarari([t.stokKodu], hbSaticiKimligi(), eylem === 'eslesme-onay', t.trackingId);
+      // Doğrulanmayan karar "tamamlandı" gösterilmez: taslak, HB'nin sonucu görünene kadar "eşleşen/incelemede" izlenir
+      await envanterAyarlariGuncelle((a) => {
+        const x = a.kanallar.hepsiburada.hbIlanlar[anahtar];
+        if (x) { if (r.durum === 'dogrulandi') x.durum = 'incelemede'; x.kontrol = undefined; }
+      });
+      const ad = eylem === 'eslesme-onay' ? 'Eşleşme onayı' : 'Eşleşme reddi';
+      return geri({ t: anahtar, ok: r.durum === 'dogrulandi' ? `${ad} Hepsiburada’da doğrulandı.` : `${ad} gönderildi, henüz sonuçlanmadı. ${r.not ?? ''}` }, '#ilan');
     }
 
     // kaydet · gonder · grup-kopyala · grup-gonder

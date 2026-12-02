@@ -107,7 +107,7 @@ function faturaNoUret(a: FaturaAdayi, link: string, kullanilan: Set<string>): st
  */
 export async function trendyolFaturalariniAl(secenek: { enFazlaSorgu?: number; sureMs?: number; siparisNo?: string } = {}): Promise<KanalFaturaSonucu> {
   const sonuc: KanalFaturaSonucu = { alinan: [], kontrolEdilen: 0, hatalar: [], dosyasiTamamlanan: [] };
-  if (!['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'))) return sonuc;
+  if (pazaryeriApiDurumu('trendyol') !== 'canli') return sonuc;
   const bitis = Date.now() + (secenek.sureMs ?? 20_000);
   const [finans, web, py, ayar] = await Promise.all([finansOku(), siparisleriOku(), pazaryeriSiparisleriOku(), envanterAyarlariOku().catch(() => undefined)]);
   const adaylar = faturaAdaylari(finans, web, py, ayar)

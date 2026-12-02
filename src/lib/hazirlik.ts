@@ -2,7 +2,7 @@
  * Hazırlık ve paketleme (24.11.2026): web + Trendyol + Hepsiburada siparişlerinden hazırlanacak olanlar tek listede,
  * toplu toplama listesi ve barkodla paket kontrolü için ortak biçim. Saf mantık (veritabanı/ağ yok).
  */
-import { STOK_AKTIF, kodNormal, type PazaryeriSiparisi } from './pazaryeri';
+import { STOK_AKTIF, kodNormal, testKaydiMi, type PazaryeriSiparisi } from './pazaryeri';
 import type { Magaza, Siparis, Urun } from './sema';
 import { urunGtin } from './urunKimlik';
 
@@ -76,7 +76,7 @@ export function webHazirlik(s: Siparis, m: Pick<Magaza, 'urunler'>): HazirlikKay
 }
 
 export function pazaryeriHazirlik(s: PazaryeriSiparisi, m: Pick<Magaza, 'urunler'>): HazirlikKaydi | undefined {
-  if (s.stokDisi) return undefined;
+  if (s.stokDisi || testKaydiMi(s)) return undefined;
   const bekleyen = s.kalemler.filter((k) => k.durum === 'yeni' || k.durum === 'hazirlaniyor');
   if (!bekleyen.length) return undefined;
   const urunler = new Map(m.urunler.map((u) => [u.id, u]));
@@ -129,4 +129,61 @@ export function okut(kod: string, kalemler: Pick<HazirlikKalemi, 'kodlar' | 'ade
   if (!bos) return { durum: 'fazla', indeks: adaylar[0]!.i };
   sayac[bos.i] = (sayac[bos.i] ?? 0) + 1;
   return { durum: 'tamam', indeks: bos.i };
+}
+
+/* ---------------- Paketleme doğrulaması (sunucu) — QA02-011 ---------------- */
+
+export type PaketOkutma = { kod?: string; kalem?: number; tur: 'barkod' | 'elle'; gerekce?: string };
+export type PaketDenetimi =
+  | { gecerli: true; barkodlu: number; elle: number; elleGerekce: string[]; not: string }
+  | { gecerli: false; hata: string };
+
+/** Tarayıcıdan gelen okutma listesi (JSON). Bozuk ya da aşırı büyük liste kabul edilmez. */
+export function okutmalariCoz(ham: string): PaketOkutma[] | undefined {
+  if (!ham || ham.length > 40_000) return undefined;
+  let j: unknown;
+  try { j = JSON.parse(ham); } catch { return undefined; }
+  if (!Array.isArray(j) || j.length > 1000) return undefined;
+  const liste: PaketOkutma[] = [];
+  for (const x of j as Record<string, unknown>[]) {
+    if (!x || typeof x !== 'object') return undefined;
+    if (x.tur === 'barkod' && typeof x.kod === 'string' && x.kod.trim() && x.kod.length <= 120) liste.push({ tur: 'barkod', kod: x.kod });
+    else if (x.tur === 'elle' && Number.isInteger(x.kalem) && typeof x.gerekce === 'string' && x.gerekce.trim().length >= 3) {
+      liste.push({ tur: 'elle', kalem: x.kalem as number, gerekce: x.gerekce.trim().slice(0, 120) });
+    } else return undefined;
+  }
+  return liste;
+}
+
+/**
+ * Okutma listesini siparişin GÜNCEL kalemleriyle karşılaştırır. İstemcinin sayacına ya da toplam adedine güvenilmez:
+ * her barkod sunucuda yeniden eşlenir; yanlış ürün, fazla ve eksik adet reddedilir; elle sayılan adet ayrı ve gerekçeli kaydedilir.
+ */
+export function paketDenetle(kalemler: Pick<HazirlikKalemi, 'kodlar' | 'adet' | 'ad'>[], okutmalar: PaketOkutma[]): PaketDenetimi {
+  if (!kalemler.length) return { gecerli: false, hata: 'Bu siparişte paketlenecek ürün yok.' };
+  const sayac = kalemler.map(() => 0);
+  let barkodlu = 0;
+  let elle = 0;
+  const elleGerekce: string[] = [];
+  for (const o of okutmalar) {
+    if (o.tur === 'barkod') {
+      const r = okut(o.kod ?? '', kalemler, sayac);
+      if (r.durum === 'tanimsiz') return { gecerli: false, hata: `${o.kod} bu siparişte yok. Ürünü kontrol edip yeniden sayın.` };
+      if (r.durum === 'fazla') return { gecerli: false, hata: `Fazla ürün okutuldu: ${kalemler[r.indeks!]!.ad}.` };
+      barkodlu++;
+    } else {
+      const k = kalemler[o.kalem ?? -1];
+      if (!k) return { gecerli: false, hata: 'Elle sayılan kalem bu siparişte yok.' };
+      if (sayac[o.kalem!]! >= k.adet) return { gecerli: false, hata: `Fazla ürün sayıldı: ${k.ad}.` };
+      sayac[o.kalem!]!++;
+      elle++;
+      elleGerekce.push(`${k.ad}: ${o.gerekce}`);
+    }
+  }
+  const eksik = kalemler.map((k, i) => ({ k, kalan: k.adet - sayac[i]! })).filter((x) => x.kalan > 0);
+  if (eksik.length) return { gecerli: false, hata: `Eksik ürün: ${eksik.map((x) => `${x.kalan} adet ${x.k.ad}`).join(', ')}.` };
+  const not = elle === 0 ? `Barkodla paketlendi (${barkodlu} ürün okutuldu)`
+    : barkodlu === 0 ? `Elle paketlendi, barkod okutulmadı (${elle} ürün) · ${elleGerekce.join('; ')}`
+    : `Paketlendi: ${barkodlu} ürün barkodla, ${elle} ürün elle onaylandı · ${elleGerekce.join('; ')}`;
+  return { gecerli: true, barkodlu, elle, elleGerekce, not: not.slice(0, 300) };
 }

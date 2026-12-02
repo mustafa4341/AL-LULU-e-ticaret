@@ -9,6 +9,7 @@ import type { FaturaKaydi } from './finans';
 import { faturaGuncelle } from './finansDepo';
 import type { FaturaAdayi } from './faturaMerkezi';
 import { hbFaturaLinki, hbSiparisPaketleri } from './hepsiburadaApi';
+import { testKaydiMi } from './pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from './pazaryeriApi';
 import { tyFaturaDosyasi } from './trendyolApi';
 
@@ -16,7 +17,7 @@ export async function faturaIlet(
   a: FaturaAdayi, k: FaturaKaydi, ek: { veri: Buffer; tur: string; ad: string } | undefined, origin: string, zorla: boolean,
 ): Promise<FaturaKaydi['iletim']> {
   const simdi = new Date().toISOString();
-  const tyBagli = ['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'));
+  const tyBagli = pazaryeriApiDurumu('trendyol') === 'canli' && !(a.py && testKaydiMi(a.py));
   let iletim: FaturaKaydi['iletim'];
   if (!ek) iletim = { durum: 'bekliyor', mesaj: 'Fatura PDF/görsel dosyası henüz yüklenmedi; dosya ekleyip gönderebilir veya kendi ilettiyseniz “İletildi işaretle”ye basabilirsiniz.', tarih: simdi };
   else if (a.kanal === 'trendyol') {
@@ -43,7 +44,7 @@ export async function faturaIlet(
     }
   } else {
     // Hepsiburada faturayı dosya değil bağlantı olarak alır: imzalı /fatura/{id} adresi pakete eklenir (yalnız PDF).
-    const hbBagli = ['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada'));
+    const hbBagli = pazaryeriApiDurumu('hepsiburada') === 'canli' && !(a.py && testKaydiMi(a.py));
     const link = faturaHerkeseAcikAdres(origin, k.id);
     const elle = 'Hepsiburada satıcı panelinde siparişin “Fatura yükle” alanından yükleyin, sonra “Yükledim” deyin.';
     if (!hbBagli || !link) iletim = { durum: 'bekliyor', mesaj: elle, tarih: simdi };

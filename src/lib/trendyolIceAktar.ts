@@ -8,8 +8,9 @@
  */
 import { DogrulamaHatasi, gorselKaydet, gorselSil, magazaGuncelle, magazaOku } from './depo';
 import { benzersizKod } from './form';
-import { kanalHedefFiyati, kodNormal } from './pazaryeri';
+import { kanalHedefFiyati, kodNormal, ilanKodlari } from './pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from './pazaryeriApi';
+import { ekIlanEkle } from './ekIlan';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
 import { kanalFiyatiniYaz, trendyolIlanlariniEsle, type IlanEslesmesi } from './kanalFiyat';
 import { BOS_URUN, yayinEksikleri } from './yonetimUrun';
@@ -233,7 +234,7 @@ export async function trendyolIlaniniBagla(barkod: string, urunId: string): Prom
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.trendyol;
     if (k.bekleyenStok) throw new DogrulamaHatasi(['Trendyol’un önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
-    const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && e.kod === kod);
+    const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && ilanKodlari(e).includes(kod));
     if (baska) throw new DogrulamaHatasi(['Bu barkod başka bir site ürününe bağlı. Önce o bağlantıyı değiştirin.']);
     const onceki = k.urunler[urunId];
     if (onceki?.kod && onceki.kod !== kod && (onceki.bildirilen ?? 0) > 0) {
@@ -262,7 +263,7 @@ export async function trendyolAnaIlaniSec(urunId: string, barkod: string): Promi
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.trendyol;
     if (k.bekleyenStok) throw new DogrulamaHatasi(['Trendyol’un önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
-    const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && e.kod === kod);
+    const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && ilanKodlari(e).includes(kod));
     if (baska) throw new DogrulamaHatasi([`Bu ilan başka bir site ürününe (${baska[0]}) bağlı. Önce o bağlantıyı değiştirin.`]);
     const onceki = k.urunler[urunId];
     eskiKod = onceki?.kod;
@@ -282,13 +283,20 @@ export async function trendyolAnaIlaniSec(urunId: string, barkod: string): Promi
   return { kapatilan: kapat };
 }
 
+/** Çift Trendyol ilanını kapatmadan ortak stoğa bağlar (QA02 EK-01): ana ilan değişmez, bu ilan "ek ilan" olur; fiyatına dokunulmaz. */
+export async function trendyolEkIlanBagla(urunId: string, barkod: string): Promise<void> {
+  const { satirlar } = await trendyolIlanlariniEsle(false);
+  if (!satirlar.some((s) => s.barkod === barkod.trim())) throw new DogrulamaHatasi([`${barkod} barkodu Trendyol’daki onaylı ilanlarınız arasında yok. Listeyi yenileyin.`]);
+  await envanterAyarlariGuncelle((a) => ekIlanEkle(a, 'trendyol', urunId, barkod));
+}
+
 /** Hiçbir site ürününe bağlı olmayan (fazla/çift) bir Trendyol ilanının stoğunu 0 yapar ve çift ilan uyarısından düşürür. */
 export async function trendyolIlaniSatistanKaldir(barkod: string): Promise<void> {
   const kod = barkod.trim();
   if (!kod || kod.length > 120 || /[,\s]/.test(kod)) throw new DogrulamaHatasi(['Trendyol barkodu geçersiz.']);
   const ayar = await envanterAyarlariOku();
-  const bagli = Object.entries(ayar.kanallar.trendyol.urunler).find(([, e]) => e.kod === kod);
-  if (bagli) throw new DogrulamaHatasi(['Bu ilan sitedeki bir ürünün ana ilanı; stoğu depodan eşitlenir. Önce başka bir ilanı ana ilan yapın.']);
+  const bagli = Object.entries(ayar.kanallar.trendyol.urunler).find(([, e]) => ilanKodlari(e).includes(kod));
+  if (bagli) throw new DogrulamaHatasi([bagli[1].kod === kod ? 'Bu ilan sitedeki bir ürünün ana ilanı; stoğu depodan eşitlenir. Önce başka bir ilanı ana ilan yapın.' : 'Bu ilan ek ilan olarak ortak stoğa bağlı. Önce ek ilan bağlantısını kaldırın.']);
   await tyIlanStokSifirla([kod]);
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.trendyol;

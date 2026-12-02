@@ -11,11 +11,12 @@ import { bosAyarlar, kanalHedefStok } from '../../../lib/pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
 import {
-  kanalFiyatiniKoru, kanalFiyatlariniKaydet, trendyolAnaIlaniSec, tyKomisyonlariniGuncelle, trendyolIlaniniBagla, trendyolIlaniSatistanKaldir, trendyolKatalogu,
+  kanalFiyatiniKoru, kanalFiyatlariniKaydet, trendyolAnaIlaniSec, trendyolEkIlanBagla, tyKomisyonlariniGuncelle, trendyolIlaniniBagla, trendyolIlaniSatistanKaldir, trendyolKatalogu,
   trendyoldanUrunCek, type TyKatalogSatiri,
 } from '../../../lib/trendyolIceAktar';
 import { tyBuybox, type TyBuybox } from '../../../lib/trendyolApi';
 import { gtinGecerli } from '../../../lib/urunKimlik';
+import { ekIlanKaldir } from '../../../lib/ekIlan';
 
 /**
  * Trendyol ilanları: Trendyol'daki her onaylı ilanın sitedeki karşılığı.
@@ -70,6 +71,16 @@ if (Astro.request.method === 'POST') {
       const urunId = metin(f, 'urun');
       const r = await trendyolAnaIlaniSec(urunId, barkod);
       return geri(`${barkod} barkodlu ilan bu ürünün tek (ana) Trendyol ilanı yapıldı; depodaki adet 5 dakika içinde bu ilana yazılır.${r.kapatilan.length ? ` Fazla ilan${r.kapatilan.length > 1 ? 'lar' : ''} (${r.kapatilan.join(', ')}) Trendyol’da 0 stoğa çekildi; isterseniz Trendyol satıcı panelinden arşivleyin.` : ''}`, '#cift');
+    }
+    if (eylem === 'ek-ilan') {
+      const barkod = metin(f, 'barkod');
+      await trendyolEkIlanBagla(metin(f, 'urun'), barkod);
+      return geri(`${barkod} barkodlu ilan ek ilan olarak bağlandı: satış hangi ilandan gelirse gelsin depodan bir kez düşer, kalan adet iki ilana da yazılır. Fiyatına dokunulmadı.`, '#cift');
+    }
+    if (eylem === 'ek-ilan-kaldir') {
+      const barkod = metin(f, 'barkod');
+      await envanterAyarlariGuncelle((a) => ekIlanKaldir(a, 'trendyol', metin(f, 'urun'), barkod));
+      return geri(`${barkod} barkodlu ek ilan bağlantısı kaldırıldı; stoğu artık otomatik eşitlenmez.`, '#ek-ilanlar');
     }
     if (eylem === 'ilan-kapat') {
       const barkod = metin(f, 'barkod');
@@ -151,6 +162,10 @@ if (apiHazir && depoHazir) {
 const urunler = [...magaza.urunler].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
 const urunMap = new Map(urunler.map((u) => [u.id, u]));
 const bagliUrunler = new Set(Object.entries(k.urunler).filter(([, e]) => e.kod).map(([id]) => id));
+const ekIlanlar = Object.entries(k.urunler).flatMap(([urunId, e]) => (e.ekIlanlar ?? []).map((x) => {
+  const u = magaza.urunler.find((y) => y.id === urunId);
+  return { urunId, kod: x.kod, ana: e.kod ?? '—', bildirilen: x.bildirilen, ad: u ? `${u.marka} ${u.kisaAd}` : urunId };
+}));
 const para = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' TL';
 const DURUM: Record<TyKatalogSatiri['durum'], [string, 'yesil' | 'turuncu' | 'kirmizi' | 'gri']> = {
   bagli: ['Bağlı · stok ortak', 'yesil'], eslesir: ['Sitede var · bağlanabilir', 'turuncu'], cakisma: ['Elle kontrol edin', 'kirmizi'], yeni: ['Sitede yok · çekilebilir', 'gri'],
@@ -187,7 +202,7 @@ const ciftGruplari = (() => {
     <ol class="tyi-kural">
       <li><strong>Bağla:</strong> Trendyol ilanı sitedeki ürüne bağlanır. Stok ortak olur: hangi kanaldan satılırsa satılsın depodaki adet düşer, Trendyol stoğu 5 dakikada bir depodaki satılabilir adede {k.guvenlikPayi > 0 ? `− ${k.guvenlikPayi} (güvenlik payı)` : ''} eşitlenir. <strong>Fiyata dokunulmaz.</strong></li>
       <li><strong>Stok ve fiyat iki yönlü:</strong> adedi sitede değiştirirseniz Trendyol’a gider. Bağlı ilanın adedini Trendyol panelinden elle değiştirirseniz sistem bunu geri ezmez; aradaki siparişler aktarıldıktan sonra (yaklaşık 5–10 dakika) sitedeki toplam stoğa alır ve diğer kanallara da yansıtır. Trendyol’da elle değiştirdiğiniz fiyat da 5 dakika içinde bu ürünün Trendyol fiyatı olarak panele alınır (Fiyatlar › “Kanallardaki fiyatları çek” ile hemen).</li>
-      <li><strong>Çift ilan:</strong> aynı ürün Trendyol’da iki ayrı ilanla (farklı barkodla) açıldıysa yalnız biri depoya bağlanabilir. “Çift ilanlar” bölümünden kalacak ilanı seçin; diğerinin stoğu 0 yapılır.</li>
+      <li><strong>Çift ilan:</strong> aynı ürün Trendyol’da iki ayrı ilanla (farklı barkodla) açıldıysa “Çift ilanlar” bölümünden kalacak ilanı seçin (diğerinin stoğu 0 yapılır) ya da “İkisi de kalsın” deyip stoklarını ortak yapın.</li>
       <li><strong>Siteye çek:</strong> Sitede olmayan ilan; başlık, açıklama, özellikler, barkod ve görselleriyle sitede <strong>taslak</strong> ürün olur ve aynı anda bağlanır. Kontrol edip yayınlayana kadar sitede görünmez.</li>
       <li><strong>Fiyat:</strong> “Fiyatı gönder” sitedeki (ya da ürüne özel) hedef fiyatı Trendyol’a yollar. “Trendyol fiyatını koru” ise Trendyol’daki fiyatı o ürünün Trendyol’a özel fiyatı yapar.</li>
       <li><strong>Buybox:</strong> aynı ürünü başka mağazalar da satıyorsa “Sepete ekle” en uygun teklife gider. “Buybox durumunu getir” hangi üründe kaçıncı sırada olduğunuzu ve en iyi fiyatı gösterir; fiyatı siz karar verip değiştirirsiniz (otomatik düşürme yok). Her gün kendiliğinden kontrol edilir, kaybedilen buybox “Bugünkü işler”e yazılır.</li>
@@ -216,11 +231,23 @@ const ciftGruplari = (() => {
                 <button class="btn btn--sepet btn--kucuk" name="eylem" value="ana-ilan" data-onayla={`${s.barkod} barkodlu ilan bu ürünün ana ilanı olsun mu? Diğer ilan${g.ilanlar.length > 2 ? 'lar' : ''} Trendyol’da 0 stoğa çekilir.`}>Bu ilan kalsın</button></form>
               <form method="post"><input type="hidden" name="barkod" value={s.barkod} />
                 <button class="btn btn--cizgi btn--kucuk" name="eylem" value="ilan-kapat" data-onayla={`${s.barkod} barkodlu fazla ilanın Trendyol stoğu 0 yapılsın mı?`}>Bu fazlayı kapat (stok 0)</button></form>
+              {g.bagli && <form method="post"><input type="hidden" name="barkod" value={s.barkod} /><input type="hidden" name="urun" value={g.urunId} />
+                <button class="btn btn--cizgi btn--kucuk" name="eylem" value="ek-ilan" title="İki ilan da satışta kalır; depodaki adet ikisine de yazılır" data-onayla={`${s.barkod} barkodlu ilan da satışta kalsın ve stoğu ortak olsun mu? Aynı anda iki ilandan satış olursa tek ürün iki kez satılabilir.`}>İkisi de kalsın (ortak stok)</button></form>}
             </div>}
           </li>)}
         </ul>
       </article>)}
     </div>
+  </section>}
+
+  {ekIlanlar.length > 0 && <section class="y-kart" id="ek-ilanlar">
+    <h2><PIkon ad="zincir" /> Ek ilanlar (ortak stok)</h2>
+    <p class="y-help">Aynı fiziksel ürünün ikinci ilanları. Stok tektir: satış hangi ilandan gelirse gelsin bir kez düşer, kalan adet bütün ilanlara yazılır. Fiyatları ayrı kalır.</p>
+    <ul class="y-is-listesi">{ekIlanlar.map((e) => <li>
+      <span><strong>{e.ad}</strong><small class="y-table-note">Barkod {e.kod} · ana ilan {e.ana} · Trendyol’da {e.bildirilen ?? '—'} adet</small></span>
+      <form method="post"><input type="hidden" name="barkod" value={e.kod} /><input type="hidden" name="urun" value={e.urunId} />
+        <button class="btn btn--cizgi btn--kucuk" name="eylem" value="ek-ilan-kaldir" disabled={!depoHazir || !apiHazir} data-onayla="Ek ilan bağlantısı kaldırılsın mı? İlanın Trendyol’daki adedi olduğu gibi kalır, artık otomatik düşmez.">Bağlantıyı kaldır</button></form>
+    </li>)}</ul>
   </section>}
 
   {satirlar && <div class="y-metrics y-metrics--finans">

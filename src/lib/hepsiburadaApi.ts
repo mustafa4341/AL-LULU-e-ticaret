@@ -64,20 +64,48 @@ export async function hbPaketle(siparisNo: string, desi?: number): Promise<{ pak
 /** Ortak barkod yalnız Aras Kargo ve HepsiJet'te var (HB belgesi). Diğer firmalarda etiketi kargo firması verir. */
 export const hbOrtakEtiketVar = (kargo?: string) => /aras|hepsi ?jet/i.test(kargo ?? '');
 
-/** Paketin ortak kargo barkodu (PDF). HB base64 parçalar döndürür; birden çok koli varsa birleştirmeden ilkini veririz. */
-export async function hbOrtakEtiket(paketNo: string): Promise<Buffer> {
-  const { govde } = await hepsiburadaCagir('oms', `/packages/merchantid/{M}/packagenumber/${kod(paketNo)}/labels?format=pdf`, 'Hepsiburada kargo etiketi', sinyal(30_000));
+/** Bir kolinin etiketi. `hata` doluysa o kolinin etiketi gelmemiştir (diğer koliler yine kullanılabilir). */
+export type HbEtiket = { paketNo: string; koli: number; bicim: 'pdf' | 'zpl'; veri?: Buffer; hata?: string };
+
+/**
+ * Paketin bütün kolilerinin ortak kargo barkodu (QA02-008). HB `data` dizisinde her koli için ayrı base64 etiket döndürür;
+ * eskiden yalnız ilki alındığı için 2. ve sonraki kolilerin etiketi kayboluyordu. Koli sırası etiketle birlikte saklanır.
+ * Hiç etiket gelmediyse hata; bazı koliler boş/bozuksa o koli `hata` ile işaretlenir (eksik koli sessizce düşmez).
+ */
+export async function hbOrtakEtiketler(paketNo: string, bicim: 'pdf' | 'zpl' = 'pdf'): Promise<HbEtiket[]> {
+  const { govde } = await hepsiburadaCagir('oms', `/packages/merchantid/{M}/packagenumber/${kod(paketNo)}/labels?format=${bicim}`, 'Hepsiburada kargo etiketi', sinyal(30_000));
   const veri = nesne(govde).data;
-  const ilk = Array.isArray(veri) ? yazi(veri[0]) : undefined;
-  if (!ilk) throw new PazaryeriApiHatasi('Hepsiburada etiket döndürmedi. Kargo firması ortak barkod vermiyor olabilir; etiketi Hepsiburada panelinden alın.');
-  const pdf = Buffer.from(ilk, 'base64');
-  if (pdf.subarray(0, 4).toString('latin1') !== '%PDF') throw new PazaryeriApiHatasi('Hepsiburada etiketi PDF olarak gelmedi.');
-  return pdf;
+  const dizi: unknown[] = Array.isArray(veri) ? veri : typeof veri === 'string' ? [veri] : [];
+  const etiketler = dizi.map((x, i): HbEtiket => {
+    const temel = { paketNo, koli: i + 1, bicim };
+    const b64 = yazi(x) ?? yazi(nesne(x).label) ?? yazi(nesne(x).data);
+    if (!b64) return { ...temel, hata: `${i + 1}. kolinin etiketi boş geldi` };
+    const buf = Buffer.from(b64, 'base64');
+    const gecerli = bicim === 'pdf' ? buf.subarray(0, 4).toString('latin1') === '%PDF' : /\^XA[\s\S]*\^XZ/.test(buf.toString('utf8'));
+    return gecerli ? { ...temel, veri: buf } : { ...temel, hata: `${i + 1}. kolinin etiketi ${bicim.toUpperCase()} olarak gelmedi` };
+  });
+  if (!etiketler.some((e) => e.veri)) {
+    throw new PazaryeriApiHatasi(etiketler[0]?.hata ? `Hepsiburada etiketi okunamadı: ${etiketler[0].hata}.` : 'Hepsiburada etiket döndürmedi. Kargo firması ortak barkod vermiyor olabilir; etiketi Hepsiburada panelinden alın.');
+  }
+  return etiketler;
+}
+
+/** Siparişin bütün paketlerinin bütün koli etiketleri. Bir paketin etiketi alınamazsa diğerleri yine döner. */
+export async function hbSiparisEtiketleri(paketler: string[]): Promise<HbEtiket[]> {
+  const sonuc: HbEtiket[] = [];
+  for (const p of paketler) {
+    try { sonuc.push(...await hbOrtakEtiketler(p)); } catch (e) {
+      sonuc.push({ paketNo: p, koli: 1, bicim: 'pdf', hata: e instanceof PazaryeriApiHatasi ? e.message : 'Etiket alınamadı.' });
+    }
+  }
+  if (!sonuc.some((e) => e.veri)) throw new PazaryeriApiHatasi(sonuc[0]?.hata ?? 'Etiket alınamadı.');
+  return sonuc;
 }
 
 /**
  * Faturanın bağlantısını pakete ekler. Bağlantı herkese açık olmalı ve "application/pdf" ya da "text/html" döndürmeli.
- * 409 = pakete zaten fatura eklenmiş (başarı sayılır).
+ * 409'un "bu pakete fatura zaten eklenmiş" olduğu hata iletisinden anlaşılıyorsa tamamlanmış sayılır; başka bir çakışma
+ * (ör. paket bozulmuş, sipariş iptal) hata olarak gösterilir (QA02-008 / 13.6).
  */
 export async function hbFaturaLinki(paketNo: string, link: string): Promise<'gonderildi' | 'zaten-var'> {
   const url = new URL(link);
@@ -87,7 +115,8 @@ export async function hbFaturaLinki(paketNo: string, link: string): Promise<'gon
       { yontem: 'PUT', json: { invoiceLink: url.toString() } });
     return 'gonderildi';
   } catch (e) {
-    if (e instanceof PazaryeriApiHatasi && e.status === 409) return 'zaten-var';
+    if (e instanceof PazaryeriApiHatasi && e.status === 409 && /fatura|invoice/i.test(e.message.replace('Hepsiburada fatura bağlantısı HTTP 409 döndürdü.', ''))
+      && /zaten|daha önce|already|exist|mevcut/i.test(e.message)) return 'zaten-var';
     throw e;
   }
 }

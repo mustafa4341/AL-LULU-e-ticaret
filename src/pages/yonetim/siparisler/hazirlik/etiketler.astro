@@ -20,7 +20,13 @@ Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 const q = Astro.url.searchParams;
 const idler = [...new Set(q.getAll('id'))].slice(0, 25);
 const etiketKagidi = q.get('kagit') === 'etiket';
-const [magaza, web, py] = await Promise.all([magazaOku(), siparisleriOku().catch(() => []), pazaryeriSiparisleriOku().catch(() => [])]);
+/* Sipariş listesi okunamazsa boş liste basılmaz: depo "sipariş yok" sanmasın (QA02-003) */
+let okuma: Awaited<ReturnType<typeof oku>>;
+async function oku() { return Promise.all([magazaOku(), siparisleriOku(true), pazaryeriSiparisleriOku()]); }
+try { okuma = await oku(); } catch {
+  return new Response('Siparişler okunamadı (veritabanı bağlantısı). Bu sayfa “sipariş yok” anlamına gelmez; birkaç dakika sonra yeniden deneyin.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+}
+const [magaza, web, py] = okuma;
 const secili = hazirlikListesi(web, py, magaza).filter((x) => idler.includes(x.anahtar));
 const webMap = new Map(web.map((s) => [s.no, s]));
 const pyMap = new Map(py.map((s) => [s.id, s]));

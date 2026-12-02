@@ -5,11 +5,11 @@ import {
 } from './depo';
 import {
   birlestir, bosAyarlar, EnvanterAyarSema, KANALLAR, PY_DURUM_ADLARI, kalemIadeBekliyor, kodNormal, kayitStokPlani, pazaryeriKimligi, PazaryeriSiparisSema, STOK_AKTIF,
-  type BirlesimOzeti, type EnvanterAyarlari, type GelenSiparis, type Kanal, type KanalAyari, type PazaryeriSiparisi,
+  type BirlesimOzeti, type EnvanterAyarlari, type GelenSiparis, type KalemIadesi, type Kanal, type KanalAyari, type PazaryeriSiparisi,
 } from './pazaryeri';
 import { MagazaSema, type Magaza } from './sema';
 import { arkaPlanda } from './arkaPlan';
-import { pazaryeriApiDurumu } from './pazaryeriApi';
+import { pazaryeriApiDurumu, pazaryeriHesabi } from './pazaryeriApi';
 import type { Database, Json } from './supabase.types';
 
 type Depo = NonNullable<ReturnType<typeof supabaseIstemci>>;
@@ -233,6 +233,10 @@ export function pazaryeriAktar(
   return depoSirasi(() => tekrarDene(async () => {
     const { ayar, surum } = await ayarKaydiOku(sb);
     const testModu = kaynak === 'api' && pazaryeriApiDurumu(kanal) === 'test';
+    // Aktarım başladıktan sonra bağlantı kapatılmış/ortamı değişmiş olabilir: ortamı bilinmeyen veri yazılmaz (QA02-006)
+    if (kaynak === 'api' && !testModu && pazaryeriApiDurumu(kanal) !== 'canli') {
+      throw new DogrulamaHatasi([`${KANALLAR[kanal]} bağlantısı canlı değil; siparişler aktarılmadı.`]);
+    }
     if (!testModu && !Number.isFinite(Date.parse(ayar.kanallar[kanal].stokBaslangic ?? ''))) {
       throw new DogrulamaHatasi(['Aktarımdan önce kanalın stok başlangıç tarihini kaydedin.']);
     }
@@ -242,7 +246,8 @@ export function pazaryeriAktar(
     ]);
     const ayrilan = webAyrilanAdetleri(web, Date.now(), magaza.paytrStokIslemleri);
     const simdi = new Date().toISOString();
-    const { kayitlar, ozet } = birlestir(gelen, mevcut, magaza, ayar, kaynak, simdi, siparisNoIle, ayrilan, testModu);
+    const { kayitlar, ozet } = birlestir(gelen, mevcut, magaza, ayar, kaynak, simdi, siparisNoIle, ayrilan, testModu,
+      kaynak === 'api' ? { ortam: testModu ? 'test' : 'canli', hesap: pazaryeriHesabi(kanal) } : {});
 
     const yeniAyar = structuredClone(ayar);
     const kanalAyari = yeniAyar.kanallar[kanal];
@@ -264,7 +269,9 @@ export function pazaryeriAktar(
   }));
 }
 
-export type KalemIslemi = { tur: 'eslestir'; urunId: string } | { tur: 'iade'; satilabilir: boolean } | { tur: 'stogu-tamamla' };
+export type KalemIslemi = { tur: 'eslestir'; urunId: string } | { tur: 'iade'; satilabilir: boolean } | { tur: 'stogu-tamamla' }
+  /** Çok adetli kalemin bir kısmı depoya döndü (QA02 EK-04). `iadeId` aynı formun iki kez gönderilmesini engeller. */
+  | { tur: 'kismi-iade'; iadeId: string; adet: number; karar: KalemIadesi['karar']; paraIadesi?: number; paraDurumu?: KalemIadesi['paraDurumu']; not?: string; yapan?: string };
 
 export function pazaryeriKalemIsle(id: string, beklenenSurum: number, kalemAnahtari: string, islem: KalemIslemi): Promise<PazaryeriSiparisi> {
   const sb = yazmaDeposu();
@@ -281,7 +288,25 @@ export function pazaryeriKalemIsle(id: string, beklenenSurum: number, kalemAnaht
 
     const stok = new Map<string, number>();
     let not: string;
-    if (islem.tur === 'iade') {
+    if (islem.tur === 'kismi-iade') {
+      if (kalem.iadeler?.some((x) => x.id === islem.iadeId)) return s; // aynı form ikinci kez geldi: hareket oluşmaz
+      const plan = kismiIadePlani(kalem, islem.adet);
+      if (islem.karar === 'satilabilir') {
+        if (!kalem.urunId || !magaza.urunler.some((u) => u.id === kalem.urunId)) throw new DogrulamaHatasi(['Katalogda bulunmayan ürünün stoğu artırılamaz. Önce ürünü eşleştirin.']);
+        if (plan.stokDusumu) stok.set(kalem.urunId, plan.stokDusumu);
+      }
+      const tarih = new Date().toISOString();
+      kalem.iadeler = [...(kalem.iadeler ?? []), {
+        id: islem.iadeId, tarih, adet: islem.adet, karar: islem.karar, paraDurumu: islem.paraDurumu ?? 'bekliyor',
+        ...(islem.paraIadesi !== undefined ? { paraIadesi: islem.paraIadesi } : {}),
+        ...(islem.not ? { not: islem.not.slice(0, 300) } : {}), ...(islem.yapan ? { yapan: islem.yapan.slice(0, 60) } : {}),
+      }];
+      kalem.iadeAdet = (kalem.iadeAdet ?? 0) + islem.adet;
+      kalem.iadeTarihi = tarih;
+      kalem.dusulen -= plan.stokDusumu;
+      kalem.eksik = Math.max(0, kalem.adet - kalem.iadeAdet - kalem.dusulen);
+      not = `${kalem.ad} · ${islem.adet}/${kalem.adet} adet kısmi iade ${islem.karar === 'satilabilir' ? 'stoğa alındı' : 'satılamaz ayrıldı'}`;
+    } else if (islem.tur === 'iade') {
       if (!kalem.urunId || !kalemIadeBekliyor(kalem)) {
         throw new DogrulamaHatasi(['Bu ürün için bekleyen iade kontrolü yok.']);
       }
@@ -329,6 +354,15 @@ export function pazaryeriKalemIsle(id: string, beklenenSurum: number, kalemAnaht
     await pazaryeriKaydet(sb, surum, magaza, [s], stok, `${KANALLAR[s.kanal]} ${s.siparisNo} · ${not}`.slice(0, 200), yeniAyar && EnvanterAyarSema.parse(yeniAyar));
     return { ...s, surum: s.surum + 1 };
   }));
+}
+
+/** Kısmi iade denetimi: kalemde kalan adetten fazlası iade edilemez; stoktan düşülmüş adetten fazlası stoğa dönmez. */
+export function kismiIadePlani(kalem: Pick<PazaryeriSiparisi['kalemler'][number], 'adet' | 'iadeAdet' | 'dusulen' | 'durum' | 'ad'>, adet: number): { stokDusumu: number } {
+  const kalan = kalem.adet - (kalem.iadeAdet ?? 0);
+  if (!Number.isInteger(adet) || adet < 1) throw new DogrulamaHatasi(['İade adedi 1 veya daha büyük olmalı.']);
+  if (adet > kalan) throw new DogrulamaHatasi([`En fazla ${kalan} adet iade alınabilir (${kalem.adet} adetten ${kalem.iadeAdet ?? 0} tanesi daha önce iade alındı).`]);
+  if (!['kargoda', 'teslim-edildi', 'iade', 'teslim-edilemedi'].includes(kalem.durum)) throw new DogrulamaHatasi(['Kısmi iade yalnız kargoya verilmiş ya da teslim edilmiş kalemde alınır.']);
+  return { stokDusumu: Math.min(adet, kalem.dusulen) };
 }
 
 /**

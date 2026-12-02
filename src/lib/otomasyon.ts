@@ -17,7 +17,7 @@ import { faturaIlet } from './faturaIlet';
 import { BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, pazaryeriApiDurumu } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriGecmiseEkle, pazaryeriSiparisiOku, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { trendyolEkstreCek, tyBuybox, tyIadeler, tyPaketDurumu, tySorular, tyWebhookAktif, tyWebhooklar } from './trendyolApi';
-import { PY_DURUM_ADLARI } from './pazaryeri';
+import { PY_DURUM_ADLARI, testKaydiMi } from './pazaryeri';
 import { trendyolEkstreSatirlari } from './trendyolFinans';
 import { ilanDurumlariniYenile } from './trendyolIlanIslem';
 import { fiyatOzeti, hepsiburadaIlanlariniEsle, pazaryeriFiyatlariEsitle, trendyolIlanlariniEsle } from './kanalFiyat';
@@ -62,14 +62,15 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
   const ayar = await envanterAyarlariOku();
   const ot = ayar.otomasyon;
   const ozet: string[] = [...(o.ekOzet ?? [])];
-  const tyBagli = ['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'));
+  // Otomatik işler yalnız CANLI bağlantıda çalışır: test (SIT/stage) kaydı için e-posta, fatura, fiyat, kargo bildirimi üretilmez (QA02-006)
+  const tyBagli = pazaryeriApiDurumu('trendyol') === 'canli';
 
   // 1–2. Yeni siparişler
   for (const id of (o.yeniIdler ?? []).slice(0, 20)) {
     if (kaldi() < 3000) break;
     try {
       const s = await pazaryeriSiparisiOku(id);
-      if (!s) continue;
+      if (!s || testKaydiMi(s)) continue;
       if (ot.yeniSiparisBildir && ayar.epostaBildirimi) {
         const r = await pazaryeriSiparisBildir(s);
         if (r === 'gonderildi') ozet.push(`Yeni sipariş bildirildi: ${s.siparisNo}`);
@@ -102,13 +103,13 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
     try {
       const f = await finansOku();
       // Hepsiburada: API bağlıysa PDF faturanın bağlantısı sipariş paketlenince gönderilir (bkz. faturaIlet)
-      const hbOtomatik = ['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada'));
+      const hbOtomatik = pazaryeriApiDurumu('hepsiburada') === 'canli';
       const bekleyen = f.faturalar.filter((x) => !x.iptal && x.ek
         && (x.kanal === 'trendyol' || x.kanal === 'web' || (x.kanal === 'hepsiburada' && hbOtomatik && x.ek.tur === 'application/pdf'))
         && (x.iletim.durum === 'bekliyor' || x.iletim.durum === 'hata') && Date.now() - Date.parse(x.iletim.tarih ?? x.olusturma) > 30 * 60_000
         && Date.now() - Date.parse(x.olusturma) < 14 * 86_400_000).slice(0, 3);
       if (bekleyen.length) {
-        const [web, py] = await Promise.all([siparisleriOku(), pazaryeriSiparisleriOku().catch(() => [])]);
+        const [web, py] = await Promise.all([siparisleriOku(true), pazaryeriSiparisleriOku()]);
         const adaylar = faturaAdaylari(f, web, py, ayar);
         for (const k of bekleyen) {
           if (kaldi() < 4000) break;
@@ -158,7 +159,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
   const iadeTakip = ayar.kanallar.trendyol.iade;
   if (tyBagli && kaldi() > 8000 && (o.gunlukZorla || eskiMi(iadeTakip.tarih, 30 * 60_000))) {
     try {
-      const [talepler, pySip] = await Promise.all([tyIadeler(30), pazaryeriSiparisleriOku().catch(() => [])]);
+      const [talepler, pySip] = await Promise.all([tyIadeler(30), pazaryeriSiparisleriOku()]);
       const islenen = new Set(iadeTakip.islenen);
       const yeni: string[] = [];
       let bekleyen = 0;
@@ -204,7 +205,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
 
   // 4c2. Hepsiburada'ya yüklenen ürünlerin (katalog) durumu: bekleyen varsa her turda; satışa hazır olan ilan site ürününe bağlanır.
   const hbYukleme = Object.values(ayar.kanallar.hepsiburada.hbIlanlar ?? {}).filter((t) => t.trackingId && ['gonderildi', 'incelemede', 'eslesen'].includes(t.durum));
-  if (hbYukleme.length && ['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada')) && kaldi() > 6_000) {
+  if (hbYukleme.length && pazaryeriApiDurumu('hepsiburada') === 'canli' && kaldi() > 6_000) {
     try {
       const onceki = new Set(hbYukleme.map((t) => t.stokKodu));
       await hbIlanDurumlariniYenile(4);
@@ -222,10 +223,10 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
   }
 
   // 4c3. Hepsiburada iade/iptal talepleri: 30 dakikada bir; yeni talep siparişin geçmişine ve günlüğe yazılır.
-  const hbBagli = ['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada'));
+  const hbBagli = pazaryeriApiDurumu('hepsiburada') === 'canli';
   if (hbBagli && kaldi() > 8000 && (o.gunlukZorla || eskiMi(ayar.kanallar.hepsiburada.iade.tarih, 30 * 60_000))) {
     try {
-      const [r, pySip] = await Promise.all([hbTalepleriTakipEt(), pazaryeriSiparisleriOku().catch(() => [])]);
+      const [r, pySip] = await Promise.all([hbTalepleriTakipEt(), pazaryeriSiparisleriOku()]);
       for (const t of r.yeni.slice(0, 10)) {
         const not = `İade/iptal talebi ${t.no}: ${HB_TALEP_ADLARI[t.durum] ?? t.durum}${t.tur ? ` (${t.tur})` : ''}${t.aciklama ? ` — ${t.aciklama.slice(0, 80)}` : ''}`;
         const s = pySip.find((x) => x.kanal === 'hepsiburada' && x.siparisNo === t.siparisNo);
@@ -236,13 +237,13 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       const m = `Hepsiburada iadeleri: ${mesaj(e)}`;
       if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
     }
-    // Cevap bekleyen HB müşteri sorusu sayısı (İş Merkezi'nde görünür; cevap HB satıcı panelinden)
+    // Cevap bekleyen HB müşteri sorusu sayısı (İş Merkezi'nde görünür; cevap Hepsiburada iade ve sorular ekranından)
     try {
       const bekleyen = await hbSoruSayisi();
       if (bekleyen !== undefined) {
         const onceki = ayar.kanallar.hepsiburada.soru.bekleyen;
         await envanterAyarlariGuncelle((a) => { a.kanallar.hepsiburada.soru = { bekleyen, tarih: new Date().toISOString() }; });
-        if (bekleyen > onceki) ozet.push(`Hepsiburada’da cevap bekleyen ${bekleyen} müşteri sorusu var (Hepsiburada satıcı paneli › Satıcıya Sor)`);
+        if (bekleyen > onceki) ozet.push(`Hepsiburada’da cevap bekleyen ${bekleyen} müşteri sorusu var (Satış kanalları › Hepsiburada iade ve sorular)`);
       }
     } catch (e) {
       const m = `Hepsiburada soruları: ${mesaj(e)}`;

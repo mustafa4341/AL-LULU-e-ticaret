@@ -7,7 +7,7 @@
  * (basit usul ve işletme hesabı için 1.1.2027). Kağıt fatura yalnız bu istisnada geçerlidir.
  */
 import type { EnvanterAyarlari, FaturaAlicisi, PazaryeriSiparisi } from './pazaryeri';
-import { KANALLAR, PY_DURUM_ADLARI, SATIS_DURUMLARI } from './pazaryeri';
+import { KANALLAR, PY_DURUM_ADLARI, SATIS_DURUMLARI, testKaydiMi } from './pazaryeri';
 import type { Finans, FaturaKaydi } from './finans';
 import { SIPARIS_DURUM_ADLARI, type Siparis } from './sema';
 import { onayliSatis } from './yonetimRapor';
@@ -148,7 +148,7 @@ export function faturaAdaylari(f: Finans, web: Siparis[], pazaryeri: PazaryeriSi
   for (const s of pazaryeri) {
     const kesilen = kayitlar.get(s.kanal + ':' + s.id);
     const satis = s.kalemler.some((k) => SATIS_DURUMLARI.has(k.durum)) && s.durum !== 'onay-bekliyor';
-    if (!kesilen && (!satis || s.stokDisi)) continue;
+    if (testKaydiMi(s) || (!kesilen && (!satis || s.stokDisi))) continue;
     adaylar.push({ ...pyAdayi(s, kdv), fatura: kesilen });
   }
   return adaylar.sort((a, b) => Number(!!a.fatura) - Number(!!b.fatura) || Date.parse(a.tarih) - Date.parse(b.tarih));

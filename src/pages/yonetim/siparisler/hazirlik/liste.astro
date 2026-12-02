@@ -10,7 +10,13 @@ import { pazaryeriSiparisleriOku } from '../../../../lib/pazaryeriDepo';
 Astro.response.headers.set('Cache-Control', 'no-store');
 Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow');
 const idler = [...new Set(Astro.url.searchParams.getAll('id'))].slice(0, 60);
-const [magaza, web, py] = await Promise.all([magazaOku(), siparisleriOku().catch(() => []), pazaryeriSiparisleriOku().catch(() => [])]);
+/* Sipariş listesi okunamazsa boş liste basılmaz: depo "sipariş yok" sanmasın (QA02-003) */
+let okuma: Awaited<ReturnType<typeof oku>>;
+async function oku() { return Promise.all([magazaOku(), siparisleriOku(true), pazaryeriSiparisleriOku()]); }
+try { okuma = await oku(); } catch {
+  return new Response('Siparişler okunamadı (veritabanı bağlantısı). Bu sayfa “sipariş yok” anlamına gelmez; birkaç dakika sonra yeniden deneyin.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+}
+const [magaza, web, py] = okuma;
 const secili = hazirlikListesi(web, py, magaza).filter((x) => idler.includes(x.anahtar));
 const satirlar = toplamaListesi(secili);
 const tarih = new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'medium', timeStyle: 'short' });

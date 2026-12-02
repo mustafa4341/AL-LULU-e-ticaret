@@ -16,6 +16,7 @@ export function pazaryeriDurumu(s: PazaryeriSiparisi, simdi: number, urunler: Re
     if (stokAktif.some((k) => !k.urunId || !urunler.has(k.urunId))) uyari.push({ yazi: 'Ürün eşleşmesini kontrol edin', renk: 'kirmizi' });
     if (iadeBekliyor(s)) uyari.push({ yazi: 'İade kontrolü bekliyor', renk: 'turuncu' });
   }
+  if (s.durumCakismasi) uyari.push({ yazi: `Kanal eski durum bildirdi (${s.durumCakismasi.gelen}); satıcı panelinden doğrulayın`, renk: 'kirmizi' });
   if (s.kalemler.some((k) => k.durum === 'bilinmiyor')) uyari.push({ yazi: 'Kanal durumu tanınmadı', renk: 'turuncu' });
   return { hazirlanacak, hazirlaniyor, sonKargo, uyari };
 }

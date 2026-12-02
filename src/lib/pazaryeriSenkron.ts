@@ -1,15 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { arkaPlanda } from './arkaPlan';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku, siparisleriOku, supabaseIstemci, webAyrilanAdetleri } from './depo';
-import { eslesmeyenVar, fazlaSatisVar, KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kanalHedefStok, type EnvanterAyarlari, type Kanal, type KanalAyari } from './pazaryeri';
+import { eslesmeyenVar, fazlaSatisVar, ilanKaydi, KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kanalHedefStok, testKaydiMi, type EnvanterAyarlari, type Kanal, type KanalAyari } from './pazaryeri';
 import {
-  kanalSiparisAl, kanalStokGonder, kanalStokOku, kanalStokSonucu, otomatikStokYazmaAcik, pazaryeriApiDurumu,
+  kanalSiparisAl, kanalStokGonder, kanalStokOku, kanalStokSonucu, otomatikStokYazmaAcik, pazaryeriApiDurumu, pazaryeriApiNedeni,
   PazaryeriApiHatasi, pazaryeriOrtam, type StokKalemi,
 } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriAktar, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { otomasyonOzetineEkle, otomatikIsler } from './otomasyon';
 import { disFiyatMesaji, kanalFiyatiniYaz } from './kanalFiyat';
-import { disStokPlani, disStokYeniToplam, type DisStokKarari } from './kanalDisDegisim';
+import { disStokPlani, disStokPolitikasiUygula, disStokYeniToplam, type DisStokKarari } from './kanalDisDegisim';
+import { bildirimBasarisiz, bildirimIslendi } from './kanalBildirim';
 
 type KanalSonucu = { siparis?: number; stok?: number; hata?: string; stokHata?: string };
 type SenkronSonucu = { durum: 'tamam' | 'bekliyor' | 'kapali' | 'hata'; kanallar: Partial<Record<Kanal, KanalSonucu>>; otomasyon?: string[] };
@@ -95,7 +96,16 @@ export function stokHedefleri(
       continue;
     }
     kodlar.add(kod);
-    hedefler.push({ urunId, kod, stok: listeleme.satista ? Math.min(20_000, kanalHedefStok(stok, a)) : 0 });
+    const hedef = Math.min(20_000, kanalHedefStok(stok, a));
+    hedefler.push({ urunId, kod, stok: listeleme.satista ? hedef : 0 });
+    // Aynı ürünün ek ilanları: fiziksel stok tektir, kalan adet bütün ilanlara yazılır (QA02 EK-01)
+    for (const ek of listeleme.ekIlanlar ?? []) {
+      const ekKod = ek.kod.trim();
+      if (kanal === 'trendyol' && /[,\s]/.test(ekKod)) { uyarilar.push(`${ad}: geçersiz ek ilan kodu (${ekKod})`); continue; }
+      if (kodlar.has(ekKod)) { uyarilar.push(`${ad}: tekrarlı ilan kodu (${ekKod})`); continue; }
+      kodlar.add(ekKod);
+      hedefler.push({ urunId, kod: ekKod, stok: listeleme.satista && ek.satista ? hedef : 0 });
+    }
   }
   return { hedefler, uyarilar };
 }
@@ -135,6 +145,10 @@ async function stokSonuclandir(kanal: Kanal, bekleyen: BekleyenStok, sinyal: Abo
     const tarih = new Date().toISOString();
     for (const k of bekleyen.kalemler) {
       const urun = a.urunler[k.urunId];
+      if (urun && urun.kod !== k.kod && sonuc.basarili.has(k.kod)) {
+        const ek = ilanKaydi(a, k.urunId, k.kod);
+        if (ek) { ek.bildirilen = k.stok; ek.sonHedef = k.stok; ek.tarih = tarih; }
+      }
       if (urun?.kod === k.kod && sonuc.basarili.has(k.kod)) {
         urun.bildirilen = k.stok;
         urun.sonHedef = k.stok;
@@ -191,7 +205,7 @@ async function stokYayimla(
     // Kanal panelinde elle değiştirilen adet doğrulanıyor: geri ezilmez (doğrulanınca ortak stoğa alınır)
     if (bekletilen.has(k.urunId)) return false;
     const gercek = ilanlar.get(k.kod)!.stok;
-    const onceki = a.urunler[k.urunId]?.sonHedef;
+    const onceki = ilanKaydi(a, k.urunId, k.kod)?.sonHedef;
     if (gercek > k.stok) return true;
     // Kanalda doğal olarak azalan adedi her taramada eski hedefe geri çıkarmayız (panelden elle zorlanmadıkça).
     return gercek < k.stok && artisAcik && (artisiZorla || onceki === undefined || k.stok > onceki);
@@ -204,8 +218,14 @@ async function stokYayimla(
       const tarih = new Date().toISOString();
       for (const k of hedefler) {
         const urun = taze.urunler[k.urunId];
-        if (!urun || urun.kod !== k.kod) continue;
         const ilan = ilanlar.get(k.kod)!;
+        if (urun && urun.kod !== k.kod) {
+          // Ek ilan: yalnız okunan adet yazılır; fiyatı panel tarafından izlenmez
+          const ek = ilanKaydi(taze, k.urunId, k.kod);
+          if (ek) { ek.bildirilen = ilan.stok; ek.tarih = tarih; if (ek.bildirilen === k.stok) ek.sonHedef = k.stok; }
+          continue;
+        }
+        if (!urun) continue;
         urun.bildirilen = ilan.stok;
         urun.tarih = tarih;
         if (urun.bildirilen === k.stok) urun.sonHedef = k.stok;
@@ -267,7 +287,7 @@ export async function disStoklariIsle(hazirlar: Map<Kanal, Hazir>, ozet: string[
   const ayar = await envanterAyarlariOku();
   const planlar = new Map<Kanal, DisStokKarari[]>();
   for (const [kanal, h] of hazirlar) {
-    const plan = disStokPlani(ayar.kanallar[kanal], h.hedefler, h.ilanlar, simdi);
+    const plan = disStokPolitikasiUygula(ayar.kanallar[kanal], disStokPlani(ayar.kanallar[kanal], h.hedefler, h.ilanlar, simdi));
     if (plan.length) planlar.set(kanal, plan);
   }
   if (!planlar.size) return bekletilen;
@@ -312,6 +332,7 @@ export async function disStoklariIsle(hazirlar: Map<Kanal, Hazir>, ozet: string[
         if (!e || e.kod !== karar.kod) continue;
         if (karar.tur === 'temizle') delete e.disStok;
         else if (karar.tur === 'aday') e.disStok = { stok: karar.kanalda, tarih };
+        else if (karar.tur === 'yoksay' && e.disStok) { /* yönetici “sitedeki stok geçerli” dedi: kanal bu turda güncellenir */ delete e.disStok; delete e.sonHedef; e.bildirilen = karar.kanalda; }
         else if (karar.tur === 'al' && tamam.has(`${kanal}:${karar.urunId}`)) {
           // Alındı: kanal adedi artık ortak stokla aynı
           delete e.disStok;
@@ -346,7 +367,7 @@ export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bi
   const kanallar: SenkronSonucu['kanallar'] = {};
   for (const k of KANAL_LISTESI) {
     if (pazaryeriApiDurumu(k) === 'eksik') {
-      kanallar[k] = { hata: `${KANALLAR[k]} API bağlantı anahtarları eksik veya hatalı biçimde.` };
+      kanallar[k] = { hata: `${KANALLAR[k]}: ${pazaryeriApiNedeni(k) ?? 'API bağlantı anahtarları eksik veya hatalı biçimde.'}` };
     }
   }
   const bagli = KANAL_LISTESI.filter((k) => ['canli', 'test'].includes(pazaryeriApiDurumu(k)));
@@ -376,6 +397,7 @@ export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bi
         const sonuc = await pazaryeriAktar(kanal, gelen, 'api', (a) => {
           a.sonApi = new Date(bitis).toISOString();
           a.sonApiHata = undefined;
+          bildirimIslendi(a.bildirim, bitis);
           if (tetikleyen === 'zamanlayici') a.sonOtomatikApi = a.sonApi;
         });
         kanallar[kanal] = { siparis: sonuc.yeni + sonuc.guncellenen };
@@ -385,7 +407,7 @@ export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bi
       } catch (e) {
         const hata = hataMesaji(e);
         kanallar[kanal] = { hata };
-        await kanalAyariYaz(kanal, (a) => { a.sonApiHata = hata; }).catch(() => undefined);
+        await kanalAyariYaz(kanal, (a) => { a.sonApiHata = hata; bildirimBasarisiz(a.bildirim, hata, bitis); }).catch(() => undefined);
       }
     }));
 
@@ -423,7 +445,7 @@ export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bi
             await stokHatasiniKaydet(kanal, e);
           }
         }));
-        const siparisSorunu = siparisler.some((s) =>
+        const siparisSorunu = siparisler.filter((s) => !testKaydiMi(s)).some((s) =>
           eslesmeyenVar(s) || fazlaSatisVar(s) || (!s.stokDisi && s.kalemler.some((k) => k.durum === 'bilinmiyor')));
         // Kanal panelinde elle değiştirilen stok siteye alınır. Eşleşmemiş / stoğu belirsiz sipariş varken yapılmaz:
         // o siparişin düşüşü kanalda görünür ama sitede yoktur, sonra eşleştirilince iki kez düşülürdü.
@@ -436,7 +458,7 @@ export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bi
           }
         }
         const artisEngeli = !tumKanallarTamam || hazirlar.size !== canliBagli.length || [...hazirlar.values()].some((h) => !h.hedefler.length) || siparisSorunu;
-        const guncelAyar = bekletilen.size || disOzet.length ? await envanterAyarlariOku() : ayar;
+        const guncelAyar = siparisSorunu ? ayar : await envanterAyarlariOku();
         for (const kanal of yazilacak) {
           try {
             const a = guncelAyar.kanallar[kanal];

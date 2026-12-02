@@ -70,8 +70,8 @@ export function disFiyatiUygula(a: Pick<KanalAyari, 'urunler' | 'ilanlar'>, urun
 export type DisStokKarari = {
   urunId: string;
   kod: string;
-  /** aday: ilk kez görüldü · bekle: doğrulanıyor · al: siteye alınacak · temizle: adetler eşitlendi, aday silinir */
-  tur: 'aday' | 'bekle' | 'al' | 'temizle';
+  /** aday: ilk kez görüldü · bekle: doğrulanıyor/onay bekliyor · al: siteye alınacak · temizle: adetler eşitlendi · yoksay: sitedeki stok kanala yazılır */
+  tur: 'aday' | 'bekle' | 'al' | 'temizle' | 'yoksay';
   /** Kanalda okunan adet */
   kanalda: number;
   /** Ortak stoktan hesaplanan kanal hedefi */
@@ -115,6 +115,21 @@ export function disStokPlani(
     if (degisti || aday) kararlar.push({ ...temel, tur: 'aday' });
   }
   return kararlar;
+}
+
+/**
+ * Kanal stok farkı politikası (QA02 EK-02). Kanaldaki düşüş her zaman fiziksel satış değildir (kampanya rezervasyonu, geçici kısıt):
+ *  otomatik → plan aynen · onayli → "al" ancak yönetici onaylarsa, yoksa bekler · kapali → fark siteye alınmaz, aday kalmaz.
+ */
+export function disStokPolitikasiUygula(a: Pick<KanalAyari, 'urunler'> & Partial<Pick<KanalAyari, 'disStokPolitikasi'>>, plan: DisStokKarari[]): DisStokKarari[] {
+  const politika = a.disStokPolitikasi ?? 'otomatik';
+  return plan.flatMap((k): DisStokKarari[] => {
+    const karar = a.urunler[k.urunId]?.disStok?.karar;
+    if (karar === 'yoksay' && (k.tur === 'al' || k.tur === 'bekle')) return [{ ...k, tur: 'yoksay' }];
+    if (politika === 'kapali') return a.urunler[k.urunId]?.disStok ? [{ ...k, tur: 'temizle' }] : [];
+    if (politika === 'onayli' && k.tur === 'al' && karar !== 'al') return [{ ...k, tur: 'bekle' }];
+    return [k];
+  });
 }
 
 /**

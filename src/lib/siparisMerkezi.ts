@@ -21,6 +21,7 @@ import {
   type EnvanterAyarlari,
   type Kanal,
   type PazaryeriSiparisi,
+  testKaydiMi,
 } from './pazaryeri';
 import { pazaryeriApiDurumu } from './pazaryeriApi';
 import { SIPARIS_DURUM_ADLARI, type Magaza, type Siparis } from './sema';
@@ -1139,7 +1140,8 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
     const anahtar = s.id;
     const faturaAnahtari = `${s.kanal}:${s.id}`;
     const apiDurumu = durumBul(s.kanal);
-    const testSiparisi = Boolean(apiDurumu === 'test' || s.stokDisi);
+    const testKaydi = testKaydiMi(s) || apiDurumu === 'test';
+    const testSiparisi = Boolean(testKaydi || s.stokDisi);
     const gecmisMetin = s.gecmis.map((g) => g.not ?? '').join(' · ');
     const toplamaBildirildi = gecmisMetin.includes('toplanıyor') || ['Picking', 'Invoiced', 'ReadyToShip'].includes(s.hamDurum);
     const hbPaketlendi = gecmisMetin.includes('Hepsiburada’da paketlendi') || ['Packaged', 'ReadyToShip'].includes(s.hamDurum) || Boolean(s.paketNo || s.kargoTakip);
@@ -1178,7 +1180,7 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
     const iadeBekleyenSayi = s.stokDisi ? 0 : s.kalemler.filter(kalemIadeBekliyor).length;
 
     const odeme: SiparisMerkeziKaydi['odeme'] = testSiparisi
-      ? { durum: 'test', etiket: apiDurumu === 'test' ? 'SIT Test Kaydı' : 'Başlangıç öncesi (izole)', renk: 'gri' }
+      ? { durum: 'test', etiket: testKaydi ? 'SIT Test Kaydı' : 'Başlangıç öncesi (izole)', renk: 'gri' }
       : s.durum === 'onay-bekliyor'
         ? { durum: 'bekliyor', etiket: `${KANALLAR[s.kanal]} onayı bekliyor`, renk: 'turuncu' }
         : s.durum === 'iptal'
@@ -1186,7 +1188,7 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
           : { durum: 'onayli', etiket: `${KANALLAR[s.kanal]} tahsil etti`, renk: 'yesil' };
 
     const stok: SiparisMerkeziKaydi['stok'] = testSiparisi
-      ? { durum: 'test-izole', etiket: apiDurumu === 'test' ? 'Test ortamı (stok düşmez)' : 'Başlangıç öncesi (stok düşmez)', renk: 'gri', eksikAdet: 0, eslesmeyenAdet: 0 }
+      ? { durum: 'test-izole', etiket: testKaydi ? 'Test ortamı (stok düşmez)' : 'Başlangıç öncesi (stok düşmez)', renk: 'gri', eksikAdet: 0, eslesmeyenAdet: 0 }
       : eslesmeyenAdet > 0 || eslesmeyenVar(s)
         ? { durum: 'eslesmeyen', etiket: `${Math.max(1, eslesmeyenAdet)} ürün eşleşmedi`, renk: 'kirmizi', eksikAdet, eslesmeyenAdet: Math.max(1, eslesmeyenAdet) }
         : eksikAdet > 0 || fazlaSatisVar(s)
@@ -1236,8 +1238,8 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
     const entegrasyon: SiparisMerkeziKaydi['entegrasyon'] = {
       ortam: apiDurumu,
       testSiparisi,
-      etiket: apiDurumu === 'test' ? 'SIT Test Kaydı' : s.stokDisi ? 'Başlangıç Öncesi' : undefined,
-      uyari: apiDurumu === 'test'
+      etiket: testKaydi ? 'SIT Test Kaydı' : s.stokDisi ? 'Başlangıç Öncesi' : undefined,
+      uyari: testKaydi
         ? `${KANALLAR[s.kanal]} şu an SIT/test ortamında çalışıyor; bu kayıt canlı satış, ortak stok veya fatura kuyruğuna katılmaz.`
         : s.stokDisi
           ? 'Sayım başlangıç zamanından önceki sipariş; ortak stoktan düşülmez.'

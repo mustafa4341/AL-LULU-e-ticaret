@@ -283,11 +283,30 @@ export async function hbYuklemeDurumu(trackingId: string): Promise<HbYuklemeSonu
   });
 }
 
-/** HB'nin katalogdaki ürünle eşlediği ("Eşleşen") ilanları onaylar ya da reddeder. */
-export async function hbEslesmeKarari(stokKodlari: string[], merchant: string, onay: boolean) {
-  if (!stokKodlari.length) return;
-  await hepsiburadaCagir('mpop', `/api/products/${onay ? 'approve' : 'reject'}-prematch`, `Hepsiburada eşleşme ${onay ? 'onayı' : 'reddi'}`, sinyal(),
-    { json: [{ merchant, merchantSkuList: stokKodlari.slice(0, 100) }] });
+/** Eşleşme kararının sonucu: dogrulandi = durum sorgusunda "Eşleşen"den çıktı · isleniyor = HB henüz işlemedi, sonra yeniden sorulacak */
+export type HbEslesmeSonucu = { durum: 'dogrulandi' | 'isleniyor'; not?: string };
+
+/**
+ * HB'nin katalogdaki ürünle eşlediği ("Eşleşen") ilanları onaylar ya da reddeder (QA02-008).
+ * HTTP 200 tek başına başarı değildir: gövdedeki { success:false } ve kalem hataları okunur, ardından (trackingId varsa) durum
+ * sorgulanır. HB durumu hâlâ "Eşleşen" gösteriyorsa işlem tamamlandı denmez, "işleniyor" döner.
+ */
+export async function hbEslesmeKarari(stokKodlari: string[], merchant: string, onay: boolean, trackingId?: string): Promise<HbEslesmeSonucu> {
+  if (!stokKodlari.length) throw new DogrulamaHatasi(['Eşleşme kararı verilecek ürün yok.']);
+  const islem = `Hepsiburada eşleşme ${onay ? 'onayı' : 'reddi'}`;
+  const { govde } = await hepsiburadaCagir('mpop', `/api/products/${onay ? 'approve' : 'reject'}-prematch`, islem, sinyal(),
+    { json: [{ merchant, merchantSkuList: stokKodlari.slice(0, 100) }], yanit: 'json' });
+  const d = veri(govde, islem);
+  const reddedilen = dizi(Array.isArray(d) ? d : nesne(d).items ?? nesne(d).errors ?? nesne(d).failedItems).filter((x) => x.success === false || yazi(x.errorMessage) || yazi(x.error));
+  if (reddedilen.length) throw new PazaryeriApiHatasi(`${islem} uygulanmadı: ${reddedilen.map((x) => yazi(x.errorMessage) ?? yazi(x.message) ?? yazi(x.error) ?? 'ret').join(' ').slice(0, 300)}`);
+  if (!trackingId) return { durum: 'isleniyor', not: 'Hepsiburada kararı aldı; sonucu birkaç dakika içinde “Durumları yenile” ile görünür.' };
+  try {
+    const sonuclar = (await hbYuklemeDurumu(trackingId)).filter((x) => stokKodlari.includes(x.stokKodu));
+    const bekleyen = sonuclar.some((x) => x.durum === 'eslesen');
+    return sonuclar.length && !bekleyen ? { durum: 'dogrulandi' } : { durum: 'isleniyor', not: 'Hepsiburada kararı henüz işlemedi; durum birkaç dakika sonra yeniden sorulacak.' };
+  } catch {
+    return { durum: 'isleniyor', not: 'Karar gönderildi fakat sonucu doğrulanamadı; durum birkaç dakika sonra yeniden sorulacak.' };
+  }
 }
 
 const BEKLEYEN = new Set<HbIlanTaslagi['durum']>(['gonderildi', 'incelemede', 'eslesen']);

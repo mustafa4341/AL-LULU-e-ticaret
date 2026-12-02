@@ -212,6 +212,20 @@ export const FaturaAlicisiSema = z.object({
 export type FaturaAlicisi = z.infer<typeof FaturaAlicisiSema>;
 
 const kalemStok = z.enum(['yok', 'dusuldu', 'geri-alindi', 'hasarli']);
+/** Bir kalemin kısmi iadesi: fiziksel ürün sonucu ve müşteriye dönen para ayrı tutulur. */
+export const KalemIadeSema = z.object({
+  id: z.string().min(8).max(80),
+  tarih: z.string(),
+  adet: z.number().int().min(1),
+  /** satilabilir: depoya döndü, satılabilir stoğa eklendi · hasarli: döndü, satılamaz (maliyeti zarar) */
+  karar: z.enum(['satilabilir', 'hasarli']),
+  /** Müşteriye dönen tutar (kuruş) ve ödeme iadesinin durumu; para hareketini panel yapmaz, yalnız kaydeder */
+  paraIadesi: z.number().int().min(0).optional(),
+  paraDurumu: z.enum(['bekliyor', 'yapildi']).default('bekliyor'),
+  not: z.string().max(300).optional(),
+  yapan: z.string().max(60).optional(),
+});
+export type KalemIadesi = z.infer<typeof KalemIadeSema>;
 export const PazaryeriKalemSema = z.object({
   anahtar: z.string(),
   satirId: z.string().optional(),
@@ -239,9 +253,11 @@ export const PazaryeriKalemSema = z.object({
   kdvOrani: z.number().int().min(0).max(20).optional(),
   /** Satış anında sabitlenen birim desi */
   desi: z.number().min(0).max(10_000).optional(),
-  /** Çok adetli kalemde kısmi iade alınan adet (0..adet) ve iade işlem zamanı (QA-01 P1-02 / T11) */
+  /** Çok adetli kalemde kısmi iade alınan toplam adet (0..adet) ve son iade işlem zamanı (QA-01 P1-02 / T11) */
   iadeAdet: z.number().int().min(0).optional(),
   iadeTarihi: z.string().optional(),
+  /** Kısmi iade kayıtları (QA02 EK-04): her iade ayrı hareket; aynı `id` ikinci kez işlenmez */
+  iadeler: z.array(KalemIadeSema).max(100).optional(),
   durum: z.enum(PY_DURUMLAR),
   hamDurum: z.string().optional(),
   urunId: z.string().optional(),
@@ -263,6 +279,14 @@ export const PazaryeriSiparisSema = z.object({
   tarih: z.string(),
   durum: z.enum(PY_DURUMLAR),
   hamDurum: z.string().default(''),
+  /**
+   * Kaydın geldiği ortam (QA02-006): canli = canlı satıcı hesabı, test = SIT/stage hesabı. Alan eklenmeden önceki kayıtlarda
+   * yoktur; nasıl okunacağı kayitOrtami() içinde. `hesap` satıcı hesabının kısa parmak izidir (kimliğin kendisi değil).
+   */
+  ortam: z.enum(['canli', 'test']).optional(),
+  hesap: z.string().max(40).optional(),
+  /** Kanal, doğrulanmış durumdan daha eski bir durum bildirdi; durum korundu, mutabakat bekliyor (QA02-010) */
+  durumCakismasi: z.object({ gelen: z.string().max(120), tarih: z.string() }).optional(),
   musteri: z.string().optional(),
   il: z.string().optional(),
   ilce: z.string().optional(),
@@ -289,6 +313,15 @@ export const PazaryeriSiparisSema = z.object({
   surum: z.number().int().min(0).default(0),
 });
 export type PazaryeriSiparisi = z.infer<typeof PazaryeriSiparisSema>;
+
+/**
+ * Siparişin ortamı. Alan eklenmeden (02.12.2026) önceki kayıtlarda: test bağlantısı siparişi HER ZAMAN stokDisi yazıyordu,
+ * bu yüzden stoğa işlenmiş eski kayıt canlıdır; stokDisi olan eski kaydın kaynağı bilinmez (ciroya ve stoğa zaten girmez).
+ */
+export const kayitOrtami = (s: Pick<PazaryeriSiparisi, 'ortam' | 'stokDisi'>): 'canli' | 'test' | 'bilinmiyor' =>
+  s.ortam ?? (s.stokDisi ? 'bilinmiyor' : 'canli');
+/** Test (SIT) kaydı: ciro, kâr, vergi, stok, fatura, e-posta ve görevlerin hiçbirine katılmaz. */
+export const testKaydiMi = (s: Pick<PazaryeriSiparisi, 'ortam' | 'stokDisi'>) => kayitOrtami(s) === 'test';
 
 /* ---------------- Envanter / pazaryeri ayarları ---------------- */
 
@@ -431,8 +464,30 @@ const KanalAyarSema = z.object({
      * Kanal panelinden (ör. Trendyol satıcı paneli) elle değiştirilmiş görünen stok (29.11.2026): ilk okumada aday olur,
      * birkaç dakika sonra (aradaki siparişler aktarıldıktan sonra) aynı adet yine okunursa sitedeki ortak stoğa alınır.
      */
-    disStok: z.object({ stok: z.number().int().min(0), tarih: z.string() }).optional(),
+    disStok: z.object({
+      stok: z.number().int().min(0), tarih: z.string(),
+      /** Politika "onayli" iken yöneticinin kararı: al = siteye alınsın · yoksay = sitedeki stok kanala yazılsın */
+      karar: z.enum(['al', 'yoksay']).optional(),
+    }).optional(),
+    /**
+     * Aynı fiziksel ürünün bu kanaldaki diğer ilanları (QA02 EK-01). Stok ortaktır: satış hangi ilandan gelirse gelsin bir kez
+     * düşer, kalan adet bütün ilanlara yazılır. Fiyat ilanın kendisinde kalır; panel ek ilanın fiyatına dokunmaz.
+     */
+    ekIlanlar: z.array(z.object({
+      kod: z.string().trim().min(1).max(120),
+      satista: z.boolean().default(true),
+      bildirilen: z.number().int().min(0).optional(),
+      sonHedef: z.number().int().min(0).optional(),
+      tarih: z.string().optional(),
+    })).max(10).optional(),
   })).default({}),
+  /**
+   * Kanal panelinde görülen stok farkı ne yapılsın (QA02 EK-02):
+   *  otomatik: 4 dk sonra aynı adet yine okunursa siteye alınır (29.11.2026'daki mağaza sahibi isteği, varsayılan)
+   *  onayli: siteye alınmadan önce panelde onay bekler (kampanya/rezervasyon kaynaklı geçici düşüş fiziksel stoğu değiştirmez)
+   *  kapali: kanal farkı siteye hiç alınmaz; sitedeki stok kanala yazılır
+   */
+  disStokPolitikasi: z.enum(['otomatik', 'onayli', 'kapali']).default('otomatik'),
   /** Kanal genel fiyat kuralı: 0 bırakılırsa sitedeki son fiyat birebir kullanılır. */
   fiyatKurali: bosIseVarsayilan(z.object({
     yuzde: z.number().min(-50).max(300).default(0),
@@ -461,6 +516,14 @@ const KanalAyarSema = z.object({
     kurulum: z.string().optional(),
     son: z.string().optional(),
     sayi: z.number().int().min(0).default(0),
+    /** Son bildirimlerin işlem takibi (kişisel veri yok): hangi paket, ne zaman geldi, işlendi mi (QA02-010) */
+    islenen: z.string().optional(),
+    olaylar: z.array(z.object({
+      anahtar: z.string().max(80), no: z.string().max(40).optional(), durum: z.string().max(40).optional(),
+      tarih: z.string(), sayi: z.number().int().min(1).default(1),
+      is: z.enum(['bekliyor', 'basarili', 'tekrar', 'hata']).default('bekliyor'),
+      deneme: z.number().int().min(0).default(0), hata: z.string().max(200).optional(),
+    })).max(40).default([]),
   })),
 });
 export type KanalAyari = z.infer<typeof KanalAyarSema>;
@@ -871,7 +934,7 @@ export function hepsiburadaSatirlari(satirlar: Ham[]): GelenSiparis[] {
 export function urunEsle(k: Pick<GelenKalem, 'barkod' | 'stokKodu'>, m: Pick<Magaza, 'urunler'>, a: EnvanterAyarlari, kanal?: Kanal): Urun | undefined {
   const listeKodu = kanal === 'trendyol' ? k.barkod : k.stokKodu;
   if (kanal && listeKodu) {
-    const kayitlar = Object.entries(a.kanallar[kanal].urunler).filter(([, v]) => v.kod === listeKodu);
+    const kayitlar = Object.entries(a.kanallar[kanal].urunler).filter(([, v]) => v.kod === listeKodu || v.ekIlanlar?.some((e) => e.kod === listeKodu));
     if (kayitlar.length) return kayitlar.length === 1 ? m.urunler.find((u) => u.id === kayitlar[0]![0]) : undefined;
   }
   const kodlar = [k.barkod, k.stokKodu].filter(Boolean).map(kodNormal).filter(Boolean);
@@ -925,14 +988,16 @@ export function kalemStokUygula(
   if (STOK_AKTIF.has(k.durum) && k.stok !== 'hasarli') {
     const dahaOnceDusulen = k.dusulen;
     const eldeki = Math.max(0, mevcut - (ayrilan.get(k.urunId) ?? 0));
-    const istenen = k.stok !== 'dusuldu' || eksigiTamamla ? k.adet - dahaOnceDusulen : k.adet - oncekiAdet;
-    const hedef = kargoyaCikti(k) ? Math.max(k.adet, dahaOnceDusulen) : k.adet;
+    // Kısmi iadede depoya dönen/ayrılan adet artık bu siparişte değildir; eksik stok ya da yeniden düşüm sayılmaz
+    const gereken = Math.max(0, k.adet - (k.iadeAdet ?? 0));
+    const istenen = k.stok !== 'dusuldu' || eksigiTamamla ? gereken - dahaOnceDusulen : k.adet - oncekiAdet;
+    const hedef = kargoyaCikti(k) ? Math.max(gereken, dahaOnceDusulen) : gereken;
     k.dusulen = Math.min(hedef, dahaOnceDusulen + Math.min(eldeki, Math.max(0, istenen)));
     const fark = dahaOnceDusulen - k.dusulen;
     stok.set(k.urunId, mevcut + fark);
     degisim.set(k.urunId, (degisim.get(k.urunId) ?? 0) + fark);
     k.stok = 'dusuldu';
-    k.eksik = Math.max(0, k.adet - k.dusulen);
+    k.eksik = Math.max(0, gereken - k.dusulen);
     return { eksik: k.eksik };
   }
   if (GERI_EKLE.has(k.durum) && k.stok === 'dusuldu' && !k.donusKontrolu) {
@@ -964,6 +1029,19 @@ const eskiVeri = (g: GelenSiparis, s: PazaryeriSiparisi, kaynak: 'api' | 'excel'
   (kaynak === 'excel' && s.kaynak === 'api') || Boolean(s.kanalGuncelleme &&
     (!g.guncelleme || Date.parse(g.guncelleme) < Date.parse(s.kanalGuncelleme)));
 
+/**
+ * Kanalın gecikmeli/eski cevabı doğrulanmış durumu geri almasın (QA02-010). Zaman damgası olan kayıtlar eskiVeri() ile zaten
+ * korunur; burada damgasız gelen (ör. Hepsiburada) cevaplar korunur. Meşru geçişler serbesttir: teslim → iade, hazırlanıyor → iptal,
+ * hazırlanıyor → yeni (paket bozma). Kesin kanıt, önceki kayıttan daha yeni zaman damgasıdır.
+ */
+export function durumKorunsunMu(eski: PyDurum, yeni: PyDurum, dahaYeniDamga: boolean): boolean {
+  if (eski === yeni) return false;
+  if (eski === 'teslim-edildi') return STOK_AKTIF.has(yeni);
+  if (eski === 'kargoda') return STOK_AKTIF.has(yeni) && yeni !== 'teslim-edildi' && !dahaYeniDamga;
+  if (eski === 'iptal' || eski === 'bolundu' || DONUS.has(eski)) return STOK_AKTIF.has(yeni) && !dahaYeniDamga;
+  return yeni === 'bilinmiyor' && STOK_AKTIF.has(eski) && eski !== 'onay-bekliyor' && !dahaYeniDamga;
+}
+
 const kargoyaCikti = (k: PazaryeriKalem) => k.donusKontrolu || k.durum === 'kargoda' || k.durum === 'teslim-edildi' || DONUS.has(k.durum);
 
 /**
@@ -980,13 +1058,24 @@ export function birlestir(
   siparisNoIle: Map<string, PazaryeriSiparisi[]> = new Map(),
   ayrilan: ReadonlyMap<string, number> = new Map(),
   zorunluStokDisi = false,
+  /** Kaydın geldiği ortam ve satıcı hesabı (API aktarımında). Test kaydı gerçek kayıtla aynı anahtarı hiç kullanmaz. */
+  kaynakBilgisi: { ortam?: 'canli' | 'test'; hesap?: string } = {},
 ): Birlesim {
   const stok = new Map(magaza.urunler.map((u) => [u.id, u.stok]));
   const ozet: BirlesimOzeti = { yeni: 0, guncellenen: 0, degismeyen: 0, stokDisi: 0, stok: new Map(), eslesmeyen: new Map(), fazlaSatis: [], durumDegisen: [], yeniIdler: [] };
   const kayitlar: PazaryeriSiparisi[] = [];
   const sonGelenler = new Map<string, GelenSiparis>();
+  const { ortam, hesap } = kaynakBilgisi;
+  const testMi = ortam === 'test';
+  const kimlikAl = (kanal: Kanal, anahtar: string) => pazaryeriKimligi(kanal, testMi ? 'TEST.' + anahtar : anahtar);
+  /** Aynı numara başka ortamda/hesapta da bulunabilir: o kayıt bu siparişin eski hâli değildir. */
+  const ayniKaynak = (s: PazaryeriSiparisi) => {
+    const o = kayitOrtami(s);
+    if (ortam && o !== 'bilinmiyor' && o !== ortam) return false;
+    return !(hesap && s.hesap && s.hesap !== hesap);
+  };
   for (const g of gelenler) {
-    const id = pazaryeriKimligi(g.kanal, g.anahtar);
+    const id = kimlikAl(g.kanal, g.anahtar);
     const onceki = sonGelenler.get(id);
     if (!onceki || (g.guncelleme && (!onceki.guncelleme || g.guncelleme > onceki.guncelleme))) sonGelenler.set(id, g);
   }
@@ -995,18 +1084,23 @@ export function birlestir(
     .sort((a, b) => Number(bolundu(b)) - Number(bolundu(a)) || a.tarih.localeCompare(b.tarih));
   const islenen = new Set<string>();
   for (const g of sirali) {
-    let id = pazaryeriKimligi(g.kanal, g.anahtar);
+    let id = kimlikAl(g.kanal, g.anahtar);
     let eski = mevcut.get(id);
+    if (eski && !ayniKaynak(eski)) {
+      // Numara aynı ama ortam/hesap farklı: ayrı kayıt olarak tutulur, var olan kaydın üstüne yazılmaz
+      id = pazaryeriKimligi(g.kanal, [testMi ? 'TEST' : 'CANLI', hesap, g.anahtar].filter(Boolean).join('.'));
+      eski = mevcut.get(id);
+    }
     if (!eski) {
       // Bir taraf paket numarasız geldiyse aynı sipariş numaralı kaydı güncelle (Excel ↔ API karışık kullanım)
-      const ayni = (siparisNoIle.get(g.kanal + ':' + g.siparisNo) ?? []).filter((x) => !g.paketNo || !x.paketNo);
+      const ayni = (siparisNoIle.get(g.kanal + ':' + g.siparisNo) ?? []).filter((x) => ayniKaynak(x) && (!g.paketNo || !x.paketNo));
       if (ayni.length === 1) { eski = ayni[0]; id = eski!.id; }
     }
     if (islenen.has(id)) continue; // aynı dosyada iki kez
     islenen.add(id);
     if (eski && eskiVeri(g, eski, kaynak)) { ozet.degismeyen++; continue; }
     for (const asilPaket of g.asilPaketler ?? []) {
-      const asilId = pazaryeriKimligi(g.kanal, asilPaket);
+      const asilId = kimlikAl(g.kanal, asilPaket);
       if (asilId === id) continue;
       const asil = mevcut.get(asilId);
       if (!asil?.kalemler.some((k) => STOK_AKTIF.has(k.durum) && k.dusulen > 0)) continue;
@@ -1015,7 +1109,9 @@ export function birlestir(
     }
     const kanalAyar = ayar.kanallar[g.kanal];
     const baslangic = kanalAyar.stokBaslangic ? Date.parse(kanalAyar.stokBaslangic) : Date.parse(simdi);
-    const stokDisi = zorunluStokDisi || (eski ? eski.stokDisi : Date.parse(g.tarih) < baslangic);
+    const stokDisi = zorunluStokDisi || testMi || (eski ? eski.stokDisi : Date.parse(g.tarih) < baslangic);
+    const dahaYeniDamga = Boolean(g.guncelleme && eski?.kanalGuncelleme && Date.parse(g.guncelleme) > Date.parse(eski.kanalGuncelleme));
+    let cakisma: string | undefined;
     const paketHam = g.hamDurum;
     const paketHal = durumCoz(paketHam, g.kanal);
     const gercekPaketDurumu = kaynak === 'api' && g.kanal === 'trendyol';
@@ -1057,8 +1153,12 @@ export function birlestir(
       eslesen.set(anahtar, e);
     }
     const plan: { kalem: PazaryeriKalem; onceki?: PazaryeriKalem }[] = [];
-    for (const [anahtar, k] of birlesik) {
+    for (const [anahtar, gelenKalem] of birlesik) {
       const e = eslesen.get(anahtar);
+      // Doğrulanmış durum, damgasız/eski cevapla geri alınmaz; çelişki mutabakat için kayda yazılır
+      const korunsun = Boolean(e && kaynak === 'api' && durumKorunsunMu(e.durum, gelenKalem.durum, dahaYeniDamga));
+      if (korunsun) cakisma ??= `${gelenKalem.hamDurum ?? paketHam} (${PY_DURUM_ADLARI[gelenKalem.durum]})`;
+      const k = korunsun ? { ...gelenKalem, durum: e!.durum, hamDurum: e!.hamDurum ?? gelenKalem.hamDurum } : gelenKalem;
       const donusKontrolu = GERI_EKLE.has(k.durum) && e && kargoyaCikti(e) ? true : undefined;
       const degisti = e && (e.barkod && k.barkod && e.barkod !== k.barkod || e.stokKodu && k.stokKodu && e.stokKodu !== k.stokKodu);
       if (degisti && e.dusulen > 0) throw new Error(`${g.siparisNo} numaralı siparişin ürün kodu değişti. Kanal kaydını kontrol edin.`);
@@ -1085,7 +1185,9 @@ export function birlestir(
         kdvOrani: k.kdvOrani ?? e?.kdvOrani ?? (kanalIlan ? kanalIlan.kdv : undefined),
         desi: k.desi ?? e?.desi ?? kanalIlan?.desi,
         urunId: eslesenUrunId,
-        stok: e?.stok ?? 'yok', dusulen: e?.dusulen ?? 0, eksik: e?.eksik ?? 0, donusKontrolu,
+        iadeAdet: e?.iadeAdet, iadeTarihi: e?.iadeTarihi, iadeler: e?.iadeler,
+        stok: e?.stok ?? 'yok', dusulen: e?.dusulen ?? 0, eksik: e?.eksik ?? 0,
+        donusKontrolu: donusKontrolu ?? (korunsun ? e?.donusKontrolu : undefined),
       });
       plan.push({ kalem, onceki: e });
     }
@@ -1108,7 +1210,9 @@ export function birlestir(
     const durum = paketDurumu(kalemler);
     const toplam = g.toplam ?? kalemler.reduce((t, k) => t + k.tutar, 0);
     const kayit = PazaryeriSiparisSema.parse({
-      id, kanal: g.kanal, siparisNo: g.siparisNo, paketNo: g.paketNo ?? eski?.paketNo, tarih: g.tarih, durum, hamDurum: paketHam,
+      id, kanal: g.kanal, siparisNo: g.siparisNo, paketNo: g.paketNo ?? eski?.paketNo, tarih: g.tarih, durum, hamDurum: cakisma && eski ? eski.hamDurum : paketHam,
+      ortam: ortam ?? eski?.ortam, hesap: hesap ?? eski?.hesap,
+      durumCakismasi: cakisma ? { gelen: cakisma.slice(0, 120), tarih: eski?.durumCakismasi?.gelen === cakisma.slice(0, 120) ? eski.durumCakismasi.tarih : simdi } : undefined,
       musteri: g.musteri?.slice(0, 120) ?? eski?.musteri, il: g.il ?? eski?.il, ilce: g.ilce ?? eski?.ilce,
       kargoFirma: g.kargoFirma ?? eski?.kargoFirma, kargoTakip: g.kargoTakip ?? eski?.kargoTakip,
       sonKargoTarihi: g.sonKargoTarihi ?? eski?.sonKargoTarihi, toplam, kalemler, kaynak, stokDisi,
@@ -1124,6 +1228,9 @@ export function birlestir(
       const not = eski ? `${PY_DURUM_ADLARI[eski.durum]} → ${PY_DURUM_ADLARI[durum]}` : (kaynak === 'api' ? 'API ile alındı' : 'Excel ile yüklendi');
       kayit.gecmis.push({ tarih: simdi, durum, not: hamlar ? `${not} (${KANALLAR[g.kanal]} durumu: ${hamlar})` : not });
       if (eski) ozet.durumDegisen.push({ id, eski: eski.durum, yeni: durum });
+    }
+    if (cakisma && eski && !eski.durumCakismasi) {
+      kayit.gecmis.push({ tarih: simdi, durum, not: `${KANALLAR[g.kanal]} daha eski bir durum bildirdi (${cakisma}); “${PY_DURUM_ADLARI[eski.durum]}” korundu, satıcı panelinden doğrulayın`.slice(0, 300) });
     }
     if (stokDisi && !eski) ozet.stokDisi++;
     if (!eski) { ozet.yeni++; kayitlar.push(kayit); if (!kayit.stokDisi) ozet.yeniIdler.push(kayit.id); }
@@ -1144,6 +1251,17 @@ export function kayitStokPlani(s: PazaryeriSiparisi, magaza: Pick<Magaza, 'urunl
   for (const [id, d] of degisim) if (d === 0) degisim.delete(id);
   return { kayit, stok: degisim, fazla };
 }
+
+type IlanKaydi = { satista: boolean; kod?: string; bildirilen?: number; sonHedef?: number; tarih?: string };
+/** Ürünün verilen koddaki ilan kaydı: ana ilan ya da aynı ürünün ek ilanı (QA02 EK-01). */
+export function ilanKaydi(a: Pick<KanalAyari, 'urunler'>, urunId: string, kod: string): IlanKaydi | undefined {
+  const u = a.urunler[urunId];
+  if (!u) return undefined;
+  return u.kod === kod ? u : u.ekIlanlar?.find((e) => e.kod === kod);
+}
+/** Kanalda stoğu ortak tutulan bütün ilan kodları (ana + ek) */
+export const ilanKodlari = (u: Pick<KanalAyari['urunler'][string], 'kod' | 'ekIlanlar'>): string[] =>
+  [u.kod, ...(u.ekIlanlar ?? []).map((e) => e.kod)].filter((x): x is string => !!x);
 
 /** Pazaryerine yazılması gereken stok: gerçek stok − güvenlik payı (0'ın altına inmez) */
 export const kanalHedefStok = (stok: number, a: KanalAyari) => Math.max(0, stok - a.guvenlikPayi);

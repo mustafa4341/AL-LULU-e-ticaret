@@ -2,9 +2,10 @@
 import Yonetim from '../../../../layouts/Yonetim.astro';
 import KanalLogo from '../../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../../components/yonetim/PIkon.astro';
-import { DogrulamaHatasi, magazaOku, siparisleriOku } from '../../../../lib/depo';
+import { DogrulamaHatasi, magazaOku, siparisGuncelle, siparisleriOku } from '../../../../lib/depo';
 import { metin } from '../../../../lib/form';
-import { hazirlikListesi } from '../../../../lib/hazirlik';
+import { hazirlikListesi, okutmalariCoz, paketDenetle, pazaryeriHazirlik, webHazirlik } from '../../../../lib/hazirlik';
+import { testKaydiMi } from '../../../../lib/pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../../lib/pazaryeriApi';
 import { pazaryeriGecmiseEkle, pazaryeriSiparisiOku, pazaryeriSiparisleriOku } from '../../../../lib/pazaryeriDepo';
 import { tyPaketDurumu } from '../../../../lib/trendyolApi';
@@ -14,6 +15,8 @@ import { siparisDurumGuncelle } from '../../../../lib/urunIslem';
  * Barkodla paketleme: siparişteki her ürünün barkodu okutulur (USB/Bluetooth barkod okuyucu klavye gibi yazar
  * ya da telefon kamerası). Yanlış ürün veya fazla adet uyarı verir. Hepsi tamamlanınca:
  *  • Web: "Hazırlanıyor"a geçer · Trendyol: "toplanıyor" bildirilir (isteğe bağlı) · tüm kanallar: geçmişe not düşülür.
+ * Doğrulama SUNUCUDA yapılır (QA02-011): okutulan her barkod siparişin güncel kalemleriyle yeniden eşlenir; sayfadaki sayaç kanıt sayılmaz.
+ * Elle sayılan adet gerekçesiyle ayrı kaydedilir. Siparişler okunamazsa boş liste değil hata gösterilir ve paket tamamlanamaz.
  */
 const yol = '/yonetim/siparisler/hazirlik/paketle';
 const id = Astro.url.searchParams.get('id') ?? '';
@@ -23,24 +26,43 @@ if (Astro.request.method === 'POST') {
   try {
     const f = await Astro.request.formData();
     const anahtar = metin(f, 'id');
-    const sayi = Number(metin(f, 'sayi'));
     const bildir = f.get('tyBildir') === 'on';
-    const not = `Barkodla paketlendi (${Number.isSafeInteger(sayi) && sayi > 0 ? sayi : 'tüm'} ürün kontrol edildi)`;
+    const okutmalar = okutmalariCoz(metin(f, 'okutmalar'));
+    if (!okutmalar) throw new DogrulamaHatasi(['Okutma kaydı alınamadı. Sayfayı yenileyip ürünleri yeniden okutun.']);
+    /* Paketlendi notu bir kez yazılır: başka bir yönetici tamamladıysa ikinci kayıt oluşmaz */
+    const PAKET_NOTU = /^(Barkodla paketlendi|Elle paketlendi|Paketlendi:)/;
+    const magazaGuncel = await magazaOku(true);
     let mesaj: string;
     if (anahtar.startsWith('web:')) {
       const no = anahtar.slice(4);
       const s = (await siparisleriOku(true)).find((x) => x.no === no);
       if (!s) throw new DogrulamaHatasi(['Sipariş bulunamadı.']);
-      if (s.durum === 'odendi') {
-        await siparisDurumGuncelle({ no, eylem: 'durum', durum: 'hazirlaniyor', origin: Astro.url.origin });
-        mesaj = `${no} paketlendi ve “Hazırlanıyor”a alındı. Kargoya verince takip numarasını siparişte girin.`;
-      } else if (s.durum === 'hazirlaniyor') mesaj = `${no} paketlendi. Kargoya verince takip numarasını siparişte girin.`;
-      else throw new DogrulamaHatasi(['Bu sipariş artık hazırlık aşamasında değil.']);
+      const h = webHazirlik(s, magazaGuncel);
+      if (!h) throw new DogrulamaHatasi(['Bu sipariş artık hazırlık aşamasında değil (iptal edilmiş, kargolanmış ya da ödemesi onaylanmamış olabilir).']);
+      if (h.sorun) throw new DogrulamaHatasi([`${h.sorun}. Önce siparişte düzeltin.`]);
+      if (s.gecmis.some((g) => g.islem === 'paketlendi')) throw new DogrulamaHatasi(['Bu paket daha önce tamamlanmış. Hazırlık listesini yenileyin.']);
+      const d = paketDenetle(h.kalemler, okutmalar);
+      if (!d.gecerli) throw new DogrulamaHatasi([d.hata]);
+      if (s.durum === 'odendi') await siparisDurumGuncelle({ no, eylem: 'durum', durum: 'hazirlaniyor', origin: Astro.url.origin });
+      await siparisGuncelle(no, (x) => {
+        if (x.durum !== 'hazirlaniyor') throw new DogrulamaHatasi(['Sipariş bu sırada değişti. Sayfayı yenileyin.']);
+        if (x.gecmis.some((g) => g.islem === 'paketlendi')) throw new DogrulamaHatasi(['Bu paket başka bir oturumda tamamlanmış.']);
+        x.gecmis.push({ tarih: new Date().toISOString(), durum: x.durum, islem: 'paketlendi', not: d.not });
+      }, true);
+      mesaj = `${no} paketlendi${s.durum === 'odendi' ? ' ve “Hazırlanıyor”a alındı' : ''}. ${d.elle ? `${d.elle} ürün elle onaylandı olarak kaydedildi. ` : ''}Kargoya verince takip numarasını siparişte girin.`;
     } else {
       const s = await pazaryeriSiparisiOku(anahtar);
       if (!s) throw new DogrulamaHatasi(['Pazaryeri siparişi bulunamadı.']);
+      if (testKaydiMi(s)) throw new DogrulamaHatasi(['Test (SIT) kaydı gerçek sipariş gibi paketlenemez.']);
+      const h = pazaryeriHazirlik(s, magazaGuncel);
+      if (!h) throw new DogrulamaHatasi(['Bu paket artık hazırlık aşamasında değil (iptal edilmiş ya da kargolanmış olabilir).']);
+      if (h.sorun) throw new DogrulamaHatasi([`${h.sorun}. Önce siparişte düzeltin.`]);
+      if (s.gecmis.some((g) => PAKET_NOTU.test(g.not ?? ''))) throw new DogrulamaHatasi(['Bu paket daha önce tamamlanmış. Hazırlık listesini yenileyin.']);
+      const d = paketDenetle(h.kalemler, okutmalar);
+      if (!d.gecerli) throw new DogrulamaHatasi([d.hata]);
+      const not = d.not;
       let tyNot = '';
-      if (bildir && s.kanal === 'trendyol' && s.paketNo && s.hamDurum === 'Created' && ['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'))) {
+      if (bildir && s.kanal === 'trendyol' && s.paketNo && s.hamDurum === 'Created' && pazaryeriApiDurumu('trendyol') === 'canli') {
         const satirlar = s.kalemler.filter((k) => k.satirId && /^\d+$/.test(k.satirId)).map((k) => ({ lineId: Number(k.satirId), quantity: k.adet }));
         try {
           await tyPaketDurumu(s.paketNo, satirlar, 'Picking');
@@ -51,7 +73,7 @@ if (Astro.request.method === 'POST') {
         }
       }
       await pazaryeriGecmiseEkle(s.id, not);
-      mesaj = `${s.siparisNo} paketlendi.${tyNot}`;
+      mesaj = `${s.siparisNo} paketlendi.${d.elle ? ` ${d.elle} ürün elle onaylandı olarak kaydedildi.` : ''}${tyNot}`;
     }
     const sonraki = metin(f, 'sonraki');
     return Astro.redirect((sonraki ? `${yol}?id=${encodeURIComponent(sonraki)}&` : '/yonetim/siparisler/hazirlik?') + 'ok=' + encodeURIComponent(mesaj), 303);
@@ -60,13 +82,20 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const [magaza, web, py] = await Promise.all([magazaOku(), siparisleriOku().catch(() => []), pazaryeriSiparisleriOku().catch(() => [])]);
-const liste = hazirlikListesi(web, py, magaza);
+/* Okunamayan sipariş listesi "hazırlanacak sipariş yok" gibi gösterilmez (QA02-003/011) */
+const [magaza, webSonuc, pySonuc] = await Promise.all([
+  magazaOku(), siparisleriOku(true).then((v) => ({ v }), () => ({ v: undefined })), pazaryeriSiparisleriOku().then((v) => ({ v }), () => ({ v: undefined })),
+]);
+const okunamadi = [!webSonuc.v && 'web siparişleri', !pySonuc.v && 'pazaryeri siparişleri'].filter(Boolean).join(' ve ');
+if (okunamadi) { Astro.response.status = 503; hatalar.push(`Veritabanına ulaşılamadı: ${okunamadi} okunamadı. Paketleme yapılamaz; birkaç dakika sonra sayfayı yenileyin.`); }
+const web = webSonuc.v ?? [];
+const py = pySonuc.v ?? [];
+const liste = okunamadi ? [] : hazirlikListesi(web, py, magaza);
 const indeks = liste.findIndex((x) => x.anahtar === id);
 const s = liste[indeks];
 const sonraki = liste.slice(indeks + 1).find((x) => !x.sorun) ?? liste.find((x, i) => i !== indeks && !x.sorun);
 const pyKayit = s && s.kanal !== 'web' ? py.find((x) => x.id === s.anahtar) : undefined;
-const tyBildirilebilir = s?.kanal === 'trendyol' && pyKayit?.hamDurum === 'Created' && ['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'));
+const tyBildirilebilir = s?.kanal === 'trendyol' && pyKayit?.hamDurum === 'Created' && pazaryeriApiDurumu('trendyol') === 'canli';
 const toplamAdet = s ? s.kalemler.reduce((t, k) => t + k.adet, 0) : 0;
 const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet: k.adet }))) : '[]';
 ---
@@ -77,7 +106,7 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
     {s && <a class="btn btn--cizgi" href={s.href}>Siparişi aç</a>}
   </div>
 
-  {!s ? <div class="y-kart y-bos"><p>Bu sipariş hazırlanacaklar arasında değil (kargolanmış, iptal edilmiş ya da henüz onaylanmamış olabilir).</p><a class="btn btn--cizgi" href="/yonetim/siparisler/hazirlik">Hazırlık listesine dön</a></div> : <>
+  {okunamadi ? <div class="y-kart y-bos" role="alert"><p>Siparişler okunamadığı için paketleme kapalı. Bu ekran “sipariş yok” anlamına gelmez.</p><a class="btn btn--cizgi" href={Astro.url.pathname + Astro.url.search}>Yeniden dene</a></div> : !s ? <div class="y-kart y-bos"><p>Bu sipariş hazırlanacaklar arasında değil (kargolanmış, iptal edilmiş ya da henüz onaylanmamış olabilir).</p><a class="btn btn--cizgi" href="/yonetim/siparisler/hazirlik">Hazırlık listesine dön</a></div> : <>
     {s.sorun && <p class="y-uyari-satir" role="alert"><PIkon ad="uyari" boyut={18} />{s.sorun}. Önce <a class="y-link" href={s.href}>siparişte</a> düzeltin; eşleşmeyen ürün okutulamaz.</p>}
     <section class="y-kart pk" data-paket={veri}>
       <div class="y-kart__bas">
@@ -102,7 +131,7 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
       </ul>
       <form method="post" class="pk-bitir">
         <input type="hidden" name="id" value={s.anahtar} />
-        <input type="hidden" name="sayi" value={toplamAdet} />
+        <input type="hidden" name="okutmalar" value="[]" data-pk-okutmalar />
         {sonraki && <input type="hidden" name="sonraki" value={sonraki.anahtar} data-pk-sonraki />}
         {tyBildirilebilir && <label class="y-secim"><input type="checkbox" name="tyBildir" checked /> Trendyol’a “toplanıyor” bildir (kargo kodu oluşur, müşteri iptal edemez)</label>}
         <div class="pk-dugmeler">
@@ -120,6 +149,9 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
     type Kalem = { kodlar: string[]; adet: number };
     const kalemler = JSON.parse(kok.dataset.paket ?? '[]') as Kalem[];
     const sayac = kalemler.map(() => 0);
+    /** Sunucuya giden okutma kaydı: her barkod ve gerekçeli her elle sayım ayrı satır */
+    const okutmalar: ({ tur: 'barkod'; kod: string } | { tur: 'elle'; kalem: number; gerekce: string })[] = [];
+    const okutmaAlani = kok.querySelector<HTMLInputElement>('[data-pk-okutmalar]')!;
     const toplam = kalemler.reduce((t, k) => t + k.adet, 0);
     const girdi = kok.querySelector<HTMLInputElement>('[data-pk-girdi]')!;
     const durum = kok.querySelector<HTMLElement>('[data-pk-durum]')!;
@@ -161,6 +193,8 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
       const bos = adaylar.find(({ k, i }) => sayac[i]! < k.adet);
       if (!bos) { durum.textContent = `✗ Fazla ürün: ${ham} zaten tamam.`; durum.dataset.ton = 'hata'; bip(false); ciz(adaylar[0]!.i, true); return; }
       sayac[bos.i]!++;
+      okutmalar.push({ tur: 'barkod', kod: ham.trim().slice(0, 120) });
+      okutmaAlani.value = JSON.stringify(okutmalar);
       durum.textContent = `✓ Okundu (${sayac[bos.i]}/${bos.k.adet})`; durum.dataset.ton = 'iyi';
       bip(true); ciz(bos.i);
     };
@@ -172,10 +206,14 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
     kok.querySelectorAll<HTMLButtonElement>('[data-pk-elle]').forEach((b) => b.addEventListener('click', () => {
       const i = Number(b.dataset.pkElle);
       if (sayac[i]! >= kalemler[i]!.adet) { durum.textContent = 'Bu ürün zaten tamam.'; durum.dataset.ton = 'hata'; bip(false); return; }
-      if (!confirm('Barkodu okutulamayan ürünü elle sayıyorsunuz. Ürünü gözle kontrol ettiniz mi?')) return;
-      sayac[i]!++; bip(true); ciz(i); girdi.focus();
+      const gerekce = prompt('Barkod okutulmadan elle sayıyorsunuz; kayda “elle onaylandı” olarak geçer. Neden? (ör. barkod silik, barkodu yok)', 'Barkod okunmuyor')?.trim();
+      if (!gerekce || gerekce.length < 3) { durum.textContent = 'Elle sayım için kısa bir gerekçe gerekli.'; durum.dataset.ton = 'hata'; return; }
+      sayac[i]!++;
+      okutmalar.push({ tur: 'elle', kalem: i, gerekce: gerekce.slice(0, 120) });
+      okutmaAlani.value = JSON.stringify(okutmalar);
+      bip(true); ciz(i); girdi.focus();
     }));
-    kok.querySelector('[data-pk-sifirla]')?.addEventListener('click', () => { sayac.fill(0); durum.textContent = 'Sayım sıfırlandı.'; delete durum.dataset.ton; ciz(); girdi.focus(); });
+    kok.querySelector('[data-pk-sifirla]')?.addEventListener('click', () => { sayac.fill(0); okutmalar.length = 0; okutmaAlani.value = '[]'; durum.textContent = 'Sayım sıfırlandı.'; delete durum.dataset.ton; ciz(); girdi.focus(); });
     // Kamera: tarayıcı barkod okumayı destekliyorsa (Android Chrome vb.)
     const kameraDugme = kok.querySelector<HTMLButtonElement>('[data-pk-kamera]');
     const video = kok.querySelector<HTMLVideoElement>('[data-pk-video]');

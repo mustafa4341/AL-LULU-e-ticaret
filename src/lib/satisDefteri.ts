@@ -15,7 +15,7 @@ import { finansGunu, hbKayitGunu, maliyetBul, type Finans, type MaliyetSonucu, t
 import { kdvBulucu } from './faturaMerkezi';
 import { hbGrubu } from './hepsiburadaFinans';
 import { kargoUcretiTarihli } from './hepsiburadaTarife';
-import { KANALLAR, SATIS_DURUMLARI, satisMi, type EnvanterAyarlari, type Kanal, type PazaryeriSiparisi } from './pazaryeri';
+import { KANALLAR, SATIS_DURUMLARI, satisMi, testKaydiMi, type EnvanterAyarlari, type Kanal, type PazaryeriSiparisi } from './pazaryeri';
 import { pazaryeriApiDurumu } from './pazaryeriApi';
 import type { Magaza, Siparis } from './sema';
 import { IADE_ISLEMI, iadeEdildi } from './siparisAkisi';
@@ -315,9 +315,10 @@ function tersKayit(r: DefterSatiri, zamanMs: number): DefterSatiri {
  * Çok adetli kalemde kısmi iade ters kaydı (QA-01 P1-02 / T11): ör. 3 adetten 1'i iade edildiğinde orijinal +3 satışı
  * satış gününde korunur, iade gününde −1 adetlik orantılı ters kayıt yazılır; net miktar 2 adet olur ve döküm denklemi bozulmaz.
  */
-function kismiTersKayit(r: DefterSatiri, iadeAdet: number, zamanMs: number): DefterSatiri {
+function kismiTersKayit(r: DefterSatiri, iadeAdet: number, zamanMs: number, onceki = 0, kimlik?: string): DefterSatiri {
   if (iadeAdet >= r.adet) return tersKayit(r, zamanMs);
-  const pay = (v: number) => Math.round((v * iadeAdet) / r.adet);
+  // Birden çok kısmi iadede kuruş kaybolmasın: pay, önceki iadelerle birlikte yuvarlanmış toplamın farkıdır
+  const pay = (v: number) => Math.round((v * (onceki + iadeAdet)) / r.adet) - Math.round((v * onceki) / r.adet);
   const urunIade = pay(r.urunSatisTutari);
   const saticiInd = pay(r.saticiIndirimi);
   const kanalInd = pay(r.kanalIndirimi);
@@ -334,7 +335,7 @@ function kismiTersKayit(r: DefterSatiri, iadeAdet: number, zamanMs: number): Def
   const { ilkTahminiKar: _ilk, karFarki: _fark, ...kalan } = r;
   return {
     ...kalan,
-    anahtar: `${r.anahtar}:kismi-iade:${iadeAdet}`,
+    anahtar: `${r.anahtar}:kismi-iade:${kimlik ?? iadeAdet}`,
     tur: 'iade',
     gun: finansGunu(zamanMs),
     zamanMs,
@@ -358,6 +359,42 @@ function kismiTersKayit(r: DefterSatiri, iadeAdet: number, zamanMs: number): Def
     ciroMarji: netKar !== undefined && saticiIade > 0 ? netKar / saticiIade : undefined,
     not: `Kısmi iade (${iadeAdet}/${r.adet} adet): ${r.gun.split('-').reverse().join('.')} tarihli satışın orantılı ters kaydı`,
   };
+}
+
+type KismiIade = { id?: string; adet: number; ms: number; hasarli: boolean };
+/** Kalemin kısmi iadeleri: kayıtlı hareketler, yoksa eski tek alan (iadeAdet/iadeTarihi). Toplam satılan adedi aşamaz. */
+function kismiIadeler(k: { adet: number; iadeAdet?: number; iadeTarihi?: string; iadeler?: { id: string; tarih: string; adet: number; karar: string }[] }, yedekTarih: string): KismiIade[] {
+  const ham = k.iadeler?.length
+    ? k.iadeler.map((x) => ({ id: x.id, adet: x.adet, ms: Date.parse(x.tarih), hasarli: x.karar === 'hasarli' }))
+    : (k.iadeAdet ?? 0) > 0 ? [{ adet: k.iadeAdet!, ms: Date.parse(k.iadeTarihi ?? yedekTarih), hasarli: false }] : [];
+  let kalan = k.adet;
+  return ham.filter((x) => !Number.isNaN(x.ms)).sort((a, b) => a.ms - b.ms).flatMap((x) => {
+    const adet = Math.min(kalan, Math.max(0, x.adet));
+    kalan -= adet;
+    return adet ? [{ ...x, adet }] : [];
+  });
+}
+/** Hasarlı dönen kısmi iadede ürünün alış maliyeti gerçek zarardır: iade gününde ayrı "iade kaybı" satırı. */
+function hasarliKayip(r: DefterSatiri, x: KismiIade, sira: number): DefterSatiri | undefined {
+  if (!x.hasarli || r.birimMaliyet === undefined || r.maliyet === undefined) return undefined;
+  const maliyet = Math.round((r.maliyet * x.adet) / r.adet);
+  const { ilkTahminiKar: _ilk, karFarki: _fark, marj: _m, ciroMarji: _c, ...kalan } = r;
+  return {
+    ...kalan, anahtar: `${r.anahtar}:hasarli:${x.id ?? sira}`, tur: 'iade-kaybi', gun: finansGunu(x.ms), zamanMs: x.ms, adet: 0, birimSatisFiyati: 0,
+    urunSatisTutari: 0, kargoTahsilati: 0, musteriOdedigi: 0, saticiIndirimi: 0, kanalIndirimi: 0, saticiGeliri: 0, kdvHaricGelir: 0,
+    maliyet, maliyetKaynagi: 'iade', komisyon: 0, kargo: 0, hizmet: 0, kesintiKdvHaric: 0, stopaj: 0, hakedis: 0, netKar: -maliyet,
+    durum: 'kesin', not: `Kısmi iadede ${x.adet} adet satılamaz ayrıldı; alış maliyeti zarar yazıldı`,
+  };
+}
+/** Kalemin kısmi iade hareketlerini defter satırına çevirir (aralık süzgeci çağıranda) */
+function kismiIadeSatirlari(r: DefterSatiri, iadeler: KismiIade[]): DefterSatiri[] {
+  let onceki = 0;
+  return iadeler.flatMap((x, i) => {
+    const satir = kismiTersKayit(r, x.adet, x.ms, onceki, x.id);
+    onceki += x.adet;
+    const kayip = hasarliKayip(r, x, i);
+    return kayip ? [satir, kayip] : [satir];
+  });
 }
 
 /** Trendyol iade hareket türleri (cari ekstre) */
@@ -395,7 +432,8 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
   const aralikta = (gun: string) => (!g.bas || gun >= g.bas) && (!g.son || gun <= g.son);
   const satirlar: DefterSatiri[] = [];
   const gorulenWeb = new Set<string>();
-  const paketler = [...new Map(g.pazaryeriSiparisleri.map((s) => [s.kanal + ':' + (s.paketNo ?? s.id), s])).values()];
+  // Test (SIT) kaydı kalıcı işaretlidir: bağlantı sonradan canlıya çevrilse de ciroya, kâra ve vergiye girmez (QA02-006)
+  const paketler = [...new Map(g.pazaryeriSiparisleri.filter((s) => !testKaydiMi(s)).map((s) => [s.kanal + ':' + (s.paketNo ?? s.id), s])).values()];
 
   /** Web siparişinin satış satırları (satış anı fiyatı, maliyeti ve tahmini kargo ile) */
   const webSatisSatirlari = (s: Siparis, zaman: number) => {
@@ -500,13 +538,9 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
       const satis = webSatisSatirlari(s, zaman);
       if (aralikta(finansGunu(zaman))) satirlar.push(...satis);
       s.kalemler.forEach((k, idx) => {
-        const iadeAdet = Math.min(k.adet, Math.max(0, k.iadeAdet ?? 0));
-        if (!iadeAdet || !satis[idx]) return;
+        if (!satis[idx]) return;
         const iadeKaydi = [...s.gecmis].reverse().find((x) => x.islem === IADE_ISLEMI);
-        const iadeMs = Date.parse(k.iadeTarihi ?? iadeKaydi?.tarih ?? s.tarih);
-        if (!Number.isNaN(iadeMs) && aralikta(finansGunu(iadeMs))) {
-          satirlar.push(kismiTersKayit(satis[idx]!, iadeAdet, iadeMs));
-        }
+        satirlar.push(...kismiIadeSatirlari(satis[idx]!, kismiIadeler(k, iadeKaydi?.tarih ?? s.tarih)).filter((x) => aralikta(x.gun)));
       });
     }
   }
@@ -544,12 +578,8 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
       if (aralikta(finansGunu(zaman))) satirlar.push(...satis);
       const aktifKalemler = s.kalemler.filter((k) => SATIS_DURUMLARI.has(k.durum));
       aktifKalemler.forEach((k, idx) => {
-        const iadeAdet = Math.min(k.adet, Math.max(0, k.iadeAdet ?? 0));
-        if (!iadeAdet || !satis[idx]) return;
-        const iadeMs = Date.parse(k.iadeTarihi ?? s.tarih);
-        if (!Number.isNaN(iadeMs) && aralikta(finansGunu(iadeMs))) {
-          satirlar.push(kismiTersKayit(satis[idx]!, iadeAdet, iadeMs));
-        }
+        if (!satis[idx]) return;
+        satirlar.push(...kismiIadeSatirlari(satis[idx]!, kismiIadeler(k, s.tarih)).filter((x) => aralikta(x.gun)));
       });
       continue;
     }

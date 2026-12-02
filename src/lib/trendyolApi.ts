@@ -292,9 +292,14 @@ export async function tyOnayliIceriklerOzetli(barkod?: string, enFazla = 2000): 
   return ilk;
 }
 
-/** filterApprovedProducts (Ürün V2) — onaylı ilanların başlık, açıklama, görsel, marka, kategori ve özellikleri. */
+/**
+ * filterApprovedProducts (Ürün V2) — onaylı ilanların başlık, açıklama, görsel, marka, kategori ve özellikleri.
+ * Liste eksik geldiyse (boş ara sayfa ya da sınır) sessizce yarım liste dönmez, hata verir (QA02-008).
+ */
 export async function tyOnayliIcerikler(barkod?: string, enFazla = 2000): Promise<TyIcerik[]> {
-  return (await tyOnayliIceriklerOzetli(barkod, enFazla)).icerikler;
+  const { icerikler, cekim } = await tyOnayliIceriklerOzetli(barkod, enFazla);
+  if (!cekim.tam && !(barkod && icerikler.length)) throw new PazaryeriApiHatasi(`Trendyol ilan listesi eksik geldi (${cekim.neden ?? 'bilinmeyen neden'}).`);
+  return icerikler;
 }
 
 /* ---------------- Buybox (aynı ürünü satan başka mağazalar) ---------------- */
@@ -435,6 +440,7 @@ async function tyEkstreSayfalari(servis: 'settlements' | 'otherfinancials', turl
   const parca = 15 * 86_400_000 - 1000; // belge: aralık 15 günden uzun olamaz
   for (let b = bas; b < son; b += parca) {
     const e = Math.min(son, b + parca);
+    let tamam = false;
     for (let sayfa = 0; sayfa < 100; sayfa++) {
       const y = nesne(await trendyolCagir((id) => `/finance/che/sellers/${id}/${servis}`, servis === 'settlements' ? 'Trendyol cari hesap (satışlar)' : 'Trendyol cari hesap (diğer)', s, {
         sorgu: { transactionTypes: turler.join(','), startDate: b, endDate: e, page: sayfa, size: 1000 },
@@ -442,8 +448,11 @@ async function tyEkstreSayfalari(servis: 'settlements' | 'otherfinancials', turl
       const icerik = dizi(y.content);
       tumu.push(...icerik);
       const toplamSayfa = tam(y.totalPages) ?? 0;
-      if (sayfa + 1 >= toplamSayfa || !icerik.length) break;
+      if (sayfa + 1 >= toplamSayfa) { tamam = true; break; }
+      // Bildirilen sayfadan önce boş sayfa: ekstre eksik. Yarım ekstre kaydedilip "güncel" gösterilmez (QA02-008).
+      if (!icerik.length) throw new PazaryeriApiHatasi(`Trendyol cari hesap ekstresi eksik geldi: ${sayfa + 1}. sayfa boş, ${toplamSayfa} sayfa bildirildi. Biraz sonra yeniden denenecek.`);
     }
+    if (!tamam) throw new PazaryeriApiHatasi('Trendyol cari hesap ekstresi sayfa sınırını aştı; liste eksik olduğu için kaydedilmedi. Daha kısa bir tarih aralığı seçin.');
   }
   return tumu;
 }
@@ -470,7 +479,8 @@ export async function tyIadeler(gun = 30, durum?: string): Promise<TyIade[]> {
   const sonuc: TyIade[] = [];
   const parca = 14 * 86_400_000;
   for (let bas = son - gun * 86_400_000; bas < son; bas += parca) {
-    for (let sayfa = 0; sayfa < 20; sayfa++) {
+    for (let sayfa = 0; ; sayfa++) {
+      if (sayfa >= 50) throw new PazaryeriApiHatasi('Trendyol iade listesi sayfa sınırını aştı; liste eksik olduğu için kullanılmadı.');
       const y = nesne(await trendyolCagir((id) => `/order/sellers/${id}/claims`, 'Trendyol iadeleri', s, {
         sorgu: { startDate: bas, endDate: Math.min(son, bas + parca), page: sayfa, size: 200, claimItemStatus: durum },
       }));
@@ -514,7 +524,8 @@ export async function tySorular(durum = 'WAITING_FOR_ANSWER', gun = 14): Promise
   const son = Date.now();
   const bas = son - Math.min(gun, 14) * 86_400_000;
   const sonuc: TySoru[] = [];
-  for (let sayfa = 0; sayfa < 10; sayfa++) {
+  for (let sayfa = 0; ; sayfa++) {
+    if (sayfa >= 40) throw new PazaryeriApiHatasi('Trendyol soru listesi sayfa sınırını aştı; liste eksik olduğu için kullanılmadı.');
     const y = nesne(await trendyolCagir((id) => `/qna/sellers/${id}/questions/filter`, 'Trendyol müşteri soruları', s, {
       sorgu: (saticiId) => ({ supplierId: saticiId, startDate: bas, endDate: son, status: durum, page: sayfa, size: 50, orderByField: 'CreatedDate', orderByDirection: 'DESC' }),
     }));

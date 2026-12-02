@@ -5,12 +5,13 @@
  *    SIT'te 200 { variants: [] } döndü — alan adları belgede yok, savunmacı okunur)
  *  • İade/iptal talepleri: GET oms /claims/merchantId/{id}/status/{status} (belge: "Talep Listeleme & Aksiyonları";
  *    statüler NewRequest, AwaitingAction, AwaitingPreApproval, InDispute, Accepted, Rejected, Refunded, Cancelled; SIT'te [] döndü).
- *    Talebi onaylama/reddetme Hepsiburada satıcı panelinden yapılır (gövde alanlarının değerleri belgede açıklanmamış).
+ *    Talep onayı/reddi ve müşteri sorusu cevabı: hepsiburadaTalep.ts + Hepsiburada iade ve sorular ekranı.
  */
-import { kodNormal } from './pazaryeri';
+import { ilanKodlari, kodNormal } from './pazaryeri';
 import { PazaryeriApiHatasi, hbTumIlanlar, hepsiburadaCagir, type HbIlani } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
 import { magazaOku } from './depo';
+import { ekIlanEkle } from './ekIlan';
 import { urunGtin } from './urunKimlik';
 
 type Ham = Record<string, unknown>;
@@ -39,7 +40,7 @@ export async function hepsiburadaKatalogu(): Promise<HbIlanSatiri[]> {
     if (g) kodlar.set(kodNormal(g), u.id);
     if (u.sku) kodlar.set(kodNormal(u.sku), u.id);
   }
-  const bagliKod = new Map(Object.entries(k.urunler).filter(([, e]) => e.kod).map(([id, e]) => [kodNormal(e.kod), id]));
+  const bagliKod = new Map(Object.entries(k.urunler).flatMap(([id, e]) => ilanKodlari(e).map((kod) => [kodNormal(kod), id] as const)));
   const satirlar: HbIlanSatiri[] = ilanlar.map((i) => {
     const m = kodNormal(i.merchantSku), h = kodNormal(i.hbSku);
     const bagli = bagliKod.get(m) ?? bagliKod.get(h);
@@ -50,7 +51,8 @@ export async function hepsiburadaKatalogu(): Promise<HbIlanSatiri[]> {
   // Aynı site ürününe satışta birden çok ilan → çift (stoğu 0 olan fazla ilanlar sayılmaz)
   const gruplar = new Map<string, HbIlanSatiri[]>();
   for (const s of satirlar) if (s.urunId && s.satista && (s.stok ?? 0) > 0) gruplar.set(s.urunId, [...(gruplar.get(s.urunId) ?? []), s]);
-  const cift = [...gruplar].filter(([, g]) => g.length > 1);
+  // Stoğu ortak tutulan ek ilanlar (QA02 EK-01) çift ilan uyarısı üretmez: ana + ek ilanların hepsi bağlıdır
+  const cift = [...gruplar].filter(([, g]) => g.length > 1 && g.some((s) => s.durum !== 'bagli'));
   for (const [, g] of cift) for (const s of g) if (s.durum !== 'bagli') s.durum = 'cift';
   const ciftListe = cift.map(([urunId, g]) => ({ urunId, barkodlar: g.map((s) => s.merchantSku).sort().slice(0, 20) })).sort((a, b) => a.urunId.localeCompare(b.urunId));
   if (JSON.stringify(ciftListe) !== JSON.stringify(k.ciftIlanlar ?? [])) {
@@ -113,18 +115,31 @@ function talepOku(x: Ham, durum: string): HbTalep | undefined {
   };
 }
 
-/** Açık (aksiyon bekleyen) talepler. Statü başına en fazla 100. */
+/** Bir durumdaki taleplerin bütün sayfaları (100'lük). Aynı sayfa tekrar gelirse ya da sınıra ulaşılırsa eksik liste "tam" sayılmaz, hata verir. */
+async function hbTalepSayfalari(durum: string, sinyal: AbortSignal): Promise<HbTalep[]> {
+  const sonuc = new Map<string, HbTalep>();
+  for (let offset = 0; offset < 5000; offset += 100) {
+    const { govde } = await hepsiburadaCagir('oms', `/claims/merchantId/{M}/status/${durum}?offset=${offset}&limit=100`, 'Hepsiburada iade talepleri', sinyal);
+    const g = nesne(govde);
+    const ham = Array.isArray(govde) ? dizi(govde) : dizi(ilk(g, 'items', 'data', 'claims'));
+    const once = sonuc.size;
+    for (const x of ham) {
+      const t = talepOku(x, durum);
+      if (t) sonuc.set(t.no, t);
+    }
+    const toplam = sayi(ilk(g, 'totalCount', 'totalItemCount', 'count'));
+    if (ham.length < 100 || (toplam !== undefined && offset + 100 >= toplam)) return [...sonuc.values()];
+    if (sonuc.size === once) throw new PazaryeriApiHatasi('Hepsiburada talep listesi aynı sayfayı tekrarladı; liste eksik olduğu için kullanılmadı.');
+  }
+  throw new PazaryeriApiHatasi('Hepsiburada talep listesi 5.000 kayıt sınırına ulaştı; liste eksik olduğu için kullanılmadı.');
+}
+
+/** Açık (aksiyon bekleyen) taleplerin tamamı. */
 export async function hbAcikTalepler(): Promise<HbTalep[]> {
   const sinyal = AbortSignal.timeout(30_000);
-  const sonuc: HbTalep[] = [];
-  for (const durum of HB_TALEP_ACIK) {
-    const { govde } = await hepsiburadaCagir('oms', `/claims/merchantId/{M}/status/${durum}?offset=0&limit=100`, 'Hepsiburada iade talepleri', sinyal);
-    for (const x of Array.isArray(govde) ? dizi(govde) : dizi(ilk(nesne(govde), 'items', 'data', 'claims'))) {
-      const t = talepOku(x, durum);
-      if (t) sonuc.push(t);
-    }
-  }
-  return sonuc.sort((a, b) => (b.tarih ?? '').localeCompare(a.tarih ?? ''));
+  const sonuc = new Map<string, HbTalep>();
+  for (const durum of HB_TALEP_ACIK) for (const t of await hbTalepSayfalari(durum, sinyal)) sonuc.set(t.no, t);
+  return [...sonuc.values()].sort((a, b) => (b.tarih ?? '').localeCompare(a.tarih ?? ''));
 }
 
 /** Otomatik işler: açık talep sayılarını ayara yazar; yeni gelen talepleri döndürür (İş Merkezi/özet için). */
@@ -177,11 +192,19 @@ export async function hbAnaIlaniSec(urunId: string, merchantSku: string): Promis
   return { kapatilan: digerleri.map((d) => d.merchantSku) };
 }
 
+/** Çift HB ilanını kapatmadan ortak stoğa bağlar (QA02 EK-01): ürünün ana ilanı değişmez, bu ilan "ek ilan" olur; fiyatına dokunulmaz. */
+export async function hbEkIlanBagla(urunId: string, merchantSku: string): Promise<void> {
+  const satirlar = await hepsiburadaKatalogu();
+  const secilen = satirlar.find((s) => s.merchantSku === merchantSku);
+  if (!secilen) throw new Error(`${merchantSku} Hepsiburada ilanlarınız arasında yok. Listeyi yenileyin.`);
+  await envanterAyarlariGuncelle((a) => ekIlanEkle(a, 'hepsiburada', urunId, merchantSku, [secilen.hbSku]));
+}
+
 /* ---------------- Müşteri soruları (Satıcıya Sor) ---------------- */
 
 /**
  * Cevap bekleyen müşteri sorusu sayısı: GET /api/v1.0/issues/count?merchantId=… → { waitingForAnswer, answered, reported, autoClosedInLastWeek }
- * (belge "Satıcıya Sor Entegrasyonu"). Sorular Hepsiburada satıcı panelinden cevaplanır; burada yalnız sayı İş Merkezi'ne yazılır.
+ * (belge "Satıcıya Sor Entegrasyonu"). İş Merkezi sayısı; sorular ve cevap: hepsiburadaTalep.ts.
  * Bu servis için ayrı yetki gerekebilir (SIT hesabımızda 401 döndü): 401/403'te `undefined` döner, hata sayılmaz.
  */
 export async function hbSoruSayisi(): Promise<number | undefined> {
