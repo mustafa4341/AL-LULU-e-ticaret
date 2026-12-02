@@ -230,12 +230,20 @@ if (Astro.request.method === 'POST') {
 
         const eskiTy = mevcutAyar.kanallar.trendyol.urunler[id]?.ozelFiyat ?? null;
         const eskiHb = mevcutAyar.kanallar.hepsiburada.urunler[id]?.ozelFiyat ?? null;
-        const tyFarkli = tyOzel !== undefined && tyOzel !== eskiTy;
-        const hbFarkli = hbOzel !== undefined && hbOzel !== eskiHb;
+        // Kutuda kanaldaki (ya da kurala göre hesaplanan) fiyat da görünür; elle değiştirilmeyen kutu özel fiyat sayılmaz.
+        // Eskiden tek ürün kaydedilince dokunulmayan bütün ürünlerin kanal fiyatı sabitleniyor, zarardaki başka bir ürün kaydı durduruyordu (QA3-F09).
+        const gorunen = (ad: string) => { const s = metin(f, ad); return s ? Math.round((tlSayiOku(s) ?? NaN) * 100) / 100 : null; };
+        const tekTyMi = eylem === `tek-gonder:trendyol:${id}`;
+        const tekHbMi = eylem === `tek-gonder:hepsiburada:${id}`;
+        const tyElle = tyOzel !== undefined && tyOzel !== (f.has('gorunenTy_' + id) ? gorunen('gorunenTy_' + id) : eskiTy);
+        const hbElle = hbOzel !== undefined && hbOzel !== (f.has('gorunenHb_' + id) ? gorunen('gorunenHb_' + id) : eskiHb);
+        // Web fiyatı değişen ya da tek tek gönderilen ürünün kanal fiyatı görünen tutarda sabitlenir: web fiyatı pazaryerini değiştirmesin
+        const tyFarkli = tyOzel !== undefined && tyOzel !== eskiTy && (tyElle || tekTyMi || (yeniFiyat !== undefined && !!mevcutAyar.kanallar.trendyol.urunler[id]?.kod));
+        const hbFarkli = hbOzel !== undefined && hbOzel !== eskiHb && (hbElle || tekHbMi || (yeniFiyat !== undefined && !!mevcutAyar.kanallar.hepsiburada.urunler[id]?.kod));
         if (tyFarkli || hbFarkli) {
           kanalDegisenler.push({ id, ...(tyFarkli ? { tyOzel } : {}), ...(hbFarkli ? { hbOzel } : {}) });
-          if (tyFarkli && mevcutAyar.kanallar.trendyol.urunler[id]?.kod) gonderilecekTy.add(id);
-          if (hbFarkli && mevcutAyar.kanallar.hepsiburada.urunler[id]?.kod) gonderilecekHb.add(id);
+          if (tyFarkli && (tyElle || tekTyMi) && mevcutAyar.kanallar.trendyol.urunler[id]?.kod) gonderilecekTy.add(id);
+          if (hbFarkli && (hbElle || tekHbMi) && mevcutAyar.kanallar.hepsiburada.urunler[id]?.kod) gonderilecekHb.add(id);
         }
 
         // 4. Zararına / başabaş altı veya >%50 düşüş güvenlik kilidi
@@ -247,8 +255,7 @@ if (Astro.request.method === 'POST') {
             const webK = fiyatGuvenlikKontrolu({ hedefTL: yeniFiyat, mevcutTL: eskiWeb, maliyetKurus: guncelMaliyet });
             if (webK.riskli) riskUyarilari.push(`${ad} (Web): ${yeniFiyat} TL — ${webK.mesaj}.`);
           }
-          const tekTyMi = eylem === `tek-gonder:trendyol:${id}`;
-          if ((tyFarkli && tyOzel) || tekTyMi) {
+          if ((tyElle && tyOzel) || tekTyMi) {
             const tyHedef = tyOzel ?? kanalHedefFiyati({ ...u, fiyat: yeniFiyat ?? u.fiyat }, mevcutAyar.kanallar.trendyol).hedef;
             const tyOran = mevcutAyar.kanallar.trendyol.urunler[id]?.komisyonBp;
             const tyBasaBas = guncelMaliyet !== undefined && tyOran !== undefined
@@ -258,8 +265,7 @@ if (Astro.request.method === 'POST') {
             const tyK = fiyatGuvenlikKontrolu({ hedefTL: tyHedef, mevcutTL: tyMevcut, maliyetKurus: guncelMaliyet, basaBasKurus: tyBasaBas });
             if (tyK.riskli) riskUyarilari.push(`${ad} (Trendyol): ${tyHedef} TL — ${tyK.mesaj}${tyBasaBas ? ` (zararsız alt sınır: ${finansPara(tyBasaBas)})` : ''}.`);
           }
-          const tekHbMi = eylem === `tek-gonder:hepsiburada:${id}`;
-          if ((hbFarkli && hbOzel) || tekHbMi) {
+          if ((hbElle && hbOzel) || tekHbMi) {
             const hbHedef = hbOzel ?? kanalHedefFiyati({ ...u, fiyat: yeniFiyat ?? u.fiyat }, mevcutAyar.kanallar.hepsiburada).hedef;
             const guncelHbOran = maliyetDegisenler.find((m) => m.id === id)?.oranBp
               ?? (kayitliHb ? (kayitliHb.kategori === 'elle' ? kayitliHb.oranBp : hbKategori(kayitliHb.kategori)?.oranBp) : hbKategori(kategoriOnerisi(u.kategoriler))?.oranBp);
@@ -766,6 +772,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
 
                       {!ty.disi && (
                         <>
+                          <input type="hidden" name={'gorunenTy_' + u.id} value={sayiYazi(ty.fiyatTL)} />
                           <div class="fkm-fiyat-satir">
                             <input
                               type="text"
@@ -840,6 +847,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
 
                       {!hb.disi && (
                         <>
+                          <input type="hidden" name={'gorunenHb_' + u.id} value={sayiYazi(hb.fiyatTL)} />
                           <div class="fkm-fiyat-satir">
                             <input
                               type="text"
