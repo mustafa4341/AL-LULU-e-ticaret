@@ -3,7 +3,6 @@ import Yonetim from '../../layouts/Yonetim.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import Ikon from '../../components/Ikon.astro';
 import Onizleme from '../../components/yonetim/Onizleme.astro';
-import Sekmeler from '../../components/yonetim/Sekmeler.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { formatTL } from '../../lib/fiyat';
 import { liste, metin } from '../../lib/form';
@@ -21,7 +20,7 @@ if (Astro.request.method === 'POST') {
   if (sekmeler.has(metin(f, 'aktifBolum'))) aktifBolum = metin(f, 'aktifBolum');
   const degisen = [...new Set(liste(f, 'degisen').filter((id) => sekmeler.has(id)))];
   const bolumler = (degisen.length ? degisen : [aktifBolum]).filter((id) => id !== 'kargo' || f.has('kargoFirma'));
-  if (!bolumler.length) return Astro.redirect('/yonetim/ayarlar#kargo', 303);
+  if (!bolumler.length) return Astro.redirect('/yonetim/ayarlar?bolum=kargo', 303);
   try {
     await magazaGuncelle((m) => siteFormu(f, m, bolumler));
     const q = new URLSearchParams({ bolum: aktifBolum, ok: bolumler.map((id) => sekmeler.get(id)).join(', ') + ' kaydedildi.' });
@@ -36,18 +35,14 @@ const s = m.site;
 const a = m.anaSayfa;
 const t = s.tadilat;
 const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.includes(b))];
-const waRakam = s.telefonGorunen.replace(/\D/g, '');
-const waBaglanti = 'https://wa.me/' + (waRakam.startsWith('90') ? waRakam : waRakam.startsWith('0') ? '9' + waRakam : '90' + waRakam);
 ---
-<Yonetim baslik="Mağaza Görünümü" altBaslik="Vitrin, kampanyalar, fiyat sunumu ve müşterinin gördüğü metinler." aktif="site" basari={basari} hatalar={hatalar}>
+<Yonetim baslik={sekmeler.get(aktifBolum) ?? 'Mağaza Görünümü'} altBaslik="Vitrin, kampanyalar, fiyat sunumu ve müşterinin gördüğü metinler." aktif="site" basari={basari} hatalar={hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a class="btn btn--cizgi" href="/yonetim/fiyat-onizleme"><PIkon ad="etiket" boyut={18} />Fiyat Sunumu Önizleme</a>
     <button type="button" class="btn btn--cizgi" data-onizleme-ac aria-controls="site-onizleme" aria-expanded="false"><PIkon ad="goz" boyut={18} />Önizle</button>
-    <button type="submit" form="site-ayar-form" class="btn btn--sepet"><PIkon ad="tik" boyut={18} />Kaydet ve Yayınla</button>
+    <button type="submit" form="site-ayar-form" class="btn btn--sepet"><PIkon ad="tik" boyut={18} />Kaydet ve yayınla</button>
   </div>
   <div class="y-editor-duzen mg-duzen" data-editor-duzen>
     <form method="post" id="site-ayar-form" class="y-editor-form" data-editor data-onizleme-form="site"><input type="hidden" name="aktifBolum" value={aktifBolum} />
-      <Sekmeler secenekler={SITE_SEKMELERI} aktif={aktifBolum} />
       <p class="y-help">Önizleme yalnız size görünür. Kaydettiğiniz değişiklikler canlı mağazada yayımlanır.</p>
 
       <!-- 1. TADİLAT MODU AYARLARI -->
@@ -62,7 +57,7 @@ const waBaglanti = 'https://wa.me/' + (waRakam.startsWith('90') ? waRakam : waRa
           </span>
         </div>
 
-        <p class="y-help">Bu bölüm bakım ekranında görünen metinleri düzenler. <a class="y-link" href="/yonetim/ayarlar#bakim">Bakım durumunu Ayarlar’dan değiştirin.</a></p>
+        <p class="y-help">Bu bölüm bakım ekranında görünen metinleri düzenler. <a class="y-link" href="/yonetim/ayarlar?bolum=sistem">Bakım durumunu Ayarlar’dan değiştirin.</a></p>
 
         <div class="mg-alt-grup">
           <div class="mg-alt-grup__bas">
@@ -310,25 +305,6 @@ const waBaglanti = 'https://wa.me/' + (waRakam.startsWith('90') ? waRakam : waRa
         </div>
       </section>
 
-      <section class="y-kart" id="kargo-bolum" data-bolum="kargo" hidden={aktifBolum !== 'kargo'}>
-        <div class="y-kart__bas">
-          <div>
-            <h2><PIkon ad="kargo" /> Kargo Bilgilendirmesi</h2>
-            <p class="y-kart__alt">Ürün sayfası ve sepet, Ayarlar’daki kargo ve teslimat kurallarını kullanır.</p>
-          </div>
-          <a class="btn btn--cizgi" href="/yonetim/ayarlar#kargo">Kargo Ayarları</a>
-        </div>
-        <div class="y-veri-not">
-          <PIkon ad="bilgi" boyut={18} />
-          <p>
-            {s.kargo.ucret === 0 || s.kargo.ucretsizEsik === 0
-              ? 'Tüm siparişlerde kargo ücretsiz.'
-              : <><strong>{formatTL(s.kargo.ucretsizEsik)}</strong> ve üzerindeki sepetlerde kargo ücretsiz. Altında kargo ücreti <strong>{formatTL(s.kargo.ucret)}</strong>.</>}
-            {' Teslimat: '}{s.kargo.teslimGun[0]}–{s.kargo.teslimGun[1]} iş günü ({s.kargo.firma}).
-          </p>
-        </div>
-      </section>
-
       <!-- 5. İLETİŞİM VE MAĞAZA KİMLİĞİ -->
       <section class="y-kart" id="iletisim-bolum" data-bolum="iletisim" hidden={aktifBolum !== "iletisim"}>
         <div class="y-kart__bas">
@@ -453,38 +429,6 @@ const waBaglanti = 'https://wa.me/' + (waRakam.startsWith('90') ? waRakam : waRa
     </form>
 
     <div class="mg-sag-sutun">
-      <section class="y-kart mg-hizli-kart">
-        <div class="y-kart__bas" style="margin-bottom:10px">
-          <div>
-            <h2><PIkon ad="simsek" /> Hızlı İşlemler ve Önizleme</h2>
-            <p class="y-kart__alt">Fiyat sunumunu, WhatsApp hattını ve canlı mağazayı anında test edin.</p>
-          </div>
-        </div>
-        <div class="mg-hizli-izgara">
-          <a class="mg-hizli-kutu" href="/yonetim/fiyat-onizleme">
-            <PIkon ad="etiket" boyut={20} />
-            <div>
-              <strong>Fiyat Sunumu Önizleme</strong>
-              <small>3 indirim stilini karşılaştırın</small>
-            </div>
-          </a>
-          <a class="mg-hizli-kutu" href={waBaglanti} target="_blank" rel="noopener">
-            <PIkon ad="whatsapp" boyut={20} />
-            <div>
-              <strong>WhatsApp'ı Test Et</strong>
-              <small>Destek hattınızı canlı açın</small>
-            </div>
-          </a>
-          <a class="mg-hizli-kutu" href="/" target="_blank" rel="noopener">
-            <PIkon ad="dis-baglanti" boyut={20} />
-            <div>
-              <strong>Mağazada Görüntüle</strong>
-              <small>Canlı vitrini yeni sekmede açın</small>
-            </div>
-          </a>
-        </div>
-      </section>
-
       <Onizleme id="site-onizleme" tur="site" />
     </div>
   </div>
@@ -605,6 +549,4 @@ const waBaglanti = 'https://wa.me/' + (waRakam.startsWith('90') ? waRakam : waRa
     border-color: #b8894a;
     background: #fff;
   }
-  .mg-hizli-kutu strong { display: block; font-size: 12.5px; color: #261c14; line-height: 1.25; }
-  .mg-hizli-kutu small { display: block; font-size: 11px; color: #75685a; margin-top: 2px; line-height: 1.3; }
 </style>

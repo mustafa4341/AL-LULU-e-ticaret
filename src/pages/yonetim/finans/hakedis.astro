@@ -146,11 +146,13 @@ const kayitlar: Kayit[] = [
 const KAYIT_SINIRI = 200;
 const farkli = kayitlar.filter((x) => x.fark !== undefined && x.fark !== 0).length;
 
+const tyBekleyen = gosterTy ? Object.values(finans.trendyolBekleyen).filter((p) => p.kaynak).sort((a, b) => b.tarih - a.tarih) : [];
+const siniflanmamis = tyBekleyen.filter((p) => p.kaynak!.durum === 'siniflandirilmadi').length;
+const bankaFarki = ozet.filter((k) => k.kanal !== 'web' && k.tahsilat !== 0 && k.fark !== 0).length;
+const kontrol = farkli + siniflanmamis + bankaFarki;
 const takvim = ozet.flatMap((k) => k.takvim.map((t) => ({ ...t, kanal: k.kanal })));
 const tahsilatlar = finans.tahsilatlar.filter((t) => t.tarih >= bas && t.tarih <= son && (!kanal || t.kanal === kanal)).sort((a, b) => b.tarih.localeCompare(a.tarih));
 // Kâra katılmayan ama kanıt olarak saklanan Trendyol hareketleri (ödeme emri, mutabakat faturası, tanınmayan tür)
-const tyBekleyen = gosterTy ? Object.values(finans.trendyolBekleyen).filter((p) => p.kaynak).sort((a, b) => b.tarih - a.tarih) : [];
-const siniflanmamis = tyBekleyen.filter((p) => p.kaynak!.durum === 'siniflandirilmadi').length;
 const gun = (g: string) => g ? g.split('-').reverse().join('.') : '—';
 const tyApi = pazaryeriApiDurumu('trendyol');
 const hbApi = pazaryeriApiDurumu('hepsiburada');
@@ -164,7 +166,7 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
     { ad: 'Bekleyen ödeme (şu an)', deger: finansPara(toplam((x) => x.bekleyenKesin + x.bekleyenTahmini)), not: `Kesinleşen ${finansPara(toplam((x) => x.bekleyenKesin))} · tahmini ${finansPara(toplam((x) => x.bekleyenTahmini))}`, ikon: 'saat', ton: 'altin' },
     { ad: 'Kanalın “ödendi” dediği', deger: finansPara(toplam((x) => x.kanal === 'web' ? 0 : x.platformOdenen)), not: 'Seçili dönem · pazaryerleri', ikon: 'fatura' },
     { ad: 'Bankaya geçen', deger: finansPara(toplam((x) => x.tahsilat)), not: 'Seçili dönem · kayıtlı tahsilat', ikon: 'banka', ton: 'yesil' },
-    { ad: 'Kontrol gereken kayıt', deger: String(farkli + siniflanmamis), not: farkli + siniflanmamis ? 'Tutarı farklı ya da türü tanınmayan' : 'Fark yok', ikon: farkli + siniflanmamis ? 'uyari' : 'tik-daire', ton: farkli + siniflanmamis ? 'kirmizi' : undefined, href: '#kayitlar' },
+    { ad: 'Kontrol gereken', deger: String(kontrol), not: [farkli && `${farkli} ekstre farkı`, bankaFarki && `${bankaFarki} kanalda banka farkı`, siniflanmamis && `${siniflanmamis} tanınmayan hareket`].filter(Boolean).join(' · ') || 'Fark yok', ikon: kontrol ? 'uyari' : 'tik-daire', ton: kontrol ? 'kirmizi' : undefined, href: '#kayitlar' },
   ]} />
 
   <section class="y-kart">
@@ -196,8 +198,8 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
       </div>
       {kayitlar.length ? (
         <div class="y-tablo-kap y-tablo-kap--kart">
-          <table class="y-tablo">
-            <thead><tr><th>Kayıt / sipariş</th><th>Tarih</th><th class="y-sayi">Brüt</th><th class="y-sayi">Kesinti</th><th class="y-sayi">Net hakediş</th><th>Ödeme</th></tr></thead>
+          <table class="y-tablo y-tablo--sik">
+            <thead><tr><th style="min-width:170px">Kayıt / sipariş</th><th>Tarih</th><th class="y-sayi">Brüt</th><th class="y-sayi">Kesinti</th><th class="y-sayi">Net hakediş</th><th>Ödeme</th></tr></thead>
             <tbody>{kayitlar.slice(0, KAYIT_SINIRI).map((x) => (
               <tr class:list={{ 'is-secili': !!x.fark }}>
                 <td data-etiket="Kayıt"><KanalLogo kanal={x.kanal} boyut="kucuk" /> <strong>{x.no}</strong>{x.not && <small class="y-table-note">{x.not}</small>}</td>

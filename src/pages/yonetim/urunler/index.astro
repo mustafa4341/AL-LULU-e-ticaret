@@ -5,11 +5,11 @@ import { DogrulamaHatasi, gorselSil, magazaGuncelle, magazaOku, siparisleriOku, 
 import { yayinEksikleri } from '../../../lib/yonetimUrun';
 import { formatTL } from '../../../lib/fiyat';
 import { metin, sayi } from '../../../lib/form';
-import { fiyatDegisimleriListesi, fiyatUygula, urunBazliSatislar } from '../../../lib/urunIslem';
+import { fiyatUygula, urunBazliSatislar } from '../../../lib/urunIslem';
 import { Katalog } from '../../../lib/katalog';
-import { YAYIN_ADLARI, stokSebebi, yTarih } from '../../../lib/yonetimRapor';
+import { YAYIN_ADLARI } from '../../../lib/yonetimRapor';
 import { KANALLAR, bosAyarlar, kanalHedefFiyati, kritikEsik, pazaryerindeYanlisStokKanallari, rutinStokUyarisiVarMi } from '../../../lib/pazaryeri';
-import { envanterAyarlariGuncelle, envanterAyarlariOku, stokHareketleriOku } from '../../../lib/pazaryeriDepo';
+import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../../lib/pazaryeriDepo';
 import { stokDegisimiKuyrugaAl } from '../../../lib/pazaryeriSenkron';
 import BilgiKutusu from '../../../components/yonetim/BilgiKutusu.astro';
 import { urunGtin } from '../../../lib/urunKimlik';
@@ -29,16 +29,7 @@ let form: FormData | undefined;
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
   const eylem = metin(f, 'eylem');
-  if (eylem === 'stok-uyari') {
-    try {
-      const esik = sayi(f, 'kritikVarsayilan', -1);
-      if (esik < 0 || esik > 1000) throw new Error('Uyarı eşiği 0 ile 1.000 adet arasında olmalı.');
-      await envanterAyarlariGuncelle((a) => { a.kritikVarsayilan = esik; a.epostaBildirimi = f.get('epostaBildirimi') === 'on'; });
-      return Astro.redirect('/yonetim/urunler?' + new URLSearchParams({ filtre, q: soru, sira, ok: 'Stok uyarı ayarı kaydedildi.' }), 303);
-    } catch (e) {
-      hatalar = e instanceof DogrulamaHatasi ? e.hatalar : [(e as Error).message];
-    }
-  } else if (eylem === 'yayinla' || eylem === 'gizle' || eylem === 'sil') {
+  if (eylem === 'yayinla' || eylem === 'gizle' || eylem === 'sil') {
     const id = metin(f, 'id');
     const geri = (mesaj: string) => Astro.redirect('/yonetim/urunler?' + new URLSearchParams({ filtre, q: soru, sira, ok: mesaj }) + (eylem === 'sil' ? '' : '#u-' + id), 303);
     try {
@@ -76,18 +67,20 @@ if (Astro.request.method === 'POST') {
       const u = m.urunler.find((x) => x.id === duzenle);
       if (!u) throw new Error('Ürün bulunamadı.');
       const stok = sayi(f, 'stok', -1);
-      const fiyat = sayi(f, 'fiyat', -1);
+      // Fiyat Fiyatlandırma ekranına aittir; eski (fiyat alanlı) form gelirse aynı kurallarla işlenir
+      const fiyatVar = f.has('fiyat');
+      const fiyat = fiyatVar ? sayi(f, 'fiyat', -1) : u.fiyat;
       const oncekiFiyat = sayi(f, 'oncekiFiyat', 0);
       const kampanya = f.get('kampanya') === 'on' || (oncekiFiyat > fiyat && (!u.kampanya || u.kampanya.oncekiFiyat !== oncekiFiyat));
       const indirim = sayi(f, 'sepetteIndirim', -1);
       if (stok < 0 || fiyat <= 0 || indirim < 0 || indirim > 50) throw new Error('Geçerli fiyat, stok ve %0–50 arası sepet indirimi girin.');
-      if (kampanya && oncekiFiyat > 0 && oncekiFiyat <= fiyat) throw new Error('Önceki satış fiyatı indirimli satış fiyatından yüksek olmalı.');
+      if (fiyatVar && kampanya && oncekiFiyat > 0 && oncekiFiyat <= fiyat) throw new Error('Önceki satış fiyatı indirimli satış fiyatından yüksek olmalı.');
       const eskiStok = sayi(f, 'eskiStok', -1);
       if (stok !== eskiStok && u.stok !== eskiStok) throw new Error('Stok bu sırada güncellendi. Güncel stoğu kontrol edip tekrar deneyin.');
-      const eskiFiyat = sayi(f, 'eskiFiyat', -1);
+      const eskiFiyat = fiyatVar ? sayi(f, 'eskiFiyat', -1) : u.fiyat;
       if (fiyat !== eskiFiyat && u.fiyat !== eskiFiyat) throw new Error('Fiyat bu sırada güncellendi. Güncel fiyatı kontrol edip tekrar deneyin.');
       if (stok !== eskiStok) u.stok = stok;
-      fiyatUygula(u, fiyat, kampanya, u.kampanya?.etiket, oncekiFiyat > fiyat ? oncekiFiyat : undefined);
+      if (fiyatVar) fiyatUygula(u, fiyat, kampanya, u.kampanya?.etiket, oncekiFiyat > fiyat ? oncekiFiyat : undefined);
       u.sepetteIndirim = indirim;
     }, 'Panel: hızlı stok düzeltme');
     const ozelEsikHam = metin(f, 'urunKritik');
@@ -101,25 +94,22 @@ if (Astro.request.method === 'POST') {
       a.bilerekStoktaYok[duzenle] = Boolean(bilerekSifir && sayi(f, 'stok', -1) === 0);
     });
     if (sayi(f, 'stok', -1) !== sayi(f, 'eskiStok', -1)) stokDegisimiKuyrugaAl('Ürünler hızlı stok düzeltme');
-    const q = new URLSearchParams({ filtre, q: soru, sira, ok: 'Fiyat ve stok kaydedildi.' });
+    const q = new URLSearchParams({ filtre, q: soru, sira, ok: 'Ürün kaydedildi.' });
     return Astro.redirect('/yonetim/urunler?' + q + '#u-' + duzenle, 303);
   } catch (e) {
     hatalar = e instanceof DogrulamaHatasi ? e.hatalar : [(e as Error).message];
   }
   }
 }
-const [m, siparisler, envanter, hareketler] = await Promise.all([
+const [m, siparisler, envanter] = await Promise.all([
   magazaOku(), siparisleriOku(),
   envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı; kanal uyarıları ve kritik stok eşikleri geçici olarak varsayılan gösteriliyor.'); return bosAyarlar(); }),
-  stokHareketleriOku({}, 40).catch(() => { hatalar.push('Stok hareketleri okunamadı.'); return []; }),
 ]);
 const k = new Katalog(m);
 const rapor = urunBazliSatislar(m, siparisler);
-const gecmis = fiyatDegisimleriListesi(m).slice(0, 30);
 const ayrilanMap = webAyrilanAdetleri(siparisler, Date.now(), m.paytrStokIslemleri);
 const aranan = soru.toLocaleLowerCase('tr').trim();
 const esik = (id: string) => kritikEsik(envanter, id);
-const urunAdi = new Map(m.urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`]));
 const kritikUrunler = m.urunler.filter((u) => rutinStokUyarisiVarMi(u, envanter)).sort((a, b) => a.stok - b.stok);
 const azalan = kritikUrunler.length;
 const barkodsuz = m.urunler.filter((u) => u.durum === 'yayinda' && !urunGtin(u)).length;
@@ -160,13 +150,9 @@ const acikEditor = liste.some((u) => u.id === duzenle);
 // Not: regex şablonun içinde yazılırsa Astro derleyicisi onu etiket sanıp sayfa açılmaz; burada kalmalı.
 const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
 ---
-<Yonetim baslik="Ürünler ve Stok" altBaslik="Kataloğu, fiyatları ve depodaki ürün adetlerini yönetin." aktif="urunler" basari={basari} hatalar={hatalar} genis>
+<Yonetim baslik={filtre === 'taslak' ? 'Taslaklar' : 'Tüm Ürünler'} altBaslik="Ürün kataloğu ve depodaki adetler. Fiyat Fiyatlandırma ekranından değişir." aktif="urunler" basari={basari} hatalar={hatalar} genis>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a class="btn btn--sepet" href="/yonetim/fiyatlar"><PIkon ad="etiket" boyut={18} />Fiyat ve Kâr Tablosu</a>
-    <a class="btn btn--cizgi" href="/yonetim/kanallar/ilanlar/yeni/trendyol"><PIkon ad="gonder" boyut={18} />Trendyol’a gönder</a>
-    <a class="btn btn--cizgi" href="/yonetim/kanallar/ilanlar/yeni/hepsiburada"><PIkon ad="gonder" boyut={18} />Hepsiburada’ya gönder</a>
-    <a class="btn btn--cizgi" href="/yonetim/setler"><PIkon ad="set" boyut={18} />Setler</a>
-    <a class="btn btn--cizgi" href="/yonetim/urunler/yeni"><PIkon ad="arti" boyut={18} />Yeni ürün</a>
+    <a class="btn btn--sepet" href="/yonetim/urunler/yeni"><PIkon ad="arti" boyut={18} />Yeni ürün</a>
   </div>
   <div class="y-metrics y-metrics--finans">
     <a class="y-metric" href="?filtre=tumu"><PIkon ad="kutu" /><span>Toplam ürün</span><strong>{m.urunler.length}</strong><small>Katalogdaki tüm kayıtlar</small></a>
@@ -181,7 +167,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
       <li><strong>Geri artar:</strong> sipariş iptal olunca (kendiliğinden). İade gelince ürünü kontrol edin; siparişin sayfasında iadeyi kaydedince (Trendyol/Hepsiburada’da “Satılabilir” seçince) stoğa eklenir.</li>
       <li><strong>Elle:</strong> yeni mal gelince ya da sayım yapınca “Hızlı düzenle” ile stok sayısını yazın.</li>
     </ul>
-    <p>Her değişiklik sebebiyle birlikte aşağıdaki <a class="y-link" href="#stok-gecmisi">Stok hareketleri</a> listesine yazılır.</p>
+    <p>Her değişiklik sebebiyle birlikte <a class="y-link" href="/yonetim/urunler/stok">Stok hareketleri</a> ekranına yazılır.</p>
   </BilgiKutusu>
   <form method="get" class="y-toolbar" data-filtre-form="urun">
     <input class="y-girdi" name="q" type="search" value={soru} placeholder="Ürün, marka, SKU veya barkod" aria-label="Ürün ara" />
@@ -207,17 +193,11 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
   <div class="y-liste-ana y-tablo-kap y-tablo-kap--kart urun-tablo">
     <table class="y-tablo ur-tablo">
       <thead>
-        <tr class="ur-grup-baslik">
-          <th>Ürün ve Kimlik</th>
-          <th colspan="2" class="ur-bolge-fiyat">Vitrin Fiyatı ve Kampanya</th>
-          <th class="ur-bolge-stok">Ortak Depo ve Kanallar</th>
-          <th colspan="2" class="ur-bolge-islem">Yayın ve İşlem</th>
-        </tr>
         <tr>
           <th>Ürün</th>
-          <th class="y-sayi ur-bolge-fiyat">Web Fiyatı</th>
-          <th>İndirim Avantajı</th>
-          <th class="ur-bolge-stok">Depo Stoku &amp; Eşleşme</th>
+          <th class="y-sayi ur-bolge-fiyat">Web fiyatı</th>
+          <th>İndirim</th>
+          <th class="ur-bolge-stok">Stok ve kanal</th>
           <th class="ur-bolge-islem">Durum</th>
           <th class="y-sayi">İşlem</th>
         </tr>
@@ -284,7 +264,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
                   <a class="btn btn--cizgi btn--kucuk" href={url(duzenle === u.id ? undefined : u.id)} data-astro-prefetch="false" data-panel-sec={'urun-hizli-' + u.id} aria-controls={'urun-hizli-' + u.id} aria-expanded={duzenle === u.id ? 'true' : 'false'}>Hızlı düzenle</a>
                   <details class="y-row-menu y-row-menu--sag"><summary aria-label="Ürün işlemleri">•••</summary><div>
                     <a href={'/yonetim/urunler/' + u.id}>Ürünü düzenle</a>
-                    <a href={'/yonetim/fiyatlar#f-' + encodeURIComponent(u.id)}>3 kanal fiyat &amp; kâr</a>
+                    <a href={'/yonetim/fiyatlar#f-' + encodeURIComponent(u.id)}>Fiyatı değiştir</a>
                     {skuGecerli(u.sku) && <a href={'/yonetim/finans/etiket?sku=' + encodeURIComponent(u.sku)} target="_blank" rel="noopener">SKU etiketi</a>}
                     <form method="post" class="y-satir-form">
                       <input type="hidden" name="id" value={u.id} />
@@ -305,7 +285,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
   <aside class="y-kart y-liste-secim y-urun-secim" aria-label="Hızlı ürün düzenleme">
     <div data-panel-bos hidden={acikEditor}>
       <h2><PIkon ad="kalem" /> Hızlı düzenleme</h2>
-      <p class="y-help">Bir ürünün <strong>Hızlı düzenle</strong> düğmesine basarak fiyatını, depo stokunu ve sepet indirimini listeden ayrılmadan güncelleyin.</p>
+      <p class="y-help">Bir ürünün <strong>Hızlı düzenle</strong> düğmesine basarak depo adedini ve sepet indirimini listeden ayrılmadan güncelleyin.</p>
     </div>
     {liste.map((u) => {
       const ayrilan = ayrilanMap.get(u.id) ?? 0;
@@ -325,30 +305,20 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
           <div><dt>Satılabilir</dt><dd>{satilabilir} adet</dd></div>
         </dl>
         <form method="post" class="y-izgara" data-editor>
-          <input type="hidden" name="id" value={u.id} /><input type="hidden" name="eskiStok" value={u.stok} /><input type="hidden" name="eskiFiyat" value={u.fiyat} />
-          <div class="y-izgara y-izgara--2">
-            <label class="y-alan">Web satış fiyatı (TL)<input name="fiyat" type="number" min="1" step="1" inputmode="numeric" required value={String((duzenle === u.id ? form?.get('fiyat') : undefined) ?? u.fiyat)} /></label>
-            <label class="y-alan">Üstü çizili önceki fiyat (TL)<input name="oncekiFiyat" type="number" min="0" step="1" inputmode="numeric" placeholder="İndirim yoksa boş" value={String((duzenle === u.id ? form?.get('oncekiFiyat') : undefined) ?? u.kampanya?.oncekiFiyat ?? k.fiyatBilgisi(u).onceki ?? '')} /></label>
-          </div>
+          <input type="hidden" name="id" value={u.id} /><input type="hidden" name="eskiStok" value={u.stok} />
           <div class="y-izgara y-izgara--2">
             <label class="y-alan">Ortak depo stoku (adet)<input name="stok" type="number" min="0" required value={String((duzenle === u.id ? form?.get('stok') : undefined) ?? u.stok)} /></label>
             <label class="y-alan">Web sepette indirim (%)<input name="sepetteIndirim" min="0" max="50" type="number" required value={String((duzenle === u.id ? form?.get('sepetteIndirim') : undefined) ?? u.sepetteIndirim)} /></label>
           </div>
-          <div class="y-izgara y-izgara--2">
-            <label class="y-secim" style="align-self:end">
-              <input type="checkbox" name="kampanya" checked={Boolean(u.kampanya)} />
-              <span>İndirimli (üstü çizili) göster</span>
-            </label>
-            <label class="y-alan">Ürüne özel stok eşiği<input name="urunKritik" type="number" min="0" max="100000" placeholder={`Varsayılan (${envanter.kritikVarsayilan})`} value={envanter.urunKritik[u.id] ?? ''} /></label>
-          </div>
+          <label class="y-alan">Ürüne özel stok eşiği<input name="urunKritik" type="number" min="0" max="100000" placeholder={`Varsayılan (${envanter.kritikVarsayilan})`} value={envanter.urunKritik[u.id] ?? ''} /></label>
           <label class="y-secim">
             <input type="checkbox" name="bilerekStoktaYok" checked={Boolean(envanter.bilerekStoktaYok[u.id])} />
             <span>Stok 0 iken bilerek stokta tutmuyorum (rutin “tükendi” uyarısı gösterme)</span>
           </label>
           <div class="urun-hizli-kanallar" style="padding:8px 10px;border-radius:10px;background:var(--y-surface-2);border:1px solid var(--y-border);font-size:12.5px;display:grid;gap:4px">
-            <strong>3 Kanal Fiyat Özeti (Ortak Stok: {u.stok} adet)</strong>
+            <strong>Fiyatlar</strong>
             <span>Web: <strong>{formatTL(u.fiyat)}</strong> · Trendyol: <strong>{envanter.kanallar.trendyol.urunler[u.id]?.kod ? formatTL(kanalHedefFiyati(u, envanter.kanallar.trendyol).hedef) : 'Bağlı değil'}</strong> · Hepsiburada: <strong>{envanter.kanallar.hepsiburada.urunler[u.id]?.kod ? formatTL(kanalHedefFiyati(u, envanter.kanallar.hepsiburada).hedef) : 'Bağlı değil'}</strong></span>
-            <a class="y-link" href={'/yonetim/fiyatlar#f-' + encodeURIComponent(u.id)}>Kanal fiyatlarını ve net kârı düzenle →</a>
+            <a class="y-link" href={'/yonetim/fiyatlar#f-' + encodeURIComponent(u.id)}>Fiyatlandırma’da değiştir</a>
           </div>
           <div class="y-ust-aksiyonlar"><a class="btn btn--cizgi" href={'/yonetim/urunler/' + u.id}>Tüm alanları düzenle</a><button class="btn btn--sepet" type="submit">Değişiklikleri kaydet</button></div>
         </form>
@@ -360,85 +330,12 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
         <a href={'/yonetim/urunler/' + u.id + '?bolum=fiyat'}>{u.marka} {u.kisaAd}</a>
         <span class:list={['y-chip', u.stok === 0 ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{u.stok === 0 ? 'Tükendi' : `${u.stok} kaldı`}</span>
       </li>)}</ul>
-      <a class="btn btn--cizgi btn--kucuk" href="#stok-gecmisi" data-ac="stok-gecmisi">Tüm stok hareketleri</a>
+      <a class="btn btn--cizgi btn--kucuk" href="/yonetim/urunler/stok">Stok hareketleri</a>
     </div>}
   </aside>
   </div> : <p class="y-kart muted">Bu görünümde ürün bulunamadı.</p>}
-    <div class="y-urun-alt-izgara">
-      <section class="y-kart" id="stok-uyari">
-        <div class="y-kart__bas">
-          <div>
-            <h2><PIkon ad="zil" /> Stok Uyarı Ayarı</h2>
-            <p class="y-kart__alt">Kritik stok eşiği ve e-posta uyarısı (şu an {envanter.kritikVarsayilan} adet).</p>
-          </div>
-          <span class="y-chip y-chip--altin">Eşik: {envanter.kritikVarsayilan} adet</span>
-        </div>
-        <form method="post" class="stok-uyari-form">
-          <input type="hidden" name="eylem" value="stok-uyari" />
-          <label class="y-alan" style="max-width:200px">Stok bu sayıya inince uyar
-            <input name="kritikVarsayilan" type="number" min="0" max="1000" required value={envanter.kritikVarsayilan} inputmode="numeric" />
-          </label>
-          <label class="y-secim" style="padding-bottom:10px"><input type="checkbox" name="epostaBildirimi" checked={envanter.epostaBildirimi} /> Mağaza e-postasına da bildirim gönder</label>
-          <button class="btn btn--sepet btn--kucuk" type="submit" style="margin-bottom:4px"><PIkon ad="tik" boyut={15} />Kaydet</button>
-        </form>
-        <p class="y-help" style="margin:6px 0 0">Bu eşiğin altına düşen ürünler İş Merkezi, Bugünkü İşler ve üstteki Stok Uyarısı kartında listelenir.</p>
-      </section>
-
-      <section class="y-kart" id="fiyat-gecmisi">
-        <div class="y-kart__bas">
-          <div>
-            <h2><PIkon ad="etiket" /> Fiyat Geçmişi</h2>
-            <p class="y-kart__alt">Katalog ürünlerinde yapılan son fiyat güncellemeleri.</p>
-          </div>
-          <span class="y-chip y-chip--gri">{gecmis.length} kayıt</span>
-        </div>
-        {gecmis.length ? (
-          <div class="y-kaydir-kutu">
-            <ul class="y-gecmis">
-              {gecmis.slice(0, 15).map((g) => (
-                <li>
-                  <span>{yTarih.format(new Date(g.tarih))}</span>
-                  <span><strong>{g.urunAd}</strong> · {g.eskiFiyat ? <s class="muted">{formatTL(g.eskiFiyat)}</s> : null} {g.eskiFiyat ? '→ ' : ''}<strong>{formatTL(g.yeniFiyat)}</strong></span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : <p class="muted" style="margin:0">Henüz fiyat değişim kaydı yok.</p>}
-      </section>
-
-      <section class="y-kart" id="stok-gecmisi">
-        <div class="y-kart__bas">
-          <div>
-            <h2><PIkon ad="gecmis" /> Stok Hareketleri (Son 40)</h2>
-            <p class="y-kart__alt">Satış, iptal, iade ve elle yapılan tüm stok değişimleri.</p>
-          </div>
-          <span class="y-chip y-chip--gri">{hareketler.length} hareket</span>
-        </div>
-        {hareketler.length ? (
-          <div class="y-kaydir-kutu">
-            <ul class="y-gecmis stok-defteri">
-              {hareketler.map((h) => (
-                <li>
-                  <span>{yTarih.format(new Date(h.tarih))}</span>
-                  <span>
-                    <strong>{urunAdi.get(h.urunId) ?? h.urunId}</strong> · {h.onceki} → {h.sonraki}
-                    <b class:list={['stok-fark', h.sonraki < h.onceki ? 'stok-fark--eksi' : 'stok-fark--arti']}>{h.sonraki > h.onceki ? '+' : ''}{h.sonraki - h.onceki}</b>
-                    <small class="y-table-note">{stokSebebi(h.sebep)}{h.siparisNo && !h.sebep.includes(h.siparisNo) ? ` · ${h.siparisNo}` : ''}{h.yapan ? ` · ${h.yapan}` : ''}</small>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : <p class="muted" style="margin:0">Henüz stok hareketi kaydı yok.</p>}
-      </section>
-
-      <section class="y-kart" id="urun-satis-raporu">
-        <div class="y-kart__bas">
-          <div>
-            <h2><PIkon ad="grafik" /> Ürün Satış Özeti (Web Sitesi)</h2>
-            <p class="y-kart__alt">Ürün bazında onaylı, kargolanan, bekleyen ve iptal adetleri.</p>
-          </div>
-        </div>
+  <details class="y-kart" id="urun-satis-raporu" style="margin-top:18px">
+    <summary><strong>Web sitesi satış adetleri</strong> <small class="muted">· onaylı, kargolanan, bekleyen, iptal</small></summary>
         <div class="y-kaydir-kutu">
           <div class="y-tablo-kap">
             <table class="y-tablo">
@@ -457,31 +354,14 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
             </table>
           </div>
         </div>
-      </section>
-    </div>
+  </details>
 </Yonetim>
 
 <style>
-  .y-urun-alt-izgara { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; align-items: start; }
-  .y-urun-alt-izgara > .y-kart { margin: 0; }
   .y-kaydir-kutu { max-height: 290px; overflow: auto; padding-right: 4px; }
-  @media (max-width: 1080px) { .y-urun-alt-izgara { grid-template-columns: 1fr; } }
   .urun-tablo { border-radius: 15px; border: 1px solid #e4d9ca; }
   .ur-tablo { width: 100%; border-collapse: separate; border-spacing: 0; }
   .ur-tablo th, .ur-tablo td { padding: 16px 15px !important; vertical-align: middle; }
-  .ur-grup-baslik th {
-    padding: 8px 15px !important;
-    font-size: 11.5px !important;
-    font-weight: 800 !important;
-    text-transform: uppercase !important;
-    letter-spacing: 0.04em !important;
-    color: #6b5d4f !important;
-    background: #f6f1e9 !important;
-    border-bottom: 1px solid #e6dccf;
-    text-align: left;
-  }
-  .ur-grup-baslik .ur-bolge-stok { background: #eaf6ee !important; color: #155e34 !important; }
-  .ur-grup-baslik .ur-bolge-islem { background: #f7f0e2 !important; color: #6e5226 !important; }
   .ur-bolge-fiyat { border-left: 1.5px solid #ebe2d5; }
   .ur-bolge-stok { border-left: 2px solid #dce8df; background: #fafdfb; }
   .ur-bolge-islem { border-left: 1.5px solid #ebe2d5; }
@@ -531,24 +411,14 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
   .urun-tablo :is(td[data-etiket="İndirim"], td[data-etiket="Depo stoku"], td[data-etiket="Durum"], small.y-table-note) { white-space: normal; overflow-wrap: break-word; }
   .urun-tablo .urun-islem { width: 1%; white-space: nowrap; }
   @media (max-width: 1024px) {
-    .ur-grup-baslik { display: none; }
     .ur-bolge-fiyat, .ur-bolge-stok, .ur-bolge-islem { border-left: 0; background: transparent; }
   }
-  .stok-defteri li { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); justify-content: start; align-items: baseline; text-align: left; }
-  .stok-defteri li > span:first-child { color: var(--ink-3); white-space: nowrap; }
-  @media (max-width: 600px) { .stok-defteri li { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
   /* Telefonda ürün tablosu kart olur (yatay kaydırma yok): ürün adı üstte, fiyat/indirim/stok/durum ikişer, işlemler altta */
   @media (max-width: 760px) {
     :global(.y-panel) .urun-tablo .urun-hucre, :global(.y-panel) .urun-tablo .urun-islem { grid-column: 1 / -1; }
     :global(.y-panel) .urun-tablo .urun-islem { padding-top: 8px; border-top: 1px solid var(--y-border); }
     :global(.y-panel) .urun-tablo .y-row-actions { align-items: center; gap: 8px 16px; }
   }
-  .stok-fark { display: inline-block; min-width: 34px; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 12px; text-align: center; }
-  .stok-fark--eksi { background: var(--y-kirmizi-zemin); color: var(--y-kirmizi); }
-  .stok-fark--arti { background: var(--y-yesil-zemin); color: var(--y-yesil); }
-  .stok-uyari-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; margin: 6px 0 8px; }
-  .stok-uyari-form .y-alan { max-width: 220px; }
-  .stok-uyari-onay { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; }
   .urun-hizli-baslik { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
   .urun-hizli-baslik img { width: 48px; height: 48px; border-radius: 10px; object-fit: contain; background: #faf7f2; border: 1px solid var(--y-border); }
   .urun-hizli-stoklar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0 0 12px; }

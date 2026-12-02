@@ -3,8 +3,8 @@ import { takipBaglantisi } from './kargoTakip';
 import { BOLUMLER, SOSYAL_ADLARI, SOSYAL_AGLAR, type Magaza } from './sema';
 
 export const SITE_SEKMELERI: [string, string][] = [
-  ['anasayfa', 'Ana Sayfa'], ['duyuru', 'Duyurular'], ['kargo', 'Kargo & Teslimat'],
-  ['iletisim', 'WhatsApp & İletişim'], ['sss', 'Sık Sorulan Sorular'], ['tadilat', 'Bakım Modu'],
+  ['anasayfa', 'Ana Sayfa Düzeni'], ['duyuru', 'Kampanya ve Duyurular'], ['kargo', 'Kargo & Teslimat'],
+  ['iletisim', 'İletişim, SEO ve Metinler'], ['sss', 'Sık Sorulan Sorular'], ['tadilat', 'Bakım Sayfası'],
 ];
 
 export function kargoFormu(f: FormData, dogrula = true): Magaza['site']['kargo'] {

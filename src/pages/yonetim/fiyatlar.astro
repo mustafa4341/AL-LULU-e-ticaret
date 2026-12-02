@@ -2,7 +2,6 @@
 import Yonetim from '../../layouts/Yonetim.astro';
 import FiyatSekmeleri from '../../components/yonetim/FiyatSekmeleri.astro';
 import Olculer from '../../components/yonetim/Olculer.astro';
-import { YOL } from '../../lib/panelNavigasyon';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import KanalLogo from '../../components/yonetim/KanalLogo.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
@@ -714,7 +713,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                         <span class="fkm-birim">TL</span>
                       </div>
                       <label class="fkm-onceki-satir">
-                        <span>Üstü çizili:</span>
+                        <span>Üstü çizili</span>
                         <input
                           type="text"
                           inputmode="numeric"
@@ -729,7 +728,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                       <div class="fkm-kar-satir" data-fkm-web-ozet>
                         {s.webNetKar !== undefined ? (
                           <span class:list={[s.webNetKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil']}>
-                            Net kâr: <strong>{para(s.webNetKar)}</strong> ({yuzde(s.webMarj)})
+                            Kâr <strong>{para(s.webNetKar)}</strong> ({yuzde(s.webMarj)})
                           </span>
                         ) : <span class="muted">Net kâr için alış girin</span>}
                       </div>
@@ -746,7 +745,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                     <td data-etiket="Trendyol" class="fkm-kanal-hucre">
                       <div class="fkm-durum-satir">
                         {ty.bagli ? (
-                          <span class="y-chip y-chip--yesil">Bağlı{ty.oranBp !== undefined ? ` · %${(ty.oranBp / 100).toLocaleString('tr-TR')} kom.` : ''}</span>
+                          <span class="fkm-oran" title="Trendyol komisyonu (KDV dahil)">{ty.oranBp !== undefined ? `Komisyon %${(ty.oranBp / 100).toLocaleString('tr-TR')}` : 'Komisyon okunmadı'}</span>
                         ) : ty.bekliyor ? (
                           <a class="y-chip y-chip--turuncu" href={'/yonetim/kanallar/ilanlar/yeni/trendyol?urun=' + encodeURIComponent(u.id)}>Onay bekliyor ›</a>
                         ) : ty.disi ? (
@@ -785,23 +784,18 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             />
                             <span class="fkm-birim">TL</span>
                           </div>
-                          {ty.not && <small class:list={['y-table-note', 'y-yazi-' + ty.not.renk]}>{ty.not.metin}</small>}
+                          {ty.not && (ty.not.renk === 'yesil' ? <small class="y-table-note y-yazi-yesil" title={ty.not.metin}>Kanalda geçerli ✓</small> : <small class:list={['y-table-note', 'y-yazi-' + ty.not.renk]}>{ty.not.metin}</small>)}
                           <div class="fkm-kar-satir" data-fkm-ty-ozet>
                             {ty.hesap ? (
                               <>
-                                <span>Yatan: <strong>{para(ty.hesap.hesabaYatan)}</strong></span>
-                                {ty.hesap.netKar !== undefined && (
-                                  <span class:list={[ty.hesap.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil']}>
-                                    · Kâr: <strong>{para(ty.hesap.netKar)}</strong>{ty.marjYuzde !== undefined && <> (%{ty.marjYuzde})</>}
-                                  </span>
-                                )}
-                                {ty.komisyonTutar !== undefined && (
-                                  <small class="fkm-kesinti">Komisyon {para(ty.komisyonTutar)}{ty.kargoTutar !== undefined && <> · Kargo {para(ty.kargoTutar)} ({s.desi} desi)</>}</small>
-                                )}
+                                {ty.hesap.netKar !== undefined && <span class={ty.hesap.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>Kâr <strong>{para(ty.hesap.netKar)}</strong>{ty.marjYuzde !== undefined && <> (%{ty.marjYuzde})</>}</span>}
+                                <small class="fkm-kesinti">Yatan {para(ty.hesap.hesabaYatan)}</small>
                               </>
-                            ) : ty.bagli ? <span class="muted">Komisyon/fiyat bekleniyor</span> : <span class="muted">Özel fiyat hazırlayabilirsiniz</span>}
+                            ) : ty.bagli ? <span class="muted">Komisyon/fiyat bekleniyor</span> : <span class="muted">İlan açılınca kullanılır</span>}
                           </div>
                           {ty.hesap && <details class="y-aciklama"><summary>Ayrıntı</summary><dl class="fkm-ayrinti">
+                            {ty.komisyonTutar !== undefined && <div><dt>Komisyon</dt><dd>{para(ty.komisyonTutar)}</dd></div>}
+                            {ty.kargoTutar !== undefined && <div><dt>Kargo ({s.desi} desi)</dt><dd>{para(ty.kargoTutar)}</dd></div>}
                             <div><dt>Zararsız en düşük</dt><dd>{para(ty.basaBas)}</dd></div>
                             <div><dt>Hedef kâr fiyatı</dt><dd>{para(ty.hedef)}</dd></div>
                             {ty.kanaldakiKar !== undefined && <div><dt>Trendyol’daki {tlYaz(ty.kanalFiyat!)} ile kâr</dt><dd class:list={{ 'y-yazi-kirmizi': ty.kanaldakiKar < 0 }}>{para(ty.kanaldakiKar)}</dd></div>}
@@ -815,7 +809,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                     <td data-etiket="Hepsiburada" class="fkm-kanal-hucre">
                       <div class="fkm-durum-satir">
                         {hb.bagli ? (
-                          <span class="y-chip y-chip--yesil" title={`Eşleşme kodu: ${hb.kod}`}>Eşleşti{hb.oranBp !== undefined ? ` · %${(hb.oranBp / 100).toLocaleString('tr-TR')} kom.` : ''}</span>
+                          <span class="fkm-oran" title={`Eşleşme kodu: ${hb.kod}`}>Komisyon %</span>
                         ) : hb.disi ? (
                           <span class="y-chip y-chip--gri">HB dışı</span>
                         ) : (
@@ -853,7 +847,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             />
                             <span class="fkm-birim">TL</span>
                           </div>
-                          <label class="fkm-onceki-satir" title="Hepsiburada komisyon oranı (+KDV). Canlı bağlantıda her gün Hepsiburada'dan kendiliğinden okunur; elle yazarsanız o oran kullanılır.">
+                          <label class="fkm-onceki-satir" title={`Hepsiburada komisyonu (+KDV) · kaynak: ${hb.oranKaynak}. Canlı bağlantıda her gün kendiliğinden okunur; elle yazarsanız o oran kullanılır.`}>
                             <span>Komisyon %</span>
                             <input
                               type="text"
@@ -864,28 +858,25 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                               class="y-girdi fkm-kutu fkm-kutu--oran"
                               aria-label={`${u.kisaAd} Hepsiburada komisyon yüzdesi`}
                             />
-                            <span class="muted">{hb.oranKaynak}</span>
                           </label>
                           {hb.fiyatHata ? (
                             <small class="y-table-note y-yazi-kirmizi">HB reddetti: {hb.fiyatHata}</small>
                           ) : hbApi !== 'canli' ? (
                             <small class="y-table-note y-yazi-turuncu">Yalnız panele kaydedilir · HB canlı API henüz yok{hbApi === 'test' ? ' (test/SIT)' : ''}; HB’deki fiyatı satıcı panelinden değiştirin</small>
                           ) : hb.not ? (
-                            <small class:list={['y-table-note', 'y-yazi-' + hb.not.renk]}>{hb.not.metin}</small>
+                            <small class:list={['y-table-note', 'y-yazi-' + hb.not.renk]} title={hb.not.metin}>{hb.not.renk === 'yesil' ? 'Kanalda geçerli ✓' : hb.not.metin}</small>
                           ) : null}
                           <div class="fkm-kar-satir" data-fkm-hb-ozet>
                             {hb.hesap ? (
                               <>
-                                <span>Yatan: <strong>{para(hb.hesap.hesabaYatan)}</strong></span>
-                                {hb.hesap.netKar !== undefined && (
-                                  <span class:list={[hb.hesap.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil']}>
-                                    · Kâr: <strong>{para(hb.hesap.netKar)}</strong>
-                                  </span>
-                                )}
+                                {hb.hesap.netKar !== undefined && <span class={hb.hesap.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>Kâr <strong>{para(hb.hesap.netKar)}</strong>{hb.hesap.marj !== undefined && <> (%{Math.round(hb.hesap.marj * 100)})</>}</span>}
+                                <small class="fkm-kesinti">Yatan {para(hb.hesap.hesabaYatan)}</small>
                               </>
-                            ) : <span class="muted">HB fiyatı girince hesaplanır</span>}
+                            ) : <span class="muted">Fiyat girince hesaplanır</span>}
                           </div>
                           {hb.hesap && <details class="y-aciklama"><summary>Ayrıntı</summary><dl class="fkm-ayrinti">
+                            <div><dt>Komisyon</dt><dd>{para(hb.hesap.kalemler[0]!.net + hb.hesap.kalemler[0]!.kdv)}</dd></div>
+                            {!hb.hesap.kargoBulunamadi && <div><dt>Kargo ({s.desi} desi)</dt><dd>{para(hb.hesap.kalemler[1]!.net + hb.hesap.kalemler[1]!.kdv)}</dd></div>}
                             <div><dt>Zararsız en düşük</dt><dd>{para(hb.basaBas)}</dd></div>
                             <div><dt>Hedef kâr fiyatı</dt><dd>{para(hb.hedef)}</dd></div>
                             {hb.kanalFiyat && <div><dt>Hepsiburada’da şu an</dt><dd>{tlYaz(hb.kanalFiyat)}{hb.kanalFiyatTarih ? ` · ${saatYaz(hb.kanalFiyatTarih)}` : ''}</dd></div>}
@@ -971,7 +962,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
           const pos = posOran === undefined ? 0 : Math.round((Math.round(webTL * 100) + musteriKargo) * posOran / 10_000) + Number(satir.dataset.posSabit || '0');
           const kar = satisNet - kargoNet - pos - maliyet;
           const marj = satisNet > 0 ? Math.round((kar / satisNet) * 100) : 0;
-          webOzet.innerHTML = `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Net kâr: <strong>${para(kar)}</strong> (%${marj})</span>`;
+          webOzet.innerHTML = `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Kâr <strong>${para(kar)}</strong> (%${marj})</span>`;
         }
       }
 
@@ -987,9 +978,8 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
           const yatan = f - komToplam - kargoNet - kargoKdv - stopaj;
           const kar = maliyet !== undefined ? satisNet - komNet - kargoNet - maliyet : undefined;
           const marj = kar !== undefined && satisNet > 0 ? Math.round((kar / satisNet) * 100) : undefined;
-          tyOzet.innerHTML = `<span>Yatan: <strong>${para(yatan)}</strong></span>` +
-            (kar !== undefined ? ` <span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">· Kâr: <strong>${para(kar)}</strong>${marj !== undefined ? ` (%${marj})` : ''}</span>` : '') +
-            `<small class="fkm-kesinti">Komisyon ${para(komToplam)} · Kargo ${para(kargoNet + kargoKdv)}</small>`;
+          tyOzet.innerHTML = (kar !== undefined ? `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Kâr <strong>${para(kar)}</strong>${marj !== undefined ? ` (%${marj})` : ''}</span>` : '') +
+            `<small class="fkm-kesinti">Yatan ${para(yatan)}</small>`;
         }
       }
 
@@ -1006,8 +996,9 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
           const stopaj = Math.round(satisNet * hbStopaj / 10_000);
           const yatan = f - kesintiNet - kesintiKdv - stopaj;
           const kar = maliyet !== undefined ? satisNet - kesintiNet - maliyet : undefined;
-          hbOzet.innerHTML = `<span>Yatan: <strong>${para(yatan)}</strong></span>` +
-            (kar !== undefined ? ` <span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">· Kâr: <strong>${para(kar)}</strong></span>` : '');
+          const hbMarj = kar !== undefined && satisNet > 0 ? Math.round((kar / satisNet) * 100) : undefined;
+          hbOzet.innerHTML = (kar !== undefined ? `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Kâr <strong>${para(kar)}</strong>${hbMarj !== undefined ? ` (%${hbMarj})` : ''}</span>` : '') +
+            `<small class="fkm-kesinti">Yatan ${para(yatan)}</small>`;
         }
       }
     };
@@ -1093,8 +1084,10 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
 
 <style>
   .fkm-ust-cubuk { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
-  .fkm-kart { padding-bottom: 0; }
-  .fkm-tablo th, .fkm-tablo td { padding: 13px 9px !important; vertical-align: middle; }
+  .fkm-kart { padding: 0 0 0; overflow: clip; }
+  .fkm-kart > .y-tablo-kap { border: 0; border-radius: 0; }
+  .fkm-tablo th, .fkm-tablo td { padding: 12px 10px !important; vertical-align: top; }
+  .fkm-oran { color: var(--y-muted); font-size: 13px; font-weight: 600; }
   .fkm-bolge-maliyet { border-left: 1.5px solid #ebe2d5; }
   .fkm-bolge-web { border-left: 2px solid #e8dcc8; }
   .fkm-bolge-ty { border-left: 2px solid #f4d6bd; }
@@ -1132,7 +1125,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   .fkm-kutu--uyari { border-color: #d97706; background: #fffbeb; }
   .fkm-alis-grup { display: flex; gap: 5px; justify-content: flex-end; align-items: flex-end; }
   .fkm-mini-etiket { display: grid; gap: 2px; font-size: 11px; font-weight: 600; color: var(--ink-3); text-align: right; }
-  .fkm-kanal-hucre { min-width: 170px; vertical-align: top !important; }
+  .fkm-kanal-hucre { min-width: 184px; }
   .fkm-durum-satir { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 7px; min-height: 28px; }
   .fkm-fiyat-satir { display: flex; align-items: center; gap: 6px; }
   .fkm-birim { font-size: 13px; font-weight: 700; color: var(--ink-2); }
@@ -1155,7 +1148,6 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin-inline: -18px;
     padding: 12px 18px;
     border-top: 1px solid var(--line);
     background: rgba(255, 255, 255, .96);
