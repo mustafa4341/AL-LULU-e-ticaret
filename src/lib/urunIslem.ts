@@ -2,7 +2,7 @@ import { magazaOku, siparisGuncelle } from './depo';
 import { durumDegisti } from './bildirim';
 import { arkaPlanda } from './arkaPlan';
 import { kargoFirmalari, takipBaglantisi } from './kargoTakip';
-import { IADE_ISLEMI, gonderildi, iadeEdildi, iptalEdilebilir, siradakiDurum } from './siparisAkisi';
+import { HAVALE_STOKSUZ, IADE_ISLEMI, gonderildi, iadeEdildi, iptalEdilebilir, siradakiDurum, stokAyrilamadi } from './siparisAkisi';
 import { SiparisDurumSema, type Magaza, type Siparis, type Urun } from './sema';
 
 /** Kayda alınan gerçek fiyatları korur. Önceki fiyat katalog geçmişinden hesaplanır. */
@@ -56,10 +56,10 @@ export async function siparisDurumGuncelle(girdi: SiparisIslemGirdi): Promise<{ 
       return stok;
     }
     if (girdi.eylem === 'stok-tamamla') {
-      if (!s.paytr?.stokEksik || s.paytr.test || s.paytr.sonuc !== 'odendi' || s.stokDusuldu || onceki !== 'odendi') {
+      if (!stokAyrilamadi(s) || s.paytr?.test || (s.paytr && s.paytr.sonuc !== 'odendi') || s.stokDusuldu || onceki !== 'odendi') {
         throw new Error('Bu sipariş için tamamlanacak bir stok ayrımı yok.');
       }
-      s.paytr.stokEksik = undefined;
+      if (s.paytr) s.paytr.stokEksik = undefined;
       s.stokDusuldu = true;
       s.gecmis.push({ tarih, durum: onceki, not: 'Ödemesi alınan siparişin stoğu ayrıldı.' });
       mesaj = 'Siparişin stoğu ayrıldı. Siparişi hazırlamaya alabilirsiniz.';
@@ -120,6 +120,7 @@ export async function siparisDurumGuncelle(girdi: SiparisIslemGirdi): Promise<{ 
     });
     return stok;
   }, true);
+  if (durumDegistiMi && guncel.gecmis.at(-1)?.islem === HAVALE_STOKSUZ) mesaj = 'Ödeme kaydedildi fakat stok kalmadığı için ayrılamadı. Stoğu tamamlayın ya da geri ödeme yapıp siparişi iptal edin.';
   if (durumDegistiMi || takipDegisti) {
     const link = new URL('/siparis/' + guncel.no + '?t=' + guncel.token, girdi.origin).href;
     // Müşteriye SMS/e-posta arka planda gider: "Kargoya verildi" gibi düğmeler e-postayı beklemez.

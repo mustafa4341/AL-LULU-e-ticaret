@@ -2,10 +2,13 @@
 import { defineConfig } from 'astro/config';
 import node from '@astrojs/node';
 import vercel from '@astrojs/vercel';
+import { execSync } from 'node:child_process';
 
 const SITE = 'https://alluluhome.com'; // gerçek alan adı (değişirse burayı ve paneldeki "Site Adresi"ni değiştirin)
 const ALAN = new URL(SITE).hostname.replace(/^www\./, '');
 const vercelOrtam = Boolean(process.env.VERCEL);
+// Servis kontrolü ekranında gösterilen derleme bilgisi (QA02-005)
+const commit = (() => { try { return process.env.VERCEL_GIT_COMMIT_SHA ?? execSync('git rev-parse HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return ''; } })();
 
 export default defineConfig({
   site: SITE,
@@ -46,4 +49,5 @@ export default defineConfig({
   // dışarıdan tetiklenemesin diye işlem yapmayan servis seçildi (denetim AUD-009).
   image: { service: { entrypoint: 'astro/assets/services/noop' } },
   devToolbar: { enabled: false },
+  vite: { define: { __DERLEME_ZAMANI__: JSON.stringify(new Date().toISOString()), __DERLEME_COMMIT__: JSON.stringify(commit) } },
 });

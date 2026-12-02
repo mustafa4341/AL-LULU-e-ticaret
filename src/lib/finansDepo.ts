@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { cakismaHatasi, magazaOku, siparisleriOku, supabaseIstemci, VERI_KOKU } from './depo';
-import { AlisFaturasiSema, GunKapanisiSema, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, maliyetBul } from './finans';
+import { AlisFaturasiSema, GunKapanisiSema, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, FINANS_SEMA_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, maliyetBul } from './finans';
 import { hbKategori } from './hepsiburadaTarife';
 import { logoDataUri, svgdenPdf, svgdenPng } from './finansPdf';
 import { A4, siparisBelgesiSvg, type SaticiBilgisi } from './belgeSablon';
@@ -60,6 +60,10 @@ async function bulutOku(bulutYol: string): Promise<Buffer | undefined> {
 
 /** Kayıt okunduktan sonra başka bir sunucu kopyası onu değiştirdiyse yazma reddedilir ve işlem baştan denenir. */
 class FinansCakismasi extends Error {}
+/** Kayıt daha yeni bir uygulama sürümüyle yazılmış: bu sürüm okuyabilir ama yazamaz (yeni alanlar silinmesin). */
+export class FinansSurumuEski extends Error {
+  constructor() { super('Finans kayıtları daha yeni bir sürümle yazılmış. Bu sürüm kayıt yapamaz; güncel sürümü yayınlayın. Hiçbir veri değişmedi.'); }
+}
 const md5 = (s: string) => createHash('md5').update(s, 'utf8').digest('hex');
 /** finansOku() ile okunan her nesnenin kaynağındaki içeriğin özeti. null: bulutta kayıt yoktu (yalnız ilk kayıt oluşturulabilir). */
 const kaynakOzeti = new WeakMap<Finans, string | null>();
@@ -74,6 +78,7 @@ async function kosulluYaz(bulutYol: string, buf: Buffer, eskiOzet: string | null
   });
   if (!error) return md5(b64);
   if (cakismaHatasi(error)) throw new FinansCakismasi();
+  if (error.code === 'PT426') throw new FinansSurumuEski();
   if (error.code === 'PGRST202') throw new Error('Finans kayıtları kaydedilemedi. Atomik finans kayıt işlevi veritabanında kurulmalı.');
   throw new Error('Supabase finans kaydı başarısız. Yeniden deneyin.');
 }
@@ -137,7 +142,8 @@ function sirala<T>(islem: () => Promise<T>): Promise<T> {
   return is;
 }
 async function kaydet(f: Finans) {
-  const metin = JSON.stringify(FinansSema.parse(f), null, 2);
+  if (f.semaSurumu > FINANS_SEMA_SURUMU) throw new FinansSurumuEski();
+  const metin = JSON.stringify(FinansSema.parse({ ...f, semaSurumu: FINANS_SEMA_SURUMU }), null, 2);
   if (supabaseIstemci()) {
     const eski = kaynakOzeti.has(f) ? kaynakOzeti.get(f)! : null;
     kaynakOzeti.set(f, await kosulluYaz(BULUT_KAYIT, Buffer.from(metin, 'utf8'), eski));
@@ -305,7 +311,7 @@ export async function belgeOku(id: string) {
   const b = finans.belgeler.find((x) => x.id === id);
   if (!b || !['gonderildi', 'duzenlendi', 'iptal'].includes(b.durum)) return undefined;
   if ((b.sablonSurumu ?? 1) < BELGE_SABLON_SURUMU && b.durum !== 'iptal') {
-    const siparis = (await siparisleriOku().catch(() => [])).find((s) => s.no === b.siparisNo);
+    const siparis = (await siparisleriOku(true)).find((s) => s.no === b.siparisNo);
     if (siparis) {
       try {
         const yenilenen = await belgeHazirla(siparis, b.tur, { not: b.not, fiyatGizle: b.fiyatGizle });

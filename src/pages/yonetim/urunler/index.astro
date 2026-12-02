@@ -109,7 +109,9 @@ if (Astro.request.method === 'POST') {
   }
 }
 const [m, siparisler, envanter, hareketler] = await Promise.all([
-  magazaOku(), siparisleriOku(), envanterAyarlariOku().catch(() => bosAyarlar()), stokHareketleriOku(undefined, 40).catch(() => []),
+  magazaOku(), siparisleriOku(),
+  envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı; kanal uyarıları ve kritik stok eşikleri geçici olarak varsayılan gösteriliyor.'); return bosAyarlar(); }),
+  stokHareketleriOku(undefined, 40).catch(() => { hatalar.push('Stok hareketleri okunamadı.'); return []; }),
 ]);
 const k = new Katalog(m);
 const rapor = urunBazliSatislar(m, siparisler);
@@ -421,7 +423,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
                   <span>
                     <strong>{urunAdi.get(h.urunId) ?? h.urunId}</strong> · {h.onceki} → {h.sonraki}
                     <b class:list={['stok-fark', h.sonraki < h.onceki ? 'stok-fark--eksi' : 'stok-fark--arti']}>{h.sonraki > h.onceki ? '+' : ''}{h.sonraki - h.onceki}</b>
-                    <small class="y-table-note">{stokSebebi(h.sebep)}</small>
+                    <small class="y-table-note">{stokSebebi(h.sebep)}{h.siparisNo && !h.sebep.includes(h.siparisNo) ? ` · ${h.siparisNo}` : ''}{h.yapan ? ` · ${h.yapan}` : ''}</small>
                   </span>
                 </li>
               ))}

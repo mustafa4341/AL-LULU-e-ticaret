@@ -21,13 +21,12 @@ export const GET: APIRoute = async ({ url }) => {
   // Kârlılık ekranında seçilen kanal dosyaya da taşınır (QA-01 P1-03). Muhasebeci arşivi (ZIP) her zaman tüm kanallardır.
   const kanal = (['web', 'trendyol', 'hepsiburada'] as const).find((k) => k === url.searchParams.get('kanal')) as DefterKanali | undefined;
   const kanalSec = tur === 'zip' ? undefined : kanal;
-  const [f, siparisler, pazaryeri, magaza, envanter] = await Promise.all([
-    finansOku(),
-    siparisleriOku(),
-    pazaryeriSiparisleriOku().catch(() => []),
-    magazaOku(),
-    envanterAyarlariOku().catch(() => undefined),
-  ]);
+  // Eksik veriyle rapor/muhasebe dosyası üretilmez (QA02-003): okunamazsa 503
+  const okunan = await Promise.all([
+    finansOku(), siparisleriOku(true), pazaryeriSiparisleriOku(), magazaOku(true), envanterAyarlariOku(),
+  ]).catch((e) => { console.error('[rapor] veri okunamadı:', (e as Error).message); return undefined; });
+  if (!okunan) return new Response('Rapor hazırlanamadı: kayıtların bir bölümü okunamadı. Eksik rakamla dosya üretilmedi; birazdan tekrar deneyin.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  const [f, siparisler, pazaryeri, magaza, envanter] = okunan;
   const r = raporla(f, siparisler, bas, son, pazaryeri);
   // Tek hesap kaynağı: panel, Excel ve PDF aynı satış defterinden beslenir
   const defter = satisDefteri({ webSiparisleri: siparisler, pazaryeriSiparisleri: pazaryeri, magaza, finans: f, envanter, bas, son, kanal: kanalSec });

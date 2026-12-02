@@ -20,6 +20,7 @@ const [magaza, envAyar, sonYedek] = await Promise.all([
 const mevcut = magaza.site;
 let satici = mevcut.satici;
 let iade = mevcut.iadeGun;
+let havale = mevcut.havale;
 let hatalar: string[] = [];
 
 if (Astro.request.method === 'POST') {
@@ -43,7 +44,15 @@ if (Astro.request.method === 'POST') {
     iade = sayi(f, 'iadeGun', mevcut.iadeGun);
     /* Mesafeli Sözleşmeler Yönetmeliği m.9: cayma süresi en az 14 gün */
     if (!Number.isInteger(iade) || iade < 14 || iade > 365) throw new DogrulamaHatasi(['Cayma ve iade süresi yasal olarak en az 14 gün olmalı (en fazla 365).']);
-    await magazaGuncelle((m) => { m.site.satici = satici; m.site.iadeGun = iade; });
+    havale = {
+      rezervasyonSaat: sayi(f, 'havaleSaat', mevcut.havale.rezervasyonSaat),
+      telefonBasinaAcik: sayi(f, 'havaleAcik', mevcut.havale.telefonBasinaAcik),
+      enFazlaAdet: sayi(f, 'havaleAdet', mevcut.havale.enFazlaAdet),
+    };
+    if (havale.rezervasyonSaat < 1 || havale.rezervasyonSaat > 168) throw new DogrulamaHatasi(['Havale/EFT stok ayırma süresi 1 ile 168 saat arasında olmalı.']);
+    if (havale.telefonBasinaAcik < 1 || havale.telefonBasinaAcik > 10) throw new DogrulamaHatasi(['Aynı telefonla açık havale siparişi 1 ile 10 arasında olmalı.']);
+    if (havale.enFazlaAdet < 1 || havale.enFazlaAdet > 50) throw new DogrulamaHatasi(['Havale siparişinde ürün adedi sınırı 1 ile 50 arasında olmalı.']);
+    await magazaGuncelle((m) => { m.site.satici = satici; m.site.iadeGun = iade; m.site.havale = havale; });
     return Astro.redirect('/yonetim/ayarlar?ok=' + encodeURIComponent('Şirket ve yasal bilgiler kaydedildi.'), 303);
   } catch (e) {
     hatalar = e instanceof DogrulamaHatasi ? e.hatalar : [(e as Error).message];
@@ -145,6 +154,24 @@ const bulutBagli = supabaseBagliMi();
                 <small class="muted">{ipucu}</small>
               </label>
             ))}
+          </div>
+
+          <div class="y-izgara y-izgara--3" id="havale">
+            <label class="y-alan">
+              Havale/EFT: stok kaç saat ayrılsın
+              <input name="havaleSaat" type="number" min="1" max="168" required value={havale.rezervasyonSaat} />
+              <small class="muted">Süre dolunca ürün kendiliğinden yeniden satışa açılır; sipariş silinmez.</small>
+            </label>
+            <label class="y-alan">
+              Aynı telefonla açık havale siparişi
+              <input name="havaleAcik" type="number" min="1" max="10" required value={havale.telefonBasinaAcik} />
+              <small class="muted">Sahte siparişle stok kilitlenmesini önler.</small>
+            </label>
+            <label class="y-alan">
+              Havale siparişinde bir üründen en çok adet
+              <input name="havaleAdet" type="number" min="1" max="50" required value={havale.enFazlaAdet} />
+              <small class="muted">Bu ayarlar yalnız kartlı ödeme kapalıyken kullanılır.</small>
+            </label>
           </div>
 
           <div class="ay-sozlesme-kutu">
@@ -299,7 +326,7 @@ const bulutBagli = supabaseBagliMi();
           </li>
           <li>
             <PIkon ad="cuzdan" />
-            <span>Kartlı Ödeme (PayTR)<small>Havale/EFT her zaman açıktır; PayTR kartlı ödemeyi açar</small></span>
+            <span>Kartlı Ödeme (PayTR)<small>{paytr ? 'Siparişler kartla alınır; havale/EFT ile sipariş kapalıdır' : 'Siparişler havale/EFT ile alınır'}</small></span>
             <span class:list={['y-chip', paytr ? (paytr.test ? 'y-chip--turuncu' : 'y-chip--yesil') : 'y-chip--gri']}>
               {paytr ? (paytr.test ? 'Test Modu' : 'Canlı Aktif') : 'Kapalı (Yalnız Havale/EFT)'}
             </span>
@@ -316,7 +343,7 @@ const bulutBagli = supabaseBagliMi();
         <div class="y-kart__bas">
           <div>
             <h2><PIkon ad="indir" /> Son Yedek ve Veri Arşivi</h2>
-            <p class="y-kart__alt">Tüm mağaza kataloğu, siparişler, pazaryeri ve finans kayıtlarını tek ZIP dosyasında indirin.</p>
+            <p class="y-kart__alt">Mağaza kataloğu, siparişler, pazaryeri ve finans kayıtlarını tek ZIP arşivinde indirin. Ürün fotoğrafları dahil değildir.</p>
           </div>
         </div>
 
@@ -332,7 +359,8 @@ const bulutBagli = supabaseBagliMi();
           <li>✓ Ürünler, setler, kategoriler ve vitrin ayarları (<code>magaza.json</code>)</li>
           <li>✓ Web ve pazaryeri siparişleri (JSON + Excel uyumlu CSV)</li>
           <li>✓ Müşteri değerlendirmeleri ve onaylanan mesafeli satış sözleşmeleri</li>
-          <li>✓ Gelir/gider kayıtları, hakedişler ve yüklenen fatura/fiş ekleri</li>
+          <li>✓ Gelir/gider kayıtları, hakedişler ve yüklenen fatura/fiş ekleri (sığmayanlar arşivde listelenir)</li>
+          <li>✓ Stok hareket defteri ve e-posta kayıtları</li>
         </ul>
 
         <a class="btn btn--sepet" href="/yonetim/yedek" style="width:100%;justify-content:center;margin-top:12px">

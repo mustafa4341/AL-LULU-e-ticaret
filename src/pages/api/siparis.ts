@@ -2,7 +2,8 @@ import type { APIRoute } from 'astro';
 import crypto from 'node:crypto';
 import { z } from 'astro/zod';
 import { kampanyaIndirimi, satirKampanyaIndirimi, sepetHesapla, urunKullanimi } from '../../lib/fiyat';
-import { magazaOku, siparisGuncelle, siparisleriOku, siparisVeSozlesmeEkle, SiparisNumarasiDolu, StokYetersiz } from '../../lib/depo';
+import { HavaleSiniri, magazaOku, siparisGuncelle, siparisleriOku, siparisVeSozlesmeEkle, SiparisNumarasiDolu, StokYetersiz, supabaseIstemci } from '../../lib/depo';
+import { semaSurumu } from '../../lib/surum';
 import { SOZLESME_SURUMU, mesafeliSatisSozlesmesi, onBilgilendirmeFormu, siparistenYasal } from '../../lib/yasal';
 import { siparisAlindi } from '../../lib/bildirim';
 import type { Siparis } from '../../lib/sema';
@@ -72,6 +73,16 @@ export const POST: APIRoute = async ({ request, locals, clientAddress: baglananA
     const u = ik.urunler[id];
     if (!u || adet > u.maxAdet) return json({ hata: `${u?.kisaAd ?? 'Bir ürün'} için yeterli stok yok.`, yenile: true }, 409);
   }
+  // Havale/EFT (kart kapalıyken): stok rezervasyonu veritabanında hazır değilse sipariş alınmaz; tek siparişte aşırı adet kabul edilmez (QA02-009)
+  if (!paytr) {
+    if (supabaseIstemci() && !(await semaSurumu())?.havale) {
+      return json({ hata: 'Havale/EFT ile sipariş şu anda alınamıyor. Lütfen WhatsApp üzerinden yazın.' }, 503);
+    }
+    const sinir = k.site.havale.enFazlaAdet;
+    for (const [id, adet] of urunKullanimi(d.kalemler, ik)) {
+      if (adet > sinir) return json({ hata: `Havale/EFT siparişinde bir üründen en fazla ${sinir} adet alınabilir (${ik.urunler[id]?.kisaAd ?? 'ürün'}). Daha fazlası için WhatsApp’tan yazın.` }, 409);
+    }
+  }
   if (hesap.toplam !== d.beklenenToplam) {
     return json({ hata: 'Fiyatlar güncellendi. Yeni toplamı kontrol edip tekrar onaylayın.', yenile: true }, 409);
   }
@@ -114,6 +125,7 @@ export const POST: APIRoute = async ({ request, locals, clientAddress: baglananA
       beklemeBitis: tarih.getTime() + (PAYTR_SURE_DK + 2) * 60_000,
     } : undefined,
     sozlesmeSurumu: SOZLESME_SURUMU,
+    rezervasyonBitis: paytr ? undefined : tarih.getTime() + k.site.havale.rezervasyonSaat * 3600_000,
     gecmis: [{ tarih: tarih.toISOString(), durum: 'odeme-bekliyor' }],
   };
 
@@ -127,6 +139,7 @@ export const POST: APIRoute = async ({ request, locals, clientAddress: baglananA
     });
   } catch (e) {
     if (e instanceof StokYetersiz) return json({ hata: 'Sepetinizdeki bir ürün için şu anda yeterli stok yok.', yenile: true }, 409);
+    if (e instanceof HavaleSiniri) return json({ hata: 'Bu telefonla ödemesi beklenen bir havale siparişiniz var. Önce onu tamamlayın ya da WhatsApp’tan yazın.' }, 429);
     if (e instanceof SiparisNumarasiDolu) return json({ hata: 'Lütfen siparişinizi tekrar gönderin.' }, 409);
     console.error('[sipariş] Kayıt tamamlanamadı:', no, (e as Error).message);
     return json({ hata: 'Sipariş kaydedilemedi. Sepetiniz korundu. Lütfen biraz sonra tekrar deneyin.' }, 503);

@@ -4,6 +4,7 @@
  */
 import { STOK_AKTIF, kodNormal, testKaydiMi, type PazaryeriSiparisi } from './pazaryeri';
 import type { Magaza, Siparis, Urun } from './sema';
+import { stokAyrilamadi } from './siparisAkisi';
 import { urunGtin } from './urunKimlik';
 
 export type HazirlikKanali = 'web' | 'trendyol' | 'hepsiburada';
@@ -71,7 +72,7 @@ export function webHazirlik(s: Siparis, m: Pick<Magaza, 'urunler'>): HazirlikKay
     anahtar: 'web:' + s.no, kanal: 'web', no: s.no, tarih: s.tarih, musteri: `${s.musteri.ad} ${s.musteri.soyad}`.trim(),
     yer: [s.teslimat.ilce, s.teslimat.il].filter(Boolean).join(' / '), asama: s.durum === 'odendi' ? 'hazirlanacak' : 'hazirlaniyor',
     kargoFirma: s.kargoFirma, kargoTakip: s.kargoTakip, kalemler: birlestir(kalemler), href: '/yonetim/siparisler/' + encodeURIComponent(s.no),
-    sorun: s.paytr?.stokEksik ? 'Ödeme alındı ama stok ayrılamadı' : undefined,
+    sorun: stokAyrilamadi(s) ? 'Ödeme alındı ama stok ayrılamadı' : undefined,
   };
 }
 

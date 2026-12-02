@@ -50,6 +50,7 @@ export async function magazaDegisikliginiBildir(onceki: Magaza, sonraki: Magaza)
 /** Adresleri bildirir. Asla hata fırlatmaz; sonucu (HTTP kodu ya da neden) döndürür. */
 export async function indexNowBildir(adresler: string[], siteUrl: string): Promise<string> {
   if (!adresler.length) return 'değişiklik yok';
+  if (ortam('DIS_SERVISLER_KAPALI') === '1') return 'dış servisler kapalı';
   if (ortam('VERCEL_ENV') !== 'production' && ortam('INDEXNOW_ZORLA') !== '1') return 'canlı ortam değil';
   try {
     const host = new URL(siteUrl).hostname;

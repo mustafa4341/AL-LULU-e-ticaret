@@ -10,6 +10,7 @@ import { bekleyenBildirimler } from '../../../lib/kanalBildirim';
 import { tyWebhookAktif, tyWebhookGuncelle, tyWebhookKur, tyWebhooklar } from '../../../lib/trendyolApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi, pazaryeriSiparisleriOku, stokHareketleriOku } from '../../../lib/pazaryeriDepo';
 import { pazaryeriSenkron } from '../../../lib/pazaryeriSenkron';
+import { stokAyrilamadi } from '../../../lib/siparisAkisi';
 import { urunGtin } from '../../../lib/urunKimlik';
 import { stokSebebi, yTarih } from '../../../lib/yonetimRapor';
 
@@ -268,7 +269,7 @@ const [web, hareketler, pySiparisler] = await Promise.all([
     if (depoHazir) hatalar.push('Stok hareketleri okunamadı.');
     return [];
   }),
-  pazaryeriSiparisleriOku().catch(() => []),
+  pazaryeriSiparisleriOku().catch(() => { hatalar.push('Pazaryeri siparişleri okunamadı; bekleyen sipariş sayıları gösterilemiyor (0 değil).'); return []; }),
 ]);
 const ayrilan = web && webAyrilanAdetleri(web, Date.now(), magaza.paytrStokIslemleri);
 const urunAdlari = new Map(urunler.map((u) => [u.id, u.kisaAd]));
@@ -302,9 +303,9 @@ const aktifGorunum: Gorunum = Astro.url.searchParams.has('ilanlar') ? 'fiyatlar'
   : (GORUNUMLER as readonly string[]).includes(hamGorunum ?? '') ? (hamGorunum as Gorunum)
   : 'genel';
 
-const webHazirlanacak = web?.filter((s) => s.durum === 'odendi' && !s.paytr?.test && !s.paytr?.stokEksik).length ?? 0;
+const webHazirlanacak = web?.filter((s) => s.durum === 'odendi' && !s.paytr?.test && !stokAyrilamadi(s)).length ?? 0;
 const webKargolanacak = web?.filter((s) => s.durum === 'hazirlaniyor' && !s.paytr?.test).length ?? 0;
-const webStokEksik = web?.filter((s) => s.paytr?.stokEksik && s.durum !== 'iptal').length ?? 0;
+const webStokEksik = web?.filter((s) => stokAyrilamadi(s) && s.durum !== 'iptal').length ?? 0;
 const pyBekleyen = (kanal: 'trendyol' | 'hepsiburada') => pySiparisler.filter((s) => s.kanal === kanal && ['onay-bekliyor', 'yeni', 'hazirlaniyor'].includes(s.durum)).length;
 const kanalIstatistik = (kanal: 'trendyol' | 'hepsiburada') => {
   const k = ayar.kanallar[kanal];
@@ -462,7 +463,7 @@ const gosterilecekEslesmeKanallari = aktifGorunum === 'trendyol' ? (['trendyol']
                     <td data-etiket="Tarih" class="y-nowrap">{zaman(h.tarih)}</td>
                     <td data-etiket="Ürün"><strong>{urunAdlari.get(h.urunId) ?? h.urunId}</strong></td>
                     <td data-etiket="Değişim" class="y-nowrap"><span class="y-chip y-chip--gri">{h.onceki} → {h.sonraki}</span></td>
-                    <td data-etiket="İşlem">{stokSebebi(h.sebep)}</td>
+                    <td data-etiket="İşlem">{stokSebebi(h.sebep)}{h.yapan && <small class="y-table-note">{h.yapan}</small>}</td>
                   </tr>
                 ))}
               </tbody>

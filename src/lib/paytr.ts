@@ -11,6 +11,7 @@ export const PAYTR_SURE_DK = 15;
 export function paytrAyari() {
   const mod = ayar('PAYTR_MOD');
   if (mod !== 'test' && mod !== 'canli') return null;
+  if (ayar('DIS_SERVISLER_KAPALI') === '1') return null; // geri yükleme/test kopyası ödeme başlatmaz
   const id = ayar('PAYTR_MERCHANT_ID');
   const key = ayar('PAYTR_MERCHANT_KEY');
   const salt = ayar('PAYTR_MERCHANT_SALT');

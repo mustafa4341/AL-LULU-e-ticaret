@@ -25,7 +25,7 @@ import {
 } from './pazaryeri';
 import { pazaryeriApiDurumu } from './pazaryeriApi';
 import { SIPARIS_DURUM_ADLARI, type Magaza, type Siparis } from './sema';
-import { iadeEdildi } from './siparisAkisi';
+import { iadeEdildi, stokAyrilamadi } from './siparisAkisi';
 import { odemeEtiketi, onayliSatis } from './yonetimRapor';
 
 export type RozetRenk = 'yesil' | 'turuncu' | 'kirmizi' | 'altin' | 'gri';
@@ -938,7 +938,7 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
               ? { durum: 'iptal', etiket: iadeMi ? 'İade tamamlandı' : 'İptal', renk: 'gri' }
               : { durum: 'onayli', etiket: odemeEtiketi(s), renk: 'yesil' };
 
-    const stokEksik = Boolean(s.paytr?.stokEksik && !iptalMi);
+    const stokEksik = Boolean(stokAyrilamadi(s) && !iptalMi);
     const stok: SiparisMerkeziKaydi['stok'] = testSiparisi
       ? { durum: 'test-izole', etiket: 'Test (stok düşmez)', renk: 'gri', eksikAdet: 0, eslesmeyenAdet: 0 }
       : stokEksik

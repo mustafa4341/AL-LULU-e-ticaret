@@ -13,7 +13,8 @@ const ortam = (ad: string): string | undefined =>
 
 export const ODEME_BAGLI = () => !!paytrAyari();
 export const SMS_BAGLI = false;
-export const epostaBagli = (): boolean => !!ortam('SMTP_HOST') && !!ortam('SMTP_PAROLA');
+/** Geri yükleme/test kopyasında (DIS_SERVISLER_KAPALI=1) müşteriye e-posta gitmez */
+export const epostaBagli = (): boolean => ortam('DIS_SERVISLER_KAPALI') !== '1' && !!ortam('SMTP_HOST') && !!ortam('SMTP_PAROLA');
 
 /**
  * Sık sorulan sorular da bağlı olmayan hizmet için söz vermez:

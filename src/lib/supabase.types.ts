@@ -25,7 +25,11 @@ export type Database = {
         Relationships: [];
       };
       stok_hareketleri: {
-        Row: { id: number; tarih: string; urun_id: string; onceki: number; sonraki: number; sebep: string };
+        Row: {
+          id: number; tarih: string; urun_id: string; onceki: number; sonraki: number; sebep: string; degisim: number | null;
+          kanal: string | null; siparis_id: string | null; paket_id: string | null; referans_id: string | null;
+          yapan: string | null; islem: string | null; ortam: string | null; olay_id: string | null; islem_no: string | null;
+        };
         Insert: { id?: never; tarih?: string; urun_id: string; onceki: number; sonraki: number; sebep?: string };
         Update: never;
         Relationships: [];
@@ -531,6 +535,8 @@ export type Database = {
       pazaryeri_senkron_kilidi_birak: { Args: { sahip: string }; Returns: undefined };
       magaza_oku: { Args: Record<string, never>; Returns: Json };
       siparis_kaydet: { Args: { s: Json }; Returns: undefined };
+      stok_islemleri_oku: { Args: { p_siparis_no: string; p_ref: string | null }; Returns: Json };
+      sema_surumu: { Args: Record<string, never>; Returns: Json };
       web_siparis_olustur: { Args: { yeni_siparis: Json; belge: Json | null }; Returns: undefined };
       siparisleri_oku: { Args: Record<string, never>; Returns: Json };
       sunucu_yetkili_mi: { Args: Record<string, never>; Returns: boolean };

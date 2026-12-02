@@ -15,8 +15,11 @@ import { DEFTER_KANAL_ADLARI, faaliyetOzeti, satisDefteri } from '../../../lib/s
  */
 const bugun = finansGunu();
 const yil = /^\d{4}$/.test(Astro.url.searchParams.get('yil') ?? '') ? Astro.url.searchParams.get('yil')! : bugun.slice(0, 4);
+const hatalar: string[] = [];
 const [finans, magaza, web, py, envanter] = await Promise.all([
-  finansOku(), magazaOku(), siparisleriOku(), pazaryeriSiparisleriOku().catch(() => []), envanterAyarlariOku().catch(() => undefined),
+  finansOku(), magazaOku(), siparisleriOku(),
+  pazaryeriSiparisleriOku().catch(() => { hatalar.push('Pazaryeri siparişleri okunamadı. KDV ve stopaj tutarları eksiktir; sayfayı yenileyin.'); return []; }),
+  envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı. Kesinti tahminleri eksik olabilir.'); return undefined; }),
 ]);
 // KDV devri yıl başından değil kayıtların başından taşınır
 const defter = satisDefteri({ webSiparisleri: web, pazaryeriSiparisleri: py, magaza, finans, envanter, son: bugun });
@@ -33,7 +36,7 @@ const AY = new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric', ti
 const ayAdi = (a: string) => AY.format(new Date(a + '-01T00:00:00Z'));
 const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
 ---
-<Yonetim baslik="Vergi Merkezi" altBaslik="KDV, stopaj ve yıllık kazanç takibi — muhasebecinize yardımcı tahmini tablo, resmi beyanname değildir." aktif="finans" genis>
+<Yonetim baslik="Vergi Merkezi" altBaslik="KDV, stopaj ve yıllık kazanç takibi — muhasebecinize yardımcı tahmini tablo, resmi beyanname değildir." aktif="finans" genis {hatalar}>
   <FinansNav aktif="vergi" />
   <p class="y-uyari">Bu sayfadaki tutarlar <strong>tahminidir</strong>. Kesin KDV ve gelir vergisi beyannamesi muhasebeciniz tarafından hazırlanır. Kesilen satış faturalarını ve alış faturalarını sisteme girdikçe tahmin gerçeğe yaklaşır.</p>
   {yillar.length > 1 && <nav class="y-sekmeler">{yillar.map((y) => <a href={'?yil=' + y} aria-current={y === yil ? 'page' : undefined}>{y}</a>)}</nav>}

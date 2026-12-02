@@ -14,6 +14,8 @@ import { MagazaSema, SiparisSema, type Magaza, type Siparis } from './sema';
 import { magazaTutarlilik } from './katalog';
 import { magazaDegisikliginiBildir } from './indexnow';
 import { arkaPlanda } from './arkaPlan';
+import { islemBasliklari } from './islemBaglami';
+import { HAVALE_STOKSUZ, iadeEdildi } from './siparisAkisi';
 
 const ortam = (ad: string): string | undefined =>
   process.env[ad] ?? (import.meta.env as Record<string, string | undefined>)[ad];
@@ -42,7 +44,14 @@ export function supabaseIstemci(): SupabaseClient<Database> | null {
   sbIstemci = createClient<Database>(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
     global: {
-      headers: sunucuAnahtari ? { 'x-sunucu-anahtari': sunucuAnahtari } : {},    },
+      headers: sunucuAnahtari ? { 'x-sunucu-anahtari': sunucuAnahtari } : {},
+      // İşlemi başlatan (panel/zamanlayıcı/webhook) stok defterine yazılsın diye her istekte başlık eklenir
+      fetch: (girdi, secenek) => {
+        const basliklar = new Headers(secenek?.headers);
+        for (const [k, v] of Object.entries(islemBasliklari())) basliklar.set(k, v);
+        return fetch(girdi, { ...secenek, headers: basliklar });
+      },
+    },
   });
   return sbIstemci;
 }
@@ -157,8 +166,8 @@ async function magazaOkuIc(kayitIcin: boolean): Promise<Magaza> {
       sakla({ mtime: 0, zaman: Date.now(), veri });
       return veri;
     }
-    if (!error && data === null) {
-      // Veritabanı henüz boşsa yerel magaza.json ile ilk kurulumu yap
+    if (!error && data === null && ortam('ILK_KURULUM') === '1') {
+      // İlk kurulum açık ve kontrollü bir işlemdir (ILK_KURULUM=1): boş dönen bir okuma canlı mağazayı eski yerel dosyayla yeniden kurmaz (QA02-003)
       const yerel = MagazaSema.parse(JSON.parse(await fs.readFile(MAGAZA, 'utf8')));
       const { data: kaydedilen, error: kayitHata } = await sb.rpc('magaza_kaydet', { yeni_magaza: yerel });
       if (!kayitHata && kaydedilen) {
@@ -171,6 +180,7 @@ async function magazaOkuIc(kayitIcin: boolean): Promise<Magaza> {
     bulutOkumaHatasi = true;
     if (kayitIcin) throw new Error('Mağaza veritabanına erişilemiyor. Lütfen tekrar deneyin.');
     if (error) console.error('[Supabase] magaza_oku hatası, yerel yedeğe dönülüyor:', error.message);
+    else if (data === null) console.error('[Supabase] mağaza kaydı boş. İlk kurulum için ILK_KURULUM=1 gerekir; yerel dosya veritabanına yazılmadı.');
   }
 
   const st = await fs.stat(MAGAZA);
@@ -231,7 +241,11 @@ async function magazaYaz(degistir: (m: Magaza) => void, sebep?: string): Promise
 }
 
 /* ---------------- Stok hareketleri ve stok uyarıları ---------------- */
-export interface StokHareketi { tarih: string; urunId: string; onceki: number; sonraki: number; sebep: string }
+export interface StokHareketi {
+  tarih: string; urunId: string; onceki: number; sonraki: number; sebep: string;
+  /** Denetim izi (bilinmiyorsa yok): hareketin kanalı, siparişi, işlemi başlatan ve işlem türü */
+  kanal?: string; siparisNo?: string; yapan?: string; islem?: string;
+}
 export const YEREL_STOK_DEFTERI = path.join(KOK, 'stok-hareketleri.json');
 
 /**
@@ -318,8 +332,9 @@ async function siparisleriOkuIc(kayitIcin: boolean): Promise<Siparis[]> {
       sakla({ mtime: 0, zaman: Date.now(), veri });
       return veri;
     }
-    if (error) console.error('[Supabase] siparisleri_oku hatası, yerel yedeğe dönülüyor:', error.message);
-    if (kayitIcin) throw new Error('Sipariş veritabanına erişilemiyor. Lütfen tekrar deneyin.');
+    if (error) console.error('[Supabase] siparisleri_oku hatası:', error.message);
+    // Okunamayan sipariş listesi "sipariş yok" değildir (QA02-003): sunucuda boş liste yerine hata; yalnız geliştirme bilgisayarında yerel kopya
+    if (kayitIcin || process.env.VERCEL) throw new Error('Sipariş veritabanına erişilemiyor. Lütfen tekrar deneyin.');
   }
 
   let st;
@@ -337,16 +352,21 @@ export function siparisEkle(s: Siparis): Promise<Siparis> {
   return siparisVeSozlesmeEkle(s);
 }
 
-function urunAdetleri(s: Siparis): Map<string, number> {
+/** `iadeDusul`: kısmi iadede daha önce işlenmiş adet (stoğa dönmüş ya da hasarlı) ikinci kez geri eklenmesin (QA02 EK-04) */
+function urunAdetleri(s: Siparis, iadeDusul = false): Map<string, number> {
   const adetler = new Map<string, number>();
   for (const k of s.kalemler) {
-    const parcalar = k.parcalar.length || k.tip === 'set' ? k.parcalar : [{ urunId: k.id, adet: 1 }];
-    for (const p of parcalar) adetler.set(p.urunId, (adetler.get(p.urunId) ?? 0) + p.adet * k.adet);
+    const kalan = k.adet - (iadeDusul ? Math.min(k.adet, k.iadeAdet ?? 0) : 0);
+    if (kalan <= 0) continue;
+    for (const p of kalemParcalari(k)) adetler.set(p.urunId, (adetler.get(p.urunId) ?? 0) + p.adet * kalan);
   }
   return adetler;
 }
+const kalemParcalari = (k: Siparis['kalemler'][number]) => k.parcalar.length || k.tip === 'set' ? k.parcalar : [{ urunId: k.id, adet: 1 }];
 
 export class StokYetersiz extends Error {}
+/** Aynı telefonla açık havale siparişi sınırı (veritabanı PT429) */
+export class HavaleSiniri extends Error {}
 export class SiparisNumarasiDolu extends Error {}
 
 export function webAyrilanAdetleri(
@@ -357,6 +377,11 @@ export function webAyrilanAdetleri(
   const islenenler = new Set(paytrStokIslemleri);
   for (const s of liste) {
     const p = s.paytr;
+    // Havale/EFT: süresi dolmamış rezervasyon kartlı ödeme gibi stok ayırır (QA02-009)
+    if (!p && s.no !== haricNo && s.durum === 'odeme-bekliyor' && (s.rezervasyonBitis ?? 0) > simdi) {
+      for (const [id, adet] of urunAdetleri(s)) ayrilan.set(id, (ayrilan.get(id) ?? 0) + adet);
+      continue;
+    }
     if (!p || s.no === haricNo || s.durum !== 'odeme-bekliyor' || (p.test && !testDahil) ||
         p.sonuc !== 'bekliyor' || p.beklemeBitis <= simdi || islenenler.has(p.ref)) continue;
     for (const [id, adet] of urunAdetleri(s)) ayrilan.set(id, (ayrilan.get(id) ?? 0) + adet);
@@ -379,8 +404,10 @@ export function siparisVeSozlesmeEkle(s: Siparis, belge?: SozlesmeKaydi): Promis
     if (sb) {
       const { error } = await sb.rpc('web_siparis_olustur', { yeni_siparis: yeni, belge: belge ? { ...belge } : null });
       // Veritabanı güncellemesi (20261119151000) henüz uygulanmadıysa sipariş almayı durdurma: eski yol
-      if (error?.code === 'PGRST202') return eskiSiparisKaydi(sb, yeni, liste, belge);
+      // (havale siparişi eski yolda rezervasyonsuz kalacağı için yalnız kartlı siparişte)
+      if (error?.code === 'PGRST202' && yeni.paytr) return eskiSiparisKaydi(sb, yeni, liste, belge);
       if (error?.code === 'PT422') throw new StokYetersiz();
+      if (error?.code === 'PT429') throw new HavaleSiniri();
       if (error?.code === '23505') throw new SiparisNumarasiDolu();
       if (error) throw new Error(`Supabase sipariş kayıt hatası (${error.code}): ${error.message}`);
       magazaOnbellegiSil();
@@ -396,6 +423,11 @@ export function siparisVeSozlesmeEkle(s: Siparis, belge?: SozlesmeKaydi): Promis
     for (const [id, adet] of urunAdetleri(yeni)) {
       const u = m.urunler.find((x) => x.id === id);
       if (!u || u.durum !== 'yayinda' || u.stok - (ayrilan.get(id) ?? 0) < adet) throw new StokYetersiz();
+    }
+    if (!yeni.paytr) {
+      if (!yeni.rezervasyonBitis || yeni.rezervasyonBitis <= Date.now()) throw new StokYetersiz();
+      const acik = liste.filter((x) => !x.paytr && x.durum === 'odeme-bekliyor' && (x.rezervasyonBitis ?? 0) > Date.now() && x.musteri.tel === yeni.musteri.tel).length;
+      if (acik >= m.site.havale.telefonBasinaAcik) throw new HavaleSiniri();
     }
     if (belge) await atomikYaz(sozlesmeDosyasi(s.no), JSON.stringify(belge));
     await siparisListesiYaz([yeni, ...liste]);
@@ -443,6 +475,21 @@ async function siparisListesiYaz(liste: Siparis[]): Promise<void> {
   siparisOnbellegiSil();
 }
 
+/**
+ * Siparişin daha önce uygulanmış stok işlem anahtarları. Yeni veritabanında ayrı, kalıcı tablodadır (stok_islem_defteri);
+ * tablo henüz kurulmadıysa mağaza kaydındaki eski liste kullanılır. Bu liste yalnız hızlı denetimdir: kesin tekillik kayıt anında
+ * veritabanındaki benzersiz anahtarla sağlanır.
+ */
+async function stokIslemleri(no: string, ref: string | undefined, m: Magaza | undefined): Promise<string[]> {
+  const sb = supabaseIstemci();
+  if (sb) {
+    const { data, error } = await sb.rpc('stok_islemleri_oku', { p_siparis_no: no, p_ref: ref ?? null });
+    if (!error && Array.isArray(data)) return [...data.map(String), ...(m?.paytrStokIslemleri ?? [])];
+    if (error && error.code !== 'PGRST202') throw new Error('Stok işlem kayıtları okunamadı. Lütfen tekrar deneyin.');
+  }
+  return m?.paytrStokIslemleri ?? [];
+}
+
 export function paytrSonuclandir(bildirim: NonNullable<ReturnType<typeof import('./paytr').paytrBildirimDogrula>>) {
   return sirala(async () => {
     siparisOnbellegiSil();
@@ -468,8 +515,9 @@ export function paytrSonuclandir(bildirim: NonNullable<ReturnType<typeof import(
     let ayrilan = new Map<string, number>();
     // Stok ve işlem işareti aynı mağaza kaydında yazılır; tekrar gelen bildirim stoğu ikinci kez düşmez.
     // Kontrol, yazılacak güncel kopyanın içinde yapılır (eski önbellek/yerel kopyaya güvenilmez).
+    let islenmis: string[] = [];
     const stokDus = (magaza: Magaza) => {
-      if (magaza.paytrStokIslemleri?.includes(ref)) return;
+      if (islenmis.includes(ref) || magaza.paytrStokIslemleri?.includes(ref)) return;
       for (const [id, adet] of adetler) {
         const u = magaza.urunler.find((x) => x.id === id);
         if (!u || u.stok - (ayrilan.get(id) ?? 0) < adet) throw new StokYetersiz();
@@ -490,8 +538,9 @@ export function paytrSonuclandir(bildirim: NonNullable<ReturnType<typeof import(
     if (stokDusulecek) {
       magazaOnbellegiSil();
       m = await magazaOku(true);
+      islenmis = await stokIslemleri(s.no, ref, m);
       ayrilan = webAyrilanAdetleri(await siparisleriOku(true), Date.now(), m.paytrStokIslemleri, s.no);
-      if (!m.paytrStokIslemleri?.includes(ref)) {
+      if (!islenmis.includes(ref)) {
         try { aday = magazaAdayi(m, stokDus); } catch (e) {
           if (!(e instanceof StokYetersiz)) throw e;
           p.stokEksik = true;
@@ -549,26 +598,37 @@ export function siparisGuncelle(
     const m = panelIslemi ? await magazaOku(true) : undefined;
     // Paneldeki stok hareketleri "panel:<no>:-1" / "panel:<no>:1" (ikincisinden itibaren "#2", "#3"…) olarak işaretlenir.
     const panelOnek = 'panel:' + no + ':';
-    const hareketSayisi = (isaret: -1 | 1) => (m?.paytrStokIslemleri ?? [])
+    const islenmis = panelIslemi ? await stokIslemleri(no, s.paytr?.ref, m) : [];
+    const hareketSayisi = (isaret: -1 | 1) => islenmis
       .filter((x) => x === panelOnek + isaret || x.startsWith(panelOnek + isaret + '#')).length;
     if (hareketSayisi(-1) > hareketSayisi(1) && s.durum === 'odeme-bekliyor') s.stokDusuldu = true;
-    const stokIsareti = degistir(s);
+    let stokIsareti = degistir(s);
+    // Havale onayı: rezervasyon dolmuş ve stok bu arada bitmişse ödeme kaybolmaz; sipariş "ödendi" olur, stok müdahale görevi açılır (QA02-009)
+    if (stokIsareti === -1 && !s.paytr && onceki.durum === 'odeme-bekliyor' && s.durum === 'odendi' && m) {
+      const ayri = webAyrilanAdetleri(liste, Date.now(), m.paytrStokIslemleri, no);
+      const yetersiz = [...urunAdetleri(s)].some(([id, adet]) => { const u = m.urunler.find((x) => x.id === id); return !u || u.stok - (ayri.get(id) ?? 0) < adet; });
+      if (yetersiz) {
+        stokIsareti = 0;
+        s.stokDusuldu = false;
+        s.gecmis.push({ tarih: new Date().toISOString(), durum: s.durum, islem: HAVALE_STOKSUZ, not: 'Ödeme onaylandı fakat stok kalmadığı için ayrılamadı. Stoğu tamamlayın ya da geri ödeme yapıp iptal edin.' });
+      }
+    }
     const dogrulanmis = SiparisSema.parse(s);
     // Aynı yöndeki ikinci gerçek hareket (ör. iade sonrası yeniden düşüm) yeni anahtar alır; eskiden aynı anahtar yeniden
     // kullanıldığı için stok ikinci kez değişmiyordu (denetim AUD-018). Aynı isteğin tekrarı yine aynı anahtarı üretir
     // ve atlanır (stokUygula), sipariş kaydı da eşzamanlılık kontrolüne (eski_siparis) takılır.
     const oncekiAyniYon = stokIsareti ? hareketSayisi(stokIsareti) : 0;
     const islem = stokIsareti ? panelOnek + stokIsareti + (oncekiAyniYon ? '#' + (oncekiAyniYon + 1) : '') : '';
-    const stokDegisti = Boolean(stokIsareti && !m?.paytrStokIslemleri?.includes(islem));
+    const stokDegisti = Boolean(stokIsareti && !islenmis.includes(islem));
     const ayrilan = stokIsareti === -1
       ? webAyrilanAdetleri(await siparisleriOku(true), Date.now(), m?.paytrStokIslemleri, no)
       : undefined;
     const stokUygula = (magaza: Magaza) => {
-      if (!stokIsareti || magaza.paytrStokIslemleri?.includes(islem)) return;
+      if (!stokIsareti || islenmis.includes(islem) || magaza.paytrStokIslemleri?.includes(islem)) return;
       if (dogrulanmis.kalemler.some((k) => k.tip === 'set' && !k.parcalar.length)) {
         throw new Error('Eski set siparişinin ürün dökümü eksik. Stok hareketi güvenle hesaplanamadı.');
       }
-      for (const [id, adet] of urunAdetleri(dogrulanmis)) {
+      for (const [id, adet] of urunAdetleri(dogrulanmis, stokIsareti === 1)) {
         const u = magaza.urunler.find((u) => u.id === id);
         if (!u) throw new Error('Siparişteki bir ürün katalogda bulunamadı.');
         if (stokIsareti < 0 && u.stok - (ayrilan?.get(id) ?? 0) < adet) throw new Error(u.kisaAd + ' için stok yetersiz.');
@@ -603,6 +663,70 @@ export function siparisGuncelle(
   });
 }
 
+export type WebKalemIadesi = {
+  no: string; kalem: number; iadeId: string; adet: number; karar: 'satilabilir' | 'hasarli';
+  paraIadesi?: number; paraDurumu?: 'bekliyor' | 'yapildi'; not?: string; yapan?: string;
+};
+/**
+ * Web siparişinde kalem bazlı kısmi iade (QA02 EK-04 / A2-222). Sipariş bütünüyle iade edilmiş olmaz; satış kaydı değişmez.
+ * Fiziksel ürün (stoğa dönen adet) ile müşteriye dönen para ayrı kaydedilir. Aynı `iadeId` ikinci kez gelirse hareket oluşmaz:
+ * hem siparişte hem stok işlem defterinde tekildir. Hasarlı ürün satılabilir stoğa girmez.
+ */
+export function webKalemIadesi(g: WebKalemIadesi): Promise<Siparis> {
+  if (!/^[0-9a-f-]{36}$/.test(g.iadeId)) throw new DogrulamaHatasi(['Sayfayı yenileyip işlemi tekrar deneyin.']);
+  return sirala(async () => {
+    siparisOnbellegiSil();
+    magazaOnbellegiSil();
+    const liste = structuredClone(await siparisleriOku(true));
+    const s = liste.find((x) => x.no === g.no);
+    const k = s?.kalemler[g.kalem];
+    if (!s || !k) throw new DogrulamaHatasi(['Sipariş kalemi bulunamadı.']);
+    if (k.iadeler?.some((x) => x.id === g.iadeId)) return s;
+    if (!['kargoda', 'teslim-edildi'].includes(s.durum) || s.paytr?.test || iadeEdildi(s)) throw new DogrulamaHatasi(['Kısmi iade yalnız gönderilmiş, tamamı iade edilmemiş siparişte kaydedilir.']);
+    const kalan = k.adet - (k.iadeAdet ?? 0);
+    if (!Number.isInteger(g.adet) || g.adet < 1 || g.adet > kalan) throw new DogrulamaHatasi([`En fazla ${kalan} adet iade alınabilir.`]);
+    const kalemKurus = Math.round(k.toplam * 100);
+    const oncekiPara = (k.iadeler ?? []).reduce((t, x) => t + (x.paraIadesi ?? 0), 0);
+    if (g.paraIadesi !== undefined && (g.paraIadesi < 0 || oncekiPara + g.paraIadesi > kalemKurus)) throw new DogrulamaHatasi(['Geri ödenen tutar, kalemin ödenen tutarını aşamaz.']);
+    const onceki = structuredClone(s);
+    const tarih = new Date().toISOString();
+    k.iadeler = [...(k.iadeler ?? []), {
+      id: g.iadeId, tarih, adet: g.adet, karar: g.karar, paraDurumu: g.paraDurumu ?? 'bekliyor',
+      ...(g.paraIadesi !== undefined ? { paraIadesi: g.paraIadesi } : {}), ...(g.not ? { not: g.not.slice(0, 300) } : {}), ...(g.yapan ? { yapan: g.yapan.slice(0, 60) } : {}),
+    }];
+    k.iadeAdet = (k.iadeAdet ?? 0) + g.adet;
+    k.iadeTarihi = tarih;
+    s.gecmis.push({ tarih, durum: s.durum, islem: 'kismi-iade', not: `${k.ad}: ${g.adet}/${k.adet} adet kısmi iade ${g.karar === 'satilabilir' ? 'stoğa alındı' : 'satılamaz ayrıldı'}` });
+    const dogrulanmis = SiparisSema.parse(s);
+    const islem = `iade:${g.no}:${g.iadeId}`;
+    const stokEkle = g.karar === 'satilabilir' && s.stokDusuldu;
+    const stokUygula = (magaza: Magaza) => {
+      for (const p of kalemParcalari(k)) {
+        const u = magaza.urunler.find((x) => x.id === p.urunId);
+        if (!u) throw new DogrulamaHatasi(['İade edilen ürün katalogda bulunamadı; stok artırılamadı.']);
+        u.stok += p.adet * g.adet;
+      }
+      (magaza.paytrStokIslemleri ??= []).push(islem);
+    };
+    const sb = supabaseIstemci();
+    if (sb) {
+      const m = await magazaOku(true);
+      const aday = stokEkle ? magazaAdayi(m, stokUygula) : undefined;
+      const { data, error } = await sb.rpc('panel_siparis_kaydet', { yeni_siparis: dogrulanmis, eski_siparis: onceki, yeni_magaza: aday ?? null, beklenen_surum: m.surum });
+      if (cakismaHatasi(error)) throw new DogrulamaHatasi(['Sipariş veya stok bu sırada güncellendi. Sayfayı yenileyip tekrar deneyin.']);
+      if (error) throw new Error('İade kaydı tamamlanamadı.');
+      if (aday) await magazaYansit(data ? MagazaSema.parse(data) : aday);
+      siparisOnbellegiSil();
+      await siparisListesiYaz(liste).catch(() => undefined);
+      return dogrulanmis;
+    }
+    if (process.env.VERCEL) throw new Error('Sipariş veritabanı yapılandırılmadı.');
+    if (stokEkle) await magazaYaz(stokUygula, `Web siparişi ${g.no} · kısmi iade`);
+    await siparisListesiYaz(liste);
+    return dogrulanmis;
+  });
+}
+
 /*
  * Son `gun` günde satılan adetler (ödeme bekleyen ve iptal edilenler hariç) — vitrindeki "çok satan" rozeti için.
  * Her vitrin isteğinde çağrılır: önce yalnız ürün adetlerini döndüren veritabanı fonksiyonu (satis_adetleri, müşteri bilgisi
@@ -619,7 +743,11 @@ export async function satisAdetleri(gun = 30): Promise<Map<string, number>> {
     if (!error && data && typeof data === 'object' && !Array.isArray(data)) {
       return sakla(new Map(Object.entries(data as Record<string, unknown>).filter(([, v]) => Number.isFinite(Number(v))).map(([id, v]) => [id, Number(v)])));
     }
-    if (error && error.code !== 'PGRST202') console.error('[Supabase] satis_adetleri hatası, siparişlerden hesaplanıyor:', error.message);
+    if (error && error.code !== 'PGRST202') {
+      // Rozet hesabı vitrini durdurmasın: son bilinen değer (yoksa boş) kullanılır
+      console.error('[Supabase] satis_adetleri hatası:', error.message);
+      return satisOnbellek?.veri ?? new Map();
+    }
   }
   const sinir = Date.now() - gun * 864e5;
   const m = new Map<string, number>();

@@ -5,7 +5,7 @@
  */
 import { KANALLAR, STOK_AKTIF, kalemIadeBekliyor, type PazaryeriSiparisi, type PyDurum } from './pazaryeri';
 import type { FaturaKaydi } from './finans';
-import { iadeEdildi } from './siparisAkisi';
+import { iadeEdildi, stokAyrilamadi } from './siparisAkisi';
 import type { Siparis, SiparisDurumu } from './sema';
 
 export type AdimDurumu = 'tamam' | 'simdi' | 'bekliyor' | 'sorun' | 'atlandi';
@@ -140,7 +140,7 @@ export function webYolculugu(s: Siparis, fatura: FaturaKaydi | undefined, fatura
       : { ad: 'Ödeme onaylandı', durum: 'bekliyor', aciklama: s.paytr ? 'PayTR sonucu bekleniyor.' : 'Banka hesabını kontrol edip ödemeyi onaylayın.' },
     s.stokDusuldu
       ? { ad: 'Stok ayrıldı', durum: 'tamam', tarih: ilk('odendi'), aciklama: 'Ortak stoktan düştü; Trendyol/Hepsiburada stoğuna 5 dk içinde yansır.' }
-      : s.paytr?.stokEksik ? { ad: 'Stok ayrıldı', durum: 'sorun', aciklama: 'Ödeme alındı ama stok ayrılamadı.' }
+      : stokAyrilamadi(s) ? { ad: 'Stok ayrıldı', durum: 'sorun', aciklama: 'Ödeme alındı ama stok ayrılamadı.' }
       : { ad: 'Stok ayrıldı', durum: 'bekliyor', aciklama: 'Ödeme onaylanınca otomatik ayrılır.' },
     gecti('hazirlaniyor')
       ? { ad: 'Hazırlanıyor', durum: 'tamam', tarih: ilk('hazirlaniyor') }

@@ -1,9 +1,11 @@
 /**
  * Aylık veri yedeği (panel: Genel Bakış > "Veri yedeği indir").
  * Tek ZIP: siparişler (JSON + Excel'de açılan CSV), mağaza (ürünler, setler, ayarlar),
- * onaylanan sözleşmeler, finans kayıtları, yüklenen fatura ve fiş dosyaları (sığdığı kadar). Ürün fotoğrafları dahil değildir.
+ * onaylanan sözleşmeler, finans kayıtları, stok hareketleri, e-posta kayıtları, yüklenen fatura ve fiş dosyaları (sığdığı kadar).
+ * Ürün fotoğrafları dahil değildir. Bu dosya okunabilir bir ARŞİVDİR; sistemi bütünüyle geri kuran araç scripts/tam-yedek.mjs'dir (QA02-007).
  * Son yedek tarihi Supabase medya_dosyalari'nda "_yedek/son.json" olarak tutulur.
  */
+import { createHash } from 'node:crypto';
 import { magazaOku, siparisleriOku, sozlesmeOku, supabaseIstemci, type SozlesmeKaydi } from './depo';
 import { ARSIV_SINIRI, ekDosyasiOku, ekUzantisi, finansOku } from './finansDepo';
 import { csvOlustur, zipOlustur } from './finansArsiv';
@@ -50,6 +52,19 @@ async function tumSozlesmeler(nolar: string[]): Promise<SozlesmeKaydi[]> {
   return sonuc;
 }
 
+/** Denetim tabloları sayfa sayfa okunur; okunamazsa yedek "tam" sayılmaz */
+async function denetimTablosu(tablo: 'stok_hareketleri' | 'eposta_kayitlari', sirala: string): Promise<{ satirlar: unknown[]; hata?: string }> {
+  const sb = supabaseIstemci();
+  if (!sb) return { satirlar: [], hata: 'yerel dosya modunda tutulmaz' };
+  const satirlar: unknown[] = [];
+  for (let bas = 0; ; bas += 1000) {
+    const { data, error } = await sb.from(tablo).select('*').order(sirala).range(bas, bas + 999);
+    if (error) return { satirlar, hata: error.message };
+    satirlar.push(...(data ?? []));
+    if (!data || data.length < 1000) return { satirlar };
+  }
+}
+
 const json = (v: unknown) => Buffer.from(JSON.stringify(v, null, 2), 'utf8');
 const saat = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul' });
 
@@ -58,7 +73,9 @@ export async function yedekOlustur(): Promise<{ ad: string; veri: Buffer }> {
   const [magaza, siparisler, finans, yorumlar, pazaryeri, envanter] = await Promise.all([
     magazaOku(true), siparisleriOku(true), finansOku(), tumYorumlar(), pazaryeriSiparisleriOku(), envanterAyarlariOku(),
   ]);
-  const sozlesmeler = await tumSozlesmeler(siparisler.map((s) => s.no));
+  const [sozlesmeler, stokHareketleri, epostalar] = await Promise.all([
+    tumSozlesmeler(siparisler.map((s) => s.no)), denetimTablosu('stok_hareketleri', 'id'), denetimTablosu('eposta_kayitlari', 'anahtar'),
+  ]);
   const simdi = new Date();
   const gun = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul' }).format(simdi);
 
@@ -91,6 +108,27 @@ export async function yedekOlustur(): Promise<{ ad: string; veri: Buffer }> {
     ekBoyutu += veri.length;
   }
 
+  const eksikler = [
+    ...disarida.map((x) => ({ tur: 'dosya', ad: x })),
+    ...(stokHareketleri.hata ? [{ tur: 'tablo', ad: 'stok_hareketleri: ' + stokHareketleri.hata }] : []),
+    ...(epostalar.hata ? [{ tur: 'tablo', ad: 'eposta_kayitlari: ' + epostalar.hata }] : []),
+  ];
+  const parcalar = {
+    'siparisler.json': json(siparisler), 'magaza.json': json(magaza), 'sozlesmeler.json': json(sozlesmeler), 'finans.json': json(finans),
+    'yorumlar.json': json(yorumlar), 'pazaryeri.json': json(pazaryeri), 'envanter.json': json(envanter),
+    'stok-hareketleri.json': json(stokHareketleri.satirlar), 'eposta-kayitlari.json': json(epostalar.satirlar),
+  };
+  const manifest = {
+    tur: 'allulu-panel-arsivi', surum: 2, tarih: simdi.toISOString(), tam: eksikler.length === 0, eksikler,
+    sayilar: {
+      siparis: siparisler.length, pazaryeriSiparis: pazaryeri.length, urun: magaza.urunler.length, sozlesme: sozlesmeler.length,
+      stokHareketi: stokHareketleri.satirlar.length, eposta: epostalar.satirlar.length, yorum: yorumlar.length, ekDosya: ekler.length,
+    },
+    dosyalar: [...Object.entries(parcalar).map(([ad, veri]) => ({ ad, boyut: veri.length, sha256: createHash('sha256').update(veri).digest('hex') })),
+      ...ekler.map((e) => ({ ad: e.ad, boyut: e.veri.length, sha256: createHash('sha256').update(e.veri).digest('hex') }))],
+    not: 'Ürün fotoğrafları bu arşivde yoktur. Sistemi geri kurmak için scripts/tam-yedek.mjs çıktısı kullanılır.',
+  };
+
   const okubeni = [
     `Al Lulu Home veri yedeği — ${saat.format(simdi)}`,
     '',
@@ -102,9 +140,13 @@ export async function yedekOlustur(): Promise<{ ad: string; veri: Buffer }> {
     'yorumlar.json         Müşteri değerlendirmeleri',
     'pazaryeri.json        Trendyol ve Hepsiburada siparişleri ve stok ayrımları',
     'envanter.json         Kanal başlangıçları, ilan eşleştirmeleri ve senkron kayıtları',
+    'stok-hareketleri.json Stok giriş/çıkış defteri',
+    'eposta-kayitlari.json Gönderilen e-postaların kaydı',
+    'manifest.json         Dosya listesi, özetleri (SHA-256) ve eksikler',
     '',
     'faturalar/            Yüklenen resmî satış faturaları (PDF/fotoğraf)',
     'gider-fisleri/        Giderlere eklenen fiş ve faturalar',
+    ...(eksikler.length ? ['', 'DİKKAT: BU ARŞİV EKSİK. Eksikler:', ...eksikler.map((x) => '  - ' + x.ad)] : []),
     ...(disarida.length ? [
       '',
       `Boyut sınırı nedeniyle bu yedeğe sığmayan ${disarida.length} dosya var. Bunları Finans > Raporlar > "Muhasebeci arşivi (ZIP)"`,
@@ -119,13 +161,8 @@ export async function yedekOlustur(): Promise<{ ad: string; veri: Buffer }> {
   const veri = zipOlustur([
     { ad: 'OKUBENI.txt', veri: Buffer.from('﻿' + okubeni, 'utf8') },
     { ad: 'siparisler.csv', veri: csvOlustur(tablo) },
-    { ad: 'siparisler.json', veri: json(siparisler) },
-    { ad: 'magaza.json', veri: json(magaza) },
-    { ad: 'sozlesmeler.json', veri: json(sozlesmeler) },
-    { ad: 'finans.json', veri: json(finans) },
-    { ad: 'yorumlar.json', veri: json(yorumlar) },
-    { ad: 'pazaryeri.json', veri: json(pazaryeri) },
-    { ad: 'envanter.json', veri: json(envanter) },
+    { ad: 'manifest.json', veri: json(manifest) },
+    ...Object.entries(parcalar).map(([ad, veri]) => ({ ad, veri })),
     ...ekler,
   ], true);
   await sonYedekKaydet(simdi.toISOString());

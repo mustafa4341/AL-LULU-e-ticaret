@@ -8,14 +8,16 @@ import { webYolculugu } from '../../../lib/siparisAdimlari';
 import Ikon from '../../../components/Ikon.astro';
 import { finansOku } from '../../../lib/finansDepo';
 import Yonetim from '../../../layouts/Yonetim.astro';
-import { magazaOku, siparisleriOku } from '../../../lib/depo';
+import { magazaOku, siparisleriOku, webKalemIadesi } from '../../../lib/depo';
 import { formatTL } from '../../../lib/fiyat';
+import { kurusOku } from '../../../lib/pazaryeri';
 import { evet, istegeBagli, metin } from '../../../lib/form';
 import { yonetimGeriAdresi } from '../../../lib/istek';
 import { kargoFirmalari, siparisKargoBaglantisi } from '../../../lib/kargoTakip';
 import { siparisDurumGuncelle } from '../../../lib/urunIslem';
 import { BELGE_TURLERI, belgeGecerli } from '../../../lib/finans';
-import { gonderildi, IADE_ISLEMI, iadeEdildi, iptalEdilebilir } from '../../../lib/siparisAkisi';
+import { gonderildi, havaleRezervasyonu, IADE_ISLEMI, iadeEdildi, iptalEdilebilir, stokAyrilamadi } from '../../../lib/siparisAkisi';
+import { randomUUID } from 'node:crypto';
 import { odemeEtiketi, yTarih } from '../../../lib/yonetimRapor';
 import { SIPARIS_DURUM_ADLARI, type Siparis } from '../../../lib/sema';
 import { EPOSTA_TUR_ADLARI, epostaKayitlari, epostaYenidenGonder } from '../../../lib/bildirim';
@@ -38,6 +40,18 @@ if (Astro.request.method === 'POST') {
       if (r === 'hata') throw new Error('E-posta gönderilemedi. Ayrıntı aşağıdaki E-postalar bölümünde.');
       if (r === 'kapali') throw new Error('E-posta gönderimi kapalı (SMTP ayarları eksik).');
       return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, varsayilanAdres, { tur: 'ok', mesaj: 'E-posta gönderildi.' }, '#epostalar'), 303);
+    }
+    if (metin(f, 'eylem') === 'kismi-iade') {
+      const karar = metin(f, 'karar');
+      if (!evet(f, 'iadeOnay') || (karar !== 'satilabilir' && karar !== 'hasarli')) throw new Error('Ürün depoya geldiğinde kontrol sonucunu seçip onaylayın.');
+      const paraHam = metin(f, 'paraIadesi');
+      const para = paraHam ? kurusOku(paraHam) : undefined;
+      if (paraHam && para === undefined) throw new Error('Geri ödenen tutarı TL olarak girin (ör. 1.299,90).');
+      await webKalemIadesi({
+        no, kalem: Number(metin(f, 'kalem')), iadeId: metin(f, 'iadeId'), adet: Number(metin(f, 'adet')), karar, yapan: 'panel',
+        paraIadesi: para, paraDurumu: evet(f, 'paraYapildi') ? 'yapildi' : 'bekliyor', not: istegeBagli(f, 'not'),
+      });
+      return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, varsayilanAdres, { tur: 'ok', mesaj: 'Kısmi iade kaydedildi. Satış kaydı değişmedi; iade bugünün hareketi olarak deftere yazıldı.' }, '#urunler'), 303);
     }
     const sonuc = await siparisDurumGuncelle({
       no, eylem: metin(f, 'eylem'), durum: metin(f, 'durum'),
@@ -115,7 +129,10 @@ const belgeRenk = hataliBelge ? 'kirmizi' : gecerliBelgeler.length ? 'yesil' : o
 
 /* Çelişkili durum uyarıları */
 const uyarilar: string[] = [];
-if (s.paytr?.stokEksik && !iptal) uyarilar.push('Ödeme alındı. Gönderime geçmek için stoğu ayırın veya geri ödemeyi doğrulayıp siparişi iptal edin.');
+if (stokAyrilamadi(s) && !iptal) uyarilar.push('Ödeme alındı. Gönderime geçmek için stoğu ayırın veya geri ödemeyi doğrulayıp siparişi iptal edin.');
+const rezervasyon = havaleRezervasyonu(s);
+if (rezervasyon === 'acik') uyarilar.push('Havale/EFT bekleniyor. Stok ' + yTarih.format(new Date(s.rezervasyonBitis!)) + ' tarihine kadar ayrıldı; süre dolunca kendiliğinden serbest kalır.');
+if (rezervasyon === 'doldu') uyarilar.push('Havale/EFT stok rezervasyonunun süresi doldu (' + yTarih.format(new Date(s.rezervasyonBitis!)) + '). Ürün başka müşteriye satılabilir. Ödeme gelirse yine onaylayabilirsiniz; stok yoksa müdahale görevi açılır.');
 if (iptal && s.kargoTakip) uyarilar.push('Bu sipariş iptal edildi ancak kayıtlı bir kargo takip numarası var (' + s.kargoTakip + '). Gönderiyi kargo firmasından durdurun.');
 if (iptal && gecerliBelgeler.some((b) => b.tur !== 'iade')) uyarilar.push('İptal edilen siparişin geçerli belgeleri var. Muhasebe kaydında iptal olarak dikkate alın.');
 if (s.paytr && s.paytr.sonuc === 'bekliyor' && Date.now() - Date.parse(s.tarih) > 60 * 60_000) uyarilar.push('Bir saattir ödeme sonucu gelmedi. PayTR Mağaza Paneli’nden işlemi kontrol edin.');
@@ -182,7 +199,7 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
       <SiparisAdimlari {yolculuk} />
     </details>
 
-    {s.paytr?.stokEksik && !s.paytr.test && s.durum === 'odendi' ? (
+    {stokAyrilamadi(s) && !s.paytr?.test && s.durum === 'odendi' ? (
       <div class="y-siparis-sonraki y-sonraki--stok-uyari">
         <div>
           <strong><PIkon ad="uyari" boyut={18} /> Sıradaki işlem: Önce stoğu ayırın</strong>
@@ -255,7 +272,7 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
     </section>
     <section class="y-kart" id="urunler">
       <h2><PIkon ad="kutu" /> Ürünler ve Tutar</h2>
-      <ul class="y-siparis-kalem-liste y-siparis-kalem-liste--gorselli">{s.kalemler.map((k) => {
+      <ul class="y-siparis-kalem-liste y-siparis-kalem-liste--gorselli">{s.kalemler.map((k, i) => {
         const gorsel = kalemGorseli(k);
         return <li>
           {gorsel ? <img class="y-kalem-gorsel" src={gorsel} alt="" width="56" height="56" loading="lazy" decoding="async" /> : <span class="y-kalem-gorsel y-kalem-gorsel--yok" aria-hidden="true"><Ikon ad="kutu" boyut={22} /></span>}
@@ -266,6 +283,20 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
               {k.parcalar.map((p) => <li>{p.adet * k.adet} × {parcaAdi(p.urunId)}{urunBilgi(p.urunId)?.sku && <small class="muted"> · {urunBilgi(p.urunId)!.sku}</small>}</li>)}
             </ul>}
           </span>
+          {gonderildi(s) && !iade && !s.paytr?.test && k.adet > 1 && (k.iadeAdet ?? 0) < k.adet && <details class="y-order-secondary" style="grid-column:1/-1;order:9">
+            <summary>Kısmi iade kaydı{k.iadeAdet ? ` · ${k.iadeAdet}/${k.adet} adet iade alındı` : ''}</summary>
+            <form method="post" class="y-sonraki">
+              <input type="hidden" name="eylem" value="kismi-iade" /><input type="hidden" name="kalem" value={i} /><input type="hidden" name="iadeId" value={randomUUID()} />
+              <label class="y-alan">İade alınan adet<input type="number" name="adet" min="1" max={k.adet - (k.iadeAdet ?? 0)} value="1" required inputmode="numeric" /></label>
+              <label class="y-alan">Kontrol sonucu<select name="karar" required><option value="">Sonuç seçin</option><option value="satilabilir">Satılabilir · stoğa ekle</option><option value="hasarli">Satılamaz / hasarlı</option></select></label>
+              <label class="y-alan">Müşteriye geri ödenen (TL, isteğe bağlı)<input name="paraIadesi" inputmode="decimal" placeholder={formatTL(Math.round(k.toplam / k.adet))} /></label>
+              <label class="y-secim"><input type="checkbox" name="paraYapildi" />Geri ödemeyi PayTR/banka panelinden yaptım (panel para göndermez).</label>
+              <label class="y-alan">Not<input name="not" maxlength="300" /></label>
+              <label class="y-secim"><input type="checkbox" name="iadeOnay" required />Ürün depoya fiziksel olarak ulaştı ve kontrol edildi.</label>
+              <button type="submit" class="btn btn--cizgi">Kısmi iadeyi kaydet</button>
+            </form>
+          </details>}
+          {k.iadeler?.length ? <small class="y-table-note" style="grid-column:1/-1">{k.iadeler.map((x) => `${yTarih.format(new Date(x.tarih))}: ${x.adet} adet ${x.karar === 'satilabilir' ? 'stoğa alındı' : 'satılamaz'}${x.paraIadesi !== undefined ? ` · geri ödeme ${formatTL(x.paraIadesi / 100)} ${x.paraDurumu === 'yapildi' ? '(yapıldı)' : '(bekliyor)'}` : ''}`).join(' · ')}</small> : null}
           <span class="y-kalem-tutar">
             {k.oncekiBirim && <s class="muted">{formatTL(k.oncekiBirim * k.adet)}</s>}
             <strong>{formatTL(k.toplam)}</strong>

@@ -333,6 +333,7 @@ try {
     process.env.TRENDYOL_SATICI_ID = '999999';
     process.env.TRENDYOL_API_KEY = 'qa-key';
     process.env.TRENDYOL_API_SECRET = 'qa-secret';
+    process.env.TRENDYOL_ORTAM = 'stage'; // QA-02: ortam açıkça yazılmadan API çağrısı yapılmaz
     let cagri = 0;
     globalThis.fetch = async () => {
       const sayfa = cagri++;
@@ -352,6 +353,7 @@ try {
       delete process.env.TRENDYOL_SATICI_ID;
       delete process.env.TRENDYOL_API_KEY;
       delete process.env.TRENDYOL_API_SECRET;
+      delete process.env.TRENDYOL_ORTAM;
     }
   });
 

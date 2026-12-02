@@ -14,11 +14,14 @@ import { faturaHerkeseAcikAdres } from './faturaBaglantisi';
 import { faturaAdaylari } from './faturaMerkezi';
 import { finansOku } from './finansDepo';
 import { paytrAyari, paytrIstendi } from './paytr';
+import { bekleyenBildirimler } from './kanalBildirim';
 import { eslesmeyenVar, KANALLAR, bosAyarlar } from './pazaryeri';
 import {
-  BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, hepsiburadaCagir, kanalStokOku, otomatikStokYazmaAcik,
-  pazaryeriApiDurumu, pazaryeriOrtam, trendyolTumIlanlar,
+  BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, disServislerKapali, hepsiburadaCagir, kanalStokOku, otomatikStokYazmaAcik,
+  pazaryeriApiDurumu, pazaryeriApiNedeni, pazaryeriOrtam, trendyolTumIlanlar,
 } from './pazaryeriApi';
+import { stokAyrilamadi } from './siparisAkisi';
+import { GEREKLI_SEMA, semaSurumu, surumBilgisi } from './surum';
 import type { EnvanterAyarlari, Kanal } from './pazaryeri';
 import type { Urun } from './sema';
 
@@ -139,16 +142,19 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
 
   // 1. Temel veri okumaları ve süre ölçümü
   const dbBas = Date.now();
-  const [magazaSonuc, envanterSonuc, finansSonuc, webSipSonuc, pySipSonuc] = await Promise.all([
+  const [magazaSonuc, envanterSonuc, finansSonuc, webOkuma, pyOkuma] = await Promise.all([
     magazaOku().then((v) => ({ ok: true as const, v }), (e) => ({ ok: false as const, hata: String((e as Error)?.message ?? e) })),
     envanterAyarlariOku().then((v) => ({ ok: true as const, v }), (e) => ({ ok: false as const, hata: String((e as Error)?.message ?? e) })),
     finansOku().then((v) => ({ ok: true as const, v }), (e) => ({ ok: false as const, hata: String((e as Error)?.message ?? e) })),
-    siparisleriOku().catch(() => []),
-    pazaryeriSiparisleriOku().catch(() => []),
+    siparisleriOku(true).then((v) => ({ ok: true as const, v }), (e) => ({ ok: false as const, hata: String((e as Error)?.message ?? e) })),
+    pazaryeriSiparisleriOku().then((v) => ({ ok: true as const, v }), (e) => ({ ok: false as const, hata: String((e as Error)?.message ?? e) })),
   ]);
   const dbSureMs = Date.now() - dbBas;
 
   const magaza = magazaSonuc.ok ? magazaSonuc.v : undefined;
+  // Okunamayan sipariş listesi "0 sipariş" değildir: aşağıda kırmızı bulgu olarak gösterilir (QA02-003)
+  const webSipSonuc = webOkuma.ok ? webOkuma.v : [];
+  const pySipSonuc = pyOkuma.ok ? pyOkuma.v : [];
   const envanter = envanterSonuc.ok ? envanterSonuc.v : bosAyarlar();
   const finans = finansSonuc.ok ? finansSonuc.v : undefined;
   const urunHaritasi = new Map((magaza?.urunler ?? []).map((u) => [u.id, u]));
@@ -160,7 +166,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
   const tyHazir = tyDurum === 'canli' || tyDurum === 'test';
   const hbHazir = hbDurum === 'canli' || hbDurum === 'test';
 
-  const [depolamaTest, tyCanli, hbCanli, smtpCanli, hataliEpostalar] = await Promise.all([
+  const [depolamaTest, tyCanli, hbCanli, smtpCanli, hataliEpostaSonuc, sema] = await Promise.all([
     // Supabase Storage testi
     (async () => {
       if (!sb || !canliTest) return { ok: !!sb, hata: undefined as string | undefined };
@@ -191,10 +197,10 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
       try {
         await hepsiburadaCagir('listing', '/listings/merchantid/{M}?limit=1&offset=0', 'Hepsiburada bağlantı testi', AbortSignal.timeout(10_000));
         // Eşleştirilmiş satıcı stok kodları (merchantSku) Hepsiburada'da gerçekten var mı? (stok yalnız bunlara yazılabilir)
-        const ayar = await envanterAyarlariOku().catch(() => undefined);
-        const kodlar = Object.values(ayar?.kanallar.hepsiburada.urunler ?? {}).filter((e) => e.kod && e.satista !== false).map((e) => e.kod!);
-        const ilanlar = kodlar.length ? await kanalStokOku('hepsiburada', kodlar, AbortSignal.timeout(15_000)).catch(() => undefined) : new Map();
-        return { ok: true as const, sureMs: Date.now() - bas, ilanlar };
+        const kodlar = Object.values(envanter.kanallar.hepsiburada.urunler).filter((e) => e.kod && e.satista !== false).map((e) => e.kod!);
+        let ilanHatasi: string | undefined;
+        const ilanlar = kodlar.length ? await kanalStokOku('hepsiburada', kodlar, AbortSignal.timeout(15_000)).catch((e) => { ilanHatasi = e instanceof PazaryeriApiHatasi ? e.message : String(e); return undefined; }) : new Map();
+        return { ok: true as const, sureMs: Date.now() - bas, ilanlar, ilanHatasi };
       } catch (e) {
         return { ok: false as const, sureMs: Date.now() - bas, hata: e instanceof PazaryeriApiHatasi ? e.message : String(e) };
       }
@@ -204,8 +210,12 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
     canliTest && epostaBagli() ? smtpDogrula() : Promise.resolve(undefined),
 
     // Hatalı e-posta kayıtları
-    hataliEpostalariOku(8).catch(() => []),
+    hataliEpostalariOku(8).then((v) => ({ ok: true as const, v }), (e) => ({ ok: false as const, hata: String((e as Error)?.message ?? e) })),
+
+    // Veritabanı şema sürümü (migration)
+    semaSurumu().then((v) => ({ ok: true as const, v }), (e) => ({ ok: false as const, hata: String((e as Error)?.message ?? e) })),
   ]);
+  const hataliEpostalar = hataliEpostaSonuc.ok ? hataliEpostaSonuc.v : [];
 
   const servisler: ServisKarti[] = [];
 
@@ -241,6 +251,12 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
       if (!finansSonuc.ok) {
         bulgular.push({ siddet: 'hata', baslik: 'Finans tabloları okunamadı', detay: finansSonuc.hata });
       }
+      if (!webOkuma.ok) {
+        bulgular.push({ siddet: 'hata', baslik: 'Web siparişleri okunamadı', detay: `${webOkuma.hata} Sipariş sayısı 0 değildir; bağlantı düzelene kadar sayılar gösterilmez.` });
+      }
+      if (!pyOkuma.ok) {
+        bulgular.push({ siddet: 'hata', baslik: 'Pazaryeri siparişleri okunamadı', detay: `${pyOkuma.hata} Trendyol/Hepsiburada sayıları bilinmiyor (0 değil).` });
+      }
       if (canliTest && !depolamaTest.ok) {
         bulgular.push({
           siddet: 'hata',
@@ -259,13 +275,71 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
       durumEtiketi: DURUM_ETIKET[durum],
       sureMs: dbSureMs,
       ozet: bagli
-        ? `Veritabanı yanıt süresi ${dbSureMs} ms · ${magaza?.urunler.length ?? 0} ürün, ${webSipSonuc.length} web siparişi, ${pySipSonuc.length} pazaryeri siparişi okundu.`
+        ? `Veritabanı yanıt süresi ${dbSureMs} ms · ${magaza ? magaza.urunler.length + ' ürün' : 'ürünler okunamadı'}, ${webOkuma.ok ? webOkuma.v.length + ' web siparişi' : 'web siparişleri okunamadı'}, ${pyOkuma.ok ? pyOkuma.v.length + ' pazaryeri siparişi' : 'pazaryeri siparişleri okunamadı'}.`
         : 'Yerel JSON veri deposu kullanılıyor.',
       parametreler: [
         { ad: 'SUPABASE_URL', durum: ortamVar('SUPABASE_URL') ? 'tamam' : 'eksik', deger: maskeli(pazaryeriOrtam('SUPABASE_URL')) },
         { ad: 'SUPABASE_KEY', durum: ortamVar('SUPABASE_KEY') ? 'tamam' : 'eksik', deger: ortamVar('SUPABASE_KEY') ? 'Tanımlı' : 'Eksik' },
         { ad: 'SUPABASE_SUNUCU_ANAHTARI', durum: sunucuAnahtariVar ? 'tamam' : 'eksik', deger: sunucuAnahtariVar ? 'Tanımlı' : 'Eksik' },
         { ad: 'Medya Storage', durum: !bagli ? 'bilgi' : depolamaTest.ok ? 'tamam' : 'eksik', deger: !bagli ? 'Yerel klasör' : depolamaTest.ok ? 'Erişilebilir' : 'Hata' },
+      ],
+      bulgular,
+    });
+  }
+
+  /* ============================================================================
+   * 1b. SÜRÜM VE VERİTABANI ŞEMASI (QA02-005)
+   * ============================================================================ */
+  {
+    const bulgular: TespitBulgu[] = [];
+    const s = surumBilgisi();
+    const semaVeri = sema.ok ? sema.v : undefined;
+    const bagli = supabaseBagliMi();
+    const uygulamaFinans = s.finansSemasi;
+    const kayitFinans = finans?.semaSurumu ?? 0;
+    if (bagli && !semaVeri) {
+      bulgular.push({
+        siddet: 'uyari',
+        baslik: sema.ok ? 'Veritabanı şema sürümü bildirilmiyor (migration eksik)' : 'Veritabanı şema sürümü okunamadı',
+        detay: sema.ok ? `Bu sürümün beklediği son migration ${GEREKLI_SEMA}. Havale rezervasyonu, stok işlem defteri ve finans şema koruması kurulana kadar ilgili korumalar çalışmaz.` : sema.hata,
+        cozum: 'Yedek aldıktan sonra supabase/migrations içindeki bekleyen dosyaları sırayla uygulayın.',
+      });
+    } else if (semaVeri && !semaVeri.uyumlu) {
+      bulgular.push({
+        siddet: 'hata',
+        baslik: 'Veritabanı şeması bu uygulama sürümünden eski',
+        detay: `Veritabanı: ${semaVeri.surum} · Uygulamanın beklediği: ${GEREKLI_SEMA}.`,
+        cozum: 'Yedek aldıktan sonra bekleyen migration dosyalarını sırayla uygulayın.',
+      });
+    }
+    if (kayitFinans > uygulamaFinans) {
+      bulgular.push({
+        siddet: 'hata',
+        baslik: 'Finans kayıtları daha yeni bir sürümle yazılmış; bu sürüm finans kaydı yapamaz',
+        detay: `Kayıt şeması ${kayitFinans}, uygulama şeması ${uygulamaFinans}. Eski sürüme dönülmüş olabilir; veriler korunuyor.`,
+      });
+    }
+    if (disServislerKapali()) {
+      bulgular.push({ siddet: 'bilgi', baslik: 'Dış servisler kapalı (DIS_SERVISLER_KAPALI=1)', detay: 'Bu ortam geri yükleme/test kopyasıdır: pazaryeri çağrısı, e-posta ve ödeme başlatılmaz.' });
+    }
+    if (process.env.VERCEL && s.ortam !== 'production') {
+      bulgular.push({ siddet: 'uyari', baslik: `Bu yayın canlı değil (${s.ortam}) ama aynı veritabanını kullanıyor olabilir`, detay: 'Önizleme ortamına ayrı test veritabanı tanımlanması önerilir.' });
+    }
+    const durum = kartDurumuHesapla('sorunsuz', bulgular);
+    servisler.push({
+      id: 'surum',
+      ad: 'Yayındaki Sürüm ve Veritabanı Şeması',
+      ikon: 'gecmis',
+      durum,
+      durumEtiketi: DURUM_ETIKET[durum],
+      ozet: `Uygulama ${s.uygulama}${s.commit ? ` · ${s.commit}` : ''} · Ortam: ${s.ortam}${s.bolge ? ` (${s.bolge})` : ''}.`,
+      parametreler: [
+        { ad: 'Commit', durum: s.commit ? 'tamam' : 'bilgi', deger: s.commit ?? 'Doğrulanamadı' },
+        { ad: 'Dal', durum: 'bilgi', deger: s.dal ?? 'Doğrulanamadı' },
+        { ad: 'Derleme zamanı', durum: 'bilgi', deger: tarihYazi(s.derleme) ?? 'Doğrulanamadı' },
+        { ad: 'Veritabanı şeması', durum: semaVeri ? (semaVeri.uyumlu ? 'tamam' : 'eksik') : 'bilgi', deger: semaVeri ? String(semaVeri.surum) : bagli ? 'Doğrulanamadı' : 'Yerel dosya' },
+        { ad: 'Beklenen şema', durum: 'bilgi', deger: String(GEREKLI_SEMA) },
+        { ad: 'Finans kayıt şeması', durum: kayitFinans > uygulamaFinans ? 'eksik' : 'bilgi', deger: `${kayitFinans} (uygulama: ${uygulamaFinans})` },
       ],
       bulgular,
     });
@@ -351,7 +425,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
       bulgular.push({
         siddet: 'hata',
         baslik: 'Trendyol API ortam değişkenleri eksik veya hatalı biçimde',
-        detay: 'TRENDYOL_SATICI_ID (yalnız rakam), TRENDYOL_API_KEY, TRENDYOL_API_SECRET ve TRENDYOL_ORTAM (canli/stage) eksiksiz olmalıdır.',
+        detay: pazaryeriApiNedeni('trendyol') ?? 'TRENDYOL_SATICI_ID (yalnız rakam), TRENDYOL_API_KEY, TRENDYOL_API_SECRET ve TRENDYOL_ORTAM (canli/stage) eksiksiz olmalıdır.',
         cozum: 'Vercel › Settings › Environment Variables ekranından eksik Trendyol anahtarlarını kontrol edin.',
       });
     }
@@ -559,6 +633,17 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
       }
     }
 
+    const bekleyenOlay = bekleyenBildirimler(k.bildirim);
+    const gecikenOlay = bekleyenOlay.filter((o) => o.is === 'hata' || Date.now() - Date.parse(o.tarih) > 15 * 60_000);
+    if (gecikenOlay.length) {
+      bulgular.push({
+        siddet: gecikenOlay.some((o) => o.is === 'hata') ? 'hata' : 'uyari',
+        baslik: `${gecikenOlay.length} anlık bildirim henüz işlenemedi`,
+        detay: gecikenOlay.slice(0, 4).map((o) => `${o.no ?? 'paket'} · ${tarihYazi(o.tarih)} · ${o.deneme} deneme${o.hata ? ` · ${o.hata}` : ''}`).join(' · '),
+        cozum: 'Bildirim kaybolmadı; kayıtlı. Eşitleme başarılı olunca kendiliğinden kapanır.',
+        aksiyon: { ad: 'Şimdi Eşitle', eylem: 'senkron-calistir' },
+      });
+    }
     const temelDurum: ServisDurum = !tyHazir ? 'kapali' : kayitliWebhook?.durum === 'ACTIVE' ? 'sorunsuz' : k.bildirim.id ? 'sorunsuz' : 'uyari';
     const durum = kartDurumuHesapla(temelDurum, bulgular);
     servisler.push({
@@ -578,6 +663,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         { ad: 'HMAC Anahtarı', durum: anahtar ? 'tamam' : 'eksik', deger: anahtar ? 'Hazır' : 'Eksik' },
         { ad: 'Abonelik Durumu', durum: kayitliWebhook?.durum === 'ACTIVE' ? 'tamam' : 'bilgi', deger: kayitliWebhook?.durum ?? (k.bildirim.id ? 'Kayıtlı' : 'Kurulmadı') },
         { ad: 'Alınan Olay', durum: 'bilgi', deger: `${k.bildirim.sayi ?? 0} bildirim` },
+        { ad: 'Bekleyen Olay', durum: gecikenOlay.length ? 'eksik' : 'bilgi', deger: `${bekleyenOlay.length} bekliyor` },
       ],
       bulgular,
     });
@@ -603,7 +689,9 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
       if (!hbKul) eksikler.push('HEPSIBURADA_KULLANICI eksik');
       if (!hbPar) eksikler.push('HEPSIBURADA_PAROLA eksik');
       if (!hbUa) eksikler.push('HEPSIBURADA_USER_AGENT eksik (entegratör kullanıcı adı)');
-      if (hbOrtam && !['test', 'canli'].includes(hbOrtam)) eksikler.push('HEPSIBURADA_ORTAM “canli” veya “test” olmalı');
+      if (!hbOrtam || !['test', 'canli'].includes(hbOrtam)) eksikler.push('HEPSIBURADA_ORTAM “canli” veya “test” olmalı');
+      const neden = pazaryeriApiNedeni('hepsiburada');
+      if (neden && !eksikler.length) eksikler.push(neden);
       bulgular.push({
         siddet: 'hata',
         baslik: 'Hepsiburada API anahtarları yarım veya hatalı biçimde girilmiş',
@@ -665,6 +753,9 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
         baslik: 'Hepsiburada TEST (SIT) ortamına bağlı — canlı mağazanıza dokunulmuyor',
         detay: 'Bu bağlantı Hepsiburada’nın entegrasyon test hesabıdır. Canlı Hepsiburada mağazanızın stok ve fiyatı bu siteden değiştirilmez; oradaki stok değişiklikleri bu siteden kaynaklanmaz. Canlı bilgiler gelince HEPSIBURADA_ORTAM=canli yapılır.',
       });
+    }
+    if (hbCanli?.ok && hbCanli.ilanHatasi) {
+      bulgular.push({ siddet: 'uyari', baslik: 'Hepsiburada ilan stokları okunamadı', detay: `${hbCanli.ilanHatasi} Eşleşme denetimi yapılamadı.` });
     }
     if (hbCanli?.ok && hbCanli.ilanlar) {
       const ilanlar = hbCanli.ilanlar;
@@ -744,6 +835,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
       });
     }
 
+    if (!hataliEpostaSonuc.ok) bulgular.push({ siddet: 'uyari', baslik: 'E-posta kayıtları okunamadı', detay: hataliEpostaSonuc.hata });
     for (const h of hataliEpostalar.slice(0, 4)) {
       bulgular.push({
         siddet: 'hata',
@@ -801,7 +893,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
       });
     }
 
-    const stokEksikWeb = webSipSonuc.filter((s) => s.paytr?.stokEksik && s.durum !== 'iptal');
+    const stokEksikWeb = webSipSonuc.filter((s) => stokAyrilamadi(s) && s.durum !== 'iptal');
     if (stokEksikWeb.length) {
       bulgular.push({
         siddet: 'hata',
@@ -851,7 +943,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
       durum,
       durumEtiketi: DURUM_ETIKET[durum],
       ozet: paytr
-        ? `PayTR ${paytr.test ? 'Test Modu' : 'Canlı Kartlı Ödeme'} + Havale/EFT aktif · Oturum ve belge altyapısı denetlendi.`
+        ? `PayTR ${paytr.test ? 'Test Modu' : 'Canlı Kartlı Ödeme'} açık (havale/EFT ile sipariş kapalı) · Oturum ve belge altyapısı denetlendi.`
         : 'Havale/EFT ödeme modu aktif (PayTR kartlı ödeme kapalı) · Fatura ve güvenlik kontrolleri tamamlandı.',
       parametreler: [
         { ad: 'Kartlı Ödeme (PayTR)', durum: paytr ? 'tamam' : istendi ? 'eksik' : 'bilgi', deger: paytr ? (paytr.test ? 'Test Modu' : 'Canlı Aktif') : istendi ? 'Hatalı Ayar' : 'Kapalı (Havale/EFT)' },

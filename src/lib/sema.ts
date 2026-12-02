@@ -188,6 +188,14 @@ export const SiteSema = z.object({
   taksit: z.object({ pesinFiyatinaTaksit: z.number().int().min(2).max(12).nullable(), genelMetin: metin }),
   duyurular: z.array(metin.min(1)).default([]),
   iadeGun: z.number().int().min(14).default(14),
+  /** Havale/EFT stok rezervasyonu (QA02-009): süre ve sahte siparişle stok kilitlemeyi sınırlayan ayarlar */
+  havale: bosIseVarsayilan(z.object({
+    rezervasyonSaat: z.number().int().min(1).max(168).default(24),
+    /** Aynı telefonla aynı anda açık havale siparişi */
+    telefonBasinaAcik: z.number().int().min(1).max(10).default(1),
+    /** Havale siparişinde bir üründen en çok adet */
+    enFazlaAdet: z.number().int().min(1).max(50).default(3),
+  })),
   /** İndirimde "önceki fiyat" bu kadar günlük geçmişteki en düşük fiyattır. */
   indirimReferansGun: z.number().int().min(10).max(90).default(30),
   /** Son 30 günde bu adet ve üzeri satılan ürüne otomatik "Çok satan" etiketi */
@@ -248,6 +256,13 @@ export const SiparisKalemSema = z.object({
   /** Kısmi iadede iade alınan adet (0..adet) ve iade işlem zamanı (QA-01 P1-02 / T11) */
   iadeAdet: z.number().int().min(0).optional(),
   iadeTarihi: z.string().optional(),
+  /** Kısmi iade kayıtları (QA02 EK-04): fiziksel sonuç ve müşteriye dönen para ayrı; aynı `id` ikinci kez işlenmez */
+  iadeler: z.array(z.object({
+    id: z.string().min(8).max(80), tarih: z.string(), adet: z.number().int().min(1),
+    karar: z.enum(['satilabilir', 'hasarli']),
+    paraIadesi: z.number().int().min(0).optional(), paraDurumu: z.enum(['bekliyor', 'yapildi']).default('bekliyor'),
+    not: z.string().max(300).optional(), yapan: z.string().max(60).optional(),
+  })).max(100).optional(),
 });
 
 export const SiparisSema = z.object({
@@ -283,6 +298,8 @@ export const SiparisSema = z.object({
   }).optional(),
   /** Onaylanan sözleşme sürümü (metin veri/sozlesmeler/ altında) */
   sozlesmeSurumu: metin.optional(),
+  /** Havale/EFT siparişinde stoğun ayrıldığı sürenin bitişi (ms). Süre dolunca stok kendiliğinden serbesttir (QA02-009). */
+  rezervasyonBitis: z.number().int().optional(),
   gecmis: z.array(z.object({
     tarih: z.string(), durum: SiparisDurumSema, not: metin.optional(), islem: metin.optional(), takipUrl: metin.optional(),
   })).default([]),

@@ -4,14 +4,15 @@ import { magazaOku, magazaYedektenMi, satisAdetleri } from './lib/depo';
 import { CEREZ, girisYolu, muhasebeciIzinli, oturumRolu } from './lib/oturum';
 import { PAYTR_BILDIRIM, PAYTR_ORIGIN } from './lib/paytr';
 import { panelRozetiOku } from './lib/panelRozet';
+import { islemOlarak } from './lib/islemBaglami';
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
   const yol = ctx.url.pathname;
   // PayTR'nin POST isteği uygulama oturumu taşımaz. Bu tek uç nokta HMAC doğrular.
-  if (yol === PAYTR_BILDIRIM && ctx.request.method === 'POST') return next();
-  if (yol === '/api/pazaryeri-senkron' && ctx.request.method === 'GET') return next();
+  if (yol === PAYTR_BILDIRIM && ctx.request.method === 'POST') return islemOlarak('paytr', () => next());
+  if (yol === '/api/pazaryeri-senkron' && ctx.request.method === 'GET') return islemOlarak('zamanlayici', () => next());
   // Pazaryeri anlık sipariş bildirimi (webhook): kanalın sunucusundan gelir, "x-api-key" ile doğrulanır.
-  if (yol.startsWith('/api/kanal-bildirim/') && ctx.request.method === 'POST') return next();
+  if (yol.startsWith('/api/kanal-bildirim/') && ctx.request.method === 'POST') return islemOlarak('kanal-bildirimi', () => next());
 
   // www.alluluhome.com → alluluhome.com: kartla ödeme, oturum ve sepet tek adreste çalışır (PayTR tek adrese bağlıdır)
   const anaAdres = import.meta.env.SITE ? new URL(import.meta.env.SITE) : undefined;
@@ -113,7 +114,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     }
   }
 
-  const yanit = await next();
+  const yanit = await islemOlarak(panel && rol ? 'panel:' + rol : 'site', () => next());
   if (yonetici && yanit.headers.get('Content-Type')?.startsWith('text/html')) {
     yanit.headers.set('Cache-Control', 'private, no-store');
     yanit.headers.set('X-Robots-Tag', 'noindex');

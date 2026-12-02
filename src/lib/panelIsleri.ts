@@ -1,6 +1,6 @@
 import { magazaOku, siparisleriOku } from './depo';
 import { Katalog } from './katalog';
-import { iadeEdildi } from './siparisAkisi';
+import { iadeEdildi, stokAyrilamadi } from './siparisAkisi';
 import { onayliSatis } from './yonetimRapor';
 import { finansOku } from './finansDepo';
 import { belgeGecerli, finansGunu, finansPara } from './finans';
@@ -26,14 +26,14 @@ export async function panelIsleriniOku() {
   const yedekGun = sonYedek ? Math.floor((Date.now() - Date.parse(sonYedek)) / 86_400_000) : undefined;
   const yedekGerekli = yedekGun === undefined || yedekGun >= YEDEK_ARALIGI_GUN;
   const siparisler = tum.filter((s) => !s.paytr?.test).sort((a, b) => Date.parse(b.tarih) - Date.parse(a.tarih));
-  const hazirlanacak = siparisler.filter((s) => s.durum === 'odendi' && !s.paytr?.stokEksik);
+  const hazirlanacak = siparisler.filter((s) => s.durum === 'odendi' && !stokAyrilamadi(s));
   const kargolanacak = siparisler.filter((s) => s.durum === 'hazirlaniyor');
   const belgesiz = siparisler.filter((s) => onayliSatis(s) && !finans.belgeler.some((b) => b.siparisNo === s.no && belgeGecerli(b)));
   const faturaListesi = faturaAdaylari(finans, siparisler, pazar, envanter);
   const faturasiz = faturaListesi.filter((x) => !x.fatura);
   const faturaIletilmedi = faturaListesi.filter((x) => x.fatura && ['bekliyor', 'hata'].includes(x.fatura.iletim.durum));
   const odemeKontrol = siparisler.filter((s) => s.durum === 'odeme-bekliyor' && !s.paytr);
-  const stokUyusmazligi = siparisler.filter((s) => s.paytr?.stokEksik && s.durum !== 'iptal' && !iadeEdildi(s));
+  const stokUyusmazligi = siparisler.filter((s) => stokAyrilamadi(s) && s.durum !== 'iptal' && !iadeEdildi(s));
   const iptalKargo = siparisler.filter((s) => s.durum === 'iptal' && s.kargoTakip);
   const belgeHatasi = finans.belgeler.filter((b) => b.durum === 'hata');
   // Satış defteri bir kez okunur: İş Merkezi'nin bu ay kârı, bekleyen hakediş ve finans görevleri aynı satırlardan (denetim T-A1)

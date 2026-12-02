@@ -396,10 +396,17 @@ export async function stokHareketleriOku(urunId?: string, limit = 100): Promise<
     if (e instanceof PazaryeriKurulmadi) return [];
     throw e;
   }
-  let sorgu = sb.from('stok_hareketleri').select('tarih, urun_id, onceki, sonraki, sebep')
-    .order('tarih', { ascending: false }).order('id', { ascending: false }).limit(adet);
-  if (urunId) sorgu = sorgu.eq('urun_id', urunId);
-  const { data, error } = await sorgu;
-  if (error) depoHatasi('Stok hareketleri okuma', error);
-  return data.map(({ urun_id, ...hareket }) => ({ ...hareket, urunId: urun_id }));
+  // Denetim sütunları (migration 20261202103000) henüz yoksa eski sütunlarla okunur
+  const oku = (sutunlar: string) => {
+    let s = sb.from('stok_hareketleri').select(sutunlar).order('tarih', { ascending: false }).order('id', { ascending: false }).limit(adet);
+    if (urunId) s = s.eq('urun_id', urunId);
+    return s;
+  };
+  let sonuc = await oku('tarih, urun_id, onceki, sonraki, sebep, kanal, siparis_id, yapan, islem');
+  if (sonuc.error?.code === '42703') sonuc = await oku('tarih, urun_id, onceki, sonraki, sebep');
+  if (sonuc.error) depoHatasi('Stok hareketleri okuma', sonuc.error);
+  type Satir = { tarih: string; urun_id: string; onceki: number; sonraki: number; sebep: string; kanal?: string | null; siparis_id?: string | null; yapan?: string | null; islem?: string | null };
+  return (sonuc.data as unknown as Satir[]).map(({ urun_id, siparis_id, kanal, yapan, islem, ...h }) => ({
+    ...h, urunId: urun_id, ...(kanal ? { kanal } : {}), ...(siparis_id ? { siparisNo: siparis_id } : {}), ...(yapan ? { yapan } : {}), ...(islem ? { islem } : {}),
+  }));
 }
