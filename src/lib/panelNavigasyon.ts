@@ -3,6 +3,8 @@
  * Yan menü, telefon bölüm seçici, konum çubuğu ve eski adres yönlendirmeleri buradan beslenir; başka yerde menü tanımlanmaz.
  * Kural: her işlemin tek asıl ekranı vardır, diğer ekranlar o ekrana filtreli kısayol verir.
  */
+import type { PanelIkonAdi } from '../components/yonetim/panelIkon';
+
 export const hbHesaplayiciYolu = '/yonetim/fiyatlar/hepsiburada/hesaplayici';
 export const koliBelgeleriYolu = '/yonetim/siparisler/hazirlik/belgeler';
 
@@ -42,6 +44,8 @@ export type MenuBolumu = 'ozet' | 'siparisler' | 'urunler' | 'kanallar' | 'finan
 export type AltSayfa = {
   ad: string;
   adres: string;
+  /** Sayfa başlığındaki simge */
+  ikon: PanelIkonAdi;
   /** Bu adresle başlayan sayfalar da bu başlığa aittir (ayrıntı sayfaları) */
   kapsar?: readonly string[];
 };
@@ -59,54 +63,54 @@ export const ANA_MENU: readonly { id: MenuBolumu; ad: string; adres: string; mob
 export const ALT_MENU: Readonly<Record<MenuBolumu, readonly AltSayfa[]>> = {
   ozet: [],
   siparisler: [
-    { ad: 'Tüm siparişler', adres: YOL.siparisler, kapsar: [YOL.siparisler + '/'] },
-    { ad: 'Paketleme ve kargo', adres: YOL.hazirlik, kapsar: [YOL.hazirlik + '/'] },
-    { ad: 'İade ve iptaller', adres: YOL.iadeler },
-    { ad: 'Müşteri soruları', adres: YOL.sorular },
+    { ad: 'Tüm siparişler', ikon: 'sepet', adres: YOL.siparisler, kapsar: [YOL.siparisler + '/'] },
+    { ad: 'Paketleme ve kargo', ikon: 'paket-tik', adres: YOL.hazirlik, kapsar: [YOL.hazirlik + '/'] },
+    { ad: 'İade ve iptaller', ikon: 'iade', adres: YOL.iadeler },
+    { ad: 'Müşteri soruları', ikon: 'soru', adres: YOL.sorular },
   ],
   urunler: [
-    { ad: 'Tüm ürünler', adres: YOL.urunler, kapsar: [YOL.urunler + '/'] },
-    { ad: 'Yeni ürün', adres: '/yonetim/urunler/yeni' },
-    { ad: 'Taslaklar', adres: '/yonetim/urunler?filtre=taslak' },
-    { ad: 'Stok hareketleri', adres: YOL.stok },
-    { ad: 'Fiyatlandırma', adres: YOL.fiyatlar, kapsar: [YOL.fiyatlar + '/'] },
-    { ad: 'Sanal setler', adres: '/yonetim/setler' },
-    { ad: 'Kategoriler', adres: '/yonetim/kategoriler' },
-    { ad: 'Toplu işlemler', adres: '/yonetim/urunler/toplu' },
+    { ad: 'Tüm ürünler', ikon: 'kutu', adres: YOL.urunler, kapsar: [YOL.urunler + '/'] },
+    { ad: 'Yeni ürün', ikon: 'arti', adres: '/yonetim/urunler/yeni' },
+    { ad: 'Taslaklar', ikon: 'kalem', adres: '/yonetim/urunler?filtre=taslak' },
+    { ad: 'Stok hareketleri', ikon: 'degistir', adres: YOL.stok },
+    { ad: 'Fiyatlandırma', ikon: 'etiket', adres: YOL.fiyatlar, kapsar: [YOL.fiyatlar + '/'] },
+    { ad: 'Sanal setler', ikon: 'set', adres: '/yonetim/setler' },
+    { ad: 'Kategoriler', ikon: 'kategori', adres: '/yonetim/kategoriler' },
+    { ad: 'Toplu işlemler', ikon: 'yukle', adres: '/yonetim/urunler/toplu' },
   ],
   kanallar: [
-    { ad: 'Kanal durumu', adres: YOL.kanallar },
-    { ad: 'Ürün eşleştirme', adres: YOL.eslestirme },
-    { ad: 'İlan yönetimi', adres: YOL.ilanlar, kapsar: [YOL.ilanlar + '/'] },
-    { ad: 'Senkronizasyon ve hatalar', adres: YOL.senkron },
+    { ad: 'Kanal durumu', ikon: 'simsek', adres: YOL.kanallar },
+    { ad: 'Ürün eşleştirme', ikon: 'zincir', adres: YOL.eslestirme },
+    { ad: 'İlan yönetimi', ikon: 'liste', adres: YOL.ilanlar, kapsar: [YOL.ilanlar + '/'] },
+    { ad: 'Senkronizasyon ve hatalar', ikon: 'yenile', adres: YOL.senkron },
   ],
   finans: [
-    { ad: 'Finans özeti', adres: YOL.finans },
-    { ad: 'Satış ve kârlılık', adres: YOL.karlilik },
-    { ad: 'Günlük çetele', adres: YOL.cetele },
-    { ad: 'Hakediş ve mutabakat', adres: YOL.hakedis },
-    { ad: 'Alış ve tedarikçiler', adres: YOL.alis, kapsar: [YOL.maliyetGecmisi] },
-    { ad: 'Giderler', adres: YOL.giderler },
-    { ad: 'Faturalar', adres: YOL.faturalar },
-    { ad: 'Vergiler', adres: YOL.vergi },
-    { ad: 'Muhasebe raporları', adres: YOL.raporlar },
+    { ad: 'Finans özeti', ikon: 'grafik', adres: YOL.finans },
+    { ad: 'Satış ve kârlılık', ikon: 'trend', adres: YOL.karlilik },
+    { ad: 'Günlük çetele', ikon: 'takvim', adres: YOL.cetele },
+    { ad: 'Hakediş ve mutabakat', ikon: 'banka', adres: YOL.hakedis },
+    { ad: 'Alış ve tedarikçiler', ikon: 'kargo', adres: YOL.alis, kapsar: [YOL.maliyetGecmisi] },
+    { ad: 'Giderler', ikon: 'cuzdan', adres: YOL.giderler },
+    { ad: 'Faturalar', ikon: 'fatura', adres: YOL.faturalar },
+    { ad: 'Vergiler', ikon: 'terazi', adres: YOL.vergi },
+    { ad: 'Muhasebe raporları', ikon: 'indir', adres: YOL.raporlar },
   ],
   site: [
-    { ad: 'Ana sayfa düzeni', adres: '/yonetim/site-duzeni' },
-    { ad: 'Kampanya ve duyurular', adres: '/yonetim/site-duzeni?bolum=duyuru' },
-    { ad: 'Fiyat ve rozet sunumu', adres: '/yonetim/fiyat-onizleme' },
-    { ad: 'Müşteri değerlendirmeleri', adres: '/yonetim/yorumlar' },
-    { ad: 'Sık sorulan sorular', adres: '/yonetim/site-duzeni?bolum=sss' },
-    { ad: 'İletişim, SEO ve metinler', adres: '/yonetim/site-duzeni?bolum=iletisim' },
-    { ad: 'Bakım sayfası', adres: '/yonetim/site-duzeni?bolum=tadilat' },
+    { ad: 'Ana sayfa düzeni', ikon: 'duzen', adres: '/yonetim/site-duzeni' },
+    { ad: 'Kampanya ve duyurular', ikon: 'simsek', adres: '/yonetim/site-duzeni?bolum=duyuru' },
+    { ad: 'Fiyat ve rozet sunumu', ikon: 'etiket', adres: '/yonetim/fiyat-onizleme' },
+    { ad: 'Müşteri değerlendirmeleri', ikon: 'yildiz', adres: '/yonetim/yorumlar' },
+    { ad: 'Sık sorulan sorular', ikon: 'soru', adres: '/yonetim/site-duzeni?bolum=sss' },
+    { ad: 'İletişim, SEO ve metinler', ikon: 'ekran', adres: '/yonetim/site-duzeni?bolum=iletisim' },
+    { ad: 'Bakım sayfası', ikon: 'anahtar', adres: '/yonetim/site-duzeni?bolum=tadilat' },
   ],
   ayarlar: [
-    { ad: 'Şirket ve yasal bilgiler', adres: YOL.ayarlar },
-    { ad: 'Kargo ve teslimat', adres: YOL.ayarlar + '?bolum=kargo' },
-    { ad: 'Bildirimler', adres: YOL.ayarlar + '?bolum=bildirim' },
-    { ad: 'Kullanıcı ve güvenlik', adres: YOL.ayarlar + '?bolum=guvenlik' },
-    { ad: 'Sistem ve yedek', adres: YOL.ayarlar + '?bolum=sistem' },
-    { ad: 'Servis kontrolü', adres: YOL.servisKontrol },
+    { ad: 'Şirket ve yasal bilgiler', ikon: 'magaza', adres: YOL.ayarlar },
+    { ad: 'Kargo ve teslimat', ikon: 'kargo', adres: YOL.ayarlar + '?bolum=kargo' },
+    { ad: 'Bildirimler', ikon: 'zil', adres: YOL.ayarlar + '?bolum=bildirim' },
+    { ad: 'Kullanıcı ve güvenlik', ikon: 'anahtar', adres: YOL.ayarlar + '?bolum=guvenlik' },
+    { ad: 'Sistem ve yedek', ikon: 'veritabani', adres: YOL.ayarlar + '?bolum=sistem' },
+    { ad: 'Servis kontrolü', ikon: 'hedef', adres: YOL.servisKontrol },
   ],
 };
 

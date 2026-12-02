@@ -594,7 +594,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   </div>
 
   <details class="y-kart fkm-toplu" data-fkm-toplu hidden>
-    <summary><strong>Toplu fiyat değişikliği</strong> <small class="muted">· önce tabloda görürsünüz, kaydedene kadar hiçbir fiyat değişmez</small></summary>
+    <summary>Toplu fiyat değişikliği</summary>
     <div class="fkm-toplu__form">
       <label class="y-alan">Kanal<select data-toplu-kanal>{gosterWeb && <option value="web">Web sitesi</option>}{gosterTy && <option value="ty">Trendyol</option>}{gosterHb && <option value="hb">Hepsiburada</option>}</select></label>
       <label class="y-alan">İşlem<select data-toplu-islem><option value="yuzde">Yüzde artır / azalt</option><option value="tl">TL artır / azalt</option><option value="hedef">Hedef kâr fiyatına getir</option></select></label>
@@ -603,7 +603,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
       <button class="btn btn--cizgi" type="button" data-toplu-onizle>Önizle</button>
       <button class="btn btn--cizgi" type="button" data-toplu-geri hidden>Önizlemeyi geri al</button>
     </div>
-    <p class="y-help" role="status" data-toplu-sonuc>Yalnız listede görünen ürünlere uygulanır.</p>
+    <p class="y-help" role="status" data-toplu-sonuc>Yalnız listede görünen ürünlere uygulanır. Önce tabloda görürsünüz; kaydedene kadar hiçbir fiyat değişmez.</p>
   </details>
 
   <form method="post" class="fkm-form" data-fkm-form>
@@ -809,7 +809,18 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                     <td data-etiket="Hepsiburada" class="fkm-kanal-hucre">
                       <div class="fkm-durum-satir">
                         {hb.bagli ? (
-                          <span class="fkm-oran" title={`Eşleşme kodu: ${hb.kod}`}>Komisyon %</span>
+                          <label class="fkm-oran fkm-oran-etiket" title={`Hepsiburada komisyonu (+KDV) · kaynak: ${hb.oranKaynak}. Canlı bağlantıda her gün kendiliğinden okunur; elle yazarsanız o oran kullanılır. Eşleşme kodu: ${hb.kod}`}>
+                            <span>Komisyon %</span>
+                            <input
+                              type="text"
+                              inputmode="decimal"
+                              name={'hbOran_' + u.id}
+                              value={hb.oranBp !== undefined ? sayiYazi(hb.oranBp / 100) : ''}
+                              data-fkm-hb-oran
+                              class="y-girdi fkm-kutu fkm-kutu--oran"
+                              aria-label={`${u.kisaAd} Hepsiburada komisyon yüzdesi`}
+                            />
+                          </label>
                         ) : hb.disi ? (
                           <span class="y-chip y-chip--gri">HB dışı</span>
                         ) : (
@@ -847,18 +858,20 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             />
                             <span class="fkm-birim">TL</span>
                           </div>
-                          <label class="fkm-onceki-satir" title={`Hepsiburada komisyonu (+KDV) · kaynak: ${hb.oranKaynak}. Canlı bağlantıda her gün kendiliğinden okunur; elle yazarsanız o oran kullanılır.`}>
-                            <span>Komisyon %</span>
-                            <input
-                              type="text"
-                              inputmode="decimal"
-                              name={'hbOran_' + u.id}
-                              value={hb.oranBp !== undefined ? sayiYazi(hb.oranBp / 100) : ''}
-                              data-fkm-hb-oran
-                              class="y-girdi fkm-kutu fkm-kutu--oran"
-                              aria-label={`${u.kisaAd} Hepsiburada komisyon yüzdesi`}
-                            />
-                          </label>
+                          {!hb.bagli && (
+                            <label class="fkm-onceki-satir" title={`Hepsiburada komisyonu (+KDV) · kaynak: ${hb.oranKaynak}`}>
+                              <span>Komisyon %</span>
+                              <input
+                                type="text"
+                                inputmode="decimal"
+                                name={'hbOran_' + u.id}
+                                value={hb.oranBp !== undefined ? sayiYazi(hb.oranBp / 100) : ''}
+                                data-fkm-hb-oran
+                                class="y-girdi fkm-kutu fkm-kutu--oran"
+                                aria-label={`${u.kisaAd} Hepsiburada komisyon yüzdesi`}
+                              />
+                            </label>
+                          )}
                           {hb.fiyatHata ? (
                             <small class="y-table-note y-yazi-kirmizi">HB reddetti: {hb.fiyatHata}</small>
                           ) : hbApi !== 'canli' ? (
@@ -897,7 +910,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
       <div class="fkm-alt-cubuk">
         <div>
           <p class="y-help" style="margin:0">
-            Web fiyatını değiştirmek pazaryeri fiyatını değiştirmez. <span data-fkm-degisen></span>
+            <span class="fkm-not">Web fiyatını değiştirmek pazaryeri fiyatını değiştirmez. </span><span data-fkm-degisen></span>
           </p>
           <label class="y-check" style="margin-top:8px;font-size:0.86rem">
             <input type="checkbox" name="zararinaOnay" value="on" />
@@ -1158,4 +1171,29 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   /* Durum notu renkleri (yeşil sınıfı genel stilde tanımlı değildi; "doğrulandı" notu siyah görünüyordu) */
   .fkm-tablo :global(.y-yazi-yesil) { color: var(--y-yesil, #1d7543); font-weight: 650; }
   .fkm-tablo .y-table-note { display: block; margin-top: 3px; line-height: 1.35; }
+
+  /* Telefon: her ürün tek kart; kanal hücreleri tam genişlikte, fiyat solda kâr sağda */
+  @media (max-width: 760px) {
+    .fkm-kart { background: transparent; border: 0; box-shadow: none; padding: 0; overflow: visible; }
+    .fkm-tablo tr { grid-template-columns: 62px minmax(0, 1fr) !important; gap: 10px 12px !important; }
+    .fkm-tablo td { padding: 0 !important; }
+    .fkm-tablo td.fkm-urun { padding-right: 0 !important; }
+    .fkm-tablo td.fkm-urun::before { display: none !important; }
+    .fkm-alis-grup { justify-content: flex-start; }
+    .fkm-mini-etiket { text-align: left; }
+    .fkm-tablo td.fkm-kanal-hucre { grid-column: 1 / -1; display: grid !important; grid-template-columns: 178px minmax(0, 1fr); gap: 4px 10px; align-items: start; padding-top: 10px !important; border-top: 1px solid var(--y-border) !important; }
+    .fkm-tablo td.fkm-kanal-hucre::before { grid-area: 1 / 1; align-self: center; font-size: 13.5px !important; color: var(--y-ink) !important; font-weight: 700 !important; }
+    .fkm-durum-satir { grid-area: 1 / 2; justify-content: flex-end; flex-wrap: nowrap; margin: 0; }
+    .fkm-kanal-hucre > .fkm-fiyat-satir { grid-column: 1; }
+    .fkm-kanal-hucre > .fkm-kar-satir { grid-column: 2; grid-row: 2 / span 2; margin: 2px 0 0; text-align: right; }
+    .fkm-kanal-hucre > :is(.fkm-onceki-satir, .y-table-note) { grid-column: 1; margin-top: 0; }
+    .fkm-kanal-hucre > .y-aciklama { grid-column: 1 / -1; margin: 0; }
+    .fkm-kutu { width: 112px; min-height: 44px; font-size: 16px; }
+    .fkm-kutu--desi, .fkm-kutu--oran { width: 60px; }
+    .fkm-kutu--kucuk { width: 88px; min-height: 40px; font-size: 15px; }
+    .fkm-alt-cubuk { bottom: var(--y-bottom-height, 0); padding: 10px 12px; gap: 8px; border: 1px solid var(--y-border); border-radius: 14px; }
+    .fkm-not { display: none; }
+    .fkm-aksiyonlar { width: 100%; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+    .fkm-aksiyonlar .btn { justify-content: center; padding-inline: 8px; font-size: 13.5px; line-height: 1.2; white-space: normal; }
+  }
 </style>

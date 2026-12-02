@@ -3,6 +3,7 @@ import Yonetim from '../../../layouts/Yonetim.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { KANALLAR, KANAL_LISTESI } from '../../../lib/pazaryeri';
 import { bekleyenStokEski, kanalHatalari, kanalIslemi, kanalPanelVerisi } from '../../../lib/kanalPanel';
 import { YOL } from '../../../lib/panelNavigasyon';
@@ -26,6 +27,7 @@ if (Astro.request.method === 'POST') {
 }
 const { depoHazir, ayar, urunler } = v;
 const zaman = (t?: string) => t ? yTarih.format(new Date(t)) : '—';
+const urunBul = new Map(urunler.map((u) => [u.id, u]));
 const ad = new Map(urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`]));
 const durumlar = KANAL_LISTESI.map((kanal) => ({ kanal, d: v.durum(kanal) }));
 const tl = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
@@ -73,7 +75,7 @@ const hatali = (s: string) => /hata|alınamadı|gönderilemedi|kabul etmedi/i.te
       {sorunlar.length ? <ul class="y-is-listesi">{sorunlar.map((s) => <li>
         <span><strong><KanalLogo kanal={s.kanal} boyut="kucuk" /> {s.ad}</strong><small class="y-table-note">{s.aciklama}</small></span>
         {s.href ? <a class="btn btn--cizgi btn--kucuk" href={s.href}>{s.dugme}</a> : <span class={'y-chip y-chip--' + s.ton}>{KANALLAR[s.kanal]}</span>}
-      </li>)}</ul> : <p class="y-bos">Açık hata yok.</p>}
+      </li>)}</ul> : <p class="y-bos y-bos--satir">Açık hata yok.</p>}
       {durumlar.map(({ kanal, d }) => d.k.bekleyenStok && bekleyenStokEski(d.k.bekleyenStok) && depoHazir && (
         <form method="post" class="y-izgara y-uyari">
           <input type="hidden" name="kanal" value={kanal} /><input type="hidden" name="bekleyenId" value={d.k.bekleyenStok.id} /><input type="hidden" name="bekleyenTarih" value={d.k.bekleyenStok.tarih} />
@@ -85,42 +87,48 @@ const hatali = (s: string) => /hata|alınamadı|gönderilemedi|kabul etmedi/i.te
     </section>
     <section class="y-kart">
       <div class="y-kart__bas"><h2><PIkon ad="saat" /> Bekleyen işlemler ({bekleyenler.length})</h2></div>
-      {bekleyenler.length ? <ul class="y-is-listesi">{bekleyenler.map((b) => <li><span><strong><KanalLogo kanal={b.kanal} boyut="kucuk" /> {b.ad}</strong><small class="y-table-note">{b.aciklama}</small></span></li>)}</ul> : <p class="y-bos">Bekleyen işlem yok.</p>}
-      <h3>Son başarılı işlemler</h3>
-      <dl class="y-hesap">
-        {durumlar.map(({ kanal, d }) => <div><dt>{KANALLAR[kanal]} sipariş ve stok</dt><dd>{zaman(d.k.sonApi)}</dd></div>)}
-        <div><dt>Otomatik kontroller</dt><dd>{zaman(ayar.otomasyon.sonCalisma)}</dd></div>
-      </dl>
+      {bekleyenler.length ? <ul class="y-is-listesi">{bekleyenler.map((b) => <li><span><strong><KanalLogo kanal={b.kanal} boyut="kucuk" /> {b.ad}</strong><small class="y-table-note">{b.aciklama}</small></span></li>)}</ul> : <p class="y-bos y-bos--satir">Bekleyen işlem yok.</p>}
     </section>
+  </div>
+
+  <div class="y-es-boy sk-son">
+    {durumlar.map(({ kanal, d }) => <div class="sk-son__kart"><KanalLogo kanal={kanal} /><span><small>{KANALLAR[kanal]} son eşitleme</small><strong>{zaman(d.k.sonApi)}</strong></span></div>)}
+    <div class="sk-son__kart"><span class="y-ikon-kare"><PIkon ad="takvim-tik" boyut={20} /></span><span><small>Otomatik kontroller</small><strong>{zaman(ayar.otomasyon.sonCalisma)}</strong></span></div>
   </div>
 
   <section class="y-kart" id="stok-farklari">
     <div class="y-kart__bas"><div><h2><PIkon ad="katman" /> Stok farkları ({stokFarki.length})</h2><p class="y-kart__alt">Depo adedi esastır; “Şimdi eşitle” farkı kanala yeniden yazar.</p></div></div>
     {stokFarki.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-      <thead><tr><th>Ürün</th><th class="y-sayi">Kanalda</th><th class="y-sayi">Olması gereken</th><th>Durum</th><th></th></tr></thead>
+      <thead>
+        <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th colspan="2" class="bolge--stok">Adet karşılaştırması</th><th colspan="2" class="bolge--islem">Karar</th></tr>
+        <tr><th>Ürün ve kanal</th><th class="y-sayi bolge--stok">Kanalda</th><th class="y-sayi bolge--stok">Olması gereken</th><th class="bolge--islem">Durum</th><th class="bolge--islem"></th></tr>
+      </thead>
       <tbody>{stokFarki.map((s) => <tr>
-        <td data-etiket="Ürün"><KanalLogo kanal={s.kanal} boyut="kucuk" /> <a class="y-link" href={'/yonetim/urunler/' + encodeURIComponent(s.id)}>{ad.get(s.id) ?? s.id}</a></td>
-        <td data-etiket="Kanalda" class="y-sayi">{s.kanalda}</td>
-        <td data-etiket="Olması gereken" class="y-sayi">{s.olmasi ?? '—'}</td>
-        <td data-etiket="Durum">{s.tur === 'gonderim' ? 'Gönderim bekliyor' : s.karar === 'al' ? 'Siteye alınacak' : s.karar === 'yoksay' ? 'Sitedeki geçerli' : ayar.kanallar[s.kanal].disStokPolitikasi === 'onayli' ? 'Kararınız bekleniyor' : 'Kendiliğinden işlenecek'}</td>
-        <td class="y-islem">{s.tur === 'dis' && !s.karar && ayar.kanallar[s.kanal].disStokPolitikasi === 'onayli' && <form method="post" class="y-ust-aksiyonlar">
+        <td data-etiket="Ürün"><UrunHucre urun={urunBul.get(s.id)} ad={urunBul.has(s.id) ? undefined : s.id} kanal={s.kanal} /></td>
+        <td data-etiket="Kanalda" class="y-sayi bolge--stok"><strong class="y-tutar">{s.kanalda}</strong></td>
+        <td data-etiket="Olması gereken" class="y-sayi bolge--stok"><strong class="y-tutar y-tutar--yesil">{s.olmasi ?? '—'}</strong></td>
+        <td data-etiket="Durum" class="bolge--islem">{s.tur === 'gonderim' ? 'Gönderim bekliyor' : s.karar === 'al' ? 'Siteye alınacak' : s.karar === 'yoksay' ? 'Sitedeki geçerli' : ayar.kanallar[s.kanal].disStokPolitikasi === 'onayli' ? 'Kararınız bekleniyor' : 'Kendiliğinden işlenecek'}</td>
+        <td class="y-islem bolge--islem">{s.tur === 'dis' && !s.karar && ayar.kanallar[s.kanal].disStokPolitikasi === 'onayli' && <form method="post" class="y-ust-aksiyonlar">
           <input type="hidden" name="eylem" value="stok-farki" /><input type="hidden" name="kanal" value={s.kanal} /><input type="hidden" name="urunId" value={s.id} /><input type="hidden" name="kanalda" value={s.kanalda} />
           <button class="btn btn--cizgi btn--kucuk" name="karar" value="al" type="submit">Siteye al</button>
           <button class="btn btn--cizgi btn--kucuk" name="karar" value="yoksay" type="submit">Sitedeki geçerli</button>
         </form>}</td>
       </tr>)}</tbody>
-    </table></div> : <p class="y-bos">Stok farkı yok.</p>}
+    </table></div> : <p class="y-bos y-bos--satir">Stok farkı yok.</p>}
   </section>
 
   {fiyatFarki.length > 0 && <section class="y-kart" id="fiyat-farklari">
     <div class="y-kart__bas"><h2><PIkon ad="etiket" /> Fiyat farkları ({fiyatFarki.length})</h2></div>
     <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-      <thead><tr><th>Ürün</th><th class="y-sayi">Paneldeki fiyat</th><th class="y-sayi">Kanaldaki fiyat</th><th></th></tr></thead>
+      <thead>
+        <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th colspan="2" class="bolge--satis">Fiyat karşılaştırması</th><th class="bolge--islem">İşlem</th></tr>
+        <tr><th>Ürün ve kanal</th><th class="y-sayi bolge--satis">Paneldeki fiyat</th><th class="y-sayi bolge--satis">Kanaldaki fiyat</th><th class="bolge--islem"></th></tr>
+      </thead>
       <tbody>{fiyatFarki.map((s) => <tr>
-        <td data-etiket="Ürün"><KanalLogo kanal={s.kanal} boyut="kucuk" /> {ad.get(s.id) ?? s.id}</td>
-        <td data-etiket="Panel" class="y-sayi">{tl(s.panel)}</td>
-        <td data-etiket="Kanal" class="y-sayi">{tl(s.kanalda)}</td>
-        <td class="y-islem"><a class="btn btn--cizgi btn--kucuk" href={`${YOL.fiyatlar}?gorunum=${s.kanal}#f-${encodeURIComponent(s.id)}`}>Fiyatı aç</a></td>
+        <td data-etiket="Ürün"><UrunHucre urun={urunBul.get(s.id)} ad={urunBul.has(s.id) ? undefined : s.id} kanal={s.kanal} /></td>
+        <td data-etiket="Panel" class="y-sayi bolge--satis"><strong class="y-tutar">{tl(s.panel)}</strong></td>
+        <td data-etiket="Kanal" class="y-sayi bolge--satis"><strong class="y-tutar y-tutar--kirmizi">{tl(s.kanalda)}</strong></td>
+        <td class="y-islem bolge--islem"><a class="btn btn--cizgi btn--kucuk" href={`${YOL.fiyatlar}?gorunum=${s.kanal}#f-${encodeURIComponent(s.id)}`}>Fiyatı aç</a></td>
       </tr>)}</tbody>
     </table></div>
   </section>}
@@ -134,9 +142,15 @@ const hatali = (s: string) => /hata|alınamadı|gönderilemedi|kabul etmedi/i.te
     </section>
     <section class="y-kart">
       <div class="y-kart__bas"><h2><PIkon ad="degistir" /> Son stok işlemleri</h2><a class="y-link" href={YOL.stok}>Tümü</a></div>
-      {v.hareketler.length ? <ul class="y-is-listesi">{v.hareketler.slice(0, 10).map((h) => <li>
-        <span><strong>{ad.get(h.urunId) ?? h.urunId}</strong><small class="y-table-note">{stokSebebi(h.sebep)} · {zaman(h.tarih)}</small></span><span class="y-chip y-chip--gri">{h.onceki} → {h.sonraki}</span>
+      {v.hareketler.length ? <ul class="y-is-listesi">{v.hareketler.slice(0, 6).map((h) => <li>
+        <UrunHucre urun={urunBul.get(h.urunId)} ad={urunBul.has(h.urunId) ? undefined : h.urunId} boyut="kucuk"><small>{stokSebebi(h.sebep)} · {zaman(h.tarih)}</small></UrunHucre><span class:list={['y-chip', h.sonraki < h.onceki ? 'y-chip--kirmizi' : 'y-chip--yesil']}>{h.onceki} → {h.sonraki}</span>
       </li>)}</ul> : <p class="y-bos">Stok hareketi yok.</p>}
     </section>
   </div>
 </Yonetim>
+<style>
+  .sk-son__kart { display: flex; align-items: center; gap: 13px; padding: 14px 16px; border: 1px solid var(--alan-cizgi); border-radius: 14px; background: linear-gradient(100deg, var(--alan-zemin), #fff 75%); }
+  .sk-son__kart span:last-child { display: grid; }
+  .sk-son__kart small { color: var(--y-muted); }
+  .sk-son__kart strong { font-size: 16px; }
+</style>

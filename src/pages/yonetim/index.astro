@@ -2,6 +2,7 @@
 import Yonetim from '../../layouts/Yonetim.astro';
 import KanalLogo from '../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../components/yonetim/UrunHucre.astro';
 import { finansGunu } from '../../lib/finans';
 import { kanalToplamlari } from '../../lib/kanalOzeti';
 import { panelIsleriniOku } from '../../lib/panelIsleri';
@@ -48,17 +49,20 @@ const rutinIsler = isler.filter((x) => x.ton === 'turuncu');
 const bilgiIsleri = isler.filter((x) => x.ton === 'gri');
 /* Görevler asıl ekranına göre gruplanır; her satır o ekranın ilgili filtresini açar */
 const GRUPLAR = [
-  ['Siparişler', (u: string) => u.startsWith('/yonetim/siparisler') && !/iadeler|sorular/.test(u)],
-  ['Müşteri', (u: string) => /iadeler|sorular|yorumlar/.test(u)],
-  ['Finans ve belgeler', (u: string) => u.startsWith('/yonetim/finans')],
-  ['Ürün, stok ve kanallar', (u: string) => /^\/yonetim\/(urunler|fiyatlar|kanallar|setler)/.test(u)],
-  ['Diğer', () => true],
+  ['Siparişler', 'siparisler', 'sepet', (u: string) => u.startsWith('/yonetim/siparisler') && !/iadeler|sorular/.test(u)],
+  ['Müşteri', 'site', 'sohbet', (u: string) => /iadeler|sorular|yorumlar/.test(u)],
+  ['Finans ve belgeler', 'finans', 'fatura', (u: string) => u.startsWith('/yonetim/finans')],
+  ['Ürün, stok ve kanallar', 'urunler', 'kutu', (u: string) => /^\/yonetim\/(urunler|fiyatlar|kanallar|setler)/.test(u)],
+  ['Diğer', 'ayarlar', 'ayar', () => true],
 ] as const;
 const gruplar = (() => {
   const kalan = new Set(rutinIsler);
-  return GRUPLAR.map(([ad, uyar]) => { const l = [...kalan].filter((x) => uyar(x.url)); l.forEach((x) => kalan.delete(x)); return { ad, liste: l }; }).filter((g) => g.liste.length);
+  return GRUPLAR.map(([ad, alan, ikon, uyar]) => { const l = [...kalan].filter((x) => uyar(x.url)); l.forEach((x) => kalan.delete(x)); return { ad, alan, ikon, liste: l }; }).filter((g) => g.liste.length);
 })();
 
+const azalanlar = [...tukenen, ...kritikStok].slice(0, 6);
+const KANAL_RENK: Record<string, string> = { web: '#b0844c', trendyol: '#f27a1a', hepsiburada: '#ff6000' };
+const ayEnBuyuk = Math.max(1, ...ayOzeti.kanallar.map((k) => k.kurus));
 const otomasyonHatasi = envanter.otomasyon.sonOzet.filter((x) => /hata|alınamadı|gönderilemedi|kabul etmedi/i.test(x)).length;
 ---
 
@@ -137,35 +141,39 @@ const otomasyonHatasi = envanter.otomasyon.sonOzet.filter((x) => /hata|alınamad
 
   {/* 3. ORTA BÖLÜM: SİZE KALAN İŞLER + KANAL SAĞLIĞI */}
   <div class="im-orta-izgara">
-    <section class="y-kart">
-      <div class="y-kart__bas">
-        <h2><PIkon ad="takvim-tik" /> Bugün yapılacaklar</h2>
-        <span class="y-help">{rutinIsler.length} görev</span>
-      </div>
-      {gruplar.length > 0 ? gruplar.map((g) => (
-        <div class="im-grup">
-          <h3>{g.ad}</h3>
+    <div class="im-gorevler">
+      {gruplar.length === 0 && <p class="y-bos">{acilIsler.length === 0 ? 'Bekleyen sipariş, fatura veya stok göreviniz yok. Her şey yolunda.' : 'Yukarıdaki acil işler dışında görev yok.'}</p>}
+      {gruplar.map((g) => (
+        <section class="y-kart im-grup" data-alan={g.alan}>
+          <div class="y-kart__bas"><h2><PIkon ad={g.ikon} /> {g.ad}</h2><b class="im-sayi">{g.liste.length} görev</b></div>
           <ul class="im-liste">{g.liste.map((x) => <li><a href={x.url} title={x.aciklama}>
-            <span>{x.kanal && x.kanal !== 'web' && <KanalLogo kanal={x.kanal} boyut="kucuk" />}{x.ad}</span>
-            <b class="y-chip y-chip--turuncu">{x.sayi}</b><span class="im-eylem">{x.eylem ?? 'Aç'}</span>
+            {x.kanal && x.kanal !== 'web' ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <i class="im-nokta" aria-hidden="true"></i>}
+            <span>{x.ad}</span>
+            <b class="y-chip">{x.sayi}</b><span class="im-eylem">{x.eylem ?? 'Aç'}</span>
           </a></li>)}</ul>
-        </div>
-      )) : acilIsler.length === 0 ? (
-        <p class="y-bos-satir"><PIkon ad="tik-daire" boyut={20} />Şu an bekleyen sipariş, fatura veya stok göreviniz yok. Her şey yolunda.</p>
-      ) : (
-        <p class="y-help" style="margin:0">Yukarıdaki kritik uyarılar dışında rutin görev bulunmuyor.</p>
-      )}
-      {bilgiIsleri.length > 0 && <details class="y-aciklama im-grup">
+        </section>
+      ))}
+      {bilgiIsleri.length > 0 && <details class="y-kart im-grup" data-alan="ayarlar">
         <summary>Bilgi · acil değil ({bilgiIsleri.length})</summary>
         <ul class="im-liste">{bilgiIsleri.map((x) => <li><a href={x.url} title={x.aciklama}>
-          <span>{x.kanal && x.kanal !== 'web' && <KanalLogo kanal={x.kanal} boyut="kucuk" />}{x.ad}</span>
+          {x.kanal && x.kanal !== 'web' ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <i class="im-nokta" aria-hidden="true"></i>}
+          <span>{x.ad}</span>
           <b class="y-chip y-chip--gri">{x.sayi}</b><span class="im-eylem">{x.eylem ?? 'Aç'}</span>
         </a></li>)}</ul>
       </details>}
-    </section>
+    </div>
 
     <aside class="im-yan-sutun">
-      <section class="y-kart">
+      <section class="y-kart" data-alan="finans">
+        <div class="y-kart__bas"><h2><PIkon ad="grafik" /> Bu ay satış</h2><a class="y-link" href="/yonetim/finans/karlilik">Kârlılık</a></div>
+        <p class="im-toplam"><strong>{kurusTL(ayOzeti.toplam.kurus)}</strong><small>{ayOzeti.toplam.adet} sipariş</small></p>
+        <ul class="y-oran-liste">{ayOzeti.kanallar.map((k) => <li>
+          <div><span class="y-ikonlu"><KanalLogo kanal={k.kanal} boyut="kucuk" ad /></span><span>{kurusTL(k.kurus)} <small>· {k.adet}</small></span></div>
+          <span class="y-cubuk"><i style={`width:${Math.round(k.kurus / ayEnBuyuk * 100)}%;--cr:${KANAL_RENK[k.kanal]}`}></i></span>
+        </li>)}</ul>
+      </section>
+
+      <section class="y-kart" data-alan="kanallar">
         <div class="y-kart__bas">
           <h2><PIkon ad="zincir" /> Kanallar</h2>
           <a class="y-link" href="/yonetim/kanallar">Kanal durumu</a>
@@ -213,23 +221,41 @@ const otomasyonHatasi = envanter.otomasyon.sonOzet.filter((x) => /hata|alınamad
           <b class:list={['y-chip', otomasyonHatasi ? 'y-chip--kirmizi' : 'y-chip--yesil']}>{otomasyonHatasi ? `${otomasyonHatasi} hata` : 'Çalışıyor'}</b>
         </a>
       </section>
+
+      {azalanlar.length > 0 && <section class="y-kart" data-alan="urunler">
+        <div class="y-kart__bas"><h2><PIkon ad="kutu" /> Tükenen ve azalan</h2><a class="y-link" href="/yonetim/urunler?filtre=kritik">Tümü ({stokUyariToplami})</a></div>
+        <ul class="im-stok">{azalanlar.map((u) => <li>
+          <UrunHucre urun={u} boyut="kucuk" href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)} />
+          <span class:list={['y-chip', u.stok === 0 ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{u.stok === 0 ? 'Tükendi' : `${u.stok} kaldı`}</span>
+        </li>)}</ul>
+      </section>}
     </aside>
   </div>
 </Yonetim>
 
 <style>
-  .im-acil-kart { border-color: #efb9b2; background: #fff9f8; margin-bottom: 16px; }
+  .im-acil-kart { --alan: #b42318; --alan-zemin: #fff; border-color: #efb9b2; background: #fff9f8; margin-bottom: 16px; }
+  .im-acil-kart > .y-kart__bas { background: #fdeae7 !important; border-bottom-color: #f3cdc7 !important; }
   .im-metrikler { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 18px; }
   .im-orta-izgara { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 18px; align-items: start; margin-bottom: 18px; }
   .im-orta-izgara .y-kart { margin-bottom: 0; }
-  .im-grup h3 { margin: 14px 0 2px; font-size: 13px; font-weight: 700; color: var(--y-muted); }
-  .im-grup:first-of-type h3 { margin-top: 4px; }
-  .im-liste { list-style: none; margin: 0; padding: 0; }
+  .im-gorevler, .im-yan-sutun { display: grid; gap: 16px; align-content: start; min-width: 0; }
+  .im-grup { border-color: var(--alan-cizgi); }
+  .im-grup > .y-kart__bas { background: var(--alan-zemin) !important; border-bottom-color: var(--alan-cizgi) !important; }
+  .im-grup > .y-kart__bas :global(h2 > svg:first-child) { background: #fff; }
+  .im-sayi { padding: 4px 11px; border-radius: 999px; background: #fff; color: var(--alan); font-size: 13px; font-weight: 750; }
+  .im-liste { list-style: none; margin: -6px 0 -8px; padding: 0; }
   .im-liste li + li { border-top: 1px solid var(--y-border); }
-  .im-liste a { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; min-height: 46px; padding: 7px 8px; border-radius: 9px; color: var(--y-ink); font-weight: 600; text-decoration: none; }
-  .im-liste a:hover { background: var(--y-soft); }
-  .im-liste a > span:first-child { display: inline-flex; align-items: center; gap: 9px; }
-  .im-eylem { min-width: 120px; text-align: right; color: var(--y-gold-ink); font-size: 13px; font-weight: 650; }
+  .im-liste a { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; min-height: 48px; padding: 7px 8px; border-radius: 9px; color: var(--y-ink); font-weight: 600; text-decoration: none; }
+  .im-liste a:hover { background: var(--alan-zemin); }
+  .im-liste .y-chip:not(.y-chip--gri) { background: var(--alan-zemin); color: var(--alan); }
+  .im-nokta { width: 10px; height: 10px; margin-left: 7px; border-radius: 50%; background: var(--alan); opacity: .45; }
+  .im-eylem { min-width: 128px; padding: 6px 12px; border: 1px solid var(--alan-cizgi); border-radius: 9px; background: #fff; text-align: center; color: var(--alan); font-size: 13px; font-weight: 700; }
+  .im-toplam { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 0 14px; }
+  .im-toplam strong { font-size: 25px; font-weight: 800; letter-spacing: -.02em; }
+  .im-toplam small { color: var(--y-muted); font-weight: 600; }
+  .im-stok { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .im-stok li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .im-otomasyon { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--y-border); color: var(--y-muted); font-size: 13.5px; text-decoration: none; }
   .is-aciklama { display: block; color: var(--y-muted); font-size: 12.5px; margin-top: 2px; }
   .is-sag-aksiyon { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
@@ -240,7 +266,7 @@ const otomasyonHatasi = envanter.otomasyon.sonOzet.filter((x) => /hata|alınamad
   }
   @media (max-width: 560px) {
     .im-metrikler { gap: 10px; }
-    .im-liste a { grid-template-columns: minmax(0, 1fr) auto; }
+    .im-liste a { grid-template-columns: 24px minmax(0, 1fr) auto; }
     .im-eylem { display: none; }
     .y-is-satirlari > li > a { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; }
     .y-is-satirlari > li > a::after { display: none; }

@@ -1,6 +1,7 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { DogrulamaHatasi, gorselSil, magazaGuncelle, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
 import { yayinEksikleri } from '../../../lib/yonetimUrun';
 import { formatTL } from '../../../lib/fiyat';
@@ -193,13 +194,19 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
   <div class="y-liste-ana y-tablo-kap y-tablo-kap--kart urun-tablo">
     <table class="y-tablo ur-tablo">
       <thead>
+        <tr class="bolge-baslik">
+          <th class="bolge--urun">Ürün ve kimlik</th>
+          <th colspan="2" class="bolge--web">Vitrin fiyatı ve kampanya</th>
+          <th class="bolge--stok">Ortak depo ve kanallar</th>
+          <th colspan="2" class="bolge--islem">Yayın ve işlem</th>
+        </tr>
         <tr>
           <th>Ürün</th>
-          <th class="y-sayi ur-bolge-fiyat">Web fiyatı</th>
-          <th>İndirim</th>
-          <th class="ur-bolge-stok">Stok ve kanal</th>
-          <th class="ur-bolge-islem">Durum</th>
-          <th class="y-sayi">İşlem</th>
+          <th class="y-sayi bolge--web">Web fiyatı</th>
+          <th class="bolge--web">İndirim avantajı</th>
+          <th class="bolge--stok">Depo stoku ve eşleşme</th>
+          <th class="bolge--islem">Durum</th>
+          <th class="y-sayi bolge--islem">İşlem</th>
         </tr>
       </thead>
       <tbody>
@@ -226,7 +233,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
                 </div>
               </td>
 
-              <td class="y-sayi y-nowrap ur-bolge-fiyat" data-etiket="Fiyat">
+              <td class="y-sayi y-nowrap bolge--web" data-etiket="Fiyat">
                 {fiyatGirilmedi(u) ? (
                   <span class="y-stok-rozet y-stok-rozet--kritik">Fiyat girilmedi</span>
                 ) : (
@@ -235,7 +242,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
                 {fiyat.onceki && <small class="ur-eski-fiyat"><s>{formatTL(fiyat.onceki)}</s></small>}
               </td>
 
-              <td data-etiket="İndirim">
+              <td data-etiket="İndirim" class="bolge--web">
                 {fiyat.yuzde ? (
                   <span class="ur-indirim-rozet">%{fiyat.yuzde} fiyat indirimi</span>
                 ) : null}
@@ -245,7 +252,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
                 {!fiyat.yuzde && !fiyat.sepette && <span class="muted">—</span>}
               </td>
 
-              <td data-etiket="Depo stoku" class="y-stok-hucre ur-bolge-stok">
+              <td data-etiket="Depo stoku" class="y-stok-hucre bolge--stok">
                 <span class={'y-stok-rozet y-stok-rozet--' + stokGorunumu(u)[1]} title={stokYazisi(u)}>{stokGorunumu(u)[0]}</span>
                 <div class="ur-kanal-durum">
                   {tyBagli && <span class="ur-kanal-etiket is-ty">TY Bağlı</span>}
@@ -254,12 +261,12 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
                 </div>
               </td>
 
-              <td data-etiket="Durum" class="ur-bolge-islem">
+              <td data-etiket="Durum" class="bolge--islem">
                 <span class={'y-yayin-rozet y-yayin-rozet--' + u.durum}>{YAYIN_ADLARI[u.durum]}</span>
                 {u.durum !== 'yayinda' && <small class="y-table-note">Müşteri görmüyor</small>}
               </td>
 
-              <td class="urun-islem y-sayi">
+              <td class="urun-islem y-sayi bolge--islem">
                 <div class="y-row-actions" style="justify-content:flex-end">
                   <a class="btn btn--cizgi btn--kucuk" href={url(duzenle === u.id ? undefined : u.id)} data-astro-prefetch="false" data-panel-sec={'urun-hizli-' + u.id} aria-controls={'urun-hizli-' + u.id} aria-expanded={duzenle === u.id ? 'true' : 'false'}>Hızlı düzenle</a>
                   <details class="y-row-menu y-row-menu--sag"><summary aria-label="Ürün işlemleri">•••</summary><div>
@@ -327,7 +334,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
     {kritikUrunler.length > 0 && <div class="urun-yan-uyarilar">
       <h3><PIkon ad="uyari" boyut={17} /> Stok uyarıları ({kritikUrunler.length})</h3>
       <ul>{kritikUrunler.slice(0, 5).map((u) => <li>
-        <a href={'/yonetim/urunler/' + u.id + '?bolum=fiyat'}>{u.marka} {u.kisaAd}</a>
+        <UrunHucre urun={u} boyut="kucuk" href={'/yonetim/urunler/' + u.id + '?bolum=fiyat'} />
         <span class:list={['y-chip', u.stok === 0 ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{u.stok === 0 ? 'Tükendi' : `${u.stok} kaldı`}</span>
       </li>)}</ul>
       <a class="btn btn--cizgi btn--kucuk" href="/yonetim/urunler/stok">Stok hareketleri</a>
@@ -343,7 +350,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
               <tbody>
                 {rapor.map((r) => (
                   <tr>
-                    <td><strong>{r.urun.kisaAd}</strong></td>
+                    <td><UrunHucre urun={r.urun} boyut="kucuk" /></td>
                     <td class="y-sayi"><strong>{r.onayliAdet}</strong></td>
                     <td class="y-sayi">{r.kargolananAdet}</td>
                     <td class="y-sayi">{r.bekleyenAdet}</td>
@@ -362,9 +369,6 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
   .urun-tablo { border-radius: 15px; border: 1px solid #e4d9ca; }
   .ur-tablo { width: 100%; border-collapse: separate; border-spacing: 0; }
   .ur-tablo th, .ur-tablo td { padding: 16px 15px !important; vertical-align: middle; }
-  .ur-bolge-fiyat { border-left: 1.5px solid #ebe2d5; }
-  .ur-bolge-stok { border-left: 2px solid #dce8df; background: #fafdfb; }
-  .ur-bolge-islem { border-left: 1.5px solid #ebe2d5; }
 
   .ur-urun { display: flex; align-items: center; gap: 14px; min-width: 230px; }
   .ur-foto {
@@ -411,7 +415,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
   .urun-tablo :is(td[data-etiket="İndirim"], td[data-etiket="Depo stoku"], td[data-etiket="Durum"], small.y-table-note) { white-space: normal; overflow-wrap: break-word; }
   .urun-tablo .urun-islem { width: 1%; white-space: nowrap; }
   @media (max-width: 1024px) {
-    .ur-bolge-fiyat, .ur-bolge-stok, .ur-bolge-islem { border-left: 0; background: transparent; }
+
   }
   /* Telefonda ürün tablosu kart olur (yatay kaydırma yok): ürün adı üstte, fiyat/indirim/stok/durum ikişer, işlemler altta */
   @media (max-width: 760px) {

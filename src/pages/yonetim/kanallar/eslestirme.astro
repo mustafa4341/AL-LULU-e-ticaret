@@ -2,6 +2,7 @@
 import Yonetim from '../../../layouts/Yonetim.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { KANALLAR, KANAL_LISTESI, type Kanal } from '../../../lib/pazaryeri';
 import { kanalApiHazir, kanalHatalari, kanalIslemi, kanalPanelVerisi } from '../../../lib/kanalPanel';
 import { YOL } from '../../../lib/panelNavigasyon';
@@ -77,14 +78,16 @@ const oneri = (k: Kanal, u: (typeof urunler)[number]) => k === 'trendyol' ? urun
   {liste.length ? (
     <div class="y-tablo-kap y-tablo-kap--kart">
       <table class="y-tablo es-tablo">
-        <thead><tr><th>Site ürünü</th>{kanallar.map((k) => <th><KanalLogo kanal={k} boyut="kucuk" /> {KANALLAR[k]} ilanı</th>)}</tr></thead>
+        <thead>
+          <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Site ürünü ve depo</th>{kanallar.map((k) => <th class={k === 'trendyol' ? 'bolge--ty' : 'bolge--hb'}><KanalLogo kanal={k} boyut="kucuk" />{KANALLAR[k]} ilanı</th>)}</tr>
+          <tr><th>Ürün</th><th class="y-sayi">Depo</th>{kanallar.map((k) => <th class={k === 'trendyol' ? 'bolge--ty' : 'bolge--hb'}>{KOD_ADI[k]} ve durum</th>)}</tr>
+        </thead>
         <tbody>{liste.map((u) => (
           <tr id={'u-' + u.id} data-es-satir={`${u.marka} ${u.ad} ${u.kisaAd} ${u.sku} ${kanallar.map((k) => `${ayar.kanallar[k].urunler[u.id]?.kod ?? ''} ${oneri(k, u) ?? ''}`).join(' ')}`}>
             <td data-etiket="Site ürünü">
-              <div class="y-tablo-urun"><span class="y-tablo-urun__gorsel">{u.gorseller[0] && <img src={u.gorseller[0].src} alt="" loading="lazy" decoding="async" />}</span>
-                <span><a class="y-link" href={'/yonetim/urunler/' + encodeURIComponent(u.id)}>{u.marka} {u.kisaAd}</a>
-                  <small class="y-table-note">{u.sku || 'SKU yok'} · depoda {u.stok}{u.durum !== 'yayinda' ? ' · taslak' : ''}</small></span></div>
+              <UrunHucre urun={u} etiketler={[u.sku || 'SKU yok', u.durum !== 'yayinda' && 'Taslak']} />
             </td>
+            <td data-etiket="Depo" class="y-sayi"><span class:list={['y-stok-rozet', u.stok === 0 ? 'y-stok-rozet--tukendi' : 'y-stok-rozet--normal']}>{u.stok} adet</span></td>
             {kanallar.map((k) => {
               const ks = ayar.kanallar[k];
               const e = ks.urunler[u.id];
@@ -96,7 +99,7 @@ const oneri = (k: Kanal, u: (typeof urunler)[number]) => k === 'trendyol' ? urun
                 <input type="hidden" name="suzKanal" value={kanal ?? ''} /><input type="hidden" name="suzDurum" value={filtre} />
               </>;
               return (
-                <td data-etiket={KANALLAR[k]} class="es-kanal">
+                <td data-etiket={KANALLAR[k]} class:list={['es-kanal', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>
                   {e?.kod ? <>
                     <div class="es-ust"><strong>{e.kod}</strong>
                       {!e.satista ? <span class="y-chip y-chip--gri">Satışa kapalı</span> : d === 'fark' ? <span class="y-chip y-chip--kirmizi">Stok farkı</span> : <span class="y-chip y-chip--yesil">Eşleşti</span>}
@@ -156,7 +159,8 @@ const oneri = (k: Kanal, u: (typeof urunler)[number]) => k === 'trendyol' ? urun
   }
 </script>
 <style>
-  .es-tablo td { vertical-align: top; }
+  .es-tablo td { vertical-align: middle; }
+  .es-ust strong { padding: 3px 9px; border: 1px solid var(--bl); border-radius: 8px; background: #fff; font-size: 13.5px; font-variant-numeric: tabular-nums; }
   .es-kanal { min-width: 250px; }
   .es-ust { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
   .es-bekleyen { display: grid; gap: 6px; }

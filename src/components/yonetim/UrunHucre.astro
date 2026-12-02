@@ -1,0 +1,43 @@
+---
+/**
+ * Ürün hücresi: panelde ürün geçen her yerde aynı görünüm — fotoğraf, marka, ad, kod etiketleri.
+ * Fotoğraf yoksa kutu simgesi görünür; böylece satırlar hep aynı hizada kalır.
+ */
+import type { Urun } from '../../lib/sema';
+import KanalLogo from './KanalLogo.astro';
+import PIkon from './PIkon.astro';
+
+interface Props {
+  urun?: Pick<Urun, 'id' | 'marka' | 'kisaAd' | 'gorseller'>;
+  /** Katalogda karşılığı olmayan kayıtlar (pazaryeri ilanı, eski sipariş) için */
+  ad?: string;
+  marka?: string;
+  gorsel?: string;
+  /** Verilmezse ürün düzenleme sayfası; null ise bağlantı yok */
+  href?: string | null;
+  /** Fotoğrafın köşesinde kanal işareti */
+  kanal?: string;
+  etiketler?: (string | undefined | false)[];
+  adet?: number;
+  boyut?: 'kucuk' | 'orta';
+}
+const { urun, ad, marka = urun?.marka, gorsel, href, kanal, etiketler = [], adet, boyut = 'orta' } = Astro.props;
+const foto = gorsel ?? urun?.gorseller[0]?.src;
+const yazi = ad ?? urun?.kisaAd ?? 'Ürün';
+const adres = href === null ? undefined : href ?? (urun && '/yonetim/urunler/' + encodeURIComponent(urun.id));
+const px = boyut === 'kucuk' ? 42 : 54;
+const etiket = etiketler.filter((x): x is string => !!x);
+---
+<div class:list={['uh', 'uh--' + boyut]}>
+  <span class="uh__foto">
+    {foto ? <img src={foto} alt="" width={px} height={px} loading="lazy" decoding="async" referrerpolicy="no-referrer" /> : <PIkon ad="kutu" boyut={boyut === 'kucuk' ? 18 : 22} />}
+    {kanal && <span class="uh__kanal"><KanalLogo kanal={kanal} boyut="kucuk" /></span>}
+    {adet !== undefined && adet > 1 && <b class="uh__adet">{adet}×</b>}
+  </span>
+  <div class="uh__bilgi">
+    {marka && <span class="uh__marka">{marka}</span>}
+    {adres ? <a class="uh__ad" href={adres}>{yazi}</a> : <strong class="uh__ad">{yazi}</strong>}
+    {etiket.length > 0 && <span class="uh__etiketler">{etiket.map((e) => <span>{e}</span>)}</span>}
+    <slot />
+  </div>
+</div>
