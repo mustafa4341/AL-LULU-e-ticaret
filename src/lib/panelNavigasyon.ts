@@ -1,4 +1,7 @@
 // Panel menüsü ve finans sekmeleri aynı ekran adreslerini kullanır.
+export const hbHesaplayiciYolu = '/yonetim/fiyatlar/hepsiburada/hesaplayici';
+export const koliBelgeleriYolu = '/yonetim/siparisler/hazirlik/belgeler';
+
 export const finansMenusu = [
   ['ozet', 'Finans Özeti', '/yonetim/finans'],
   ['karlilik', 'Satış ve Kârlılık', '/yonetim/finans/karlilik'],
@@ -11,7 +14,6 @@ export const finansMenusu = [
 
 export const finansAraclari = [
   ['giderler', 'Gider Kayıtları', '/yonetim/finans?sekme=giderler'],
-  ['belgeler', 'Koli Belgeleri', '/yonetim/finans?sekme=belgeler'],
   ['raporlar', 'Muhasebe Dosyaları', '/yonetim/finans?sekme=raporlar'],
 ] as const;
 
@@ -19,6 +21,5 @@ export function finansAnaSekme(aktif: string) {
   if (aktif === 'giderler') return 'cetele';
   if (aktif === 'trendyol' || aktif === 'hepsiburada') return 'hakedis';
   if (aktif === 'raporlar') return 'vergi';
-  if (aktif === 'belgeler') return 'faturalar';
   return aktif;
 }

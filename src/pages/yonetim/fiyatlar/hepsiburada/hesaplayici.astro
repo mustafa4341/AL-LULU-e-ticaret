@@ -1,0 +1,203 @@
+---
+import Yonetim from '../../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../../components/yonetim/KanalLogo.astro';
+import PIkon from '../../../../components/yonetim/PIkon.astro';
+import { magazaOku } from '../../../../lib/depo';
+import { finansPara } from '../../../../lib/finans';
+import { finansOku } from '../../../../lib/finansDepo';
+import { metin } from '../../../../lib/form';
+import { hbHesapParametreleri, hbUrunHesapAyariniKaydet, ondalik, tlKurus, yuzdeBp } from '../../../../lib/hbPanelHesap';
+import { hbGercekOrtalamalar } from '../../../../lib/hepsiburadaFinans';
+import {
+  HB_KATEGORILER, KARGO_FIRMALARI, KARGO_TABLO_TARIHI, ODEME_VADESI_IS_GUNU,
+  hbKategori, hedefFiyat, kargoUstSiniri, kategoriOnerisi, satisHesabi,
+} from '../../../../lib/hepsiburadaTarife';
+import { kanalHedefFiyati } from '../../../../lib/pazaryeri';
+import { envanterAyarlariOku } from '../../../../lib/pazaryeriDepo';
+import { hbHesaplayiciYolu } from '../../../../lib/panelNavigasyon';
+
+const sorgu = new URLSearchParams(Astro.url.searchParams);
+const saltOkunur = Astro.locals.rol === 'muhasebeci';
+const hatalar: string[] = [];
+if (Astro.request.method === 'POST') {
+  const f = await Astro.request.formData();
+  const parametreler = hbHesapParametreleri(f);
+  try {
+    if (metin(f, 'eylem') !== 'urun-kaydet') throw new Error('Geçersiz işlem.');
+    await hbUrunHesapAyariniKaydet(f);
+    parametreler.set('ok', 'Ürünün Hepsiburada bilgileri kaydedildi.');
+    return Astro.redirect(hbHesaplayiciYolu + '?' + parametreler + '#hesap', 303);
+  } catch (e) {
+    hatalar.push(e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.');
+    for (const [ad, deger] of parametreler) sorgu.set(ad, deger);
+  }
+}
+const q = { get: (k: string) => sorgu.get(k) || null };
+const [finans, magaza, envAyar] = await Promise.all([
+  finansOku(), magazaOku(), envanterAyarlariOku().catch(() => undefined),
+]);
+const hbKanal = envAyar?.kanallar.hepsiburada;
+const urunler = [...magaza.urunler].sort((a, b) => a.ad.localeCompare(b.ad, 'tr'));
+const ayar = finans.hbAyar;
+const gercek = hbGercekOrtalamalar(finans.hepsiburada);
+const tarifeGun = Math.floor((Date.now() - Date.parse(KARGO_TABLO_TARIHI + 'T00:00:00+03:00')) / 864e5);
+const tarifeEski = tarifeGun > 90;
+const yuzde = (bp: number) => '%' + (bp / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 });
+const isaretli = (k: number) => (k < 0 ? '−' : '+') + finansPara(Math.abs(k));
+
+/* ---- Hesap makinesi girdileri: URL > ilk eşleşmiş/maliyetli ürün > kategori varsayılanı ---- */
+const urunParam = q.get('urun');
+const secili = urunParam === 'serbest'
+  ? undefined
+  : urunler.find((u) => u.id === urunParam)
+    ?? urunler.find((u) => u.durum === 'yayinda' && hbKanal?.urunler[u.id]?.kod && finans.hbUrunler[u.id]?.maliyet !== undefined)
+    ?? urunler.find((u) => u.durum === 'yayinda' && finans.hbUrunler[u.id]?.maliyet !== undefined)
+    ?? urunler.find((u) => u.durum === 'yayinda');
+const kayitli = secili ? finans.hbUrunler[secili.id] : undefined;
+const kategori = q.get('kategori') ?? kayitli?.kategori ?? (secili ? kategoriOnerisi(secili.kategoriler) : 'zuccaciye');
+const oranGirdi = q.get('oran') ?? (kayitli?.oranBp !== undefined ? String(kayitli.oranBp / 100).replace('.', ',') : '');
+const oranBp = kategori === 'elle' ? yuzdeBp(oranGirdi) : hbKategori(kategori)?.oranBp;
+const varsayilanHedefTL = secili ? kanalHedefFiyati(secili, hbKanal).hedef : undefined;
+const fiyatGirdi = q.get('fiyat') ?? (varsayilanHedefTL !== undefined ? String(varsayilanHedefTL).replace('.', ',') : '');
+const desiVarsayilanKullanildi = !q.get('desi') && !kayitli && Boolean(secili);
+const desiGirdi = q.get('desi') ?? (kayitli ? String(kayitli.desi).replace('.', ',') : secili ? '3' : '');
+const kdv = Number(q.get('kdv') ?? kayitli?.kdv ?? 20);
+const maliyetGirdi = q.get('maliyet') ?? (kayitli?.maliyet !== undefined ? (kayitli.maliyet / 100).toFixed(2).replace('.', ',') : '');
+const hedefGirdi = q.get('hedef') ?? '';
+let hesap: ReturnType<typeof satisHesabi> | undefined;
+let hedef: number | undefined;
+let basaBas: number | undefined;
+const eksikler: string[] = [];
+try {
+  const fiyat = tlKurus(fiyatGirdi);
+  const desi = ondalik(desiGirdi);
+  const maliyet = tlKurus(maliyetGirdi);
+  if (fiyat === undefined) eksikler.push('satış fiyatı');
+  if (desi === undefined || Number.isNaN(desi)) eksikler.push('desi');
+  if (oranBp === undefined || Number.isNaN(oranBp)) eksikler.push('komisyon oranı');
+  if (!ayar.kargoFirmasi) eksikler.push('kargo firması (Ayarlar)');
+  if (!eksikler.length && fiyat !== undefined && desi !== undefined && oranBp !== undefined) {
+    const girdi = { oranBp, urunKdv: [0, 1, 10, 20].includes(kdv) ? kdv : 20, desi, kargoFirmasi: ayar.kargoFirmasi, islemBedeli: ayar.islemBedeli, hizmetBedeli: ayar.hizmetBedeli, stopajBp: ayar.stopajBp, maliyet };
+    hesap = satisHesabi({ ...girdi, fiyat });
+    const hedefKurus = tlKurus(hedefGirdi);
+    if (hedefKurus !== undefined) hedef = hedefFiyat(girdi, hedefKurus);
+    basaBas = hedefFiyat(girdi, 0);
+  }
+} catch (e) {
+  hatalar.push((e as Error).message);
+}
+---
+<Yonetim baslik="Hepsiburada Kâr Hesaplayıcı" altBaslik="Bir ürün için tahmini kârı ve başabaş fiyatını hesaplayın." aktif={saltOkunur ? 'finans' : 'urunler'} genis basari={q.get('ok')} {hatalar}>
+  <KanalLogo slot="baslik-onu" kanal="hepsiburada" boyut="buyuk" />
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    {!saltOkunur && <a class="btn btn--cizgi" href="/yonetim/fiyatlar?gorunum=hepsiburada"><PIkon ad="ok-sol" boyut={17} />Fiyat, Stok ve Kâr</a>}
+    <a class="btn btn--cizgi" href="/yonetim/finans/hakedis?kanal=hepsiburada">Hakediş ve Tahsilat</a>
+  </div>
+  <div class="y-hesap-izgara" id="hesap" style="margin-bottom:18px">
+    <section class="y-kart">
+      <div class="y-kart__bas">
+        <div>
+          <h2><PIkon ad="kutu" /> Ürün Kâr ve Başabaş Hesaplayıcı</h2>
+          <p class="y-kart__alt">“Bu fiyattan satarsam elime ne kalır?” — Ürünü seçin, komisyon veya fiyatı değiştirip anında görün.</p>
+        </div>
+      </div>
+      <form method="get" class="y-izgara" action={hbHesaplayiciYolu + "#hesap"}>
+        <label class="y-alan">Ürün seçin
+          <select name="urun" onchange="this.form.querySelectorAll('[data-urun-bagli]').forEach((e) => { e.disabled = true; }); this.form.submit()">
+            {urunler.filter((u) => u.durum === 'yayinda').map((u) => (
+              <option value={u.id} selected={u.id === secili?.id}>{u.marka} {u.kisaAd}{finans.hbUrunler[u.id] ? ' ✓' : ''}</option>
+            ))}
+            <option value="serbest" selected={urunParam === 'serbest'}>— Ürün seçmeden serbest hesapla —</option>
+          </select>
+        </label>
+        <div class="y-izgara y-izgara--2">
+          <label class="y-alan">Hepsiburada satış fiyatı (KDV dahil, TL)<input name="fiyat" inputmode="decimal" value={fiyatGirdi} placeholder="1.499,90" data-urun-bagli /></label>
+          <label class="y-alan">Desi<input name="desi" inputmode="decimal" value={desiGirdi} placeholder="ör. 3" data-urun-bagli /><small class="muted">{desiVarsayilanKullanildi ? 'Kayıtlı desi olmadığı için örnek 3 desi alındı; gerçek desiyi girip kaydedin.' : 'En × boy × yükseklik (cm) ÷ 3000 ile kg’dan büyük olanı.'}</small></label>
+        </div>
+        <div class="y-izgara y-izgara--2">
+          <label class="y-alan">Hepsiburada kategorisi
+            <select name="kategori" data-urun-bagli>
+              {HB_KATEGORILER.map((k) => <option value={k.kod} selected={k.kod === kategori}>{k.ad} — {yuzde(k.oranBp)}</option>)}
+              <option value="elle" selected={kategori === 'elle'}>Elle özel komisyon oranı gir</option>
+            </select>
+            <small class="muted">{hbKategori(kategori)?.kapsam ?? 'Satıcı panelinizde yazan gerçek komisyon oranını girin.'}</small>
+          </label>
+          <label class="y-alan">Elle komisyon oranı (%, KDV hariç)<input name="oran" inputmode="decimal" value={oranGirdi} placeholder="Ör. 12,5 (Elle seçiliyse)" data-urun-bagli /></label>
+        </div>
+        <div class="y-izgara y-izgara--2">
+          <label class="y-alan">Ürünün KDV oranı
+            <select name="kdv" data-urun-bagli>{[20, 10, 1, 0].map((o) => <option value={o} selected={o === kdv}>%{o}</option>)}</select>
+          </label>
+          <label class="y-alan">Ürünün alış maliyeti (KDV hariç, TL)<input name="maliyet" inputmode="decimal" value={maliyetGirdi} placeholder="Kâr için gerekli" data-urun-bagli /></label>
+        </div>
+        <label class="y-alan">Hedeflediğiniz net kâr (TL, isteğe bağlı)<input name="hedef" inputmode="decimal" value={hedefGirdi} placeholder="Ör. 500 TL kazanmak için kaça satmalıyım?" /></label>
+        <div class="y-modal__alt">
+          <button class="btn btn--sepet" type="submit"><PIkon ad="hedef" boyut={18} />Hesapla</button>
+          {secili && !saltOkunur && <button class="btn btn--cizgi" type="submit" formmethod="post" name="eylem" value="urun-kaydet"><PIkon ad="tik" boyut={18} />Oran, Desi ve Maliyeti Kaydet</button>}
+        </div>
+        <p class="y-help" style="margin:4px 0 0">Bu ekrandaki satış fiyatı simülasyon içindir. Ürün bilgilerini kaydettiğinizde komisyon, desi, KDV ve güncel maliyet kaydı güncellenir.</p>
+      </form>
+    </section>
+
+    <section class="y-kart">
+      <div class="y-kart__bas">
+        <div>
+          <h2><PIkon ad="grafik" /> Hesaplama Sonucu{secili ? `: ${secili.marka} ${secili.kisaAd}` : ''}</h2>
+          <p class="y-kart__alt">Seçili değerlerle 1 adet satışın adım adım dökümü.</p>
+        </div>
+      </div>
+      {eksikler.length > 0 && <p class="y-uyari">Hesaplamak için soldaki formdan şu bilgileri girin: <strong>{eksikler.join(', ')}</strong>.</p>}
+      {hesap?.kargoBulunamadi && <p class="y-uyari">Kârı hesaplamak için geçerli bir kargo ücreti gerekiyor. Seçili tarife en fazla {kargoUstSiniri(ayar.kargoFirmasi)} desiyi kapsıyor.</p>}
+      {hesap && !hesap.kargoBulunamadi && <>
+        <div class="y-sonuc-vurgu">
+          <PIkon ad="para" />
+          {hesap.netKar !== undefined
+            ? <div><span>Cebe kalan tahmini net kâr (1 adet satışta)</span><strong class:list={{ 'y-negatif': hesap.netKar < 0 }}>{isaretli(hesap.netKar)}</strong></div>
+            : <div><span>Hesabınıza yatacak (Hakediş)</span><strong>{finansPara(hesap.hesabaYatan)}</strong><small>Net kârı görmek için alış maliyetini girin</small></div>}
+        </div>
+        <div class="y-sonuc-kutular">
+          <div class="y-sonuc-kutu"><PIkon ad="yuzde" boyut={18} /><span>Kâr marjı</span><strong>{hesap.marj !== undefined ? '%' + (hesap.marj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : '—'}</strong><small>KDV hariç satışa oranı</small></div>
+          <div class="y-sonuc-kutu"><PIkon ad="hedef" boyut={18} /><span>Zararsız en düşük fiyat</span><strong>{basaBas !== undefined ? finansPara(basaBas) : '—'}</strong><small>Başabaş satış sınırı</small></div>
+          <div class="y-sonuc-kutu"><PIkon ad="trend" boyut={18} /><span>Hedef kâr için fiyat</span><strong>{hedef !== undefined ? finansPara(hedef) : '—'}</strong><small>{hedef !== undefined ? finansPara(tlKurus(hedefGirdi)!) + ' net kâr için' : 'Soldan hedef kâr girin'}</small></div>
+        </div>
+        <h3>1. Bankaya yatacak hakediş hesabı</h3>
+        <dl class="y-hesap">
+          <div><dt>Müşterinin ödediği satış fiyatı <small>KDV dahil</small></dt><dd>{finansPara(hesap.kdvHaricSatis + hesap.satisKdv)}</dd></div>
+          {hesap.kalemler.filter((k) => k.net + k.kdv > 0).map((k) => <div class="eksi"><dt>{k.ad} <small>{finansPara(k.net)} + %20 KDV</small></dt><dd>−{finansPara(k.net + k.kdv)}</dd></div>)}
+          <div class="eksi"><dt>E-ticaret stopajı <small>{yuzde(ayar.stopajBp)}, yıllık vergiden mahsup edilir</small></dt><dd>−{finansPara(hesap.stopaj)}</dd></div>
+          <div class="sonuc"><dt>Bankaya yatacak (Hakediş) <small>teslimat + {ODEME_VADESI_IS_GUNU} iş günü</small></dt><dd>{finansPara(hesap.hesabaYatan)}</dd></div>
+        </dl>
+        <h3>2. Vergi ve alış maliyeti sonrası net kâr</h3>
+        <dl class="y-hesap">
+          <div class="alt"><dt>Devlete ödenecek KDV farkı <small>satış KDV'si − kesinti KDV'si (alış KDV'si hariç)</small></dt><dd>{finansPara(hesap.kdvFarki)}</dd></div>
+          {hesap.netKar !== undefined
+            ? <div class="sonuc"><dt>Cebe kalan tahmini net kâr <small>KDV hariç satış − kesintiler − alış maliyeti</small></dt><dd class:list={{ 'y-negatif': hesap.netKar < 0 }}>{isaretli(hesap.netKar)}</dd></div>
+            : <div class="alt"><dt>Tahmini net kâr</dt><dd>Alış maliyetini girin</dd></div>}
+        </dl>
+        <details class="y-block-gap"><summary>Olası gecikme / iptal cezaları (bilgi amaçlı)</summary>
+          <ul class="y-task-list">{hesap.cezalar.map((c) => <li><span>{c.ad}</span><span>{finansPara(c.tutar)}</span></li>)}</ul>
+        </details>
+      </>}
+    </section>
+
+    <aside class="y-kart">
+      <div class="y-kart__bas"><div><h2><PIkon ad="ayarlar-cubuk" /> Hesaplama Varsayımları</h2><p class="y-kart__alt">Bu hesapta kullanılan temel oranlar.</p></div></div>
+      <ul class="y-varsayim">
+        <li><PIkon ad="yuzde" /><span>Platform komisyonu<small>{kategori === 'elle' ? 'Elle girilen oran' : hbKategori(kategori)?.ad ?? 'Kategori seçilmedi'}</small></span><strong>{oranBp !== undefined && !Number.isNaN(oranBp) ? yuzde(oranBp) : '—'}</strong></li>
+        <li><PIkon ad="kargo" /><span>Kargo firması<small>HB anlaşmalı desi tablosu</small></span><strong>{KARGO_FIRMALARI.find((k) => k.kod === ayar.kargoFirmasi)?.ad ?? 'Seçilmedi'}</strong></li>
+        <li><PIkon ad="fatura" /><span>İşlem / Hizmet bedeli<small>KDV hariç</small></span><strong>{finansPara(ayar.islemBedeli + ayar.hizmetBedeli)}</strong></li>
+        <li><PIkon ad="banka" /><span>E-ticaret stopajı<small>KDV hariç satış üzerinden</small></span><strong>{yuzde(ayar.stopajBp)}</strong></li>
+        <li><PIkon ad="belge" /><span>Ürün KDV oranı</span><strong>%{kdv}</strong></li>
+        <li><PIkon ad="takvim" /><span>Ödeme vadesi<small>Teslimattan sonra</small></span><strong>{ODEME_VADESI_IS_GUNU} iş günü</strong></li>
+      </ul>
+      {tarifeEski && <p class="y-uyari">Kargo ücret tablosu {tarifeGun} gün önce alındı; satıcı panelindeki güncel desi tablosuyla karşılaştırın.</p>}
+      {gercek && <p class="y-help">Gerçek HB kayıtlarınıza göre (son {gercek.siparis} sipariş): işlem bedeli ort. {finansPara(gercek.islem)}, hizmet bedeli ort. {finansPara(gercek.hizmet)}, komisyon ort. {yuzde(gercek.komisyonBp)}.</p>}
+      <a class="btn btn--cizgi" href="/yonetim/finans/hepsiburada#ayarlar"><PIkon ad="ayar" boyut={18} />Kargo ve Hizmet Ayarlarını Düzenle</a>
+    </aside>
+  </div>
+
+</Yonetim>
+<style>
+  .y-negatif { color: #8a2d22; }
+  .y-hesap-izgara > * { min-width: 0; }
+</style>

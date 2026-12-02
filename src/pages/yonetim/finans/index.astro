@@ -3,13 +3,11 @@ import { randomUUID } from 'node:crypto';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import FinansNav from '../../../components/yonetim/FinansNav.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
-import Ikon from '../../../components/Ikon.astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import KarDokumu, { type KarDokumuVerisi } from '../../../components/yonetim/KarDokumu.astro';
 import { FAALIYET_GIDERLERI, faaliyetOzeti, satisDefteri, type DefterSatiri } from '../../../lib/satisDefteri';
 import { bekleyenHakedis as bekleyenHakedisHesapla, cariHesaplar, kdvTablosu, reklamAvansi } from '../../../lib/onMuhasebe';
-import { faturaAdaylari } from '../../../lib/faturaMerkezi';
-import { BELGE_DURUMLARI, BELGE_TURLERI, GIDER_KATEGORILERI, MANUEL_GIDER_KATEGORILERI, TRENDYOL_TUTARLARI, belgeGecerli, donem, finansGunu, finansPara, gecerliGun, hakEdis, paraOku, raporla, type BelgeTuru, type Gider } from '../../../lib/finans';
+import { GIDER_KATEGORILERI, MANUEL_GIDER_KATEGORILERI, TRENDYOL_TUTARLARI, belgeGecerli, donem, finansGunu, finansPara, gecerliGun, hakEdis, paraOku, raporla, type Gider } from '../../../lib/finans';
 import { finansOku, giderEkle, giderGuncelle, giderSil, trendyolKaydet } from '../../../lib/finansDepo';
 import { aylar } from '../../../lib/finansDisari';
 import { metin } from '../../../lib/form';
@@ -19,10 +17,16 @@ import { SATIS_DURUMLARI, satisTutari, testKaydiMi } from '../../../lib/pazaryer
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import { trendyolEkstreCek } from '../../../lib/trendyolApi';
 import { trendyolEkstreSatirlari } from '../../../lib/trendyolFinans';
+import { koliBelgeleriYolu } from '../../../lib/panelNavigasyon';
 import { gonderilecek, onayliSatis, yTarih } from '../../../lib/yonetimRapor';
 
-const sekmeler = [['ozet', 'Özet'], ['belgeler', 'Belgeler'], ['giderler', 'Giderler'], ['trendyol', 'Trendyol'], ['raporlar', 'Raporlar']] as const;
+const sekmeler = [['ozet', 'Özet'], ['giderler', 'Giderler'], ['trendyol', 'Trendyol'], ['raporlar', 'Raporlar']] as const;
 const q0 = Astro.url.searchParams;
+if (['GET', 'HEAD'].includes(Astro.request.method) && q0.get('sekme') === 'belgeler') {
+  const q = new URLSearchParams(q0);
+  q.delete('sekme');
+  return Astro.redirect(q.size ? koliBelgeleriYolu + '?' + q : koliBelgeleriYolu, 302);
+}
 let sekme = sekmeler.find(([id]) => id === q0.get('sekme'))?.[0] ?? 'ozet';
 let hatalar: string[] = [];
 let taslak: FormData | undefined;
@@ -152,7 +156,6 @@ const urunMaliyetNotu = ayKari.eksikSatir > 0
 const karlilikAdresi = (b: string, s: string) => '/yonetim/finans/karlilik?baslangic=' + b + '&bitis=' + s;
 // Finansal durum ve yapılacaklar (dönemden bağımsız, şu an)
 // Tek görev kaynağı (denetim T-A1): İş Merkezi de aynı gorevler() listesini ve aynı fatura/hakediş sayımını kullanır
-const kesilecekFatura = sekme === 'ozet' ? faturaAdaylari(finans, siparisler, pySiparisler, envAyar).filter((x) => !x.fatura).length : 0;
 const bekleyenHakedis = sekme === 'ozet' ? bekleyenHakedisHesapla(finans, tumDefter, bugun.slice(0, 7) + '-01', bugun, bugun).toplam : 0;
 const tedarikciBorcu = sekme === 'ozet' ? cariHesaplar(finans, bugun).reduce((t, c) => t + c.kalan, 0) : 0;
 const buAyKdv = sekme === 'ozet' ? kdvTablosu(finans, tumDefter, [...new Set([...tumDefter.map((r) => r.gun.slice(0, 7)), bugun.slice(0, 7)])]).find((x) => x.ay === bugun.slice(0, 7)) : undefined;
@@ -180,8 +183,6 @@ if (duzenlenen && !acikPencere) acikPencere = 'gider-duzenle';
 const duzenGider = acikPencere === 'gider-duzenle' && taslak ? { id: metin(taslak, 'id'), tarih: metin(taslak, 'tarih'), tutarYazi: metin(taslak, 'tutar'), kdvYazi: metin(taslak, 'kdv'), kategori: metin(taslak, 'kategori'), not: metin(taslak, 'not'), bakiyeden: metin(taslak, 'bakiyeden') === 'on' }
   : duzenlenen ? { id: duzenlenen.id, tarih: duzenlenen.tarih, tutarYazi: (duzenlenen.tutar / 100).toFixed(2).replace('.', ','), kdvYazi: duzenlenen.kdv === undefined ? '' : (duzenlenen.kdv / 100).toFixed(2).replace('.', ','), kategori: duzenlenen.kategori, not: duzenlenen.not, bakiyeden: duzenlenen.odeme === 'reklam-bakiyesi' } : undefined;
 
-const belgeler = [...finans.belgeler].sort((a, b) => b.olusturma.localeCompare(a.olusturma))
-  .filter((b) => !aranan || ((b.belgeNo ?? '') + ' ' + b.siparisNo + ' ' + BELGE_TURLERI[b.tur]).toLocaleLowerCase('tr').includes(aranan));
 const disari = (tur: string, b = bas, s = son) => '/yonetim/finans/rapor?' + new URLSearchParams({ tur, baslangic: b, bitis: s });
 const kalanlar = rapor.trendyol.filter((x) => x.banka === undefined).reduce((t, x) => t + hakEdis(x), 0);
 const banka = rapor.trendyol.reduce((t, x) => t + (x.banka ?? 0), 0);
@@ -189,18 +190,14 @@ const farklar = rapor.trendyol.filter((x) => x.banka !== undefined && x.banka !=
 // Kâra katılmayan ama kanıt olarak saklanan Trendyol hareketleri (ödeme emri, mutabakat faturası, tanınmayan tür)
 const tyBekleyen = Object.values(finans.trendyolBekleyen).filter((p) => p.kaynak).sort((a, b) => b.tarih - a.tarih);
 const tySiniflanmamis = tyBekleyen.filter((p) => p.kaynak!.durum === 'siniflandirilmadi').length;
-const ayar = finans.ayarlar;
-const TURLER = Object.keys(BELGE_TURLERI) as BelgeTuru[];
 const hazirAraliklar = (() => {
   const y = bugun.slice(0, 4);
   const gecen = new Date(Date.UTC(+bugun.slice(0, 4), +bugun.slice(5, 7) - 2, 1)).toISOString().slice(0, 7);
   const gecenSon = new Date(Date.UTC(+gecen.slice(0, 4), +gecen.slice(5, 7), 0)).toISOString().slice(0, 10);
   return [['Bu ay', bugun.slice(0, 7) + '-01', bugun], ['Geçen ay', gecen + '-01', gecenSon], ['Bu yıl', y + '-01-01', bugun]] as const;
 })();
-const durumSinifi = (d: string) => d === 'hata' ? 'kirmizi' : d === 'hazirlaniyor' ? 'turuncu' : d === 'iptal' ? 'gri' : 'yesil';
 const SEKME_BASLIKLARI: Record<string, [string, string]> = {
   ozet: ['Finans Özeti ve Net Kazanç', 'Üç kanalın satışı, satış anındaki ürün maliyeti, kesintiler ve giderlerden net kârınız (KDV hariç); bekleyen hakediş ve yapılacaklar.'],
-  belgeler: ['Koli ve Sipariş Belgeleri', 'Web siparişleri için paket içi fiş, sipariş özeti, toplama listesi ve iade formlarını tek tıkla üretin.'],
   giderler: ['Dış Giderler ve Maliyet', 'Kargo faturası, koli/paketleme, reklam ve muhasebe gibi dış giderlerinizi fişleriyle birlikte kaydedin.'],
   trendyol: ['Trendyol Cari Hakediş ve Mutabakat', 'Trendyol’dan yatan net ödemeleri, komisyon/kargo kesintilerini ve vade bekleyen alacakları kontrol edin.'],
   raporlar: ['Muhasebe Raporları ve Arşiv', 'Mali müşavirinize hazır Excel paketi, resmi fatura/belge ZIP arşivi ve yönetici dönem özetini indirin.'],
@@ -368,233 +365,10 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
         <a class="btn btn--sepet" href={'?sekme=giderler&ay=' + bugun.slice(0, 7) + '&yeni=diger'}><PIkon ad="arti" boyut={18} />Gider ekle</a>
         <a class="btn btn--cizgi" href="/yonetim/finans/faturalar"><PIkon ad="fatura" boyut={18} />Faturalar</a>
         <a class="btn btn--cizgi" href="?sekme=raporlar"><PIkon ad="indir" boyut={18} />Muhasebeci raporu</a>
-        <a class="btn btn--cizgi" href="?sekme=belgeler"><PIkon ad="belge" boyut={18} />Belgeler</a>
       </div>
       <p class="y-help">Her gider tarih, kategori ve belgesiyle tutulur. Muhasebe dosyalarını Raporlar bölümünden indirebilirsiniz.</p>
     </section>
     </div></div>
-  </>}
-
-  {sekme === 'belgeler' && <>
-    <div class="y-metrics y-metrics--finans">
-      <div class="y-metric">
-        <PIkon ad="belge" />
-        <span>Düzenlenen Koli Belgesi</span>
-        <strong>{finans.belgeler.length}</strong>
-        <small>Özet, paket içi fiş, toplama ve iade formu</small>
-      </div>
-      <div class:list={['y-metric', belgeGerekenler.length > 0 ? 'y-metric--turuncu' : 'y-metric--yesil']}>
-        <PIkon ad="kutu" />
-        <span>Belgesi Bekleyen Web Siparişi</span>
-        <strong>{belgeGerekenler.length}</strong>
-        <small>{belgeGerekenler.length > 0 ? 'Koli içi fişi henüz üretilmemiş' : 'Tüm onaylı siparişlerin belgesi hazır'}</small>
-      </div>
-      <a class="y-metric y-metric--altin" href="/yonetim/finans/faturalar">
-        <PIkon ad="fatura" />
-        <span>Resmî e-Arşiv Faturalar</span>
-        <strong>{finans.faturalar.filter((f) => !f.iptal).length}</strong>
-        <small>Vergi faturası kesmek için Faturalar’ı açın →</small>
-      </a>
-      <div class="y-metric">
-        <PIkon ad="ayar" />
-        <span>Şablon Görünümü</span>
-        <strong>{ayar.logo ? 'Logolu' : 'Sade'}</strong>
-        <small>{ayar.barkod ? 'Sipariş barkodu açık' : 'Barkod kapalı'} · A4 PDF</small>
-      </div>
-    </div>
-
-    <div class="y-veri-not" style="margin-bottom:16px">
-      <PIkon ad="bilgi" boyut={18} />
-      <p>
-        <strong>Koli belgeleri ile resmî e-Arşiv faturalar farklıdır:</strong> Bu ekrandaki belgeler (<em>Paket içi sipariş fişi, Sipariş özeti, Paketleme listesi, İade talep formu</em>) koli hazırlığı ve müşteri bilgilendirmesi içindir; resmî vergi faturası yerine geçmez. GİB e-Arşiv faturaları için <a class="y-link" href="/yonetim/finans/faturalar"><strong>Faturalar (e-Arşiv)</strong></a> ekranını kullanın.
-      </p>
-    </div>
-
-    <div class="fn-iki-sutun">
-      <div class="fn-sutun">
-        <section class="y-kart">
-          <div class="y-kart__bas">
-            <div>
-              <h2><PIkon ad="arti" /> Hızlı Belge Oluştur (Web Siparişi)</h2>
-              <p class="y-kart__alt">Bir web siparişi seçip koli içi fiş, sipariş özeti veya toplama listesini anında PDF olarak indirin.</p>
-            </div>
-          </div>
-          {siparisler.length ? (
-            <form method="post" action="/yonetim/finans/belge" class="y-izgara">
-              <input type="hidden" name="islem" value="olustur" />
-              <input type="hidden" name="geri" value="/yonetim/finans?sekme=belgeler" />
-              <div class="y-izgara y-izgara--2">
-                <label class="y-alan">Web Siparişi Seçin
-                  <select name="no" required>
-                    {siparisler.slice(0, 50).map((s) => (
-                      <option value={s.no}>{s.no} · {s.musteri.ad} {s.musteri.soyad} ({finansPara(Math.round(s.toplam * 100))})</option>
-                    ))}
-                  </select>
-                </label>
-                <label class="y-alan">Belge Türü
-                  <select name="tur" required>
-                    <option value="fis">Paket içi sipariş fişi (koliye konur)</option>
-                    <option value="ozet">Sipariş özeti (tutarlı müşteri belgesi)</option>
-                    <option value="paket">Paketleme / toplama listesi (depo için)</option>
-                    <option value="iade">İade talep formu</option>
-                  </select>
-                </label>
-              </div>
-              <div class="y-izgara y-izgara--2" style="align-items:end">
-                <label class="y-alan">Belge Üzerine Not (İsteğe bağlı)
-                  <input name="not" maxlength="300" placeholder="Ör. Güzel günlerde kullanmanızı dileriz." />
-                </label>
-                <label class="y-secim" style="min-height:46px;align-items:center">
-                  <input type="checkbox" name="fiyatGizle" value="1" />
-                  <span>Fiyatları gizle (hediye paketi için)</span>
-                </label>
-              </div>
-              <div>
-                <button class="btn btn--sepet" type="submit" style="width:100%;justify-content:center">
-                  <PIkon ad="belge" boyut={18} /> PDF Belgeyi Oluştur ve İndir
-                </button>
-              </div>
-            </form>
-          ) : <p class="muted">Belge oluşturmak için en az bir web siparişi bulunmalıdır.</p>}
-        </section>
-
-        {belgeGerekenler.length > 0 && (
-          <section class="y-kart fn-uyari-kart">
-            <div class="y-kart__bas">
-              <div>
-                <h2><PIkon ad="uyari" /> Belgesi Hazırlanmamış {belgeGerekenler.length} Onaylı Web Siparişi</h2>
-                <p class="y-kart__alt">Koli hazırlığı için siparişin çalışma panelinden veya yukarıdaki formdan belge üretebilirsiniz.</p>
-              </div>
-            </div>
-            <ul class="y-task-list">
-              {belgeGerekenler.slice(0, 8).map((s) => (
-                <li>
-                  <a href={'/yonetim/siparisler?sec=' + encodeURIComponent('web:' + s.no)}>
-                    <span><strong>{s.no}</strong> · {s.musteri.ad} {s.musteri.soyad}</span>
-                    <span>Siparişi aç ›</span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        <section class="y-kart">
-          <div class="y-kart__bas">
-            <div>
-              <h2><PIkon ad="belge" /> Düzenlenen Sipariş Belgeleri</h2>
-              <p class="y-kart__alt">Oluşturulan özet, paket içi fiş, toplama listesi ve iade formları ({belgeler.length} kayıt).</p>
-            </div>
-            <a class="btn btn--cizgi btn--kucuk" href="/yonetim/finans/faturalar"><PIkon ad="fatura" boyut={16} />Resmî Faturalar</a>
-          </div>
-          <form class="y-toolbar" method="get" style="margin-bottom:14px">
-            <input type="hidden" name="sekme" value="belgeler" />
-            <input type="search" class="y-girdi" name="q" value={q} placeholder="Belge no, sipariş no veya belge türü ara…" aria-label="Belge ara" style="flex:1" />
-            <button class="btn btn--cizgi" type="submit">Ara</button>
-            {q && <a class="y-link" href="?sekme=belgeler">Temizle</a>}
-          </form>
-          {belgeler.length ? (
-            <div class="y-tablo-kap fn-tablo-kap">
-              <table class="y-tablo fn-tablo">
-                <thead>
-                  <tr><th>Belge No</th><th>Sipariş</th><th>Belge Türü</th><th>Tarih</th><th>Durum</th><th class="y-sayi">İşlem</th></tr>
-                </thead>
-                <tbody>{belgeler.map((b) => (
-                  <tr>
-                    <td data-etiket="Belge no" class="y-nowrap"><strong>{b.belgeNo ?? '—'}</strong></td>
-                    <td data-etiket="Sipariş"><a class="y-link" href={'/yonetim/siparisler/' + b.siparisNo + '#belgeler'}><strong>{b.siparisNo}</strong></a></td>
-                    <td data-etiket="Tür">
-                      <strong>{BELGE_TURLERI[b.tur]}</strong>
-                      {b.fiyatGizle && <small class="y-table-note">Fiyatsız (hediye / koli içi)</small>}
-                    </td>
-                    <td data-etiket="Tarih" class="y-nowrap">{yTarih.format(new Date(b.olusturma))}</td>
-                    <td data-etiket="Durum"><span class:list={['y-chip', 'y-chip--' + durumSinifi(b.durum)]}>{BELGE_DURUMLARI[b.durum]}</span></td>
-                    <td class="y-sayi y-nowrap">{['duzenlendi', 'gonderildi', 'iptal'].includes(b.durum)
-                      ? <div class="fn-satir-butonlar"><a class="btn btn--cizgi btn--kucuk" href={'/yonetim/finans/belge?goster=1&id=' + b.id} target="_blank" rel="noopener">Görüntüle</a><a class="btn btn--cizgi btn--kucuk" href={'/yonetim/finans/belge?id=' + b.id}>PDF İndir</a></div>
-                      : <a class="y-link" href={'/yonetim/siparisler/' + b.siparisNo + '#belgeler'}>Yeniden dene</a>}</td>
-                  </tr>
-                ))}</tbody>
-              </table>
-            </div>
-          ) : (
-            <div class="fn-bos-kutu">
-              <PIkon ad="belge" boyut={24} />
-              <strong>{q ? 'Aramaya uygun belge bulunamadı.' : 'Henüz oluşturulmuş koli içi sipariş belgesi yok.'}</strong>
-              <p>Yukarıdaki “Hızlı Belge Oluştur” kartından bir web siparişi seçerek saniyeler içinde A4 PDF belgenizi hazırlayabilirsiniz.</p>
-            </div>
-          )}
-        </section>
-      </div>
-
-      <aside class="fn-sutun">
-        <section class="y-kart">
-          <div class="y-kart__bas">
-            <div>
-              <h2><PIkon ad="goz" /> Canlı A4 Belge Görünümü</h2>
-              <p class="y-kart__alt">Müşteriye veya koli içine girecek A4 tasarım önizlemesi.</p>
-            </div>
-          </div>
-          <label class="y-alan" style="margin-bottom:10px">Önizlenen şablon
-            <select onchange="const g=document.getElementById('fn-canli-a4'); if(g) g.src='/yonetim/finans/belge?onizle=1&tur='+encodeURIComponent(this.value)">
-              {TURLER.map((t) => <option value={t}>{BELGE_TURLERI[t]}</option>)}
-            </select>
-          </label>
-          {siparisler.length ? (
-            <div class="fn-a4-cerceve">
-              <img id="fn-canli-a4" src="/yonetim/finans/belge?onizle=1&tur=ozet" alt="A4 Belge Önizlemesi" width="595" height="842" loading="lazy" />
-            </div>
-          ) : <p class="muted">Önizleme için örnek sipariş bekleniyor.</p>}
-        </section>
-
-        <section class="y-kart">
-          <div class="y-kart__bas">
-            <div>
-              <h2><PIkon ad="ayar" /> Belge Şablon Ayarları</h2>
-              <p class="y-kart__alt">Logo, satıcı künyesi, barkod ve numara önekleri.</p>
-            </div>
-          </div>
-          <ul class="fn-ayar-ozet">
-            <li><span>Mağaza logosu</span><strong class:list={[ayar.logo ? 'is-acik' : 'is-kapali']}>{ayar.logo ? 'Açık' : 'Gizli'}</strong></li>
-            <li><span>Satıcı unvan & adres bilgisi</span><strong class:list={[ayar.satici ? 'is-acik' : 'is-kapali']}>{ayar.satici ? 'Açık' : 'Gizli'}</strong></li>
-            <li><span>Sipariş barkodu</span><strong class:list={[ayar.barkod ? 'is-acik' : 'is-kapali']}>{ayar.barkod ? 'Açık' : 'Gizli'}</strong></li>
-            <li><span>Paket içi fişte fiyatlar</span><strong class:list={[ayar.fisFiyat ? 'is-acik' : 'is-kapali']}>{ayar.fisFiyat ? 'Gösterilir' : 'Gizlenir'}</strong></li>
-            <li><span>Numara önekleri</span><strong>{TURLER.map((t) => ayar.onekler[t]).join(' · ')}</strong></li>
-          </ul>
-          <button type="button" class="btn btn--cizgi" style="width:100%;justify-content:center;margin-top:10px" data-y-dialog="belge-ayar"><Ikon ad="ayar" boyut={16} />Şablon ve Notları Düzenle</button>
-        </section>
-      </aside>
-    </div>
-
-    <dialog class="y-modal y-modal--genis" id="belge-ayar" data-hata-ac={q0.get('ayar') === '1' ? '1' : undefined} aria-labelledby="belge-ayar-baslik">
-      <div class="y-modal__bas"><strong id="belge-ayar-baslik">Belge ayarları</strong><form method="dialog"><button class="y-icon-button" aria-label="Kapat"><Ikon ad="kapat" boyut={18} /></button></form></div>
-      <div class="y-belge-duzen">
-        <form method="post" action="/yonetim/finans/belge" class="y-belge-form" data-belge-ayar>
-          <input type="hidden" name="islem" value="ayar-kaydet" /><input type="hidden" name="geri" value="/yonetim/finans?sekme=belgeler" />
-          <fieldset class="y-ayar-grup"><legend>Görünüm</legend>
-            <label class="y-secim"><input type="checkbox" name="logo" value="1" checked={ayar.logo} />Logo göster</label>
-            <label class="y-secim"><input type="checkbox" name="satici" value="1" checked={ayar.satici} />Satıcı bilgileri (unvan, adres, vergi no)</label>
-            <label class="y-secim"><input type="checkbox" name="barkod" value="1" checked={ayar.barkod} />Sipariş barkodu</label>
-            <label class="y-secim"><input type="checkbox" name="fisFiyat" value="1" checked={ayar.fisFiyat} />Paket içi fişte fiyatları göster</label>
-            <p class="y-help">Satıcı bilgileri <a class="y-link" href="/yonetim/ayarlar">Ayarlar ve yasal bilgiler</a> sayfasından gelir.</p>
-          </fieldset>
-          <fieldset class="y-ayar-grup"><legend>Belge notları</legend>
-            {TURLER.map((t) => <label class="y-alan">{BELGE_TURLERI[t]}<textarea name={'not_' + t} rows="2" maxlength="400">{ayar.notlar[t]}</textarea></label>)}
-          </fieldset>
-          <details class="y-ayar-grup"><summary>Numara önekleri</summary>
-            <div class="y-izgara y-izgara--2">
-              {TURLER.map((t) => <label class="y-alan">{BELGE_TURLERI[t]}<input name={'onek_' + t} value={ayar.onekler[t]} maxlength="5" pattern="[A-Za-z]{1,5}" required /></label>)}
-            </div>
-            <p class="y-help">Örnek: {ayar.onekler.ozet}-{bugun.slice(0, 4)}-00001. Numaralar her yıl ve her belge türü için ayrı sıra ile verilir; değişiklik yalnızca yeni belgelere uygulanır.</p>
-          </details>
-          <div class="y-modal__alt"><button class="btn btn--sepet" type="submit">Ayarları kaydet</button></div>
-        </form>
-        <figure class="y-belge-onizleme">
-          <label class="y-alan">Önizlenen belge<select data-ayar-onizleme-tur>{TURLER.map((t) => <option value={t}>{BELGE_TURLERI[t]}</option>)}</select></label>
-          {siparisler.length ? <img alt="Belge önizlemesi" data-ayar-onizleme width="595" height="842" /> : <p class="muted">Önizleme için en az bir sipariş gerekir.</p>}
-          <figcaption>Son siparişle örnek önizleme</figcaption>
-        </figure>
-      </div>
-    </dialog>
   </>}
 
   {sekme === 'giderler' && <>
@@ -1157,35 +931,6 @@ const [sayfaBaslik, sayfaAltBaslik] = SEKME_BASLIKLARI[sekme] ?? ['Finans ve Bel
   .y-alan--satir span { font-size: 12.5px; color: #6e6256; white-space: nowrap; }
 
   .fn-satir-butonlar { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-  .fn-a4-cerceve {
-    background: #f5f1ea;
-    border: 1px solid #e5dccf;
-    border-radius: 10px;
-    padding: 10px;
-    display: flex;
-    justify-content: center;
-  }
-  .fn-a4-cerceve img {
-    width: 100%;
-    max-width: 360px;
-    height: auto;
-    background: #fff;
-    border-radius: 6px;
-    box-shadow: 0 4px 14px rgba(45, 32, 20, 0.08);
-  }
-  .fn-ayar-ozet { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-  .fn-ayar-ozet li {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 13px;
-    padding: 6px 0;
-    border-bottom: 1px dashed #ece3d6;
-  }
-  .fn-ayar-ozet li:last-child { border-bottom: 0; }
-  .fn-ayar-ozet strong.is-acik { color: #216e39; }
-  .fn-ayar-ozet strong.is-kapali { color: #8c7e70; }
-
   .fn-dosya-kutu {
     display: flex;
     align-items: center;

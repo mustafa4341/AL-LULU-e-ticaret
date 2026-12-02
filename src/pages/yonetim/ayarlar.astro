@@ -3,6 +3,7 @@ import Yonetim from '../../layouts/Yonetim.astro';
 import { epostaBagli } from '../../lib/altyapi';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku, supabaseBagliMi } from '../../lib/depo';
+import { KARGO_SABLONLARI } from '../../lib/kargoTakip';
 import { metin, sayi } from '../../lib/form';
 import { paytrAyari } from '../../lib/paytr';
 import { pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
@@ -10,7 +11,7 @@ import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../lib/pazarye
 import { SOZLESME_SURUMU, YASAL_SAYFALAR } from '../../lib/yasal';
 import { sonYedekTarihi, tamYedekDurumu } from '../../lib/yedek';
 import { yTarih } from '../../lib/yonetimRapor';
-import { bosYasalBilgi } from '../../lib/yonetimSite';
+import { bosYasalBilgi, kargoFormu } from '../../lib/yonetimSite';
 
 const [magaza, envAyar, sonYedek, tamYedek] = await Promise.all([
   magazaOku(),
@@ -23,11 +24,19 @@ let satici = mevcut.satici;
 let iade = mevcut.iadeGun;
 let havale = mevcut.havale;
 let hatalar: string[] = [];
+let kargoTaslagi: FormData | undefined;
 
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
   const eylem = metin(f, 'eylem');
   try {
+    if (eylem === 'kargo-kaydet') {
+      kargoTaslagi = f;
+      const kargo = kargoFormu(f);
+      await magazaGuncelle((m) => { m.site.kargo = kargo; });
+      return Astro.redirect('/yonetim/ayarlar?ok=' + encodeURIComponent('Kargo ve teslimat ayarları kaydedildi.') + '#kargo', 303);
+    }
+
     if (eylem === 'bildirim-kaydet') {
       await envanterAyarlariGuncelle((ayar) => {
         ayar.epostaBildirimi = f.get('epostaBildirimi') === '1';
@@ -60,6 +69,7 @@ if (Astro.request.method === 'POST') {
   }
 }
 
+const kargoDegeri = (ad: string, mevcutDeger: string | number) => kargoTaslagi ? metin(kargoTaslagi, ad) : mevcutDeger;
 const sirketAlanlari = [
   ['unvan', 'Ticari Unvan', 'Sözleşmelerde, fatura ve sipariş belgelerinde satıcı unvanı olarak görünür.'],
   ['vergiDairesiNo', 'Vergi Dairesi ve Vergi No', 'Örn. Başkent VD · 1234567890'],
@@ -91,8 +101,10 @@ const bulutBagli = supabaseBagliMi();
   <nav class="ay-bolum-cubuk" aria-label="Ayarlar bölümleri">
     <a href="#sirket">Şirket Bilgileri</a>
     <a href="#yasal">Yasal ve Sözleşmeler</a>
+    <a href="#kargo">Kargo ve Teslimat</a>
     <a href="#bildirimler">Bildirimler</a>
     <a href="#guvenlik">Güvenlik</a>
+    <a href="#bakim">Bakım Modu</a>
     <a href="#yedekleme">Sistem ve Yedekleme</a>
     <a href="/yonetim/servis-kontrol" data-astro-prefetch="false">⚡ Canlı Servis / API Tanılama</a>
   </nav>
@@ -203,6 +215,38 @@ const bulutBagli = supabaseBagliMi();
         </section>
       </form>
 
+      <section class="y-kart" id="kargo">
+        <div class="y-kart__bas">
+          <div>
+            <h2><PIkon ad="kargo" /> Kargo ve Teslimat</h2>
+            <p class="y-kart__alt">Bu tutarlar ve süreler sepet, ödeme ve mağazadaki kargo bilgilerine uygulanır.</p>
+          </div>
+        </div>
+        <form method="post" action="/yonetim/ayarlar#kargo" class="y-izgara" data-editor>
+          <input type="hidden" name="eylem" value="kargo-kaydet" />
+          <div class="y-izgara y-izgara--2">
+            <label class="y-alan">Kargo firması<input name="kargoFirma" value={kargoDegeri('kargoFirma', mevcut.kargo.firma)} required /></label>
+            <label class="y-alan">Hazır takip şablonu
+              <select data-kargo-sablon>
+                <option value="">Firma seçip otomatik doldurun</option>
+                {KARGO_SABLONLARI.map((ks) => <option value={ks.url} data-ad={ks.ad}>{ks.ad}</option>)}
+              </select>
+            </label>
+            <label class="y-alan">Kargo ücreti (TL)<input name="kargoUcret" type="number" min="0" step="1" value={kargoDegeri('kargoUcret', mevcut.kargo.ucret)} required /></label>
+            <label class="y-alan">Ücretsiz kargo sınırı (TL)<input name="kargoEsik" type="number" min="0" step="1" value={kargoDegeri('kargoEsik', mevcut.kargo.ucretsizEsik)} required /></label>
+            <label class="y-alan">En kısa teslim (iş günü)<input name="teslimMin" type="number" min="0" step="1" value={kargoDegeri('teslimMin', mevcut.kargo.teslimGun[0])} required /></label>
+            <label class="y-alan">En uzun teslim (iş günü)<input name="teslimMax" type="number" min="0" step="1" value={kargoDegeri('teslimMax', mevcut.kargo.teslimGun[1])} required /></label>
+            <label class="y-alan">Aynı gün kargo kesim saati (0–23)<input name="kesimSaati" type="number" min="0" max="23" step="1" value={kargoDegeri('kesimSaati', mevcut.kargo.kesimSaati)} required /></label>
+            <label class="y-alan">Takip adresi şablonu<input name="takipUrl" value={kargoDegeri('takipUrl', mevcut.kargo.takipUrl)} required /></label>
+          </div>
+          <p class="y-help">Ücretsiz kargo sınırı 0 TL ise her siparişte kargo ücretsizdir. Takip adresinde <code>{'{kod}'}</code> yer tutucusunu kullanın.</p>
+          <div class="y-modal__alt">
+            <p class="y-form-state" data-kayit-durum role="status" style="margin-right:auto"></p>
+            <button class="btn btn--sepet" type="submit"><PIkon ad="tik" boyut={17} />Kargo Ayarlarını Kaydet</button>
+          </div>
+        </form>
+      </section>
+
       <section class="y-kart" id="bildirimler">
         <div class="y-kart__bas">
           <div>
@@ -285,8 +329,24 @@ const bulutBagli = supabaseBagliMi();
       </section>
     </div>
 
-    <aside class="ay-sutun" id="yedekleme">
-      <section class="y-kart">
+    <aside class="ay-sutun">
+      <section class="y-kart" id="bakim">
+        <div class="y-kart__bas">
+          <div>
+            <h2><PIkon ad="anahtar" /> Bakım Modu</h2>
+            <p class="y-kart__alt">{mevcut.tadilat.aktif ? 'Bakım ekranı açık. Yeni sipariş alınmıyor.' : 'Mağaza açık. Müşteriler sipariş verebiliyor.'}</p>
+          </div>
+        </div>
+        <form method="post" action="/yonetim/tadilat" class="y-izgara">
+          <input type="hidden" name="islem" value={mevcut.tadilat.aktif ? 'kapat' : 'ac'} />
+          <input type="hidden" name="geri" value="/yonetim/ayarlar#bakim" />
+          <button type="submit" class:list={['btn', mevcut.tadilat.aktif ? 'btn--sepet' : 'btn--tehlike']} data-onayla={mevcut.tadilat.aktif ? 'Mağaza müşterilere tekrar açılsın mı?' : 'Bakım modu yeni siparişleri durdurur. Site bakıma alınsın mı?'}>
+            {mevcut.tadilat.aktif ? 'Bakımı bitir ve mağazayı aç' : 'Bakımı başlat'}
+          </button>
+          <a class="y-link" href="/yonetim/site-duzeni?bolum=tadilat">Bakım ekranı metinleri</a>
+        </form>
+      </section>
+      <section class="y-kart" id="yedekleme">
         <div class="y-kart__bas">
           <div>
             <h2><PIkon ad="veritabani" /> Sistem Durumu</h2>

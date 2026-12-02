@@ -16,12 +16,20 @@ import { csvOku, excelOku } from '../../../lib/trendyolDosya';
  * Tahsilat gelir değildir (gelir satış anında yazıldı); yalnız nakit tarafını ve mutabakatı gösterir.
  */
 const q = Astro.url.searchParams;
+const KANAL_AD = { trendyol: 'Trendyol', hepsiburada: 'Hepsiburada', web: 'Web sitesi (PayTR)' } as const;
+type Kanal = keyof typeof KANAL_AD;
+const kanalParam = q.get('kanal') ?? 'tumu';
+const kanal = (Object.hasOwn(KANAL_AD, kanalParam) ? kanalParam : 'tumu') as Kanal | 'tumu';
+const saltOkunur = Astro.locals.rol === 'muhasebeci';
 const bugun = finansGunu();
 const gunOnce = (n: number) => finansGunu(Date.now() - n * 86_400_000);
 const bas = gecerliGun(q.get('baslangic') ?? '') ? q.get('baslangic')! : bugun.slice(0, 7) + '-01';
 const son = gecerliGun(q.get('bitis') ?? '') && q.get('bitis')! >= bas ? q.get('bitis')! : bugun;
 let hatalar: string[] = [];
-const git = (ok: string) => Astro.redirect(`/yonetim/finans/hakedis?baslangic=${bas}&bitis=${son}&ok=` + encodeURIComponent(ok), 303);
+const filtreAdresi = (b: string, s: string, k = kanal, ok?: string) => '/yonetim/finans/hakedis?' + new URLSearchParams({
+  baslangic: b, bitis: s, ...(k === 'tumu' ? {} : { kanal: k }), ...(ok ? { ok } : {}),
+});
+const git = (ok: string) => Astro.redirect(filtreAdresi(bas, son, kanal, ok), 303);
 
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
@@ -73,29 +81,35 @@ const [finans, magaza, web, py, envanter] = await Promise.all([
   envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı. Komisyon tahminleri eksik olabilir.'); return undefined; }),
 ]);
 const defter = satisDefteri({ webSiparisleri: web, pazaryeriSiparisleri: py, magaza, finans, envanter, son: bugun });
-const ozet = hakedisler(finans, defter, bas, son, bugun);
+const ozet = hakedisler(finans, defter, bas, son, bugun).filter((k) => kanal === 'tumu' || k.kanal === kanal);
 const toplamBekleyen = ozet.reduce((t, k) => t + k.bekleyenKesin + k.bekleyenTahmini, 0);
 const takvim = ozet.flatMap((k) => k.takvim.map((t) => ({ ...t, kanal: k.kanal })));
 const yakin = (gun: number) => takvim.filter((t) => t.tarih <= finansGunu(Date.now() + gun * 86_400_000)).reduce((t, x) => t + x.tutar, 0);
-const tahsilatlar = finans.tahsilatlar.filter((t) => t.tarih >= bas && t.tarih <= son).sort((a, b) => b.tarih.localeCompare(a.tarih));
+const tahsilatlar = finans.tahsilatlar.filter((t) => t.tarih >= bas && t.tarih <= son && (kanal === 'tumu' || t.kanal === kanal))
+  .sort((a, b) => b.tarih.localeCompare(a.tarih));
 const gun = (g: string) => g.split('-').reverse().join('.');
-const KANAL_AD = { trendyol: 'Trendyol', hepsiburada: 'Hepsiburada', web: 'Web sitesi (PayTR)' } as const;
 const ayar = finans.onMuhasebe;
 ---
-<Yonetim baslik="Hakediş ve Tahsilatlar" altBaslik="Pazaryerlerinde bekleyen paranız, ödenenler ve bankaya gerçekten geçen tutarlar." aktif="finans" genis basari={q.get('ok')} {hatalar}>
+<Yonetim baslik="Hakediş ve Tahsilat" altBaslik="Pazaryerlerinde bekleyen paranız, ödenenler ve bankaya gerçekten geçen tutarlar." aktif="finans" genis basari={q.get('ok')} {hatalar}>
   <FinansNav aktif="hakedis" />
-  <details class="y-kart">
-    <summary><strong>Pazaryeri ekstrelerini yönet</strong></summary>
+  {kanal !== 'web' && <details class="y-kart">
+    <summary><strong>Pazaryeri ekstreleri</strong></summary>
     <p class="y-help">Pazaryeri kayıtlarını güncelledikten sonra beklenen ödemeleri ve bankaya geçen tutarı burada karşılaştırın.</p>
     <div class="y-ust-aksiyonlar">
-      <a class="btn btn--cizgi" href="/yonetim/finans?sekme=trendyol">Trendyol ekstresi</a>
-      <a class="btn btn--cizgi" href="/yonetim/finans/hepsiburada#hesabim">Hepsiburada hareketleri</a>
+      {kanal !== 'hepsiburada' && <a class="btn btn--cizgi" href="/yonetim/finans?sekme=trendyol">Trendyol ekstresi</a>}
+      {kanal !== 'trendyol' && <a class="btn btn--cizgi" href="/yonetim/finans/hepsiburada#hesabim">Hepsiburada ekstresi</a>}
     </div>
-  </details>
+  </details>}
 
   <form class="hk-filtre" method="get">
+    <label>Kanal
+      <select name="kanal">
+        <option value="tumu" selected={kanal === 'tumu'}>Tüm kanallar</option>
+        {Object.entries(KANAL_AD).map(([id, ad]) => <option value={id} selected={id === kanal}>{ad}</option>)}
+      </select>
+    </label>
     {[['Bu ay', bugun.slice(0, 7) + '-01', bugun], ['Son 30 gün', gunOnce(29), bugun], ['Son 90 gün', gunOnce(89), bugun], ['Bu yıl', bugun.slice(0, 4) + '-01-01', bugun]].map(([ad, b, s]) =>
-      <a class="y-chip y-chip--gri" aria-current={b === bas && s === son ? 'true' : undefined} href={`?baslangic=${b}&bitis=${s}`}>{ad}</a>)}
+      <a class="y-chip y-chip--gri" aria-current={b === bas && s === son ? 'true' : undefined} href={filtreAdresi(b, s)}>{ad}</a>)}
     <label>Başlangıç <input type="date" name="baslangic" value={bas} max={bugun} /></label>
     <label>Bitiş <input type="date" name="bitis" value={son} max={bugun} /></label>
     <button class="btn btn--cizgi btn--kucuk" type="submit">Göster</button>
@@ -137,13 +151,13 @@ const ayar = finans.onMuhasebe;
     </section>
   )}
 
-  <div class="hk-iki">
+  {!saltOkunur && <div class="hk-iki">
     <section class="y-kart">
       <div class="y-kart__bas"><div><h2><PIkon ad="banka" /> Tahsilat ekle</h2><p class="y-kart__alt">Bankaya geçen pazaryeri/PayTR ödemesi.</p></div></div>
       <form method="post" class="y-izgara">
         <input type="hidden" name="eylem" value="tahsilat-ekle" />
         <div class="y-izgara y-izgara--2">
-          <label class="y-alan">Kanal<select name="kanal">{Object.entries(TAHSILAT_KANALLARI).map(([id, ad]) => <option value={id}>{ad}</option>)}</select></label>
+          <label class="y-alan">Kanal<select name="kanal">{Object.entries(TAHSILAT_KANALLARI).map(([id, ad]) => <option value={id} selected={id === kanal}>{ad}</option>)}</select></label>
           <label class="y-alan">Tarih<input type="date" name="tarih" required max={bugun} value={bugun} /></label>
         </div>
         <div class="y-izgara y-izgara--2">
@@ -164,7 +178,7 @@ const ayar = finans.onMuhasebe;
       </form>
       <p class="y-help">Aynı dosyayı iki kez yüklerseniz aynı hareketler tekrar eklenmez.</p>
     </section>
-  </div>
+  </div>}
 
   <section class="y-kart">
     <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> Tahsilatlar ({tahsilatlar.length})</h2></div></div>

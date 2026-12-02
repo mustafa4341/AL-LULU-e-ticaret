@@ -1,3 +1,4 @@
+import { koliBelgeleriYolu } from './panelNavigasyon';
 import { magazaOku, siparisleriOku } from './depo';
 import { Katalog } from './katalog';
 import { iadeEdildi, stokAyrilamadi } from './siparisAkisi';
@@ -86,7 +87,7 @@ export async function panelIsleriniOku() {
     { ad: 'Hepsiburada’ya yüklenecek faturalar (2/3)', sayi: faturaIletilmedi.filter((x) => x.kanal === 'hepsiburada' && x.fatura?.iletim.durum === 'bekliyor').length, url: '/yonetim/siparisler?durum=faturasiz&kanal=hepsiburada', ton: 'turuncu', aciklama: 'PDF’i satıcı paneline yükleyip sipariş panelinde “3/3 Tamamla” işaretleyin.', eylem: 'Faturaları Yükle', kanal: 'hepsiburada' },
     { ad: 'Faturası müşteriye / kanala iletilmedi (2/3)', aciklama: 'Kaydedilen ancak iletimi tamamlanmayan veya hata veren faturalar.', eylem: 'İletimi Tamamla', sayi: faturaIletilmedi.length, url: '/yonetim/siparisler?durum=faturasiz', ton: faturaIletilmedi.some((x) => x.fatura?.iletim.durum === 'hata') ? 'kirmizi' : 'turuncu' },
     { ad: 'İç sipariş belgesi hazırlanmamış web siparişleri', aciklama: 'İsteğe bağlı koli içi fiş veya sipariş özeti oluşturun.', eylem: 'Siparişleri Gör', kanal: 'web', sayi: belgesiz.length, url: '/yonetim/siparisler?durum=islem&kanal=web', ton: 'gri' },
-    { ad: 'Hata veren belgeler (yeniden dene)', aciklama: 'Belge oluşturma hatasını kontrol edin.', eylem: 'Belgeleri Aç', sayi: belgeHatasi.length, url: '/yonetim/finans?sekme=belgeler', ton: 'kirmizi' },
+    { ad: 'Hata veren belgeler (yeniden dene)', aciklama: 'Belge oluşturma hatasını kontrol edin.', eylem: 'Belgeleri Aç', sayi: belgeHatasi.length, url: koliBelgeleriYolu, ton: 'kirmizi' },
     { ad: 'Ödemesi kontrol edilecek (havale/EFT)', aciklama: 'Banka hesabını kontrol edip ödemeyi onaylayın.', eylem: 'Ödemeyi Onayla', kanal: 'web', sayi: odemeKontrol.length, url: '/yonetim/siparisler?durum=odeme-bekleyen&kanal=web', ton: 'turuncu' },
     {
       ad: 'Bankaya geçmesi beklenen hakediş', eylem: 'Hakedişleri Aç', url: '/yonetim/finans/hakedis', ton: 'gri',

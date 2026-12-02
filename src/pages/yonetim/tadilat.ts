@@ -7,7 +7,7 @@ export const POST: APIRoute = async ({ request, redirect, url }) => {
   const islem = metin(f, 'islem');
   if (islem !== 'ac' && islem !== 'kapat') return new Response('Geçersiz bakım işlemi.', { status: 400 });
   const adres = URL.parse(metin(f, 'geri'), url.origin);
-  const geri = adres?.origin === url.origin ? adres : new URL('/yonetim/site-duzeni?bolum=tadilat', url.origin);
+  const geri = adres?.origin === url.origin ? adres : new URL('/yonetim/ayarlar#bakim', url.origin);
   const aktif = islem === 'ac';
   try {
     await magazaGuncelle((m) => { m.site.tadilat.aktif = aktif; });

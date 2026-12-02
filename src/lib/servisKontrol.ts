@@ -1,3 +1,4 @@
+import { koliBelgeleriYolu } from './panelNavigasyon';
 /**
  * Servis ve API Sorun Tespit / Tanılama Motoru.
  *
@@ -951,7 +952,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
           siddet: 'uyari',
           baslik: `${hataliBelgeler.length} sipariş belgesinde hata kaydı var`,
           detay: hataliBelgeler.slice(0, 3).map((b) => `${b.belgeNo} (${b.siparisNo})`).join(', '),
-          aksiyon: { ad: 'Belgeleri İncele', url: '/yonetim/finans?sekme=belgeler' },
+          aksiyon: { ad: 'Belgeleri İncele', url: koliBelgeleriYolu },
         });
       }
     }

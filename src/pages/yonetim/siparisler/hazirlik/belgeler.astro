@@ -1,0 +1,267 @@
+---
+import Yonetim from '../../../../layouts/Yonetim.astro';
+import PIkon from '../../../../components/yonetim/PIkon.astro';
+import Ikon from '../../../../components/Ikon.astro';
+import { siparisleriOku } from '../../../../lib/depo';
+import { BELGE_DURUMLARI, BELGE_TURLERI, belgeGecerli, finansGunu, finansPara, type BelgeTuru } from '../../../../lib/finans';
+import { finansOku } from '../../../../lib/finansDepo';
+import { koliBelgeleriYolu } from '../../../../lib/panelNavigasyon';
+import { onayliSatis, yTarih } from '../../../../lib/yonetimRapor';
+
+const q0 = Astro.url.searchParams;
+const q = (q0.get('q') ?? '').trim();
+const aranan = q.toLocaleLowerCase('tr');
+const saltOkunur = Astro.locals.rol === 'muhasebeci';
+const [finans, tum] = await Promise.all([finansOku(), siparisleriOku()]);
+const siparisler = tum.filter((s) => !s.paytr?.test).sort((a, b) => Date.parse(b.tarih) - Date.parse(a.tarih));
+const belgeler = [...finans.belgeler].sort((a, b) => b.olusturma.localeCompare(a.olusturma))
+  .filter((b) => !aranan || ((b.belgeNo ?? '') + ' ' + b.siparisNo + ' ' + BELGE_TURLERI[b.tur]).toLocaleLowerCase('tr').includes(aranan));
+const belgeGerekenler = siparisler.filter((s) => onayliSatis(s) && !finans.belgeler.some((b) => b.siparisNo === s.no && belgeGecerli(b)));
+const ayar = finans.ayarlar;
+const TURLER = Object.keys(BELGE_TURLERI) as BelgeTuru[];
+const bugun = finansGunu();
+const durumSinifi = (d: string) => d === 'hata' ? 'kirmizi' : d === 'hazirlaniyor' ? 'turuncu' : d === 'iptal' ? 'gri' : 'yesil';
+const hata = q0.get('hata');
+---
+<Yonetim baslik="Koli ve Sipariş Belgeleri" altBaslik="Web siparişleri için koli içi fiş, sipariş özeti, toplama listesi ve iade formu." aktif={saltOkunur ? 'finans' : 'siparisler'} genis basari={q0.get('ok')} hatalar={hata ? [hata] : []}>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    {!saltOkunur && <a class="btn btn--cizgi" href="/yonetim/siparisler/hazirlik"><PIkon ad="ok-sol" boyut={18} />Hazırlık ve Kargo</a>}
+  </div>
+    <div class="fn-iki-sutun">
+      <div class="fn-sutun">
+        {!saltOkunur && <section class="y-kart">
+          <div class="y-kart__bas">
+            <div>
+              <h2><PIkon ad="arti" /> Hızlı Belge Oluştur (Web Siparişi)</h2>
+              <p class="y-kart__alt">Bir web siparişi seçip koli içi fiş, sipariş özeti veya toplama listesini anında PDF olarak indirin.</p>
+            </div>
+          </div>
+          {siparisler.length ? (
+            <form method="post" action="/yonetim/finans/belge" class="y-izgara">
+              <input type="hidden" name="islem" value="olustur" />
+              <input type="hidden" name="geri" value={koliBelgeleriYolu} />
+              <div class="y-izgara y-izgara--2">
+                <label class="y-alan">Web Siparişi Seçin
+                  <select name="no" required>
+                    {siparisler.slice(0, 50).map((s) => (
+                      <option value={s.no}>{s.no} · {s.musteri.ad} {s.musteri.soyad} ({finansPara(Math.round(s.toplam * 100))})</option>
+                    ))}
+                  </select>
+                </label>
+                <label class="y-alan">Belge Türü
+                  <select name="tur" required>
+                    <option value="fis">Paket içi sipariş fişi (koliye konur)</option>
+                    <option value="ozet">Sipariş özeti (tutarlı müşteri belgesi)</option>
+                    <option value="paket">Paketleme / toplama listesi (depo için)</option>
+                    <option value="iade">İade talep formu</option>
+                  </select>
+                </label>
+              </div>
+              <div class="y-izgara y-izgara--2" style="align-items:end">
+                <label class="y-alan">Belge Üzerine Not (İsteğe bağlı)
+                  <input name="not" maxlength="300" placeholder="Ör. Güzel günlerde kullanmanızı dileriz." />
+                </label>
+                <label class="y-secim" style="min-height:46px;align-items:center">
+                  <input type="checkbox" name="fiyatGizle" value="1" />
+                  <span>Fiyatları gizle (hediye paketi için)</span>
+                </label>
+              </div>
+              <div>
+                <button class="btn btn--sepet" type="submit" style="width:100%;justify-content:center">
+                  <PIkon ad="belge" boyut={18} /> PDF Belgeyi Oluştur ve İndir
+                </button>
+              </div>
+            </form>
+          ) : <p class="muted">Belge oluşturmak için en az bir web siparişi bulunmalıdır.</p>}
+        </section>}
+
+        {!saltOkunur && belgeGerekenler.length > 0 && (
+          <section class="y-kart fn-uyari-kart">
+            <div class="y-kart__bas">
+              <div>
+                <h2><PIkon ad="uyari" /> Belgesi Hazırlanmamış {belgeGerekenler.length} Onaylı Web Siparişi</h2>
+                <p class="y-kart__alt">Koli hazırlığı için siparişin çalışma panelinden veya yukarıdaki formdan belge üretebilirsiniz.</p>
+              </div>
+            </div>
+            <ul class="y-task-list">
+              {belgeGerekenler.slice(0, 8).map((s) => (
+                <li>
+                  <a href={'/yonetim/siparisler?sec=' + encodeURIComponent('web:' + s.no)}>
+                    <span><strong>{s.no}</strong> · {s.musteri.ad} {s.musteri.soyad}</span>
+                    <span>Siparişi aç ›</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section class="y-kart">
+          <div class="y-kart__bas">
+            <div>
+              <h2><PIkon ad="belge" /> Düzenlenen Sipariş Belgeleri</h2>
+              <p class="y-kart__alt">Oluşturulan özet, paket içi fiş, toplama listesi ve iade formları ({belgeler.length} kayıt).</p>
+            </div>
+            <a class="btn btn--cizgi btn--kucuk" href="/yonetim/finans/faturalar"><PIkon ad="fatura" boyut={16} />Resmî Faturalar</a>
+          </div>
+          <form class="y-toolbar" method="get" style="margin-bottom:14px">
+            <input type="search" class="y-girdi" name="q" value={q} placeholder="Belge no, sipariş no veya belge türü ara…" aria-label="Belge ara" style="flex:1" />
+            <button class="btn btn--cizgi" type="submit">Ara</button>
+            {q && <a class="y-link" href={koliBelgeleriYolu}>Temizle</a>}
+          </form>
+          {belgeler.length ? (
+            <div class="y-tablo-kap y-tablo-kap--kart fn-tablo-kap">
+              <table class="y-tablo fn-tablo">
+                <thead>
+                  <tr><th>Belge No</th><th>Sipariş</th><th>Belge Türü</th><th>Tarih</th><th>Durum</th><th class="y-sayi">İşlem</th></tr>
+                </thead>
+                <tbody>{belgeler.map((b) => (
+                  <tr>
+                    <td data-etiket="Belge no" class="y-nowrap"><strong>{b.belgeNo ?? '—'}</strong></td>
+                    <td data-etiket="Sipariş"><a class="y-link" href={'/yonetim/siparisler/' + b.siparisNo + '#belgeler'}><strong>{b.siparisNo}</strong></a></td>
+                    <td data-etiket="Tür">
+                      <strong>{BELGE_TURLERI[b.tur]}</strong>
+                      {b.fiyatGizle && <small class="y-table-note">Fiyatsız (hediye / koli içi)</small>}
+                    </td>
+                    <td data-etiket="Tarih" class="y-nowrap">{yTarih.format(new Date(b.olusturma))}</td>
+                    <td data-etiket="Durum"><span class:list={['y-chip', 'y-chip--' + durumSinifi(b.durum)]}>{BELGE_DURUMLARI[b.durum]}</span></td>
+                    <td class="y-sayi y-nowrap">{['duzenlendi', 'gonderildi', 'iptal'].includes(b.durum)
+                      ? <div class="fn-satir-butonlar"><a class="btn btn--cizgi btn--kucuk" href={'/yonetim/finans/belge?goster=1&id=' + b.id} target="_blank" rel="noopener">Görüntüle</a><a class="btn btn--cizgi btn--kucuk" href={'/yonetim/finans/belge?id=' + b.id}>PDF İndir</a></div>
+                      : <a class="y-link" href={'/yonetim/siparisler/' + b.siparisNo + '#belgeler'}>Yeniden dene</a>}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : (
+            <div class="fn-bos-kutu">
+              <PIkon ad="belge" boyut={24} />
+              <strong>{q ? 'Aramaya uygun belge bulunamadı.' : 'Henüz oluşturulmuş koli içi sipariş belgesi yok.'}</strong>
+              <p>Yukarıdaki “Hızlı Belge Oluştur” kartından bir web siparişi seçerek saniyeler içinde A4 PDF belgenizi hazırlayabilirsiniz.</p>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <aside class="fn-sutun">
+        <section class="y-kart">
+          <div class="y-kart__bas">
+            <div>
+              <h2><PIkon ad="goz" /> Canlı A4 Belge Görünümü</h2>
+              <p class="y-kart__alt">Müşteriye veya koli içine girecek A4 tasarım önizlemesi.</p>
+            </div>
+          </div>
+          <label class="y-alan" style="margin-bottom:10px">Önizlenen şablon
+            <select data-koli-onizleme-tur>
+              {TURLER.map((t) => <option value={t}>{BELGE_TURLERI[t]}</option>)}
+            </select>
+          </label>
+          {siparisler.length ? (
+            <div class="fn-a4-cerceve">
+              <img id="fn-canli-a4" src="/yonetim/finans/belge?onizle=1&tur=ozet" alt="A4 Belge Önizlemesi" width="595" height="842" loading="lazy" />
+            </div>
+          ) : <p class="muted">Önizleme için örnek sipariş bekleniyor.</p>}
+        </section>
+
+        {!saltOkunur && <section class="y-kart">
+          <div class="y-kart__bas">
+            <div>
+              <h2><PIkon ad="ayar" /> Belge Şablon Ayarları</h2>
+              <p class="y-kart__alt">Logo, satıcı künyesi, barkod ve numara önekleri.</p>
+            </div>
+          </div>
+          <ul class="fn-ayar-ozet">
+            <li><span>Mağaza logosu</span><strong class:list={[ayar.logo ? 'is-acik' : 'is-kapali']}>{ayar.logo ? 'Açık' : 'Gizli'}</strong></li>
+            <li><span>Satıcı unvan & adres bilgisi</span><strong class:list={[ayar.satici ? 'is-acik' : 'is-kapali']}>{ayar.satici ? 'Açık' : 'Gizli'}</strong></li>
+            <li><span>Sipariş barkodu</span><strong class:list={[ayar.barkod ? 'is-acik' : 'is-kapali']}>{ayar.barkod ? 'Açık' : 'Gizli'}</strong></li>
+            <li><span>Paket içi fişte fiyatlar</span><strong class:list={[ayar.fisFiyat ? 'is-acik' : 'is-kapali']}>{ayar.fisFiyat ? 'Gösterilir' : 'Gizlenir'}</strong></li>
+            <li><span>Numara önekleri</span><strong>{TURLER.map((t) => ayar.onekler[t]).join(' · ')}</strong></li>
+          </ul>
+          <button type="button" class="btn btn--cizgi" style="width:100%;justify-content:center;margin-top:10px" data-y-dialog="belge-ayar"><Ikon ad="ayar" boyut={16} />Şablon ve Notları Düzenle</button>
+        </section>}
+      </aside>
+    </div>
+
+    {!saltOkunur && <dialog class="y-modal y-modal--genis" id="belge-ayar" data-hata-ac={q0.get('ayar') === '1' ? '1' : undefined} aria-labelledby="belge-ayar-baslik">
+      <div class="y-modal__bas"><strong id="belge-ayar-baslik">Belge ayarları</strong><form method="dialog"><button class="y-icon-button" aria-label="Kapat"><Ikon ad="kapat" boyut={18} /></button></form></div>
+      <div class="y-belge-duzen">
+        <form method="post" action="/yonetim/finans/belge" class="y-belge-form" data-belge-ayar>
+          <input type="hidden" name="islem" value="ayar-kaydet" /><input type="hidden" name="geri" value={koliBelgeleriYolu} />
+          <fieldset class="y-ayar-grup"><legend>Görünüm</legend>
+            <label class="y-secim"><input type="checkbox" name="logo" value="1" checked={ayar.logo} />Logo göster</label>
+            <label class="y-secim"><input type="checkbox" name="satici" value="1" checked={ayar.satici} />Satıcı bilgileri (unvan, adres, vergi no)</label>
+            <label class="y-secim"><input type="checkbox" name="barkod" value="1" checked={ayar.barkod} />Sipariş barkodu</label>
+            <label class="y-secim"><input type="checkbox" name="fisFiyat" value="1" checked={ayar.fisFiyat} />Paket içi fişte fiyatları göster</label>
+            <p class="y-help">Satıcı bilgileri <a class="y-link" href="/yonetim/ayarlar">Ayarlar ve yasal bilgiler</a> sayfasından gelir.</p>
+          </fieldset>
+          <fieldset class="y-ayar-grup"><legend>Belge notları</legend>
+            {TURLER.map((t) => <label class="y-alan">{BELGE_TURLERI[t]}<textarea name={'not_' + t} rows="2" maxlength="400">{ayar.notlar[t]}</textarea></label>)}
+          </fieldset>
+          <details class="y-ayar-grup"><summary>Numara önekleri</summary>
+            <div class="y-izgara y-izgara--2">
+              {TURLER.map((t) => <label class="y-alan">{BELGE_TURLERI[t]}<input name={'onek_' + t} value={ayar.onekler[t]} maxlength="5" pattern="[A-Za-z]{1,5}" required /></label>)}
+            </div>
+            <p class="y-help">Örnek: {ayar.onekler.ozet}-{bugun.slice(0, 4)}-00001. Numaralar her yıl ve her belge türü için ayrı sıra ile verilir; değişiklik yalnızca yeni belgelere uygulanır.</p>
+          </details>
+          <div class="y-modal__alt"><button class="btn btn--sepet" type="submit">Ayarları kaydet</button></div>
+        </form>
+        <figure class="y-belge-onizleme">
+          <label class="y-alan">Önizlenen belge<select data-ayar-onizleme-tur>{TURLER.map((t) => <option value={t}>{BELGE_TURLERI[t]}</option>)}</select></label>
+          {siparisler.length ? <img alt="Belge önizlemesi" data-ayar-onizleme width="595" height="842" /> : <p class="muted">Önizleme için en az bir sipariş gerekir.</p>}
+          <figcaption>Son siparişle örnek önizleme</figcaption>
+        </figure>
+      </div>
+    </dialog>}
+</Yonetim>
+<script>
+  const tur = document.querySelector<HTMLSelectElement>('[data-koli-onizleme-tur]');
+  const onizleme = document.querySelector<HTMLImageElement>('#fn-canli-a4');
+  tur?.addEventListener('change', () => {
+    if (onizleme) onizleme.src = '/yonetim/finans/belge?' + new URLSearchParams({ onizle: '1', tur: tur.value });
+  });
+</script>
+<style>
+  .fn-iki-sutun {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.9fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .fn-sutun { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  @media (max-width: 1080px) {
+    .fn-iki-sutun { grid-template-columns: 1fr; }
+  }
+
+  .fn-a4-cerceve {
+    background: #f5f1ea;
+    border: 1px solid #e5dccf;
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    justify-content: center;
+  }
+  .fn-a4-cerceve img {
+    width: 100%;
+    max-width: 360px;
+    height: auto;
+    background: #fff;
+    border-radius: 6px;
+    box-shadow: 0 4px 14px rgba(45, 32, 20, 0.08);
+  }
+  .fn-ayar-ozet { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  .fn-ayar-ozet li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13px;
+    padding: 6px 0;
+    border-bottom: 1px dashed #ece3d6;
+  }
+  .fn-ayar-ozet li:last-child { border-bottom: 0; }
+  .fn-ayar-ozet strong.is-acik { color: #216e39; }
+  .fn-ayar-ozet strong.is-kapali { color: #8c7e70; }
+
+  .fn-uyari-kart { border-color: #e6b980 !important; background: #fffaf2 !important; }
+  .fn-tablo-kap { border-radius: 14px; border: 1px solid #e4d9ca; }
+  .fn-tablo { width: 100%; border-collapse: separate; border-spacing: 0; }
+  .fn-tablo th, .fn-tablo td { padding: 15px 15px !important; vertical-align: middle; }
+</style>
