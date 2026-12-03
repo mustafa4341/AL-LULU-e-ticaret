@@ -291,8 +291,8 @@ export function tyTopluKesintiKarPayi(
   if (detay && x.kargo) {
     for (const k of detay.kalemler) {
       if (k.tur === 'gonderi' && tySiparisleri.has(k.siparisNo)) continue;
-      // Dönüş kargosu siparişin iade zararı satırında (tam/kısmi iade) yazıldıysa burada tekrar düşülmez
-      if (k.tur === 'iade' && iadeZarariYazilan.has(k.siparisNo)) continue;
+      // Siparişin iade zararı satırı (tam/kısmi iade) giden ve dönüş kargosunu içerir: burada tekrar düşülmez
+      if (iadeZarariYazilan.has(k.siparisNo)) continue;
       dagitilamayan += detay.kdvDahil === false ? k.tutar + Math.round(k.tutar / 5) : k.tutar;
     }
   }
@@ -459,7 +459,7 @@ export const sonTrendyolEkstresi = (f: Finans) =>
  * `kesilecekFatura`: Fatura Merkezi'nin saydığı faturası kesilecek satış sayısı (`faturaAdaylari(...).filter(!fatura)`);
  * fatura sayımı yalnız oradan yapılır, burada ikinci bir yöntemle sayılmaz.
  */
-export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'urunler'>, bugun = finansGunu(), sonEkstre?: string, kesilecekFatura = 0): Gorev[] {
+export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'urunler'>, bugun = finansGunu(), sonEkstre?: string, kesilecekFatura = 0, komisyonsuz?: string[]): Gorev[] {
   const g: Gorev[] = [];
   const satistaMaliyetsiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.maliyet === undefined);
   if (satistaMaliyetsiz.length) g.push({ kod: 'maliyet', seviye: 'kirmizi', metin: `${satistaMaliyetsiz.length} yayındaki ürünün alış maliyeti girilmemiş`, href: '/yonetim/fiyatlar', sayi: satistaMaliyetsiz.length });
@@ -479,6 +479,7 @@ export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'uru
   const paketlemesiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.paketleme === undefined);
   if (paketlemesiz.length) g.push({ kod: 'paketleme', seviye: 'turuncu', metin: `${paketlemesiz.length} yayındaki ürünün paketleme maliyeti girilmemiş (kâr kesin sayılmıyor)`, href: '/yonetim/urunler/' + encodeURIComponent(paketlemesiz[0]!.id) + '#bolum-kargo', sayi: paketlemesiz.length });
   const desisiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.desi === undefined);
+  if (komisyonsuz?.length) g.push({ kod: 'komisyon', seviye: 'turuncu', metin: `${komisyonsuz.length} pazaryeri ilanında komisyon oranı kayıtlı değil (kâr hesaplanamaz)`, href: '/yonetim/fiyatlar', sayi: komisyonsuz.length });
   if (desisiz.length) g.push({ kod: 'desi', seviye: 'turuncu', metin: `${desisiz.length} yayındaki ürünün desisi girilmemiş (kargo tahmin edilemiyor)`, href: '/yonetim/urunler/' + encodeURIComponent(desisiz[0]!.id) + '#bolum-kargo', sayi: desisiz.length });
   const kargoHatali = Object.entries(f.tyKargoFaturalari ?? {}).filter(([, x]) => x.hata);
   if (kargoHatali.length) g.push({ kod: 'kargo-faturasi', seviye: 'bilgi', metin: `${kargoHatali.length} Trendyol kargo faturasının gönderi detayı alınamadı; siparişlerde tahmini kargo kullanılıyor`, href: '/yonetim/finans/hakedis?kanal=trendyol', sayi: kargoHatali.length });

@@ -204,6 +204,8 @@ export type SiparisKazancOzeti = {
   paketlemeEksik?: boolean;
   /** Paketleme bu sipariş için elle düzeltildi */
   paketlemeElle?: boolean;
+  /** Pakette birden çok birim var: ortak koli "en büyüğü tam, diğerleri yarım" kuralıyla TAHMİN edildi (gerçek tutar girilebilir) */
+  paketlemeTahmini?: boolean;
   /** Trendyol platform hizmet bedeli ekstrede yok; sipariş başı tarifeyle tahmin edildi */
   hizmetTahmini?: boolean;
   kaynak: 'kesinlesen-ekstre' | 'tahmini-tarife' | 'web-hesabi' | 'iptal-iade' | 'test';
@@ -481,12 +483,14 @@ function dogrudanGiderleriEkle(
     paketlemeKdvHaric: net,
     ...(hesap.eksik ? { paketlemeEksik: true } : {}),
     ...(elle ? { paketlemeElle: true } : {}),
+    ...(!elle && 'coklu' in hesap && hesap.coklu ? { paketlemeTahmini: true } : {}),
   };
   if (sonuc.tahminiNetKar !== undefined && sonuc.kdvHaricGelir) sonuc.netMarj = sonuc.tahminiNetKar / sonuc.kdvHaricGelir;
   if (sonuc.karFarki !== undefined && sonuc.tahminiNetKar !== undefined && sonuc.ilkTahminiNetKar !== undefined) sonuc.karFarki = sonuc.tahminiNetKar - sonuc.ilkTahminiNetKar;
   const notlar = [
     sonuc.not,
     hesap.eksik ? 'Bir üründe paketleme maliyeti girilmemiş; kâr kesin değil.' : undefined,
+    !elle && 'coklu' in hesap && hesap.coklu ? 'Çok ürünlü pakette paketleme tahmini (ortak koli); gerçek tutarı siparişten girebilirsiniz.' : undefined,
     sonuc.hizmetTahmini ? 'Trendyol hizmet bedeli sipariş başı tarifeyle tahmini.' : undefined,
   ].filter(Boolean);
   sonuc.not = notlar.length ? notlar.join(' ') : undefined;

@@ -210,7 +210,10 @@ try {
     assert.equal(satis[0].adet, 3, 'eski satış satırı değişmez');
     assert.deepEqual(iadeler.filter((r) => r.adet).map((r) => [r.gun, r.adet]).sort(), [['2026-12-01', -1], ['2026-12-02', -1]]);
     // Hasarlı dönen ürün stoğa girmez; alış maliyeti ayrı (adet 0) zarar satırıdır, satış ters kaydına karışmaz
-    const kayip = iadeler.filter((r) => r.adet === 0);
+    // 04.12.2026: kısmi iadenin dönüş kargosu ayrı (adet 0, tahmini) zarar satırıdır; hasarlı ürün zararı ondan ayrı kalır
+    const kayip = iadeler.filter((r) => r.adet === 0 && !r.anahtar.endsWith(':donus-kargo'));
+    const donus = iadeler.filter((r) => r.anahtar.endsWith(':donus-kargo'));
+    assert.ok(donus.length <= 1 && donus.every((r) => r.kargoTahmini && r.netKar < 0), 'dönüş kargosu tek, tahmini ve zarar');
     assert.equal(kayip.length, 1);
     assert.equal(kayip[0].netKar, -100000);
     assert.equal(kayip[0].gun, '2026-12-02');

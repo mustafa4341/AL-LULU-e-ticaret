@@ -732,15 +732,21 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
       const notlar: string[] = [];
       let kargo: number;
       let kargoTahmini = false;
+      // KDV hariç tutarlar ayrı izlenir: ekstre (KDV dahil) grubu bir kez yuvarlanır, fatura/tarife kalemleri kendi net tutarıyla
+      let ekNet = 0;
       if (e && e.kargo !== 0) {
         kargo = e.kargo; // ekstrede siparişe bağlı kargo (gidiş/dönüş Trendyol'un kestiği kadar)
       } else {
         const tahmin = (tutar?: number) => kargoTahmini_({ kanal: 'trendyol', firma: s.kargoFirma || f.onMuhasebe.tyKargoFirmasi || 'dhl', desi: iadeDesi, gun: satisGunuIade, tutar });
-        const giden = tyKargoKalemi(f, s.siparisNo, 'gonderi')?.dahil ?? (kargoyaCikti ? dahilYap(tahmin(s.toplam).net) : 0);
-        const donusFatura = tyKargoKalemi(f, s.siparisNo, 'iade')?.dahil;
-        const donus = donusFatura ?? (kargoyaCikti ? dahilYap(tahmin().net) : 0);
-        kargoTahmini = kargoyaCikti && (tyKargoKalemi(f, s.siparisNo, 'gonderi') === undefined || donusFatura === undefined);
-        kargo = (giden ?? 0) + (donus ?? 0);
+        const gidenF = tyKargoKalemi(f, s.siparisNo, 'gonderi');
+        const donusF = tyKargoKalemi(f, s.siparisNo, 'iade');
+        const gidenNet = gidenF?.net ?? (kargoyaCikti ? tahmin(s.toplam).net ?? 0 : 0);
+        const donusNet = donusF?.net ?? (kargoyaCikti ? tahmin().net ?? 0 : 0);
+        const giden = gidenF?.dahil ?? dahilYap(gidenNet)!;
+        const donus = donusF?.dahil ?? dahilYap(donusNet)!;
+        kargoTahmini = kargoyaCikti && (gidenF === undefined || donusF === undefined);
+        kargo = giden + donus;
+        ekNet += gidenNet + donusNet;
         if (kargoTahmini) notlar.push(iadeDesi === undefined ? 'desi girilmediği için kargo zararı hesaplanamadı' : 'giden/dönüş kargosu tarifeden tahmini');
       }
       let hizmet = e ? e.hizmet + e.diger : 0;
@@ -748,10 +754,11 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
       // Ekstrede iade işlenmiş ve hizmet bedeli 0 ise Trendyol kesmemiştir: tahmin yalnız iade ekstreye düşmeden önce
       if (hizmet === 0 && kargoyaCikti && !iadeEkstrede) {
         const net = tyHizmetBedeli(satisGunuIade);
-        if (net > 0) { hizmet = dahilYap(net)!; hizmetTahmini = true; notlar.push('iade edilmeyen hizmet bedeli tahmini'); }
+        if (net > 0) { hizmet = dahilYap(net)!; hizmetTahmini = true; ekNet += net; notlar.push('iade edilmeyen hizmet bedeli tahmini'); }
       }
       const kesintiDahil = komisyon + kargo + hizmet;
-      const kesinti = Math.round(kesintiDahil / 1.2) + (ambalaj?.net ?? 0);
+      const ekDahil = (e && e.kargo !== 0 ? 0 : kargo) + (hizmetTahmini ? hizmet : 0);
+      const kesinti = Math.round((kesintiDahil - ekDahil) / 1.2) + ekNet + (ambalaj?.net ?? 0);
       if (gelir === 0 && kesinti === 0 && hasarliMaliyet === 0) continue;
       const netKar = gelir - kesinti - hasarliMaliyet;
       if (ambalaj) notlar.push('teslim edilemeden dönen pakette kullanılan ambalaj');

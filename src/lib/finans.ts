@@ -478,7 +478,7 @@ export function paketlemeBul(f: Pick<Finans, 'paketlemeGecmisi' | 'hbUrunler'>, 
  * yazılmaz: en büyük paketlemeli birim tam, diğer her birim kendi tutarının yarısı (koruyucu sargı) sayılır; toplam, ürünlere
  * kendi tutarlarıyla orantılı dağıtılabilir. Bir ürünün paketlemesi girilmemişse `eksik` döner (0 TL kesin sayılmaz).
  */
-export function gonderiPaketlemesi(birimler: { tutar?: number; adet: number }[]): { tutar: number; eksik: boolean } {
+export function gonderiPaketlemesi(birimler: { tutar?: number; adet: number }[]): { tutar: number; eksik: boolean; coklu?: boolean } {
   let eksik = false;
   const tutarlar: number[] = [];
   for (const b of birimler) {
@@ -488,7 +488,8 @@ export function gonderiPaketlemesi(birimler: { tutar?: number; adet: number }[])
   if (!tutarlar.length) return { tutar: 0, eksik: true };
   tutarlar.sort((a, b) => b - a);
   const tutar = tutarlar[0]! + tutarlar.slice(1).reduce((t, x) => t + Math.round(x / 2), 0);
-  return { tutar, eksik };
+  // Birden çok birimde "yarım" kuralı bir tahmindir: siparişte gerçek tutar girilene kadar işaretli kalır
+  return tutarlar.length > 1 ? { tutar, eksik, coklu: true } : { tutar, eksik };
 }
 
 /**

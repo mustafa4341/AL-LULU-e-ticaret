@@ -95,7 +95,7 @@ try {
   // ───────── Paketleme ─────────
   await test('Paketleme: aynı pakette ikinci ürün tam koli değil yarım; girilmeyen ürün "eksik"', () => {
     assert.deepEqual(F.gonderiPaketlemesi([{ tutar: 8000, adet: 1 }]), { tutar: 8000, eksik: false });
-    assert.deepEqual(F.gonderiPaketlemesi([{ tutar: 8000, adet: 1 }, { tutar: 3000, adet: 2 }]), { tutar: 8000 + 1500 + 1500, eksik: false });
+    assert.deepEqual(F.gonderiPaketlemesi([{ tutar: 8000, adet: 1 }, { tutar: 3000, adet: 2 }]), { tutar: 8000 + 1500 + 1500, eksik: false, coklu: true });
     assert.deepEqual(F.gonderiPaketlemesi([{ tutar: 8000, adet: 1 }, { tutar: undefined, adet: 1 }]), { tutar: 8000, eksik: true });
   });
 
@@ -237,6 +237,124 @@ try {
     const basaBas = H.hedefFiyat(g, 0);
     assert.ok(H.satisHesabi({ ...g, fiyat: basaBas }).netKar >= 0);
     assert.ok(H.satisHesabi({ ...g, fiyat: basaBas - 100 }).netKar < 0);
+  });
+
+  // ───────── 04.12.2026 tamamlama: QA-04 birleşimi, PayTR vergisi, iade zararı, çoklu paket ─────────
+  const KMP = await vite.ssrLoadModule('/src/lib/kampanya.ts');
+  const SM = await vite.ssrLoadModule('/src/lib/siparisMerkezi.ts');
+
+  await test('PayTR vergi durumu: doğrulanmamışsa kesintinin tamamı gider; KDV dahilse KDV hariç; KDV hariçse brüt ×1,2', () => {
+    assert.equal(F.posMaliyeti(2890, 'dogrulanmadi'), 2890);
+    assert.equal(F.posMaliyeti(2890, 'bsmv-dahil'), 2890);
+    assert.equal(F.posMaliyeti(2890, 'kdv-dahil'), 2408);
+    assert.equal(F.posBrutKesinti(2890, 'kdv-haric'), 3468);
+    assert.equal(F.posMaliyeti(F.posBrutKesinti(2890, 'kdv-haric'), 'kdv-haric'), 2890);
+    assert.equal(F.OnMuhasebeAyarSema.parse({}).posVergi, 'dogrulanmadi', 'varsayılan doğrulanmadı');
+  });
+
+  const webSiparis = (no, tarih, kalemler, ek = {}) => {
+    const urunlerToplami = kalemler.reduce((t, k) => t + k.toplam, 0);
+    return {
+      no, token: 't', tarih, durum: 'teslim-edildi', musteri: { ad: 'A', soyad: 'B', tel: '1' }, teslimat: { il: 'x', ilce: 'y', adres: 'z' },
+      fatura: { tip: 'bireysel' }, kalemler: kalemler.map((k) => ({ tip: 'urun', parcalar: [], indirim: 0, birimFiyat: k.toplam / k.adet, ...k })),
+      urunlerToplami, setIndirimi: 0, sepetIndirimi: 0, kampanyaIndirimi: 0, kargo: 0, toplam: urunlerToplami, stokDusuldu: true,
+      gecmis: [{ tarih, durum: 'odendi' }], ...ek,
+    };
+  };
+
+  await test('Web kartlı satış: %2,89 doğrulanmamış vergiyle tamamı gider, not düşülür; KDV dahil seçilince kâr artar', () => {
+    const s = webSiparis('W1', '2026-12-02T10:00:00Z', [{ id: 'z1', ad: 'Zigon', adet: 1, toplam: 2700 }], { paytr: { ref: 'AL' + 'a'.repeat(32), sonuc: 'odendi', test: false, beklemeBitis: 0 } });
+    const f1 = finansYap({ onMuhasebe: { posOranBp: 289 } });
+    const f2 = finansYap({ onMuhasebe: { posOranBp: 289, posVergi: 'kdv-dahil' } });
+    const k1 = SM.webKazancHesapla(s, f1, () => 10, 'aras', false);
+    const k2 = SM.webKazancHesapla(s, f2, () => 10, 'aras', false);
+    assert.equal(k1.komisyon, 7803, '2.700 × %2,89');
+    assert.match(k1.not, /vergi durumu doğrulanmadı/);
+    assert.equal(k2.tahminiNetKar - k1.tahminiNetKar, 7803 - Math.round(7803 * 100 / 120));
+    assert.equal(k1.kargoDogrulanmadi, true);
+  });
+
+  await test('İade ekstreye düşmeden: giden + dönüş kargosu ve iade edilmeyen hizmet bedeli tahmini zarar; ambalaj geri kazanılmaz', () => {
+    const s = tySiparis('9100', '2026-11-25T10:00:00Z', 300000, { gecmis: [{ durum: 'kargoda', tarih: '2026-11-26T10:00:00Z' }, { durum: 'teslim-edildi', tarih: '2026-11-27T10:00:00Z' }, { durum: 'iade', tarih: '2026-12-01T10:00:00Z' }] }, 'iade');
+    const d = defter(finansYap(), [s]);
+    const kayip = d.find((r) => r.tur === 'iade-kaybi');
+    assert.ok(kayip, 'ekstre yokken de zarar satırı var');
+    assert.equal(kayip.durum, 'tahmini');
+    assert.equal(kayip.kargoTahmini, true);
+    assert.equal(kayip.hizmetTahmini, true);
+    assert.equal(kayip.kargo, 52559 * 2, 'giden + dönüş DHL 24 desi');
+    assert.equal(kayip.netKar, -(43799 * 2 + 1099));
+    const toplam = D.defterToplami(d).netKar;
+    assert.equal(toplam, kayip.netKar - 6667, 'satış + ters kayıt + zarar = kargo ×2 + hizmet + ambalaj');
+  });
+
+  await test('Kargo faturasındaki gerçek dönüş kargosu tahminin yerine geçer ve çetelede ikinci kez düşülmez', () => {
+    const f = finansYap({
+      trendyol: [{ id: 'TY-K-SERI9', tarih: '2026-12-05', brut: 0, indirim: 0, iade: 0, komisyon: 0, hizmet: 0, kargo: 98000, diger: 0, stopaj: 0 }],
+      tyKargoFaturalari: { SERI9: { cekim: '2026-12-05T10:00:00Z', faturaToplami: 98000, kdvDahil: true, kalemler: [
+        { siparisNo: '9100', parcelId: '1', tur: 'gonderi', tutar: 48000, desi: 18 },
+        { siparisNo: '9100', parcelId: '2', tur: 'iade', tutar: 50000, desi: 18 },
+      ] } },
+    });
+    const s = tySiparis('9100', '2026-11-25T10:00:00Z', 300000, { gecmis: [{ durum: 'kargoda', tarih: '2026-11-26T10:00:00Z' }, { durum: 'iade', tarih: '2026-12-01T10:00:00Z' }] }, 'iade');
+    const d = defter(f, [s]);
+    const kayip = d.find((r) => r.tur === 'iade-kaybi');
+    assert.equal(kayip.kargo, 98000, 'gerçek giden 480 + dönüş 500 TL');
+    assert.ok(!kayip.kargoTahmini);
+    const h = O.ceteleHareketleri(f, d, '2026-11-01', '2026-12-31');
+    assert.equal(h.filter((x) => x.tur === 'pazaryeri-kesinti').length, 0, 'toplu fatura tamamen siparişlere dağıtıldı');
+  });
+
+  await test('Teslim edilmeden iptal (kargoya çıkmamış): kargo, hizmet ve ambalaj zararı yazılmaz', () => {
+    const s = tySiparis('9200', '2026-11-25T10:00:00Z', 300000, {}, 'iptal');
+    const d = defter(finansYap(), [s]);
+    assert.equal(d.filter((r) => r.tur === 'iade-kaybi').length, 0);
+    assert.equal(D.defterToplami(d).netKar, 0);
+  });
+
+  await test('Kısmi iade: giden kargo, paketleme ve hizmet satışta kalır; dönüş kargosu ayrı tahmini zarar satırı', () => {
+    const s = tySiparis('9300', '2026-12-01T10:00:00Z', 540000);
+    s.kalemler[0].adet = 2;
+    s.kalemler[0].iadeler = [{ id: 'i1', tarih: '2026-12-04T10:00:00Z', adet: 1, karar: 'stoga' }];
+    const d = defter(finansYap(), [s]);
+    const donus = d.find((r) => r.anahtar.endsWith(':donus-kargo'));
+    assert.ok(donus, 'dönüş kargosu satırı');
+    assert.equal(donus.kargo, 52559);
+    assert.equal(donus.kargoTahmini, true);
+    assert.equal(donus.netKar, -43799);
+  });
+
+  await test('Çok ürünlü paket: paketleme "yarım" kuralı tahmini işaretlenir; siparişte gerçek tutar girilince işaret kalkar', () => {
+    const s = tySiparis('9400', '2026-12-02T12:00:00Z', 540000);
+    s.kalemler[0].adet = 2;
+    const f = finansYap();
+    const k = SM.pazaryeriKazancHesapla(s, magaza, f, undefined, () => 10, false);
+    assert.equal(k.paketleme, 8000 + 4000);
+    assert.equal(k.paketlemeTahmini, true);
+    const f2 = finansYap({ siparisPaketleme: { 'trendyol-9400': { tutar: 17500, an: '2026-12-02T13:00:00Z' } } });
+    const k2 = SM.pazaryeriKazancHesapla(s, magaza, f2, undefined, () => 10, false);
+    assert.equal(k2.paketleme, 17500);
+    assert.ok(!k2.paketlemeTahmini);
+    assert.equal(k2.paketlemeElle, true);
+  });
+
+  await test('Kampanya sonrası kâr (QA-04) fiyat ekranı ve sipariş kârıyla aynı kuralla: kargo, hizmet ve paketleme dahil', () => {
+    const f = finansYap();
+    const ayar = { kanallar: { trendyol: { urunler: { z1: { kod: 'Z', satista: true, kanalFiyat: 2700, komisyonBp: 440 } }, ilanlar: { z1: { kdv: 10 } }, fiyatKurali: { yuzde: 0, ekTL: 0, yuvarla: false } }, hepsiburada: { urunler: {}, ilanlar: {} } } };
+    const u = { id: 'z1', fiyat: 3000, durum: 'yayinda', kategoriler: [], sepetteIndirim: 0 };
+    const { girdi } = KMP.kanalGirdisi(u, 'trendyol', f, ayar, { trendyol: 'DHL eCommerce Marketplace' });
+    const sonuc = KMP.kampanyaHesabi(270000, [], girdi);
+    assert.equal(sonuc.netKar, 115808, 'sipariş kârıyla aynı (1.158,08 TL)');
+    // Satıcının karşıladığı %10 kupon kâra yansır, Trendyol'un karşıladığı kupon yansımaz
+    const satici = KMP.kampanyaHesabi(270000, [{ ad: 'Kupon', tur: 'kupon', indirimTur: 'yuzde', deger: 1000, saticiPayiBp: 10000 }], girdi);
+    const platform = KMP.kampanyaHesabi(270000, [{ ad: 'TY kuponu', tur: 'kupon', indirimTur: 'yuzde', deger: 1000, saticiPayiBp: 0 }], girdi);
+    assert.ok(satici.netKar < sonuc.netKar);
+    assert.equal(platform.netKar, sonuc.netKar, 'platform kuponu satıcı gideri değil');
+    assert.equal(platform.musteri, 243000);
+  });
+
+  await test('Trendyol\'da gönderi yoksa kargo firması DHL eCommerce kabul edilir (işletmenin anlaşması)', () => {
+    assert.equal(H.kanalKargoFirmasi('trendyol', {}, { hbKargoFirmasi: 'aras' }), 'dhl');
   });
 } finally {
   await vite.close();
