@@ -166,8 +166,8 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
   }
   if (!al.adres.trim()) {
     ekle('engel', 'fatura-adresi', a.kanal === 'web'
-      ? 'Fatura adresi yok. Müşteriye sorup “Alıcıyı düzelt” ile girin.'
-      : `Fatura adresi ${kanal} siparişinde gelmedi. Teslimat adresi kendiliğinden kullanılmaz: ${kanal} satıcı panelinden bakıp “Alıcıyı düzelt” ile girin.`);
+      ? 'Fatura adresi yok. Müşteriye sorup “Bilgileri düzelt” ile girin.'
+      : `Fatura adresi ${kanal} siparişinde gelmedi. Teslimat adresi kendiliğinden kullanılmaz: ${kanal} satıcı panelinden bakıp “Bilgileri düzelt” ile girin.`);
   }
   if (a.adresFarkli) ekle('bilgi', 'adres-farkli', 'Teslimat ve fatura adresi farklı. Fatura, fatura adresine göre hazırlanır; kargo etiketi teslimat adresine basılır.');
 
@@ -192,7 +192,7 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
     if (kanalInd > 0) {
       if (a.kanal === 'trendyol') ekle('bilgi', 'kanal-indirimi', `Trendyol’un karşıladığı ${tl(kanalInd)} indirim düşülmüş tutar faturalanır (Trendyol: paket tutarı = faturalanacak tutar). Bu indirimi Trendyol size hakedişte öder.`);
       else if (b.kanalTutarTeyidi === a.toplam.genel) ekle('bilgi', 'kanal-indirimi', `Hepsiburada’nın karşıladığı ${tl(kanalInd)} indirim var; faturalanacak tutarın (${tl(a.toplam.genel)}) Hepsiburada panelindekiyle aynı olduğunu teyit ettiniz.`);
-      else ekle('engel', 'kanal-indirimi-teyit', `Hepsiburada’nın karşıladığı ${tl(kanalInd)} indirim var. Bu indirimin faturaya nasıl yansıyacağı Hepsiburada belgelerinde doğrulanamadı: Hepsiburada satıcı panelindeki “faturalanacak tutar”ı ${tl(a.toplam.genel)} ile karşılaştırıp “Alıcıyı düzelt” bölümünden teyit edin.`);
+      else ekle('engel', 'kanal-indirimi-teyit', `Hepsiburada’nın karşıladığı ${tl(kanalInd)} indirim var. Bu indirimin faturaya nasıl yansıyacağı Hepsiburada belgelerinde doğrulanamadı: Hepsiburada satıcı panelindeki “faturalanacak tutar”ı ${tl(a.toplam.genel)} ile karşılaştırıp “Bilgileri düzelt” bölümünden teyit edin.`);
     }
     if ((b.paketSayisi ?? 1) > 1) ekle('bilgi', 'bolunmus-paket', `Bu sipariş ${b.paketSayisi} pakete bölünmüş. Bu taslak yalnız bu paketin kalemlerini içerir; her paket ayrı faturalanır.`);
   }
@@ -204,8 +204,8 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
 
   // KDV: oran yoksa ya da kaynaklar çelişiyorsa onay verilmez (yanlış oran vergi tutarını değiştirir: 2.700 TL'de %10 ile %20 arası 204,55 TL)
   const kdvsiz = a.satirlar.filter((s) => s.kdvKaynak === 'varsayilan');
-  if (kdvsiz.length) ekle('engel', 'kdv-yok', `${kdvsiz.map((s) => s.ad).join(', ')} için KDV oranı hiçbir kayıtta yok (ekrandaki %20 geçicidir). “Alıcıyı düzelt” bölümünden doğru oranı seçin ya da ürünün kanal kaydına KDV girin.`);
-  for (const s of a.satirlar.filter((x) => x.kdvCeliski && x.kdvKaynak === 'kayit')) ekle('engel', 'kdv-celiski', `${s.ad}: KDV kayıtları çelişiyor (${s.kdvCeliski}). Doğru oranı “Alıcıyı düzelt” bölümünden seçin.`);
+  if (kdvsiz.length) ekle('engel', 'kdv-yok', `${kdvsiz.map((s) => s.ad).join(', ')} için KDV oranı hiçbir kayıtta yok (ekrandaki %20 geçicidir). “Bilgileri düzelt” bölümünden doğru oranı seçin ya da ürünün kanal kaydına KDV girin.`);
+  for (const s of a.satirlar.filter((x) => x.kdvCeliski && x.kdvKaynak === 'kayit')) ekle('engel', 'kdv-celiski', `${s.ad}: KDV kayıtları çelişiyor (${s.kdvCeliski}). Doğru oranı “Bilgileri düzelt” bölümünden seçin.`);
   const elle = a.satirlar.filter((s) => s.kdvKaynak === 'elle');
   if (elle.length) ekle('bilgi', 'kdv-elle', `${elle.map((s) => `${s.ad} %${s.kdvOrani}`).join(', ')}: KDV oranı taslakta elle doğrulandı.`);
 
@@ -218,7 +218,7 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
     if (!i.odemeTarihi) ekle('engel', 'odeme-tarihi', 'Ödeme tarihi siparişte bulunamadı.');
     if (!i.tasiyici) {
       if (i.kargoAdi) ekle('engel', 'tasiyici-taninmadi', `Siparişteki kargo firması (“${i.kargoAdi}”) Kargo firmaları tablosunda yok. Tabloya unvan ve VKN’siyle ekleyin; başka bir firma varsayılmaz.`);
-      else ekle('engel', 'tasiyici-yok', 'Kargo firması henüz belli değil. Kanal kargo firmasını bildirince ya da “Alıcıyı düzelt” bölümünden taşıyıcı seçince tamamlanır.');
+      else ekle('engel', 'tasiyici-yok', 'Kargo firması henüz belli değil. Kanal kargo firmasını bildirince ya da “Bilgileri düzelt” bölümünden taşıyıcı seçince tamamlanır.');
     } else {
       const td = tasiyiciDurumu(i.tasiyici);
       if (td === 'eksik') ekle('engel', 'tasiyici-eksik', `${i.tasiyici.ad}: ticari unvan ve VKN Kargo firmaları tablosunda eksik.`);

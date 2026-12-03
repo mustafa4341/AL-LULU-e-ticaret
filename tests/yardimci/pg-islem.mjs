@@ -21,6 +21,9 @@ const islemler = {
   async paytr() { const d = await ac('/src/lib/depo.ts'); await hazir(); return (await d.paytrSonuclandir(veri)).durum; },
   async durum() { const u = await ac('/src/lib/urunIslem.ts'); await hazir(); return (await u.siparisDurumGuncelle(veri)).mesaj; },
   async stok() { const d = await ac('/src/lib/depo.ts'); await hazir(); return (await d.magazaGuncelle((m) => { const u = m.urunler.find((x) => x.id === veri.id); u.stok += veri.fark; })).urunler.find((x) => x.id === veri.id).stok; },
+  async faturaOnay() { const f = await ac('/src/lib/finansDepo.ts'); await hazir(); return (await f.faturaTaslagiOnayla(veri.anahtar, veri.girdi)).onay.surum; },
+  async faturaKaydet() { const f = await ac('/src/lib/finansDepo.ts'); await hazir(); return (await f.faturaKaydet(veri)).kayit.no; },
+  async faturaDuzelt() { const f = await ac('/src/lib/finansDepo.ts'); await hazir(); return (await f.faturaTaslagiDuzelt(veri.anahtar, veri.girdi)).iz.length; },
   async iade() { const d = await ac('/src/lib/depo.ts'); await hazir(); return (await d.webKalemIadesi(veri)).kalemler[veri.kalem].iadeAdet; },
 };
 async function hazir() { const t = Number(basla ?? 0) - Date.now(); if (t > 0) await new Promise((r) => setTimeout(r, t)); }

@@ -239,7 +239,7 @@ const kanal = (['web', 'trendyol', 'hepsiburada'] as const).find((k) => k === q.
 const kanaldaki = adaylar.filter((a) => !kanal || a.kanal === kanal);
 /** Taslak durumuna göre hangi filtreye girdiği (kartlar ve sekmeler aynı tanımı kullanır) */
 const FILTRE_DURUMLARI: Record<Exclude<DurumFiltresi, 'kesildi' | 'iptal' | 'tumu' | 'kesilecek'>, TaslakDurumu[]> = {
-  inceleme: ['inceleme', 'degisti'], eksik: ['eksik'], onayli: ['onayli'], iletilecek: ['iletilecek', 'hata'], hata: ['hata'],
+  inceleme: ['inceleme', 'degisti'], eksik: ['eksik'], onayli: ['onayli', 'gib'], iletilecek: ['iletilecek', 'hata'], hata: ['hata'],
 };
 const filtreyeUyar = (a: FaturaAdayi, d: DurumFiltresi) => d === 'kesilecek' ? !a.fatura : d === 'kesildi' ? !!a.fatura : d === 'tumu' ? true : d === 'iptal' ? false : FILTRE_DURUMLARI[d].includes(a.taslak.durum);
 const say = (d: DurumFiltresi) => kanaldaki.filter((a) => filtreyeUyar(a, d)).length;
@@ -348,7 +348,7 @@ const bugun = finansGunu();
   <div class="y-metrics y-metrics--finans ft-metrikler">
     <a class:list={['y-metric y-metric--turuncu', { 'ft-metrik-aktif': durum === 'inceleme' }]} href={filtre({ durum: 'inceleme' })}><PIkon ad="kalem" /><span>Onay bekleyen taslaklar</span><strong>{say('inceleme')}</strong><small>İnceleyip onaylayın</small></a>
     <a class:list={['y-metric y-metric--kirmizi', { 'ft-metrik-aktif': durum === 'eksik' }]} href={filtre({ durum: 'eksik' })}><PIkon ad="uyari" /><span>Eksik bilgi bulunanlar</span><strong>{say('eksik')}</strong><small>Onaydan önce tamamlanmalı</small></a>
-    <a class:list={['y-metric y-metric--mavi', { 'ft-metrik-aktif': durum === 'onayli' }]} href={filtre({ durum: 'onayli' })}><PIkon ad="tik-daire" /><span>Onaylı · GİB’de kesilecek</span><strong>{say('onayli')}</strong><small>Kesip numarasını kaydedin</small></a>
+    <a class:list={['y-metric y-metric--mavi', { 'ft-metrik-aktif': durum === 'onayli' }]} href={filtre({ durum: 'onayli' })}><PIkon ad="tik-daire" /><span>Onaylı · GİB’e aktarılacak / imzalanacak</span><strong>{say('onayli')}</strong><small>GİB’e aktarın, imzalayın</small></a>
     <a class:list={['y-metric y-metric--altin', { 'ft-metrik-aktif': durum === 'iletilecek' || durum === 'hata' }]} href={filtre({ durum: 'iletilecek' })}><PIkon ad="gonder" /><span>İletim bekleyenler</span><strong>{say('iletilecek')}</strong><small>{say('hata') ? `${say('hata')} tanesinde iletim hatası` : 'Müşteriye / kanala gönderilecek'}</small></a>
   </div>
 
@@ -374,7 +374,7 @@ const bugun = finansGunu();
     </nav>
   </div>
   {['inceleme', 'eksik', 'onayli', 'iletilecek', 'hata'].includes(durum) && (
-    <p class="ft-filtre-notu"><span class="y-chip y-chip--gri">Filtre: {({ inceleme: 'Onay bekleyen taslaklar', eksik: 'Eksik bilgi bulunanlar', onayli: 'Onaylı · GİB’de kesilecek', iletilecek: 'İletim bekleyenler', hata: 'İletim hatası' } as Record<string, string>)[durum]}</span> <a class="y-link" href={filtre({ durum: 'kesilecek' })}>Filtreyi kaldır ✕</a></p>
+    <p class="ft-filtre-notu"><span class="y-chip y-chip--gri">Filtre: {({ inceleme: 'Onay bekleyen taslaklar', eksik: 'Eksik bilgi bulunanlar', onayli: 'Onaylı · GİB’e aktarılacak / imzalanacak', iletilecek: 'İletim bekleyenler', hata: 'İletim hatası' } as Record<string, string>)[durum]}</span> <a class="y-link" href={filtre({ durum: 'kesilecek' })}>Filtreyi kaldır ✕</a></p>
   )}
 
   {secili && seciliDurum && (
@@ -399,7 +399,7 @@ const bugun = finansGunu();
           <div class="ft-taslak-bas">
             <div>
               <strong class="ft-baslik">Fatura taslağı</strong>
-              <small>{secili.fatura ? `Fatura ${secili.fatura.no} olarak kesildi` : secili.taslak.durum === 'onayli' && secili.taslak.kayit?.onay ? `Onaylı sürüm ${secili.taslak.kayit.onay.surum}` : 'Siparişten otomatik hazırlandı · onaylanmadı'}</small>
+              <small>{secili.fatura ? `Fatura ${secili.fatura.no} olarak kesildi` : (secili.taslak.durum === 'onayli' || secili.taslak.durum === 'gib') && secili.taslak.kayit?.onay ? `Onaylı sürüm ${secili.taslak.kayit.onay.surum}` : 'Siparişten otomatik hazırlandı · onaylanmadı'}</small>
             </div>
             <span class:list={['y-chip', 'y-chip--' + (secili.fatura ? 'yesil' : seciliDurum.ton)]}>{secili.fatura ? 'Fatura kesildi' : seciliDurum.ad}</span>
           </div>
