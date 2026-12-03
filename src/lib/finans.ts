@@ -158,6 +158,62 @@ const faturaKaydi = z.object({
 export type FaturaKaydi = z.infer<typeof faturaKaydi>;
 export const faturaKaydiSema = faturaKaydi;
 
+/*
+ * Fatura taslağı (yarı otomatik faturalandırma, 1. aşama — 03.12.2026).
+ * Taslağın içeriği her seferinde siparişten yeniden hesaplanır (bkz. lib/faturaTaslak.ts); burada yalnız
+ * mağaza sahibinin elle düzelttiği alıcı alanları ve verdiği onay saklanır. Onay, onaylanan içeriğin özetiyle (SHA-256) sabitlenir:
+ * sipariş sonradan değişirse özet tutmaz ve onay kendiliğinden geçersiz olur. Taslak resmî fatura değildir; ciroya/KDV'ye girmez.
+ */
+const taslakMetin = (n: number) => z.string().trim().max(n);
+export const TaslakDuzeltmeSema = z.object({
+  tip: z.enum(['bireysel', 'kurumsal']).optional(),
+  ad: taslakMetin(200).optional(), tckn: taslakMetin(11).optional(),
+  firma: taslakMetin(200).optional(), vergiDairesi: taslakMetin(120).optional(), vergiNo: taslakMetin(11).optional(),
+  adres: taslakMetin(500).optional(), il: taslakMetin(60).optional(), ilce: taslakMetin(60).optional(),
+});
+export type TaslakDuzeltme = z.infer<typeof TaslakDuzeltmeSema>;
+const taslakSatiri = z.object({
+  ad: z.string().max(220), adet: z.number().int().min(1), kdvOrani: z.number().int().min(0).max(20),
+  dahil: z.number().int(), haric: z.number().int(), kdv: z.number().int(),
+});
+/** Onay anında sabitlenen içerik (GİB'e aktarılacak olan budur). Fatura kaydedilince yer kaplamasın diye silinir, özeti kalır. */
+export const TaslakIcerikSema = z.object({
+  kanal: z.enum(['web', 'trendyol', 'hepsiburada']), siparisNo: z.string().max(60), paketNo: z.string().max(60).optional(),
+  belgeTuru: z.literal('e-arsiv'),
+  alici: z.object({
+    tip: z.enum(['bireysel', 'kurumsal']), ad: z.string().max(200), tckn: z.string().max(11).optional(),
+    firma: z.string().max(200).optional(), vergiDairesi: z.string().max(120).optional(), vergiNo: z.string().max(11).optional(),
+    adres: z.string().max(600), il: z.string().max(60).optional(), ilce: z.string().max(60).optional(),
+  }),
+  satirlar: z.array(taslakSatiri).max(200),
+  toplam: z.object({ matrah: z.number().int(), kdv: z.number().int(), genel: z.number().int() }),
+  aciklama: z.string().max(300),
+});
+export type TaslakIcerik = z.infer<typeof TaslakIcerikSema>;
+export const FaturaTaslakKaydiSema = z.object({
+  /** kanal:kayit (Fatura merkezi aday anahtarı) */
+  anahtar: z.string().min(3).max(160),
+  duzeltme: TaslakDuzeltmeSema.default({}),
+  /** Elle düzeltme izi: alan, eski → yeni, neden, kim, ne zaman (QA kuralı: kayıt silinmez, üstüne yazılmaz) */
+  iz: z.array(z.object({
+    tarih: z.string(), alan: z.string().max(40), eski: z.string().max(600), yeni: z.string().max(600),
+    neden: z.string().max(300), kaydeden: z.string().max(60).optional(),
+  })).max(300).default([]),
+  /** Geçerli onay. `ozet` güncel içeriğin özetiyle aynı değilse onay geçersizdir (sipariş onaydan sonra değişmiştir). */
+  onay: z.object({
+    tarih: z.string(), kaydeden: z.string().max(60).optional(), ozet: z.string().length(64), surum: z.number().int().min(1),
+    icerik: TaslakIcerikSema.optional(),
+  }).optional(),
+  /** Onay sayacı: her yeni onay bir sonraki sürümdür */
+  surum: z.number().int().min(0).default(0),
+  /** Verilen ve geri alınan onayların izi */
+  onayGecmisi: z.array(z.object({
+    tarih: z.string(), islem: z.enum(['onaylandi', 'geri-alindi']), surum: z.number().int().min(0), ozet: z.string().max(64),
+    kaydeden: z.string().max(60).optional(), neden: z.string().max(300).optional(),
+  })).max(100).default([]),
+});
+export type FaturaTaslakKaydi = z.infer<typeof FaturaTaslakKaydiSema>;
+
 export const HbAyarSema = z.object({
   kargoFirmasi: z.string().max(30).default(''),
   islemBedeli: k.default(0),
@@ -265,6 +321,8 @@ export const FinansSema = z.looseObject({
   hbAyar: bosIseVarsayilan(HbAyarSema),
   hbUrunler: z.record(z.string(), HbUrunAyarSema).default({}),
   faturalar: z.array(faturaKaydi).default([]),
+  /** Fatura taslaklarının elle düzeltmeleri ve onayları (içerik siparişten hesaplanır) */
+  faturaTaslaklari: z.array(FaturaTaslakKaydiSema).default([]),
   ayarlar: bosIseVarsayilan(BelgeAyarSema),
   /** Belge türü ve yıla göre son verilen sıra numarası, ör. { "ozet-2026": 12 } */
   sayaclar: z.record(z.string(), z.number().int().nonnegative()).default({}),

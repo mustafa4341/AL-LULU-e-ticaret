@@ -8,14 +8,14 @@
  */
 import type { EnvanterAyarlari, FaturaAlicisi, PazaryeriSiparisi } from './pazaryeri';
 import { KANALLAR, PY_DURUM_ADLARI, SATIS_DURUMLARI, testKaydiMi } from './pazaryeri';
-import type { Finans, FaturaKaydi } from './finans';
+import type { Finans, FaturaKaydi, FaturaTaslakKaydi } from './finans';
 import { SIPARIS_DURUM_ADLARI, type Siparis } from './sema';
 import { onayliSatis } from './yonetimRapor';
+import { GENEL_TCKN, duzeltmeUygula, icerikOzeti, taslakDurumu, taslakIcerigi, taslakKontrolleri, type TaslakDurumu, type TaslakKontrol } from './faturaTaslak';
 
 export type FaturaKanali = 'web' | 'trendyol' | 'hepsiburada';
 export const FATURA_KANAL_ADLARI: Record<FaturaKanali, string> = { web: 'Web sitesi', ...KANALLAR };
-/** Bireysel alıcının TCKN'si bilinmiyorsa e-Arşiv'de kullanılan genel numara */
-export const GENEL_TCKN = '11111111111';
+export { GENEL_TCKN };
 export const GIB_PORTAL = 'https://earsivportal.efatura.gov.tr/intragiris.html';
 
 export type FaturaSatiri = {
@@ -24,7 +24,12 @@ export type FaturaSatiri = {
   dahil: number; haric: number; kdv: number;
   /** TL, 4 haneye kadar (portal birim fiyatı KDV hariç ister) */
   birimHaric: number; birimDahil: number;
+  /** KDV oranının kaynağı: siparis = sipariş anında kanalın bildirdiği · kayit = ürünün kanal kaydı · varsayilan = %20 varsayıldı */
+  kdvKaynak?: KdvKaynagi;
+  /** Ürün görseli için (taslak ekranı) */
+  urunId?: string; kodlar?: (string | undefined)[];
 };
+export type KdvKaynagi = 'siparis' | 'kayit' | 'varsayilan';
 export type FaturaAdayi = {
   anahtar: string; kanal: FaturaKanali; kayit: string; siparisNo: string; paketNo?: string;
   tarih: string; durumAdi: string;
@@ -36,19 +41,21 @@ export type FaturaAdayi = {
   satirlar: FaturaSatiri[];
   toplam: { matrah: number; kdv: number; genel: number; oranlar: { oran: number; matrah: number; kdv: number }[] };
   aciklama: string;
-  /** Kanalın verdiği bilgi eksikse */
+  /** Onayı engelleyen eksik/hatalı bilgiler (taslak kontrollerinin "engel" olanları) */
   eksikler: string[];
+  /** Fatura taslağı: kontroller, onay ve durum (bkz. lib/faturaTaslak.ts) */
+  taslak: { kontroller: TaslakKontrol[]; ozet: string; durum: TaslakDurumu; kayit?: FaturaTaslakKaydi; duzeltildi: boolean };
   fatura?: FaturaKaydi;
   web?: Siparis;
   py?: PazaryeriSiparisi;
 };
 
 const yuvarla4 = (n: number) => Math.round(n * 10_000) / 10_000;
-export function satirHesapla(ad: string, adet: number, dahil: number, kdvOrani: number): FaturaSatiri {
+export function satirHesapla(ad: string, adet: number, dahil: number, kdvOrani: number, ek: Pick<FaturaSatiri, 'kdvKaynak' | 'urunId' | 'kodlar'> = {}): FaturaSatiri {
   const haric = Math.round(dahil * 100 / (100 + kdvOrani));
   return {
     ad: ad.slice(0, 200), adet, kdvOrani, dahil, haric, kdv: dahil - haric,
-    birimHaric: yuvarla4(haric / 100 / adet), birimDahil: yuvarla4(dahil / 100 / adet),
+    birimHaric: yuvarla4(haric / 100 / adet), birimDahil: yuvarla4(dahil / 100 / adet), ...ek,
   };
 }
 function toplamlar(satirlar: FaturaSatiri[]) {
@@ -64,9 +71,14 @@ function toplamlar(satirlar: FaturaSatiri[]) {
   };
 }
 
+/** Ürünün KDV oranı ve kaynağı: Trendyol ilanı → Hepsiburada ayarı → %20 (mutfak eşyası genel oran, "varsayilan"). */
+export const kdvKaynakli = (f: Finans, ayar?: EnvanterAyarlari) => (urunId?: string): { oran: number; kaynak: KdvKaynagi } => {
+  const oran = urunId ? ayar?.kanallar.trendyol.ilanlar[urunId]?.kdv ?? f.hbUrunler[urunId]?.kdv : undefined;
+  return oran === undefined ? { oran: 20, kaynak: 'varsayilan' } : { oran, kaynak: 'kayit' };
+};
 /** Ürünün KDV oranı: Trendyol ilanı → Hepsiburada ayarı → %20 (mutfak eşyası genel oran). */
-export const kdvBulucu = (f: Finans, ayar?: EnvanterAyarlari) => (urunId?: string): number =>
-  (urunId ? ayar?.kanallar.trendyol.ilanlar[urunId]?.kdv ?? f.hbUrunler[urunId]?.kdv : undefined) ?? 20;
+export const kdvBulucu = (f: Finans, ayar?: EnvanterAyarlari) => (urunId?: string): number => kdvKaynakli(f, ayar)(urunId).oran;
+type KdvBul = (urunId?: string) => { oran: number; kaynak: KdvKaynagi };
 
 /** Yuvarlama dışında bir fark kalırsa (eski/bozuk kayıt) satırlar düzeltilmez, uyarı gösterilir. */
 const KURUS_TOLERANSI = 5;
@@ -76,17 +88,20 @@ const KURUS_TOLERANSI = 5;
  * (lib/fiyat.ts satirCozumle), yani müşterinin o satır için ödediğidir. İndirim burada ikinci kez düşülmez
  * (eskiden düşülüp fark ilk satıra yükleniyordu; satır tutarları ve karma KDV'de matrah yanlış çıkıyordu — denetim AUD-002).
  */
-export function webFaturaSatirlari(s: Siparis, kdv: (id?: string) => number): { satirlar: FaturaSatiri[]; fark: number } {
-  const satirlar = s.kalemler.map((k) => satirHesapla(
-    k.ad + (k.sku ? ` (${k.sku})` : ''), k.adet, Math.round(k.toplam * 100), kdv(k.tip === 'urun' ? k.id : k.parcalar[0]?.urunId),
-  ));
+export function webFaturaSatirlari(s: Siparis, kdvHam: KdvBul | ((id?: string) => number)): { satirlar: FaturaSatiri[]; fark: number } {
+  const kdv: KdvBul = (id) => { const r = kdvHam(id); return typeof r === 'number' ? { oran: r, kaynak: 'kayit' } : r; };
+  const satirlar = s.kalemler.map((k) => {
+    const urunId = k.tip === 'urun' ? k.id : k.parcalar[0]?.urunId;
+    const { oran, kaynak } = kdv(urunId);
+    return satirHesapla(k.ad + (k.sku ? ` (${k.sku})` : ''), k.adet, Math.round(k.toplam * 100), oran, { kdvKaynak: kaynak, urunId, kodlar: [k.sku] });
+  });
   if (s.kargo > 0) satirlar.push(satirHesapla('Kargo bedeli', 1, Math.round(s.kargo * 100), 20));
   // Portalda toplam müşterinin ödediğiyle aynı olmalı: yalnız birkaç kuruşluk yuvarlama farkı en büyük satıra yansıtılır
   const fark = Math.round(s.toplam * 100) - satirlar.reduce((t, x) => t + x.dahil, 0);
   if (fark && Math.abs(fark) <= KURUS_TOLERANSI && satirlar.length) {
     const en = satirlar.reduce((e, x, i) => (x.dahil > satirlar[e]!.dahil ? i : e), 0);
     const x = satirlar[en]!;
-    satirlar[en] = satirHesapla(x.ad, x.adet, x.dahil + fark, x.kdvOrani);
+    satirlar[en] = satirHesapla(x.ad, x.adet, x.dahil + fark, x.kdvOrani, { kdvKaynak: x.kdvKaynak, urunId: x.urunId, kodlar: x.kodlar });
     return { satirlar, fark: 0 };
   }
   return { satirlar, fark };
@@ -95,13 +110,12 @@ export function webFaturaSatirlari(s: Siparis, kdv: (id?: string) => number): { 
 const sade = (s?: string) => (s ?? '').toLocaleLowerCase('tr').replace(/[^a-z0-9ığüşöç]/g, '');
 const farkli = (a?: string, b?: string) => !!sade(a) && !!sade(b) && sade(a) !== sade(b);
 
-function webAdayi(s: Siparis, kdv: (id?: string) => number): Omit<FaturaAdayi, 'fatura'> {
+type HamAday = Omit<FaturaAdayi, 'fatura' | 'taslak'> & { webFarki?: number };
+
+function webAdayi(s: Siparis, kdv: KdvBul): HamAday {
   const { satirlar, fark } = webFaturaSatirlari(s, kdv);
   const kurumsal = s.fatura.tip === 'kurumsal';
   const adres = s.fatura.adres || `${s.teslimat.adres} ${s.teslimat.ilce}/${s.teslimat.il}`;
-  const eksikler: string[] = [];
-  if (fark) eksikler.push(`satırların toplamı sipariş toplamından ${tlYaz(Math.abs(fark))} TL ${fark > 0 ? 'az' : 'fazla'}; faturayı kesmeden önce sipariş tutarını kontrol edin`);
-  if (kurumsal && (!s.fatura.vno || !s.fatura.vd)) eksikler.push('kurumsal alıcının vergi dairesi / numarası');
   return {
     anahtar: 'web:' + s.no, kanal: 'web', kayit: s.no, siparisNo: s.no, tarih: s.tarih,
     durumAdi: SIPARIS_DURUM_ADLARI[s.durum],
@@ -114,19 +128,21 @@ function webAdayi(s: Siparis, kdv: (id?: string) => number): Omit<FaturaAdayi, '
     },
     teslimat: { ad: `${s.musteri.ad} ${s.musteri.soyad}`.trim(), yer: `${s.teslimat.adres} · ${s.teslimat.ilce}/${s.teslimat.il}` },
     adresFarkli: !!s.fatura.adres && !sade(s.fatura.adres).startsWith(sade(s.teslimat.adres)),
-    satirlar, toplam: toplamlar(satirlar), eksikler,
+    satirlar, toplam: toplamlar(satirlar), eksikler: [], webFarki: fark,
     aciklama: `alluluhome.com sipariş no: ${s.no}`,
     web: s,
   };
 }
 
-function pyAdayi(s: PazaryeriSiparisi, kdv: (id?: string) => number): Omit<FaturaAdayi, 'fatura'> {
+function pyAdayi(s: PazaryeriSiparisi, kdv: KdvBul): HamAday {
   const kalemler = s.kalemler.filter((k) => SATIS_DURUMLARI.has(k.durum));
-  const satirlar = kalemler.map((k) => satirHesapla(k.ad + (k.barkod ? ` (${k.barkod})` : ''), k.adet, k.tutar, kdv(k.urunId)));
+  // KDV: sipariş anında kanalın bildirdiği oran (Trendyol vatRate) önceliklidir; yoksa ürünün kanal kaydı
+  const satirlar = kalemler.map((k) => {
+    const { oran, kaynak } = k.kdvOrani !== undefined ? { oran: k.kdvOrani, kaynak: 'siparis' as const } : kdv(k.urunId);
+    return satirHesapla(k.ad + (k.barkod ? ` (${k.barkod})` : ''), k.adet, k.tutar, oran, { kdvKaynak: kaynak, urunId: k.urunId, kodlar: [k.barkod, k.stokKodu] });
+  });
   const fa: FaturaAlicisi = s.fatura ?? {};
   const kurumsal = Boolean(fa.vergiNo && fa.vergiNo.length === 10);
-  const eksikler: string[] = [];
-  if (!fa.adres) eksikler.push(`fatura adresi (${KANALLAR[s.kanal]} siparişinde gelmedi; satıcı panelinden bakın)`);
   return {
     anahtar: s.kanal + ':' + s.id, kanal: s.kanal, kayit: s.id, siparisNo: s.siparisNo, paketNo: s.paketNo, tarih: s.tarih,
     durumAdi: PY_DURUM_ADLARI[s.durum],
@@ -139,7 +155,7 @@ function pyAdayi(s: PazaryeriSiparisi, kdv: (id?: string) => number): Omit<Fatur
     },
     teslimat: { ad: s.musteri, yer: [s.ilce, s.il].filter(Boolean).join(' / ') || undefined },
     adresFarkli: farkli(fa.il, s.il) || farkli(fa.ilce, s.ilce) || farkli(fa.ad, s.musteri),
-    satirlar, toplam: toplamlar(satirlar), eksikler,
+    satirlar, toplam: toplamlar(satirlar), eksikler: [],
     aciklama: `${KANALLAR[s.kanal]} sipariş no: ${s.siparisNo}${s.paketNo && s.paketNo !== s.siparisNo ? ` · paket no: ${s.paketNo}` : ''}`,
     py: s,
   };
@@ -149,22 +165,56 @@ function pyAdayi(s: PazaryeriSiparisi, kdv: (id?: string) => number): Omit<Fatur
  * Faturası kesilmesi gereken (ve kesilmiş) siparişler.
  * Web: ödemesi onaylı, iptal/iade olmamış. Pazaryeri: satış sayılan kalemi olan, stok başlangıcından sonraki paketler.
  */
-export function faturaAdaylari(f: Finans, web: Siparis[], pazaryeri: PazaryeriSiparisi[], ayar?: EnvanterAyarlari): FaturaAdayi[] {
-  const kdv = kdvBulucu(f, ayar);
+/** Elle düzeltilmiş alıcıyla "adresler farklı" bilgisini yeniden hesaplar */
+function adresFarkliHesapla(a: HamAday): boolean {
+  if (a.web) {
+    const fa = a.alici.adres;
+    return !!fa && !sade(fa).startsWith(sade(a.web.teslimat.adres)) && sade(fa) !== sade(`${a.web.teslimat.adres} ${a.web.teslimat.ilce}/${a.web.teslimat.il}`);
+  }
+  if (a.py) return farkli(a.alici.il, a.py.il) || farkli(a.alici.ilce, a.py.ilce) || farkli(a.alici.ad, a.py.musteri);
+  return a.adresFarkli;
+}
+
+/** Ham adaya elle düzeltmeyi uygular, taslak kontrollerini, özetini ve durumunu ekler. */
+function taslakla(h: HamAday, fatura: FaturaKaydi | undefined, kayit: FaturaTaslakKaydi | undefined, paketSayisi: number, simdi: number): FaturaAdayi {
+  const { webFarki, ...ham } = h;
+  const duzeltildi = !!kayit && Object.keys(kayit.duzeltme).length > 0;
+  const a = { ...ham, fatura } as FaturaAdayi;
+  // Düzeltme yoksa da uygulanır: maskeli/bozuk TCKN "bilinmiyor" sayılır (genel numara), uydurulmaz
+  a.alici = duzeltmeUygula(ham.alici, kayit?.duzeltme ?? {});
+  if (duzeltildi) a.adresFarkli = adresFarkliHesapla({ ...h, alici: a.alici });
+  const kontroller = taslakKontrolleri(a, { paketSayisi, webFarki, simdi });
+  const ozet = icerikOzeti(taslakIcerigi(a));
+  a.taslak = { kontroller, ozet, durum: taslakDurumu(a, kontroller, kayit, ozet), kayit, duzeltildi };
+  a.eksikler = kontroller.filter((x) => x.seviye === 'engel').map((x) => x.mesaj);
+  return a;
+}
+
+/**
+ * Faturası kesilmesi gereken (ve kesilmiş) siparişler; her biri için fatura taslağı ve kontrolleri.
+ * Web: ödemesi onaylı, iptal/iade olmamış (ödenmemiş havale listeye girmez). Pazaryeri: satış sayılan kalemi olan, stok başlangıcından sonraki paketler.
+ */
+export function faturaAdaylari(f: Finans, web: Siparis[], pazaryeri: PazaryeriSiparisi[], ayar?: EnvanterAyarlari, simdi = Date.now()): FaturaAdayi[] {
+  const kdv = kdvKaynakli(f, ayar);
   const kayitlar = new Map(f.faturalar.filter((x) => !x.iptal).map((x) => [x.kanal + ':' + x.kayit, x]));
-  const adaylar: FaturaAdayi[] = [];
+  const taslaklar = new Map((f.faturaTaslaklari ?? []).map((x) => [x.anahtar, x]));
+  const hamlar: { h: HamAday; fatura?: FaturaKaydi }[] = [];
   for (const s of web) {
     const kesilen = kayitlar.get('web:' + s.no);
     if (!onayliSatis(s) && !kesilen) continue;
-    adaylar.push({ ...webAdayi(s, kdv), fatura: kesilen });
+    hamlar.push({ h: webAdayi(s, kdv), fatura: kesilen });
   }
   for (const s of pazaryeri) {
     const kesilen = kayitlar.get(s.kanal + ':' + s.id);
     const satis = s.kalemler.some((k) => SATIS_DURUMLARI.has(k.durum)) && s.durum !== 'onay-bekliyor';
     if (testKaydiMi(s) || (!kesilen && (!satis || s.stokDisi))) continue;
-    adaylar.push({ ...pyAdayi(s, kdv), fatura: kesilen });
+    hamlar.push({ h: pyAdayi(s, kdv), fatura: kesilen });
   }
-  return adaylar.sort((a, b) => Number(!!a.fatura) - Number(!!b.fatura) || Date.parse(a.tarih) - Date.parse(b.tarih));
+  const paketler = new Map<string, number>();
+  for (const { h } of hamlar) if (h.py) paketler.set(h.kanal + ':' + h.siparisNo, (paketler.get(h.kanal + ':' + h.siparisNo) ?? 0) + 1);
+  return hamlar
+    .map(({ h, fatura }) => taslakla(h, fatura, taslaklar.get(h.anahtar), h.py ? paketler.get(h.kanal + ':' + h.siparisNo) ?? 1 : 1, simdi))
+    .sort((a, b) => Number(!!a.fatura) - Number(!!b.fatura) || Date.parse(a.tarih) - Date.parse(b.tarih));
 }
 
 /** TL metni (portala yazılacak biçim, ör. 10.832,50) */

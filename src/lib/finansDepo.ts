@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { cakismaHatasi, magazaOku, siparisleriOku, supabaseIstemci, VERI_KOKU } from './depo';
-import { AlisFaturasiSema, GunKapanisiSema, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, FINANS_SEMA_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, maliyetBul } from './finans';
+import { AlisFaturasiSema, GunKapanisiSema, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, FINANS_SEMA_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, FaturaTaslakKaydiSema, TaslakDuzeltmeSema, TaslakIcerikSema, type TaslakDuzeltme, type TaslakIcerik, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, maliyetBul } from './finans';
 import { hbKategori } from './hepsiburadaTarife';
 import { logoDataUri, svgdenPdf, svgdenPng } from './finansPdf';
 import { A4, siparisBelgesiSvg, type SaticiBilgisi } from './belgeSablon';
@@ -565,8 +565,83 @@ export function faturaKaydet(
     }
     f.faturalar.unshift(kayit);
     f.olaylar.push({ tarih: kayit.olusturma, islem: 'fatura-kaydedildi:' + kayit.kanal + ':' + kayit.siparisNo });
+    // Fatura kesildi: onaylanan taslağın içeriğine artık gerek yok (özeti ve onay izi kalır; kayıt büyümesin)
+    const taslak = f.faturaTaslaklari.find((x) => x.anahtar === girdi.kanal + ':' + girdi.kayit);
+    if (taslak?.onay?.icerik) delete taslak.onay.icerik;
     await kaydet(f);
     return { kayit, ek };
+  });
+}
+
+/* ───────────── Fatura taslağı: elle düzeltme ve onay (bkz. lib/faturaTaslak.ts) ───────────── */
+const taslakKaydiBul = (f: Finans, anahtar: string) => {
+  let t = f.faturaTaslaklari.find((x) => x.anahtar === anahtar);
+  if (!t) {
+    t = FaturaTaslakKaydiSema.parse({ anahtar });
+    f.faturaTaslaklari.push(t);
+  }
+  return t;
+};
+const faturasiVar = (f: Finans, anahtar: string) => f.faturalar.some((x) => !x.iptal && x.kanal + ':' + x.kayit === anahtar);
+
+/**
+ * Taslağı onaylar. `beklenenDuzeltme`: onay ekranı hesaplanırken kullanılan düzeltmenin JSON'u; bu arada başka bir sekmede
+ * düzeltme yapıldıysa onay reddedilir (kullanıcı görmediği içeriği onaylamış olmasın). Aynı içerik zaten onaylıysa yeni sürüm açılmaz.
+ */
+export function faturaTaslagiOnayla(anahtar: string, girdi: { ozet: string; icerik: TaslakIcerik; beklenenDuzeltme: string; kaydeden?: string }) {
+  return sirala(async () => {
+    const f = await finansOku();
+    if (faturasiVar(f, anahtar)) throw new Error('Bu siparişin faturası zaten kayıtlı; ikinci fatura için onay verilemez.');
+    const t = taslakKaydiBul(f, anahtar);
+    if (JSON.stringify(t.duzeltme) !== girdi.beklenenDuzeltme) throw new Error('Alıcı bilgileri bu sırada başka bir sekmede değiştirildi. Sayfayı yenileyip taslağı yeniden inceleyin.');
+    if (t.onay?.ozet === girdi.ozet) return t;
+    const tarih = simdi();
+    t.surum += 1;
+    t.onay = { tarih, ozet: girdi.ozet, surum: t.surum, icerik: TaslakIcerikSema.parse(girdi.icerik), ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) };
+    t.onayGecmisi.push({ tarih, islem: 'onaylandi', surum: t.surum, ozet: girdi.ozet, ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) });
+    if (t.onayGecmisi.length > 100) t.onayGecmisi.splice(0, t.onayGecmisi.length - 100);
+    f.olaylar.push({ tarih, islem: 'fatura-taslagi-onaylandi:' + anahtar + ':v' + t.surum });
+    await kaydet(f);
+    return t;
+  });
+}
+
+/** Verilmiş onayı geri alır (iz kalır). */
+export function faturaTaslakOnayiniKaldir(anahtar: string, neden: string, kaydeden?: string) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const t = f.faturaTaslaklari.find((x) => x.anahtar === anahtar);
+    if (!t?.onay) throw new Error('Bu taslakta geri alınacak onay yok.');
+    if (faturasiVar(f, anahtar)) throw new Error('Fatura kaydedildikten sonra taslak onayı geri alınamaz; gerekiyorsa fatura kaydını iptal edin.');
+    const tarih = simdi();
+    t.onayGecmisi.push({ tarih, islem: 'geri-alindi', surum: t.onay.surum, ozet: t.onay.ozet, neden: neden.slice(0, 300) || 'Nedeni yazılmadı', ...(kaydeden ? { kaydeden } : {}) });
+    delete t.onay;
+    f.olaylar.push({ tarih, islem: 'fatura-taslak-onayi-geri-alindi:' + anahtar });
+    await kaydet(f);
+    return t;
+  });
+}
+
+/**
+ * Alıcı bilgilerini elle düzeltir. Her değişen alan eski → yeni, neden ve kaydedenle izlenir. İçerik değiştiği için
+ * varsa onay kendiliğinden geçersiz olur (özet tutmaz). Kesilmiş faturası olan siparişte düzeltme yapılamaz.
+ */
+export function faturaTaslagiDuzelt(anahtar: string, girdi: { duzeltme: TaslakDuzeltme; degisenler: { alan: string; eski: string; yeni: string }[]; neden: string; kaydeden?: string }) {
+  return sirala(async () => {
+    const f = await finansOku();
+    if (faturasiVar(f, anahtar)) throw new Error('Faturası kaydedilmiş siparişin alıcısı değiştirilemez. Hatalıysa fatura kaydını iptal edip yenisini kesin.');
+    if (!girdi.degisenler.length) throw new Error('Değişen bir bilgi yok.');
+    if (girdi.neden.trim().length < 3) throw new Error('Düzeltmenin nedenini yazın (ör. “Trendyol panelindeki fatura adresi”).');
+    const t = taslakKaydiBul(f, anahtar);
+    const tarih = simdi();
+    t.duzeltme = TaslakDuzeltmeSema.parse({ ...t.duzeltme, ...girdi.duzeltme });
+    for (const d of girdi.degisenler) {
+      t.iz.push({ tarih, alan: d.alan.slice(0, 40), eski: d.eski.slice(0, 600), yeni: d.yeni.slice(0, 600), neden: girdi.neden.trim().slice(0, 300), ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) });
+    }
+    if (t.iz.length > 300) t.iz.splice(0, t.iz.length - 300);
+    f.olaylar.push({ tarih, islem: 'fatura-taslagi-duzeltildi:' + anahtar });
+    await kaydet(f);
+    return t;
   });
 }
 export async function faturaEki(id: string) {

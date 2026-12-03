@@ -13,7 +13,7 @@ import { KANALLAR, KANAL_LISTESI, bosAyarlar, pazaryerindeYanlisStokKanallari, r
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { pazaryeriApiDurumu } from './pazaryeriApi';
 import { pazaryeriDurumu } from '../components/yonetim/pazaryeriGorunumu';
-import { faturaAdaylari } from './faturaMerkezi';
+import { faturaAdaylari, type FaturaAdayi } from './faturaMerkezi';
 
 export async function panelIsleriniOku() {
   let okumaHatasi: string | undefined;
@@ -32,6 +32,8 @@ export async function panelIsleriniOku() {
   const belgesiz = siparisler.filter((s) => onayliSatis(s) && !finans.belgeler.some((b) => b.siparisNo === s.no && belgeGecerli(b)));
   const faturaListesi = faturaAdaylari(finans, siparisler, pazar, envanter);
   const faturasiz = faturaListesi.filter((x) => !x.fatura);
+  const faturaTaslagi = (...d: FaturaAdayi['taslak']['durum'][]) => faturasiz.filter((x) => d.includes(x.taslak.durum));
+  const sureYaklasan = faturasiz.filter((x) => x.taslak.kontroller.some((k) => k.kod === 'sure'));
   const faturaIletilmedi = faturaListesi.filter((x) => x.fatura && ['bekliyor', 'hata'].includes(x.fatura.iletim.durum));
   const odemeKontrol = siparisler.filter((s) => s.durum === 'odeme-bekliyor' && !s.paytr);
   const stokUyusmazligi = siparisler.filter((s) => stokAyrilamadi(s) && s.durum !== 'iptal' && !iadeEdildi(s));
@@ -89,7 +91,11 @@ export async function panelIsleriniOku() {
     { ad: 'İptal edildi ama kargo takip numarası var', aciklama: 'Gönderiyi kargo firmasından durdurup siparişi kontrol edin.', eylem: 'Siparişi Kontrol Et', kanal: 'web', sayi: iptalKargo.length, url: iptalKargo.length === 1 ? '/yonetim/siparisler?durum=iptal&sec=' + encodeURIComponent('web:' + iptalKargo[0]!.no) : '/yonetim/siparisler?durum=iptal', ton: 'kirmizi' },
     { ad: 'Hazırlanacak web siparişleri', aciklama: 'Sipariş çalışma panelinden tek tıkla hazırlamaya alın.', eylem: 'Siparişleri Hazırla', kanal: 'web', sayi: hazirlanacak.length, url: '/yonetim/siparisler?durum=hazirlanacak&kanal=web', ton: 'turuncu' },
     { ad: 'Kargoya verilecek web siparişleri', aciklama: 'Paketi teslim edin ve kargo takip numarasını kaydedin.', eylem: 'Kargoya Ver', kanal: 'web', sayi: kargolanacak.length, url: '/yonetim/siparisler?durum=hazirlaniyor&kanal=web', ton: 'turuncu' },
-    { ad: 'Faturası kesilecek siparişler', aciklama: 'GİB e-Arşiv faturasını Faturalar ekranından kaydedin.', eylem: 'Faturaları Kes', sayi: faturasiz.length, url: '/yonetim/finans/faturalar?durum=kesilecek', ton: 'turuncu' },
+    // Fatura taslakları: her iş Faturalar ekranının filtreli görünümüne gider (form burada tekrarlanmaz)
+    { ad: 'Eksik bilgili fatura taslakları', aciklama: 'Fatura adresi, vergi bilgisi ya da tutarı eksik/hatalı; onaydan önce tamamlayın.', eylem: 'Eksiği Tamamla', sayi: faturaTaslagi('eksik').length, url: '/yonetim/finans/faturalar?durum=eksik', ton: 'kirmizi' },
+    { ad: 'İncelenecek fatura taslakları', aciklama: 'Taslak siparişten hazırlandı; kontrol edip onaylayın.', eylem: 'İncele ve Onayla', sayi: faturaTaslagi('inceleme', 'degisti').length, url: '/yonetim/finans/faturalar?durum=inceleme', ton: 'turuncu' },
+    { ad: 'Onaylı, GİB’de kesilecek faturalar', aciklama: 'GİB e-Arşiv Portalı’nda kesip numarasını Faturalar ekranına kaydedin.', eylem: 'Faturaları Kes', sayi: faturaTaslagi('onayli').length, url: '/yonetim/finans/faturalar?durum=onayli', ton: 'turuncu' },
+    { ad: 'Fatura süresi dolmak üzere', aciklama: 'Sipariş 4+ gün önce verildi; fatura teslimden itibaren en geç 7 gün içinde düzenlenmeli.', eylem: 'Faturaları Aç', sayi: sureYaklasan.length, url: '/yonetim/finans/faturalar?durum=kesilecek', ton: sureYaklasan.some((x) => Date.now() - Date.parse(x.tarih) >= 7 * 86_400_000) ? 'kirmizi' : 'turuncu' },
     { ad: 'Hepsiburada’ya yüklenecek faturalar', sayi: faturaIletilmedi.filter((x) => x.kanal === 'hepsiburada' && x.fatura?.iletim.durum === 'bekliyor').length, url: '/yonetim/finans/faturalar?durum=iletilecek&kanal=hepsiburada', ton: 'turuncu', aciklama: 'PDF’i satıcı paneline yükleyip sipariş panelinde “3/3 Tamamla” işaretleyin.', eylem: 'Faturaları Yükle', kanal: 'hepsiburada' },
     { ad: 'Faturası müşteriye / kanala iletilmedi', aciklama: 'Kaydedilen ancak iletimi tamamlanmayan veya hata veren faturalar.', eylem: 'İletimi Tamamla', sayi: faturaIletilmedi.length, url: '/yonetim/finans/faturalar?durum=iletilecek', ton: faturaIletilmedi.some((x) => x.fatura?.iletim.durum === 'hata') ? 'kirmizi' : 'turuncu' },
     { ad: 'İç sipariş belgesi hazırlanmamış web siparişleri', aciklama: 'İsteğe bağlı koli içi fiş veya sipariş özeti oluşturun.', eylem: 'Siparişleri Gör', kanal: 'web', sayi: belgesiz.length, url: '/yonetim/siparisler?durum=islem&kanal=web', ton: 'gri' },
