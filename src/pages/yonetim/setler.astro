@@ -10,6 +10,17 @@ import { Katalog } from '../../lib/katalog';
 import { SetSema, type UrunSeti } from '../../lib/sema';
 import { BOS_SET, setFormu } from '../../lib/yonetimSet';
 import { YAYIN_ADLARI } from '../../lib/yonetimRapor';
+import KanalLogo from '../../components/yonetim/KanalLogo.astro';
+import { finansPara } from '../../lib/finans';
+import { finansOku } from '../../lib/finansDepo';
+import { hedefFiyat, marjFiyati, satisHesabi } from '../../lib/hepsiburadaTarife';
+import { setGirdisi } from '../../lib/kampanya';
+import { KANALLAR, KANAL_LISTESI, bosAyarlar, type Kanal } from '../../lib/pazaryeri';
+import { kanalStokOku, pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
+import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../lib/pazaryeriDepo';
+import { stokDegisimiKuyrugaAl } from '../../lib/pazaryeriSenkron';
+import { setIlanBagla, setIlanKaldir, setIlanSatis } from '../../lib/setIlan';
+import { yTarih } from '../../lib/yonetimRapor';
 let hatalar: string[] = [];
 const basari = Astro.url.searchParams.get('ok');
 let secim = Astro.url.searchParams.get('duzenle');
@@ -20,6 +31,30 @@ if (Astro.request.method === 'POST') {
   secim = metin(f, 'id');
   let yuklenen: string | undefined;
   try {
+    if (eylem.startsWith('set-ilan-')) {
+      const kanal = metin(f, 'kanal') as Kanal;
+      if (!KANAL_LISTESI.includes(kanal)) throw new DogrulamaHatasi(['Kanal seçin.']);
+      const magaza = await magazaOku(true);
+      if (eylem === 'set-ilan-bagla') {
+        const kod = metin(f, 'kod').trim();
+        if (!['canli', 'test'].includes(pazaryeriApiDurumu(kanal))) throw new DogrulamaHatasi([`${KANALLAR[kanal]} bağlantısı olan canlı panelden bağlayın; ilan kanalda doğrulanmadan bağlanmaz.`]);
+        // Önce ayar kuralları (kod çakışması vb.), sonra ilanın gerçekten var olduğu doğrulanır
+        setIlanBagla(structuredClone(await envanterAyarlariOku()), kanal, secim!, kod, magaza);
+        const ilanlar = await kanalStokOku(kanal, [kod], AbortSignal.timeout(20_000));
+        if (!ilanlar.has(kod)) throw new DogrulamaHatasi([`${kod} kodlu onaylı ilan ${KANALLAR[kanal]} mağazanızda bulunamadı. İlanı satıcı panelinde setin kendi barkoduyla açın.`]);
+        await envanterAyarlariGuncelle((a) => setIlanBagla(a, kanal, secim!, kod, magaza));
+      } else if (eylem === 'set-ilan-durdur' || eylem === 'set-ilan-ac') await envanterAyarlariGuncelle((a) => setIlanSatis(a, kanal, secim!, eylem === 'set-ilan-ac'));
+      else if (eylem === 'set-ilan-kaldir') await envanterAyarlariGuncelle((a) => setIlanKaldir(a, kanal, secim!));
+      else throw new DogrulamaHatasi(['Geçersiz işlem.']);
+      stokDegisimiKuyrugaAl('Set ilanı ayarı');
+      const mesaj = { 'set-ilan-bagla': 'İlan sete bağlandı; satılabilir adet birkaç dakika içinde kanala gider.', 'set-ilan-durdur': 'Satış durduruldu; ilana 0 adet gönderilecek.', 'set-ilan-ac': 'Satış açıldı; satılabilir adet gönderilecek.', 'set-ilan-kaldir': 'İlan bağlantısı kaldırıldı.' }[eylem];
+      return Astro.redirect('/yonetim/setler?duzenle=' + encodeURIComponent(secim!) + '&ok=' + encodeURIComponent(mesaj!) + '#pazaryeri', 303);
+    }
+    if (eylem === 'sil') {
+      const ilanAyari = await envanterAyarlariOku();
+      const bagli = KANAL_LISTESI.filter((k) => secim && Object.hasOwn(ilanAyari.kanallar[k].setIlanlari, secim));
+      if (bagli.length) throw new DogrulamaHatasi([`Set ${bagli.map((k) => KANALLAR[k]).join(' ve ')} ilanına bağlı. Önce satışı durdurup bağlantıyı kaldırın.`]);
+    }
     const dosya = f.get('gorsel');
     if (eylem !== 'sil' && dosya instanceof File && dosya.size > 0) yuklenen = await gorselKaydet(dosya, 'setler');
     await magazaGuncelle((m) => {
@@ -58,6 +93,16 @@ const setSatilabilirAdet = (setKaydi: UrunSeti) => {
   });
   return Math.max(0, Math.min(...adetler));
 };
+const [setAyar, setFinans] = await Promise.all([envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı.'); return bosAyarlar(); }), finansOku().catch(() => undefined)]);
+const urunHaritasi = new Map(m.urunler.map((u) => [u.id, u]));
+const kanaldaki = (setId: string) => KANAL_LISTESI.filter((kanal) => setAyar.kanallar[kanal].setIlanlari[setId]);
+const setKanallari = s && !yeni ? KANAL_LISTESI.map((kanal) => {
+  const e = setAyar.kanallar[kanal].setIlanlari[s.id];
+  const girdi = setFinans ? setGirdisi(s, kanal, setFinans, setAyar, urunHaritasi) : undefined;
+  const tam = girdi?.oranBp !== undefined && girdi.maliyet !== undefined ? { ...girdi, oranBp: girdi.oranBp } : undefined;
+  const hesap = tam && e?.kanalFiyat ? satisHesabi({ ...tam, fiyat: Math.round(e.kanalFiyat * 100) }) : undefined;
+  return { kanal, e, girdi, hesap, alt: tam ? hedefFiyat(tam, 0) : undefined, hedef: tam ? marjFiyati(tam, (setFinans!.onMuhasebe.hedefMarjBp ?? 1000) / 10_000) : undefined, api: ['canli', 'test'].includes(pazaryeriApiDurumu(kanal)) };
+}) : [];
 const seciliSetFiyat = s && !yeni ? k.setFiyati(s) : undefined;
 const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
 ---
@@ -65,7 +110,7 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
   <div slot="ust-sag" class="y-ust-aksiyonlar">
     {s ? <><a class="btn btn--cizgi" href="/yonetim/setler"><PIkon ad="ok-sol" boyut={18} />Setlere dön</a><button type="button" class="btn btn--cizgi" data-onizleme-ac aria-controls="set-onizleme" aria-expanded="false"><PIkon ad="goz" boyut={18} />Önizle</button><button type="submit" form="set-form" class="btn btn--sepet"><PIkon ad="tik" boyut={18} />Kaydet</button></> : <a href="?duzenle=yeni" class="btn btn--sepet"><PIkon ad="arti" boyut={18} />Yeni set</a>}
   </div>
-  {s ? <div class="y-editor-duzen" data-editor-duzen>
+  {s ? <><div class="y-editor-duzen" data-editor-duzen>
       <form method="post" enctype="multipart/form-data" id="set-form" class="y-editor-form y-kart" data-editor data-onizleme-form="set">
         <input type="hidden" name="id" value={s.id} />
         {engeller.length > 0 && <div class="y-uyari-kutu" style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:12px 14px;border-radius:10px;margin-bottom:14px">
@@ -194,7 +239,59 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
         {!yeni && <details class="y-danger"><summary>Tehlikeli işlemler</summary><p class="y-ipucu" style="margin-bottom:8px">Seti silmek içindeki tekil ürünleri silmez; yalnızca birlikte satış paketini kaldırır.</p><button type="submit" class="btn btn--tehlike" name="eylem" value="sil" formnovalidate data-onayla="Bu set silinsin mi?">Seti sil</button></details>}
       </form>
     <Onizleme id="set-onizleme" tur="set" kayit={s.id} />
-  </div> : <>
+  </div>
+  {setKanallari.length > 0 && <section class="y-kart" id="pazaryeri">
+    <div class="y-kart__bas"><div><h2><PIkon ad="zincir" /> Pazaryerinde satış</h2>
+      <p class="y-kart__alt">Set, satıcı panelinde kendi barkoduyla açılmış ayrı bir ilan olmalıdır (parçanın barkodu kullanılamaz). Bağlayınca adet parça stoklarından hesaplanıp gönderilir; satışta parçaların stoğu düşer. Fiyat satıcı panelinde yönetilir.</p></div></div>
+    <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+      <thead><tr><th>Kanal</th><th>İlan kodu</th><th class="y-sayi">Satılabilir / kanaldaki</th><th class="y-sayi">Kanal fiyatı ve tahmini kâr</th><th class="y-sayi">Zararsız en düşük / hedef</th><th>İşlem</th></tr></thead>
+      <tbody>{setKanallari.map(({ kanal, e, girdi, hesap, alt, hedef, api }) => (
+        <tr>
+          <td data-etiket="Kanal">
+            <KanalLogo kanal={kanal} boyut="kucuk" /> <strong>{KANALLAR[kanal]}</strong>
+            {e && <small class="y-table-note"><span class:list={['y-chip', e.satista ? 'y-chip--yesil' : 'y-chip--turuncu']}>{e.satista ? 'Satışta' : 'Satış durduruldu'}</span></small>}
+          </td>
+          <td data-etiket="İlan kodu">
+            {e && <strong>{e.kod}</strong>}
+            {!e && (
+              <form method="post" class="set-ilan-form" data-tek-gonder>
+                <input type="hidden" name="id" value={s!.id} />
+                <input type="hidden" name="kanal" value={kanal} />
+                <input class="y-girdi" name="kod" required maxlength="120" placeholder={kanal === 'trendyol' ? 'Setin Trendyol barkodu' : 'Setin HB stok kodu'} aria-label={KANALLAR[kanal] + ' set ilan kodu'} />
+                <button class="btn btn--cizgi btn--kucuk" name="eylem" value="set-ilan-bagla" disabled={!api} title={api ? undefined : 'Canlı kanal bağlantısı olan panelde çalışır'}>İlanı bağla</button>
+              </form>
+            )}
+          </td>
+          <td data-etiket="Adet" class="y-sayi">
+            {`${seciliSatilabilir} / ${e?.bildirilen ?? '—'}`}
+            {e?.tarih && <small class="y-table-note">{yTarih.format(new Date(e.tarih))}</small>}
+          </td>
+          <td data-etiket="Kâr" class="y-sayi">
+            {e?.kanalFiyat ? <strong class="y-tutar">{formatTL(e.kanalFiyat)}</strong> : '—'}
+            {hesap?.netKar !== undefined && <small class:list={['y-table-note', hesap.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil']}>{'kâr ' + finansPara(hesap.netKar)}</small>}
+          </td>
+          <td data-etiket="Alt sınır / hedef" class="y-sayi">
+            {alt === undefined && <span class="muted">{girdi?.maliyet === undefined ? 'Parça maliyeti eksik' : 'Komisyon bilinmiyor'}</span>}
+            {alt !== undefined && `${finansPara(alt)} / ${hedef === undefined ? '—' : finansPara(hedef)}`}
+            {alt !== undefined && <small class="y-table-note">{`komisyon %${((girdi?.oranBp ?? 0) / 100).toLocaleString('tr-TR')} (parçaların en yükseği)`}</small>}
+          </td>
+          <td data-etiket="İşlem">
+            {!e && <span class="muted">Bağlı değil</span>}
+            {e && (
+              <form method="post" class="y-ust-aksiyonlar" data-tek-gonder>
+                <input type="hidden" name="id" value={s!.id} />
+                <input type="hidden" name="kanal" value={kanal} />
+                {e.satista && <button class="btn btn--cizgi btn--kucuk" name="eylem" value="set-ilan-durdur" data-onayla="Set ilanının satışı durdurulsun mu? Kanaldaki adet 0 yapılır.">Satışı durdur</button>}
+                {!e.satista && <button class="btn btn--cizgi btn--kucuk" name="eylem" value="set-ilan-ac">Satışı aç</button>}
+                {!e.satista && <button class="btn btn--cizgi btn--kucuk y-sil" name="eylem" value="set-ilan-kaldir">Bağlantıyı kaldır</button>}
+              </form>
+            )}
+          </td>
+        </tr>
+      ))}</tbody>
+    </table></div>
+  </section>}
+  </> : <>
     <div class="y-metrics y-metrics--finans">
       <div class="y-metric"><PIkon ad="set" /><span>Toplam set</span><strong>{m.setler.length}</strong><small>Katalogdaki set kayıtları</small></div>
       <div class="y-metric y-metric--yesil"><PIkon ad="tik-daire" /><span>Yayında</span><strong>{m.setler.filter((x) => x.durum === 'yayinda').length - vitrinDisi}</strong><small>Müşteri vitrinde görebiliyor</small></div>
@@ -215,7 +312,7 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
         const gorsel = x.gorsel?.src ?? f.dokum[0]?.urun.gorseller[0]?.src;
         return <tr>
           <td data-etiket="Set">
-            <UrunHucre ad={x.ad} gorsel={gorsel} href={"?duzenle=" + x.id} etiketler={[x.rozet, x.oneCikan && 'Ana sayfada']} />
+            <UrunHucre ad={x.ad} gorsel={gorsel} href={"?duzenle=" + x.id} etiketler={[x.rozet, x.oneCikan && 'Ana sayfada', ...kanaldaki(x.id).map((kanal) => KANALLAR[kanal])]} />
           </td>
           <td data-etiket="Bileşen ürünler" class="y-urunler">
             <div class="uh-dizi">{f.dokum.map((d) => <span class="uh-dizi__oge">{d.urun.gorseller[0] ? <img src={d.urun.gorseller[0].src} alt="" width="36" height="36" loading="lazy" /> : <span class="uh-dizi__bos"><PIkon ad="kutu" boyut={16} /></span>}<span>{d.adet > 1 && <b>{d.adet}× </b>}{d.urun.kisaAd}</span></span>)}</div>
@@ -235,6 +332,8 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
 </Yonetim>
 
 <style>
+  .set-ilan-form { display: flex; gap: 6px; flex-wrap: wrap; }
+  .set-ilan-form .y-girdi { min-width: 170px; flex: 1; }
   .y-set-urun-secim {
     display: flex;
     align-items: center;

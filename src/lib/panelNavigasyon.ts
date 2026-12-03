@@ -18,6 +18,7 @@ export const YOL = {
   stok: '/yonetim/urunler/stok',
   fiyatlar: '/yonetim/fiyatlar',
   fiyatKurallari: '/yonetim/fiyatlar/kurallar',
+  kampanyalar: '/yonetim/fiyatlar/kampanyalar',
   kanallar: '/yonetim/kanallar',
   eslestirme: '/yonetim/kanallar/eslestirme',
   ilanlar: '/yonetim/kanallar/ilanlar',

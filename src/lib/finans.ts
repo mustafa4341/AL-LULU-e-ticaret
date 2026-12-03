@@ -220,6 +220,8 @@ export const AlisKalemiSema = z.object({
 });
 export const AlisFaturasiSema = z.object({
   id: uuid, tedarikciId: uuid, no: z.string().trim().min(1).max(40), tarih, vade: tarih.optional(),
+  /** Sevk irsaliyesi / malın fiilen depoya girdiği gün (faturadan önce teslim alındıysa maliyet bu günden başlar) */
+  malGirisTarihi: tarih.optional(),
   /** e-Fatura evrensel kimliği (UBL-TR XML'den) — mükerrer yüklemeyi yakalar */
   ettn: z.string().trim().max(40).optional(),
   kalemler: z.array(AlisKalemiSema).min(1).max(300),
@@ -230,6 +232,9 @@ export const AlisFaturasiSema = z.object({
   durum: z.enum(['taslak', 'onayli', 'iptal']).default('taslak'),
   /** Onayda ürün alış maliyetleri bu faturayla güncellendi mi (iki kez işlenmez) */
   maliyeteIslendi: z.boolean().default(false),
+  /** Eski alış faturası girilirken mevcut stoğun ikinci kez artırılmasını önleyen politika ve tekillik kilidi */
+  stokPolitikasi: z.enum(['dokunma', 'stoga-ekle']).default('dokunma'),
+  stogaIslendi: z.boolean().default(false),
   not: z.string().max(400).optional(), olusturma: z.string(), onay: z.string().optional(),
 });
 export const TedarikciOdemesiSema = z.object({
@@ -248,7 +253,9 @@ export const GunKapanisiSema = z.object({
 });
 export const OnMuhasebeAyarSema = z.object({
   /** Web sanal POS (PayTR) komisyonu: oran (baz puan, 249 = %2,49) + işlem başı sabit (kuruş, KDV hariç). Boş = girilmedi. */
-  posOranBp: z.number().int().min(0).max(2000).optional(),
+  posOranBp: z.number().int().min(0).max(4000).optional(),
+  /** PayTR taksit sayısına göre komisyon oranı matrisi (baz puan: "1", "2", "3", "6", "9", "12" vb.) */
+  posTaksitOranlari: z.record(z.string(), z.number().int().min(0).max(4000)).default({}),
   posSabit: k.default(0),
   /** Kâr hedefi (marj, baz puan) — altına düşen ürün uyarısı */
   hedefMarjBp: z.number().int().min(0).max(9000).default(1000),
@@ -268,6 +275,60 @@ export const OnMuhasebeAyarSema = z.object({
   /** Paketleme giderlerinin indirilebilir KDV oranı (%); kârdan KDV hariç tutar düşülür */
   paketlemeKdvOrani: z.number().int().min(0).max(20).default(20),
 });
+
+/** Taksit sayısına göre geçerli PayTR POS komisyon oranını (baz puan) çözer. */
+export function posKomisyonOraniBul(
+  ayar: Pick<z.infer<typeof OnMuhasebeAyarSema>, 'posOranBp' | 'posTaksitOranlari'> | undefined,
+  taksitSayisi?: number,
+): { oranBp?: number; kaynak: 'taksit-matrisi' | 'tek-cekim' | 'eksik' } {
+  if (!ayar) return { kaynak: 'eksik' };
+  const taksit = taksitSayisi && taksitSayisi >= 2 ? taksitSayisi : 1;
+  const matrisOran = ayar.posTaksitOranlari?.[String(taksit)];
+  if (matrisOran !== undefined) return { oranBp: matrisOran, kaynak: 'taksit-matrisi' };
+  // Taksitli işlemde matris girilmemişse tek çekim oranı varsayılmaz (kâr şişer); eksik döner
+  if (taksit === 1 && ayar.posOranBp !== undefined) return { oranBp: ayar.posOranBp, kaynak: 'tek-cekim' };
+  return { kaynak: 'eksik' };
+}
+/** PayTR durum sorgusundan okunan gerçek kesinti (kuruş). Kartlı web satışının komisyonu tahmin yerine bununla hesaplanır. */
+export const PaytrIslemSema = z.object({
+  /** 0: tek çekim */
+  taksit: z.number().int().min(0).max(36).default(0),
+  /** Müşteriden çekilen tutar (taksitte vade farkı dahil) ve PayTR'nin kestiği tutar */
+  tahsilat: k, kesinti: k,
+  odemeTarihi: z.string().max(40).optional(), kart: z.string().max(40).optional(), sorgu: z.string(),
+});
+/** Panelden başlatılan karta para iadesi. `id` form anahtarıdır: aynı form ikinci kez gelirse PayTR'ye ikinci istek gitmez. */
+export const KartIadesiSema = z.object({
+  id: uuid, siparisNo: z.string().min(1).max(60), ref: z.string().max(64), referansNo: z.string().regex(/^[A-Za-z0-9]{8,64}$/),
+  tutar: z.number().int().positive(), neden: z.string().max(300),
+  /** bekliyor: istek gönderiliyor · belirsiz: yanıt alınamadı, PayTR'den sorgulanmadan yeni iade açılmaz */
+  durum: z.enum(['bekliyor', 'tamam', 'reddedildi', 'belirsiz']), hata: z.string().max(300).optional(),
+  test: z.boolean().default(false), tarih: z.string(), sonuc: z.string().optional(), yapan: z.string().max(60).optional(),
+});
+/** Elle tanımlanan kanal kampanyası / kuponu / özel komisyonu (satış öncesi kâr tahmini için; gerçekleşen satışa uygulanmaz). */
+export const KampanyaSema = z.object({
+  id: uuid, kanal: z.enum(['web', 'trendyol', 'hepsiburada']), ad: z.string().trim().min(2).max(120),
+  tur: z.enum(['kampanya', 'sepet', 'kupon', 'komisyon']),
+  indirimTur: z.enum(['yuzde', 'tutar', 'fiyat', 'yok']),
+  /** yuzde: baz puan · tutar/fiyat: kuruş */
+  deger: z.number().int().min(0).max(1_000_000_000).default(0),
+  /** İndirim tavanı ve alt limit (kuruş) */
+  enCok: z.number().int().positive().optional(), altLimit: z.number().int().positive().optional(),
+  /** İndirimin satıcının karşıladığı payı (10000 = tamamı satıcı, 0 = tamamı platform) */
+  saticiPayiBp: z.number().int().min(0).max(10_000).default(10_000),
+  /** Kampanya süresince geçerli özel komisyon ve (varsa) geçerli olduğu en yüksek satış fiyatı (kuruş) */
+  komisyonBp: z.number().int().min(0).max(6000).optional(), fiyatUst: z.number().int().positive().optional(),
+  /** Boş: kanaldaki bütün ürünler */
+  urunler: z.array(z.string().max(120)).max(500).default([]),
+  bas: tarih, son: tarih.optional(), kapali: z.boolean().default(false),
+  not: z.string().max(300).optional(), olusturma: z.string(),
+}).refine((x) => !x.son || x.son >= x.bas, 'Bitiş başlangıçtan önce olamaz.')
+  .refine((x) => x.indirimTur !== 'yuzde' || (x.deger > 0 && x.deger <= 10_000), 'İndirim yüzdesi 0 ile 100 arasında olmalı.')
+  .refine((x) => !['tutar', 'fiyat'].includes(x.indirimTur) || x.deger > 0, 'İndirim tutarını girin.')
+  .refine((x) => x.indirimTur !== 'yok' || x.komisyonBp !== undefined, 'İndirim yoksa özel komisyon oranı girin.');
+export type Kampanya = z.infer<typeof KampanyaSema>;
+export type PaytrIslem = z.infer<typeof PaytrIslemSema>;
+export type KartIadesi = z.infer<typeof KartIadesiSema>;
 export type Tedarikci = z.infer<typeof TedarikciSema>;
 export type AlisKalemi = z.infer<typeof AlisKalemiSema>;
 export type AlisFaturasi = z.infer<typeof AlisFaturasiSema>;
@@ -279,7 +340,8 @@ export type OnMuhasebeAyar = z.infer<typeof OnMuhasebeAyarSema>;
 /**
  * Finans kaydının veri şeması sürümü (QA02-003). Yeni alan eklenince artırılır. Veritabanı, daha düşük sürümle yazmayı reddeder
  * (migration 20261202100000): eski yayına dönülürse finans okunur ama yazılamaz, yeni alanlar silinmez.
- * 1: ön muhasebe + QA-01 alanları · 2: sürüm damgası · 3: paketleme, paket ölçüsü, Trendyol kargo faturası detayları
+ * 1: ön muhasebe + QA-01 alanları · 2: sürüm damgası · 3: (QA-04) alış stok kilidi, PayTR taksit matrisi, kart iadeleri, kampanyalar
+ *    + (03.12 maliyet denetimi) paketleme, paket ölçüsü, Trendyol kargo faturası detayları — ikisi birlikte canlıya çıkar
  */
 export const FINANS_SEMA_SURUMU = 3;
 export const FinansSema = z.looseObject({
@@ -349,6 +411,10 @@ export const FinansSema = z.looseObject({
   tahsilatlar: z.array(TahsilatSema).default([]),
   kapaliGunler: z.array(GunKapanisiSema).default([]),
   onMuhasebe: bosIseVarsayilan(OnMuhasebeAyarSema),
+  /** Sipariş no → PayTR'nin bildirdiği gerçek kesinti */
+  paytrIslemleri: z.record(z.string(), PaytrIslemSema).default({}),
+  kartIadeleri: z.array(KartIadesiSema).default([]),
+  kampanyalar: z.array(KampanyaSema).default([]),
 });
 export type Finans = z.infer<typeof FinansSema>;
 /**

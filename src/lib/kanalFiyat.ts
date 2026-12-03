@@ -10,6 +10,7 @@
  * Akış: ilanların kanaldaki güncel fiyatı okunur → hedeften farklı olanlar gönderilir → gönderilen fiyat ve zamanı kaydedilir.
  * Aynı fiyat 30 dakika içinde yeniden gönderilmez (Trendyol aynı isteği 15 dk reddeder).
  */
+import { setKoduMu } from './setKalem';
 import { magazaOku } from './depo';
 import { KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kodNormal, type Kanal, type KanalAyari, ilanKodlari } from './pazaryeri';
 import { PazaryeriApiHatasi, hbTumIlanlar, kanalFiyatGonder, kanalFiyatSonucu, kanalStokOku, pazaryeriApiDurumu, trendyolTumIlanlar, type FiyatKalemi } from './pazaryeriApi';
@@ -361,7 +362,8 @@ export async function trendyolIlanlariniEsle(bagla: boolean, yalniz?: string[]):
   }
   const koduBagli = new Map(Object.entries(k.urunler).flatMap(([id, e]) => ilanKodlari(e).map((kod) => [kod, id] as const)));
   const kapatilanSet = new Set(k.kapatilanFazlaBarkodlar ?? []);
-  const satirlar: IlanEslesmesi[] = ilanlar.map((i) => {
+  // Sanal set ilanları tekil ürün eşleştirmesine (otomatik taslak, çift ilan, toplu bağlama) girmez
+  const satirlar: IlanEslesmesi[] = ilanlar.filter((i) => !setKoduMu(k, i.barkod)).map((i) => {
     const satir: IlanEslesmesi = { barkod: i.barkod, stokKodu: i.stokKodu, kanalFiyat: i.fiyat, kanalStok: i.stok, durum: 'yok' };
     const elle = ayar.eslesmeler[kodNormal(i.barkod)] ?? (i.stokKodu ? ayar.eslesmeler[kodNormal(i.stokKodu)] : undefined);
     const urunId = koduBagli.get(i.barkod) ?? (elle && urunler.has(elle) ? elle : undefined) ?? gtin.get(i.barkod)
@@ -450,7 +452,7 @@ export async function hepsiburadaIlanlariniEsle(bagla = false): Promise<{ ilanSa
     if (g) gtin.set(kodNormal(g), u.id);
     if (u.sku) sku.set(kodNormal(u.sku), u.id);
   }
-  const bagliKodlar = new Set(Object.values(k.urunler).flatMap((e) => ilanKodlari(e).map(kodNormal)).filter(Boolean));
+  const bagliKodlar = new Set([...Object.values(k.urunler).flatMap((e) => ilanKodlari(e).map(kodNormal)), ...Object.values(k.setIlanlari ?? {}).map((e) => kodNormal(e.kod))].filter(Boolean));
   const adaylar = new Map<string, { kod: string; hbSku: string; fiyat?: number }[]>();
   const eslesmeyenIlanlar: string[] = [];
 

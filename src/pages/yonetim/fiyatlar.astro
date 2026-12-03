@@ -4,6 +4,7 @@ import FiyatSekmeleri from '../../components/yonetim/FiyatSekmeleri.astro';
 import Olculer from '../../components/yonetim/Olculer.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import KanalLogo from '../../components/yonetim/KanalLogo.astro';
+import KampanyaSatiri from '../../components/yonetim/KampanyaSatiri.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { finansPara, paraOku } from '../../lib/finans';
 import { finansOku, hbUrunleriGuncelle } from '../../lib/finansDepo';
@@ -12,6 +13,7 @@ import { fiyatGuvenlikKontrolu, fiyatOzeti, kanalFiyatlariniYenile, pazaryeriFiy
 import { hbKategori, hedefFiyat, kanalKargoFirmasi, kargoFirmaAdi, kargoUcreti, kategoriOnerisi, marjFiyati, satisHesabi } from '../../lib/hepsiburadaTarife';
 import { kargoTahmini, tyHizmetBedeli } from '../../lib/kargoTarife';
 import { hbKomisyonlariniGuncelle } from '../../lib/hepsiburadaKomisyon';
+import { kampanyaOzeti } from '../../lib/kampanya';
 import { KANAL_LISTESI, KANALLAR, bosAyarlar, kanalHedefFiyati, type KanalAyari } from '../../lib/pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, sonKargoFirmalari } from '../../lib/pazaryeriDepo';
@@ -544,6 +546,11 @@ const satirlar = urunler.map((u) => {
   return {
     u, urunKdv, desi, maliyet, kargoNet, tyKargoNet, hbKargoNet, paketleme, paketlemeNet, tyHizmet, webKargo, tyKargo,
     desiKaynak: hbBilgi?.desiKaynak,
+    kampanya: {
+      web: kampanyaOzeti(u, 'web', finans, envanter),
+      ty: tyBagli ? kampanyaOzeti(u, 'trendyol', finans, envanter) : undefined,
+      hb: hbBagli ? kampanyaOzeti(u, 'hepsiburada', finans, envanter) : undefined,
+    },
     bilerekSifir: Boolean(envanter.bilerekStoktaYok[u.id]),
     webNetKar, webMarj, webPos, webBasaBas: hedefFiyat(webGirdi, 0), webHedef: marjFiyati(webGirdi, hedefMarj),
     ty: {
@@ -790,8 +797,8 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                         <div><dt>Kart komisyonu</dt><dd>{posOran === undefined ? 'Oran girilmedi' : para(s.webPos)}</dd></div>
                         <div><dt>Kargo ({sayiYazi(s.desi)} desi)</dt><dd title={s.webKargo.uyari}>{para(s.kargoNet + Math.round(s.kargoNet / 5))} · doğrulanmadı</dd></div>
                         <div><dt>Paketleme</dt><dd>{s.paketleme === undefined ? 'Girilmedi' : para(s.paketleme)}</dd></div>
-                        {u.sepetteIndirim > 0 && <div><dt>Sepette indirim</dt><dd>%{u.sepetteIndirim} (hesaba katılmadı)</dd></div>}
                       </dl></details>
+                      <KampanyaSatiri ozet={s.kampanya.web} urunId={u.id} kanal="web" />
                     </td>
                   )}
 
@@ -858,6 +865,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             <div><dt>Hedef kâr fiyatı</dt><dd>{para(ty.hedef)}</dd></div>
                             {ty.kanaldakiKar !== undefined && <div><dt>Trendyol’daki {tlYaz(ty.kanalFiyat!)} ile kâr</dt><dd class:list={{ 'y-yazi-kirmizi': ty.kanaldakiKar < 0 }}>{para(ty.kanaldakiKar)}</dd></div>}
                           </dl>{ty.farkVar && <button type="submit" name="eylem" value={'fiyat-koru:' + u.id} class="btn btn--cizgi btn--kucuk">Trendyol’daki fiyatı kullan</button>}</details>}
+                          <KampanyaSatiri ozet={s.kampanya.ty} urunId={u.id} kanal="trendyol" />
                         </>
                       )}
                     </td>
@@ -957,6 +965,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             {hb.kanaldakiKar !== undefined && <div><dt>O fiyatla kâr</dt><dd class:list={{ 'y-yazi-kirmizi': hb.kanaldakiKar < 0 }}>{para(hb.kanaldakiKar)}</dd></div>}
                             {hb.vadeGun !== undefined && <div><dt>Ödeme vadesi</dt><dd>{hb.vadeGun} gün</dd></div>}
                           </dl></details>}
+                          <KampanyaSatiri ozet={s.kampanya.hb} urunId={u.id} kanal="hepsiburada" />
                         </>
                       )}
                     </td>

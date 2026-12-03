@@ -1,4 +1,5 @@
 ---
+import KartIadesi from '../../../components/yonetim/KartIadesi.astro';
 import FinansSiparis from '../../../components/yonetim/FinansSiparis.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
@@ -19,6 +20,8 @@ import { siparisDurumGuncelle } from '../../../lib/urunIslem';
 import { BELGE_TURLERI, belgeGecerli } from '../../../lib/finans';
 import { gonderildi, havaleRezervasyonu, IADE_ISLEMI, iadeEdildi, iptalEdilebilir, stokAyrilamadi } from '../../../lib/siparisAkisi';
 import { randomUUID } from 'node:crypto';
+import { finansPara } from '../../../lib/finans';
+import { kartIadesiDogrula, kartIadesiYap, paytrKesintiCek } from '../../../lib/kartIadesi';
 import { odemeEtiketi, yTarih } from '../../../lib/yonetimRapor';
 import { SIPARIS_DURUM_ADLARI, type Siparis } from '../../../lib/sema';
 import { EPOSTA_TUR_ADLARI, epostaKayitlari, epostaYenidenGonder } from '../../../lib/bildirim';
@@ -50,6 +53,26 @@ if (Astro.request.method === 'POST') {
       if (r === 'hata') throw new Error('E-posta gönderilemedi. Ayrıntı aşağıdaki E-postalar bölümünde.');
       if (r === 'kapali') throw new Error('E-posta gönderimi kapalı (SMTP ayarları eksik).');
       return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, varsayilanAdres, { tur: 'ok', mesaj: 'E-posta gönderildi.' }, '#epostalar'), 303);
+    }
+    const kartEylemi = metin(f, 'eylem');
+    if (kartEylemi === 'kart-iade' || kartEylemi === 'kart-iade-dogrula' || kartEylemi === 'paytr-kesinti') {
+      if (Astro.locals.rol === 'muhasebeci') throw new Error('Muhasebeci hesabı yalnız görüntüler.');
+      let mesaj: string;
+      if (kartEylemi === 'paytr-kesinti') {
+        const r = await paytrKesintiCek(no);
+        mesaj = r.durum === 'kaydedildi' ? 'PayTR kesintisi okundu; siparişin kârı gerçek kesintiyle hesaplanıyor.' : 'Kesinti okunmadı: ' + r.neden;
+      } else {
+        if (kartEylemi === 'kart-iade' && !evet(f, 'onay')) throw new Error('Karta iade onayını işaretleyin.');
+        const tutar = kartEylemi === 'kart-iade' ? kurusOku(metin(f, 'tutar')) : undefined;
+        if (kartEylemi === 'kart-iade' && !tutar) throw new Error('İade tutarını TL olarak girin (ör. 1.299,90).');
+        const k = kartEylemi === 'kart-iade'
+          ? await kartIadesiYap({ no, islemId: metin(f, 'islemId'), tutar: tutar!, neden: metin(f, 'neden'), yapan: 'yonetici' })
+          : await kartIadesiDogrula(metin(f, 'iadeId'));
+        if (k.siparisNo !== no) throw new Error('İade kaydı bu siparişe ait değil.');
+        if (k.durum === 'reddedildi') throw new Error('İade yapılmadı: ' + (k.hata ?? 'PayTR reddetti.'));
+        mesaj = k.durum === 'tamam' ? finansPara(k.tutar) + ' müşterinin kartına iade edildi.' : 'İadenin sonucu henüz belli değil: ' + (k.hata ?? 'PayTR’den sorgulayın.');
+      }
+      return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, varsayilanAdres, { tur: 'ok', mesaj }, '#kart-iadesi'), 303);
     }
     if (metin(f, 'eylem') === 'kismi-iade') {
       const karar = metin(f, 'karar');
@@ -300,7 +323,7 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
               <label class="y-alan">İade alınan adet<input type="number" name="adet" min="1" max={k.adet - (k.iadeAdet ?? 0)} value="1" required inputmode="numeric" /></label>
               <label class="y-alan">Kontrol sonucu<select name="karar" required><option value="">Sonuç seçin</option><option value="satilabilir">Satılabilir · stoğa ekle</option><option value="hasarli">Satılamaz / hasarlı</option></select></label>
               <label class="y-alan">Müşteriye geri ödenen (TL, isteğe bağlı)<input name="paraIadesi" inputmode="decimal" placeholder={formatTL(Math.round(k.toplam / k.adet))} /></label>
-              <label class="y-secim"><input type="checkbox" name="paraYapildi" />Geri ödemeyi PayTR/banka panelinden yaptım (panel para göndermez).</label>
+              <label class="y-secim"><input type="checkbox" name="paraYapildi" />Geri ödemeyi yaptım (kartlı siparişte aşağıdaki “Karta para iadesi” bölümünden gönderilir).</label>
               <label class="y-alan">Not<input name="not" maxlength="300" /></label>
               <label class="y-secim"><input type="checkbox" name="iadeOnay" required />Ürün depoya fiziksel olarak ulaştı ve kontrol edildi.</label>
               <button type="submit" class="btn btn--cizgi">Kısmi iadeyi kaydet</button>
@@ -324,6 +347,8 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
       <StokGecmisi suzgec={{ siparisNo: s.no }} baslik="Bu siparişin stok hareketleri" urunAdi={parcaAdi} />
     </section>
   </div>
+
+  {s.paytr?.sonuc === 'odendi' && finansKaydi && <KartIadesi siparis={s} finans={finansKaydi} yonetici={Astro.locals.rol !== 'muhasebeci'} />}
 
   <div class="y-siparis-alt-uclu">
     <FinansSiparis siparis={s} belgeler={belgeler} />

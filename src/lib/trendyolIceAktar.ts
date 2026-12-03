@@ -6,6 +6,7 @@
  *  • Görseller Trendyol'un görsel sunucusundan indirilip sitenin kendi medya deposuna WebP olarak kaydedilir.
  *  • İlan aynı anda ürüne bağlanır: stok ortaktır (depodaki adet), Trendyol fiyatına dokunulmaz (fiyat takibi kapalı).
  */
+import { setKoduMu } from './setKalem';
 import { DogrulamaHatasi, gorselKaydet, gorselSil, magazaGuncelle, magazaOku } from './depo';
 import { benzersizKod } from './form';
 import { kanalHedefFiyati, kodNormal, ilanKodlari } from './pazaryeri';
@@ -234,6 +235,7 @@ export async function trendyolIlaniniBagla(barkod: string, urunId: string): Prom
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.trendyol;
     if (k.bekleyenStok) throw new DogrulamaHatasi(['Trendyol’un önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
+    if (setKoduMu(k, kod)) throw new DogrulamaHatasi(['Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).']);
     const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && ilanKodlari(e).includes(kod));
     if (baska) throw new DogrulamaHatasi(['Bu barkod başka bir site ürününe bağlı. Önce o bağlantıyı değiştirin.']);
     const onceki = k.urunler[urunId];
@@ -263,6 +265,7 @@ export async function trendyolAnaIlaniSec(urunId: string, barkod: string): Promi
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.trendyol;
     if (k.bekleyenStok) throw new DogrulamaHatasi(['Trendyol’un önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
+    if (setKoduMu(k, kod)) throw new DogrulamaHatasi(['Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).']);
     const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && ilanKodlari(e).includes(kod));
     if (baska) throw new DogrulamaHatasi([`Bu ilan başka bir site ürününe (${baska[0]}) bağlı. Önce o bağlantıyı değiştirin.`]);
     const onceki = k.urunler[urunId];
@@ -575,12 +578,13 @@ export type TyKomisyonSonucu = {
  * Güncel kâr tahmini bu oranı kullanır; geçmiş siparişler kaleme sabitlenmiş satış anı oranıyla kalır (QA-01 P0-02).
  * Eksik sayfalı çekim başarı sayılmaz (QA-01 P1-04): bulunan oranlar yazılır ama "son tam çekim" zamanı ilerlemez.
  */
-export async function tyKomisyonlariniGuncelle(icerikler?: Pick<TyIcerik, 'barkod' | 'komisyon'>[]): Promise<TyKomisyonSonucu> {
-  let liste: Pick<TyIcerik, 'barkod' | 'komisyon'>[];
+export async function tyKomisyonlariniGuncelle(icerikler?: Pick<TyIcerik, 'barkod' | 'komisyon' | 'gorunenFiyat'>[]): Promise<TyKomisyonSonucu> {
+  let liste: Pick<TyIcerik, 'barkod' | 'komisyon' | 'gorunenFiyat'>[];
   let cekim: TyCekimOzeti | undefined;
   if (icerikler) liste = icerikler;
   else ({ icerikler: liste, cekim } = await tyOnayliIceriklerOzetli());
   const oranlar = new Map(liste.filter((c) => c.komisyon !== undefined).map((c) => [c.barkod, Math.round(c.komisyon! * 100)]));
+  const gorunen = new Map(liste.filter((c) => c.gorunenFiyat !== undefined).map((c) => [c.barkod, c.gorunenFiyat!]));
   const ayar = await envanterAyarlariOku();
   const bagli = Object.entries(ayar.kanallar.trendyol.urunler).filter(([, e]) => e.kod);
   const degisen = bagli
@@ -592,7 +596,12 @@ export async function tyKomisyonlariniGuncelle(icerikler?: Pick<TyIcerik, 'barko
     const k = a.kanallar.trendyol;
     for (const e of Object.values(k.urunler)) {
       const oran = e.kod ? oranlar.get(e.kod) : undefined;
-      if (oran !== undefined) { e.komisyonBp = oran; e.komisyonTarih = tarih; }
+      if (oran !== undefined) {
+        if (e.komisyonBp !== undefined && e.komisyonBp !== oran) { e.komisyonOncekiBp = e.komisyonBp; e.komisyonDegisim = tarih; }
+        e.komisyonBp = oran; e.komisyonTarih = tarih;
+      }
+      const fiyat = e.kod ? gorunen.get(e.kod) : undefined;
+      if (fiyat !== undefined) { e.gorunenFiyat = fiyat; e.gorunenFiyatTarih = tarih; }
     }
     if (cekim?.tam) k.komisyonTarih = tarih;
     if (cekim) k.komisyonDeneme = tarih;

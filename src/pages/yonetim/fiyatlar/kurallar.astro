@@ -6,6 +6,9 @@ import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import { formatTL } from '../../../lib/fiyat';
 import { paraOku } from '../../../lib/finans';
+import { paytrEksikKesintileriCek } from '../../../lib/kartIadesi';
+import { paytrAyari } from '../../../lib/paytr';
+import { TAKSIT_ACIK } from '../../../lib/taksit';
 import { finansOku, hbAyarKaydet, onMuhasebeAyarKaydet } from '../../../lib/finansDepo';
 import { metin } from '../../../lib/form';
 import { tlKurus, yuzdeBp } from '../../../lib/hbPanelHesap';
@@ -24,6 +27,7 @@ import { yTarih } from '../../../lib/yonetimRapor';
  */
 const q = Astro.url.searchParams;
 const hatalar: string[] = [];
+const TAKSITLER = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 const [depoHazir, magaza] = await Promise.all([pazaryeriHazirMi(), magazaOku()]);
 let ayar = bosAyarlar();
 try { ayar = await envanterAyarlariOku(); } catch { hatalar.push('Kanal ayarları okunamadı.'); }
@@ -48,13 +52,26 @@ if (Astro.request.method === 'POST') {
       const hedef = hedefHam ? Number(hedefHam) : 10;
       if (!Number.isFinite(hedef) || hedef < 0 || hedef > 90) throw new Error('Hedef marj %0 ile %90 arasında olmalı.');
       const sabitHam = metin(f, 'posSabit');
-      await onMuhasebeAyarKaydet({ posOranBp: oran === undefined ? undefined : Math.round(oran * 100), posSabit: sabitHam ? paraOku(sabitHam) : 0, hedefMarjBp: Math.round(hedef * 100) });
+      const posTaksitOranlari: Record<string, number> = {};
+      for (const t of TAKSITLER) {
+        const ham = metin(f, 'taksit_' + t).replace('%', '').replace(',', '.').trim();
+        if (!ham) continue;
+        const o = Number(ham);
+        if (!Number.isFinite(o) || o < 0 || o > 40) throw new Error(`${t} taksit komisyonu %0 ile %40 arasında olmalı.`);
+        posTaksitOranlari[String(t)] = Math.round(o * 100);
+      }
+      await onMuhasebeAyarKaydet({ posTaksitOranlari, posOranBp: oran === undefined ? undefined : Math.round(oran * 100), posSabit: sabitHam ? paraOku(sabitHam) : 0, hedefMarjBp: Math.round(hedef * 100) });
       return Astro.redirect(YOL.fiyatKurallari + '?ok=' + encodeURIComponent('Kart komisyonu ve hedef kâr kaydedildi.') + '#kesintiler', 303);
+    }
+    if (eylem === 'paytr-kesintiler') {
+      const r = await paytrEksikKesintileriCek();
+      if (!r.kaydedilen && r.hatalar.length) throw new Error('PayTR kesintileri okunamadı. ' + r.hatalar[0]);
+      return Astro.redirect(YOL.fiyatKurallari + '?ok=' + encodeURIComponent(`${r.kaydedilen} siparişin gerçek PayTR kesintisi okundu.${r.kalan ? ` ${r.kalan} sipariş kaldı, tekrar basın.` : ''}${r.hatalar.length ? ` ${r.hatalar.length} sipariş okunamadı (${r.hatalar[0]}).` : ''}`) + '#kesintiler', 303);
     }
     if (!depoHazir) throw new Error('Kanal ayarları kullanılamıyor. Veritabanı bağlantısını kontrol edin.');
     return Astro.redirect(await kanalIslemi(f, { ayar, magaza, siteAdresi: import.meta.env.SITE }), 303);
   } catch (e) {
-    hatalar.push(...(['hb-ayar', 'web-ayar'].includes(eylem) ? [e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.'] : kanalHatalari(e)));
+    hatalar.push(...(['hb-ayar', 'web-ayar', 'paytr-kesintiler'].includes(eylem) ? [e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.'] : kanalHatalari(e)));
   }
 }
 
@@ -66,6 +83,8 @@ const yuzde = (bp?: number) => bp === undefined ? '' : (bp / 100).toLocaleString
 const tlYaz = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
 const bagli = (k: (typeof KANAL_LISTESI)[number]) => magaza.urunler.filter((u) => ayar.kanallar[k].urunler[u.id]?.kod).sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
 const gecmis = fiyatDegisimleriListesi(magaza).slice(0, 40);
+const okunanKesinti = Object.values(finans.paytrIslemleri);
+const ortKesintiBp = okunanKesinti.length ? Math.round(okunanKesinti.reduce((t, x) => t + x.kesinti, 0) * 10_000 / Math.max(1, okunanKesinti.reduce((t, x) => t + x.tahsilat, 0))) : undefined;
 const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
 ---
 <Yonetim baslik="Fiyat Kuralları ve Kesintiler" altBaslik="Kanalın genel fiyat kuralı, otomatik takip ve kâr hesabında kullanılan kesintiler." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
@@ -105,11 +124,20 @@ const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
       <form method="post" class="y-izgara">
         <input type="hidden" name="eylem" value="web-ayar" />
         <div class="y-izgara y-izgara--2">
-          <label class="y-alan">PayTR kart komisyonu (%)<input name="posOran" inputmode="decimal" placeholder="Ör. 2,49" value={yuzde(on.posOranBp)} /></label>
+          <label class="y-alan">PayTR tek çekim komisyonu (%)<input name="posOran" inputmode="decimal" placeholder="Ör. 2,49" value={yuzde(on.posOranBp)} /></label>
           <label class="y-alan">İşlem başı sabit ücret (TL)<input name="posSabit" inputmode="decimal" placeholder="0,00" value={on.posSabit ? tl(on.posSabit) : ''} /></label>
         </div>
+        <details class="y-aciklama" open={TAKSIT_ACIK}>
+          <summary>Taksit başına PayTR komisyonu · {Object.keys(on.posTaksitOranlari).length} oran girili</summary>
+          <p class="y-help">{TAKSIT_ACIK ? 'Sözleşmenizdeki satıcı komisyonlarını girin. Boş taksitte kâr tahmin edilmez.' : 'Sitede taksit kapalı; oranlar taksit açıldığında fiyat ve kâr tahmininde kullanılır.'} Gerçekleşen satışta PayTR’den okunan kesinti her zaman önceliklidir.</p>
+          <div class="fk-taksit">{TAKSITLER.map((t) => <label class="y-alan">{t} taksit (%)<input name={'taksit_' + t} inputmode="decimal" value={yuzde(on.posTaksitOranlari[String(t)])} /></label>)}</div>
+        </details>
         <label class="y-alan">Hedef kâr marjı (%)<input name="hedefMarj" inputmode="decimal" value={yuzde(on.hedefMarjBp)} /><small class="muted">Fiyat tablosundaki “hedef kâr fiyatı” ve düşük marj uyarısı bununla hesaplanır.</small></label>
         <button class="btn btn--cizgi" type="submit">Kart komisyonu ve hedefi kaydet</button>
+      </form>
+      <form method="post" class="fk-paytr" data-tek-gonder>
+        <span><strong>Gerçek PayTR kesintisi</strong><small class="y-table-note">{okunanKesinti.length ? `${okunanKesinti.length} siparişte okundu · ortalama %${yuzde(ortKesintiBp)}` : 'Henüz okunmadı. Yeni kartlı satışlarda kendiliğinden okunur.'}</small></span>
+        <button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="paytr-kesintiler" disabled={!paytrAyari()}>Geçmiş siparişler için PayTR’den oku</button>
       </form>
     </section>
   </div>
@@ -154,5 +182,7 @@ const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
 <style>
   .fk-kural { border: 1px solid var(--y-border); border-radius: 12px; padding: 10px 14px; display: grid; gap: 8px; margin: 0; }
   .fk-kural legend { font-weight: 700; padding: 0 6px; }
+  .fk-taksit { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+  .fk-paytr { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--y-border); border-radius: 12px; }
   .fk-ayrac { border: 0; border-top: 1px solid var(--y-border); margin: 16px 0; }
 </style>
