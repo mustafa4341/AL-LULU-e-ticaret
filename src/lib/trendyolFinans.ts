@@ -166,6 +166,8 @@ export function trendyolEkstreSatirlari(satislar: Ham[], diger: Ham[]): TyEkstre
     } else if (tur === 'DeductionInvoices') {
       const aciklama = (yazi(x.description) ?? '').toLocaleLowerCase('tr');
       if (/kargo|desi|gönderi|lojistik/.test(aciklama)) p.kargo = net;
+      // Reklam/ceza "hizmet" kelimesi içerse de sipariş başı platform hizmet bedeli değildir: kâra ayrıca yazılır (03.12.2026)
+      else if (/reklam|ceza|tazmin|sponsor|kampanya/.test(aciklama)) p.diger = net;
       else if (/hizmet|platform|işlem/.test(aciklama)) p.hizmet = net;
       else p.diger = net;
     } else if (/^(Provision|SellerRevenue)(Positive|Negative)(Cancel)?$/.test(tur)) {

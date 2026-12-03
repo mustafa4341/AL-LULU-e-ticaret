@@ -228,11 +228,17 @@ try {
   });
 
   await test('T27 KDV girilmeyen giderden KDV ayrıştırılmaz; girilende KDV hariç tutar kâra, KDV indirilecek KDV olur', () => {
-    const f = finansYap({ giderler: [gider('00000000-0000-4000-8000-000000000003', '2026-11-10', 'diger', 12000), gider('00000000-0000-4000-8000-000000000004', '2026-11-11', 'paket', 12000, 2000)] });
+    // 03.12.2026: KDV'li örnek gider "reklam"; ambalaj ("paket") alımı artık faaliyet gideri değil (kullanılan ambalaj sipariş
+    // kârından paketleme olarak düşülür, alım da düşülürse aynı para iki kez gider olurdu) — KDV'si yine indirilir.
+    const f = finansYap({ giderler: [
+      gider('00000000-0000-4000-8000-000000000003', '2026-11-10', 'diger', 12000),
+      gider('00000000-0000-4000-8000-000000000004', '2026-11-11', 'reklam', 12000, 2000),
+      gider('00000000-0000-4000-8000-000000000005', '2026-11-12', 'paket', 60000, 10000),
+    ] });
     const o = D.faaliyetOzeti([], f.giderler, '2026-11-01', '2026-11-30');
-    assert.equal(o.faaliyetGideri, 12000 + 10000);
+    assert.equal(o.faaliyetGideri, 12000 + 10000, 'ambalaj alımı faaliyet giderine girmez');
     const [k] = O.kdvTablosu(f, [], ['2026-11']);
-    assert.equal(k.indirilecekGider, 2000);
+    assert.equal(k.indirilecekGider, 2000 + 10000, 'ambalaj alımının KDV’si indirilir');
   });
 
   await test('KDV tablosu: alış faturası KDV’si fatura ayında indirilir (ürün satılmasını beklemez), fazlası sonraki aya devreder', () => {

@@ -16,6 +16,7 @@ import { PazaryeriApiHatasi, hepsiburadaFinansCek, pazaryeriApiDurumu } from '..
 import { csvOku, excelOku, trendyolDosyasi } from '../../../lib/trendyolDosya';
 import { trendyolEkstreCek } from '../../../lib/trendyolApi';
 import { trendyolEkstreSatirlari } from '../../../lib/trendyolFinans';
+import { trendyolKargoFaturalariniCek } from '../../../lib/tyKargoFatura';
 
 /**
  * Hakediş ve mutabakat: üç kanalın beklenen ödemesi, kesintileri, kanalın "ödendi" dediği tutar ve bankaya gerçekten geçen
@@ -79,8 +80,11 @@ if (Astro.request.method === 'POST') {
       const ham = await trendyolEkstreCek(sonT - gun * 86_400_000, sonT, AbortSignal.timeout(50_000));
       const ozet = trendyolEkstreSatirlari(ham.satislar, ham.diger);
       if (ozet.satirlar.length || ozet.bekleyen.length) await trendyolKaydet(ozet.satirlar, ozet.bekleyen);
+      // Toplu kargo faturalarının sipariş bazında detayı (gerçek desi/tutar)
+      const kargoDetay = await trendyolKargoFaturalariniCek({ enFazla: 6, sureMs: 25_000 }).catch(() => undefined);
+      const kargoNotu = kargoDetay?.cekilen.length ? ` ${kargoDetay.cekilen.length} kargo faturasının gönderi detayı siparişlere işlendi.` : '';
       return git({ ok: ozet.kayit
-        ? `Trendyol'dan ${ozet.kayit} kayıt alındı, ${ozet.satirlar.length} satır güncellendi.` + (ozet.odenen ? ` Bu dönemde bankaya ödenen: ${finansPara(ozet.odenen)}.` : '')
+        ? `Trendyol'dan ${ozet.kayit} kayıt alındı, ${ozet.satirlar.length} satır güncellendi.` + kargoNotu + (ozet.odenen ? ` Bu dönemde bankaya ödenen: ${finansPara(ozet.odenen)}.` : '')
           + (ozet.atlanan ? ` ${ozet.atlanan} kayıt okunamadı; satıcı panelindeki ekstreyle karşılaştırın.` : '')
         : `Son ${gun} günde Trendyol cari hesabında kayıt yok. Kayıtlar sipariş teslim edildikten sonra oluşur.` }, 'trendyol');
     }

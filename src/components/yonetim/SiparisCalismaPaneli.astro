@@ -836,9 +836,13 @@ const varsayilanSekme = s.birincilIslem.sekme;
           <div><dt>{s.kanalAdi} İndirimi <small class="muted">(kanal karşılar, size ödenir)</small></dt><dd class="y-yazi-yesil">+{kurusTL(s.kazanc.kanalIndirimi)}</dd></div>
         )}
         {s.kazanc.komisyon !== undefined && s.kazanc.komisyon > 0 && <div><dt>Kanal Komisyonu</dt><dd>−{kurusTL(s.kazanc.komisyon)}</dd></div>}
-        {s.kazanc.kargoKesintisi !== undefined && <div><dt>Kargo Kesintisi / Maliyeti</dt><dd>−{kurusTL(s.kazanc.kargoKesintisi)}</dd></div>}
-        {s.kazanc.hizmetKesintisi !== undefined && s.kazanc.hizmetKesintisi > 0 && <div><dt>Hizmet / İşlem Bedeli</dt><dd>−{kurusTL(s.kazanc.hizmetKesintisi)}</dd></div>}
-        {s.kazanc.stopaj !== undefined && s.kazanc.stopaj > 0 && <div><dt>E-Ticaret Stopajı (%1)</dt><dd>−{kurusTL(s.kazanc.stopaj)}</dd></div>}
+        {s.kazanc.kargoKesintisi !== undefined && <div><dt>Kargo Kesintisi / Maliyeti{s.kazanc.kargoDogrulanmadi ? <small class="muted"> (doğrulanmadı: web kargo anlaşması yok)</small> : s.kazanc.kargoTahmini ? <small class="muted"> (tarife tahmini)</small> : null}</dt><dd>−{kurusTL(s.kazanc.kargoKesintisi)}</dd></div>}
+        {s.kazanc.hizmetKesintisi !== undefined && s.kazanc.hizmetKesintisi > 0 && <div><dt>Hizmet / İşlem Bedeli{s.kazanc.hizmetTahmini && <small class="muted"> (tarife tahmini)</small>}</dt><dd>−{kurusTL(s.kazanc.hizmetKesintisi)}</dd></div>}
+        {s.kazanc.paketleme !== undefined && (
+          <div><dt>Paketleme <small class="muted">({s.kazanc.paketlemeElle ? 'bu sipariş için düzeltildi' : s.kazanc.paketlemeEksik ? 'bir üründe girilmemiş' : 'ürünün standart ambalajı'}; pazaryeri kesmez)</small></dt>
+            <dd class:list={[{ 'y-yazi-turuncu': s.kazanc.paketlemeEksik }]}>−{kurusTL(s.kazanc.paketleme)}</dd></div>
+        )}
+        {s.kazanc.stopaj !== undefined && s.kazanc.stopaj > 0 && <div><dt>E-Ticaret Stopajı (%1) <small class="muted">(gider değil, gelir vergisinden düşülür)</small></dt><dd>−{kurusTL(s.kazanc.stopaj)}</dd></div>}
         <div>
           <dt>Kayıtlı Ürün Alış Maliyeti (KDV hrç)</dt>
           <dd>
@@ -865,6 +869,19 @@ const varsayilanSekme = s.birincilIslem.sekme;
         )}
         {s.kazanc.kesinlesenHakedis !== undefined && (
           <div><dt>Kesinleşen Hakediş (Ekstre)</dt><dd><strong>{kurusTL(s.kazanc.kesinlesenHakedis)}</strong></dd></div>
+        )}
+        {s.kazanc.paketleme !== undefined && (
+          <details class="y-aciklama">
+            <summary>Bu siparişin gerçek paketleme maliyetini düzelt</summary>
+            <form method="post" action={s.detayHref} class="sp-alt-form" data-tek-gonder>
+              <input type="hidden" name="geri" value={geriAdresi} />
+              <input type="hidden" name="eylem" value="paketleme-duzelt" />
+              <label class="y-alan">Kullanılan ambalaj (TL, KDV dahil)<input name="paketleme" inputmode="decimal" value={String(s.kazanc.paketleme / 100).replace('.', ',')} /></label>
+              <label class="y-alan">Not<input name="not" maxlength="300" placeholder="Örn. ek koli kullanıldı" /></label>
+              <button class="btn btn--cizgi btn--kucuk" type="submit">Kaydet</button>
+              {s.kazanc.paketlemeElle && <button class="btn btn--cizgi btn--kucuk" type="submit" name="sifirla" value="1">Ürün standardına dön</button>}
+            </form>
+          </details>
         )}
         {s.kazanc.mutabakatFarki !== undefined && s.kazanc.mutabakatFarki !== 0 && (
           <div>

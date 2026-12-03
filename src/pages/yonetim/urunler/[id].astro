@@ -11,10 +11,16 @@ import { Katalog } from '../../../lib/katalog';
 import type { IkonAdi, Urun } from '../../../lib/sema';
 import { BOS_URUN, istanbulaYerel, urunFormu, urunGorselleri, yayinEksikleri } from '../../../lib/yonetimUrun';
 import { KANALLAR, KANAL_LISTESI, bosAyarlar, kritikEsik } from '../../../lib/pazaryeri';
-import { envanterAyarlariOku } from '../../../lib/pazaryeriDepo';
+import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import { stokDegisimiKuyrugaAl } from '../../../lib/pazaryeriSenkron';
 import Onizleme from '../../../components/yonetim/Onizleme.astro';
 import Sekmeler from '../../../components/yonetim/Sekmeler.astro';
+import { finansOku, urunKargoPaketKaydet } from '../../../lib/finansDepo';
+import { kategoriOnerisi } from '../../../lib/hepsiburadaTarife';
+import { hacimselDesi, kargoTahmini } from '../../../lib/kargoTarife';
+import { KOLI_ADLARI, onerilenPaketleme } from '../../../lib/paketleme';
+import { gercekDesiler, onerilenDesi } from '../../../lib/tyKargoFatura';
+import { finansPara } from '../../../lib/finans';
 import BilgiKutusu from '../../../components/yonetim/BilgiKutusu.astro';
 
 const IKON_SECENEK: [IkonAdi, string][] = [
@@ -33,7 +39,41 @@ if (!urun) return Astro.redirect('/yonetim/urunler');
 
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
-  if (metin(f, 'eylem') === 'sil' && !yeni) {
+  if (metin(f, 'eylem') === 'kargo-paket' && !yeni) {
+    // Kargo ve paketleme ayarları finans kaydına yazılır (maliyet gibi gizli; herkese açık mağaza verisine girmez)
+    try {
+      const say = (ad: string, ust: number, etiket: string) => {
+        const v = metin(f, ad).trim().replace(/\s/g, '').replace(',', '.');
+        if (!v) return undefined;
+        const n = Number(v);
+        if (!Number.isFinite(n) || n < 0 || n > ust) throw new DogrulamaHatasi([`${etiket} 0 ile ${ust.toLocaleString('tr-TR')} arasında olmalı.`]);
+        return n;
+      };
+      const desi = say('kp_desi', 4500, 'Desi');
+      const kaynakHam = metin(f, 'kp_desi_kaynak');
+      const desiKaynak = (['tahmini', 'olculen', 'kargo-faturasi', 'kanal'] as const).find((x) => x === kaynakHam) ?? 'tahmini';
+      const en = say('kp_en', 500, 'En'), boy = say('kp_boy', 500, 'Boy'), yukseklik = say('kp_yukseklik', 500, 'Yükseklik'), kg = say('kp_kg', 2000, 'Ağırlık');
+      if ([en, boy, yukseklik].some((x) => x !== undefined) && ![en, boy, yukseklik].every((x) => x !== undefined && x > 0)) {
+        throw new DogrulamaHatasi(['Paket ölçüsü için en, boy ve yüksekliğin üçünü de girin (cm).']);
+      }
+      const paketlemeTL = say('kp_paketleme', 5000, 'Paketleme maliyeti');
+      const patpat = say('kp_patpat', 100, 'Patpat (m²)');
+      const koliHam = metin(f, 'kp_koli');
+      const koli = (['yok', 'kucuk', 'orta', 'buyuk', 'sehpa'] as const).find((x) => x === koliHam) ?? 'yok';
+      const koruyucu = say('kp_koruyucu', 5000, 'Koruyucu'), sarf = say('kp_sarf', 5000, 'Sarf');
+      const detayVar = patpat !== undefined || koli !== 'yok' || koruyucu !== undefined || sarf !== undefined;
+      const env = await envanterAyarlariOku().catch(() => bosAyarlar());
+      await urunKargoPaketKaydet(urun.id, { kategori: kategoriOnerisi(urun.kategoriler), kdv: env.kanallar.trendyol.ilanlar[urun.id]?.kdv ?? 20 }, {
+        desi, desiKaynak: desi === undefined ? undefined : desiKaynak,
+        paketOlcu: en !== undefined ? { en, boy: boy!, yukseklik: yukseklik!, ...(kg !== undefined ? { kg } : {}) } : undefined,
+        paketleme: paketlemeTL === undefined ? undefined : Math.round(paketlemeTL * 100),
+        paketDetay: detayVar ? { patpatM2: patpat ?? 0, koli, koruyucu: Math.round((koruyucu ?? 0) * 100), sarf: Math.round((sarf ?? 0) * 100) } : undefined,
+      }, Astro.locals.rol);
+      return Astro.redirect('/yonetim/urunler/' + urun.id + '?ok=' + encodeURIComponent('Kargo ve paketleme kaydedildi. Bundan sonraki satışların kârı bu tutarla hesaplanır; geçmiş satışlar değişmez.') + '#bolum-kargo', 303);
+    } catch (e) {
+      hatalar = e instanceof DogrulamaHatasi ? e.hatalar : [(e as Error).message];
+    }
+  } else if (metin(f, 'eylem') === 'sil' && !yeni) {
     try {
       const silinecek = urun.gorseller.map((g) => g.src);
       await magazaGuncelle((mm) => {
@@ -132,7 +172,19 @@ const digerUrunler = m.urunler.filter((x) => x.id !== u.id);
 const tamamlayiciGruplar = [...m.kategoriler].sort((a,b) => a.sira - b.sira)
   .map((k) => ({ ad: k.ad, urunler: digerUrunler.filter((x) => x.kategoriler[0] === k.id) })).filter((k) => k.urunler.length);
 const gecmis = [...(kayitli?.fiyatGecmisi ?? [])].reverse();
-const [siparisler, envanter] = await Promise.all([siparisleriOku(), envanterAyarlariOku().catch(() => bosAyarlar())]);
+const [siparisler, envanter, finans, pySiparisleri] = await Promise.all([
+  siparisleriOku(), envanterAyarlariOku().catch(() => bosAyarlar()),
+  finansOku().catch(() => undefined), yeni ? Promise.resolve([]) : pazaryeriSiparisleriOku().catch(() => []),
+]);
+// Kargo ve paketleme bölümü (03.12.2026 maliyet denetimi)
+const kp = finans?.hbUrunler[u.id];
+const ambalaj = finans?.onMuhasebe.ambalajFiyatlari;
+const kpOneriPaket = kp?.paketleme === undefined ? onerilenPaketleme(u.sku) : undefined;
+const kpHacimsel = hacimselDesi(kp?.paketOlcu);
+const kpGercek = finans && !yeni ? (gercekDesiler(finans, pySiparisleri).get(u.id) ?? []) : [];
+const kpOneriDesi = onerilenDesi(kpGercek);
+const kpTyKargo = kp?.desi === undefined ? undefined : kargoTahmini({ kanal: 'trendyol', firma: 'dhl', desi: kp.desi });
+const tlYaz = (kurus?: number) => kurus === undefined ? '' : String(kurus / 100).replace('.', ',');
 const ayrilanStok = u.id ? (webAyrilanAdetleri(siparisler, Date.now(), m.paytrStokIslemleri).get(u.id) ?? 0) : 0;
 const satilabilirStok = Math.max(0, u.stok - ayrilanStok);
 const urunEsik = u.id ? kritikEsik(envanter, u.id) : envanter.kritikVarsayilan;
@@ -532,6 +584,85 @@ const fotoTamam = u.gorseller.length > 0;
         {!yeni && <StokGecmisi suzgec={{ urunId: param }} baslik="Bu ürünün stok hareketleri" />}
       </section>
 
+      <!-- 4b. KARGO VE PAKETLEME (03.12.2026 maliyet denetimi) -->
+      {!yeni && (
+      <section class="y-kart" id="bolum-kargo" data-bolum="fiyat" hidden data-kp
+        data-patpat={ambalaj?.patpatM2 ?? 1200} data-kucuk={ambalaj?.kucukKoli ?? 3000} data-orta={ambalaj?.ortaKoli ?? 5000}
+        data-buyuk={ambalaj?.buyukKoli ?? 8000} data-sehpa={ambalaj?.sehpaKoli ?? 9500} data-sarf={(ambalaj?.bant ?? 500) + (ambalaj?.etiket ?? 300)}>
+        <div class="y-kart__bas">
+          <h2><PIkon ad="kargo" /> Kargo ve paketleme</h2>
+          <span class:list={['y-chip', kp?.paketleme === undefined || kp?.desi === undefined ? 'y-chip--turuncu' : 'y-chip--yesil']}>
+            {kp?.paketleme === undefined ? 'Paketleme girilmedi' : kp?.desi === undefined ? 'Desi girilmedi' : 'Kâr hesabına hazır'}
+          </span>
+        </div>
+        <p class="y-help">Bu bilgiler yalnız panelde ve kâr hesabında kullanılır, müşteriye görünmez. Kaydettiğiniz tutar <strong>bundan sonraki</strong> satışlara uygulanır; geçmiş satışların kârı değişmez.</p>
+
+        <div class="y-izgara y-izgara--3">
+          <div class="y-alan">
+            <label for="kp_desi">Gönderi desisi</label>
+            <input id="kp_desi" name="kp_desi" form="kargo-paket-form" inputmode="decimal" value={kp?.desi === undefined ? '' : String(kp.desi).replace('.', ',')} placeholder="Girilmedi" data-kp-desi />
+            {kpTyKargo?.net !== undefined && <small class="y-help">Trendyol DHL: {finansPara(kpTyKargo.net)} + KDV</small>}
+          </div>
+          <div class="y-alan">
+            <label for="kp_desi_kaynak">Desinin dayanağı</label>
+            <select id="kp_desi_kaynak" name="kp_desi_kaynak" form="kargo-paket-form" data-kp-desi-kaynak>
+              <option value="tahmini" selected={!kp?.desiKaynak || kp.desiKaynak === 'tahmini'}>Tahmini (ölçülmedi)</option>
+              <option value="olculen" selected={kp?.desiKaynak === 'olculen'}>Koli ölçüldü</option>
+              <option value="kargo-faturasi" selected={kp?.desiKaynak === 'kargo-faturasi'}>Kargo faturasındaki gerçek desi</option>
+              <option value="kanal" selected={kp?.desiKaynak === 'kanal'}>Pazaryerinin bildirdiği desi</option>
+            </select>
+          </div>
+          <div class="y-alan">
+            <label for="kp_paketleme">Paketleme maliyeti (TL, KDV dahil)</label>
+            <input id="kp_paketleme" name="kp_paketleme" form="kargo-paket-form" inputmode="decimal" value={tlYaz(kp?.paketleme)} placeholder="Girilmedi" data-kp-paketleme />
+            <small class="y-help">Koli, patpat, bant, etiket, dolgu — gönderi başına. Kârdan KDV hariç düşülür.</small>
+          </div>
+        </div>
+
+        {kpOneriPaket !== undefined && (
+          <p class="y-bilgi-satiri"><PIkon ad="bilgi" boyut={16} /><span>Başlangıç bütçesi önerisi (SKU {u.sku}): <strong>{finansPara(kpOneriPaket)}</strong>. Gerçek alış faturası gelince güncelleyin.</span>
+            <button type="button" class="btn btn--cizgi btn--kucuk" data-kp-uygula-paket={String(kpOneriPaket / 100).replace('.', ',')}>Öneriyi kutuya yaz</button></p>
+        )}
+        {kpGercek.length > 0 && (
+          <div class="y-bilgi-satiri"><PIkon ad="kargo" boyut={16} /><span>Gerçek gönderilerde görülen desi: {kpGercek.slice(-6).map((x) => `${String(x.desi).replace('.', ',')} (${x.kaynak === 'hepsiburada' ? 'HB' : 'Trendyol kargo faturası'} ${x.siparisNo})`).join(' · ')}.
+            {kpOneriDesi !== undefined && kpOneriDesi !== kp?.desi && <> Önerilen: <strong>{String(kpOneriDesi).replace('.', ',')} desi</strong> (panelde {kp?.desi ?? '—'}).</>}</span>
+            {kpOneriDesi !== undefined && kpOneriDesi !== kp?.desi && <button type="button" class="btn btn--cizgi btn--kucuk" data-kp-uygula-desi={String(kpOneriDesi).replace('.', ',')} data-kp-uygula-kaynak={kpGercek.some((x) => x.kaynak === 'trendyol-kargo-faturasi') ? 'kargo-faturasi' : 'kanal'}>Bu desiyi kutuya yaz</button>}
+          </div>
+        )}
+
+        <details class="y-aciklama" open={kp?.paketOlcu !== undefined}>
+          <summary>Koli ölçüsünden desi hesapla</summary>
+          <div class="y-izgara y-izgara--4" style="margin-top:10px">
+            <div class="y-alan"><label for="kp_en">En (cm)</label><input id="kp_en" name="kp_en" form="kargo-paket-form" inputmode="decimal" value={kp?.paketOlcu?.en ?? ''} data-kp-olcu /></div>
+            <div class="y-alan"><label for="kp_boy">Boy (cm)</label><input id="kp_boy" name="kp_boy" form="kargo-paket-form" inputmode="decimal" value={kp?.paketOlcu?.boy ?? ''} data-kp-olcu /></div>
+            <div class="y-alan"><label for="kp_yukseklik">Yükseklik (cm)</label><input id="kp_yukseklik" name="kp_yukseklik" form="kargo-paket-form" inputmode="decimal" value={kp?.paketOlcu?.yukseklik ?? ''} data-kp-olcu /></div>
+            <div class="y-alan"><label for="kp_kg">Brüt ağırlık (kg)</label><input id="kp_kg" name="kp_kg" form="kargo-paket-form" inputmode="decimal" value={kp?.paketOlcu?.kg ?? ''} data-kp-olcu /></div>
+          </div>
+          <p class="y-help" data-kp-hacim>{kpHacimsel !== undefined ? `Hacimsel desi: ${kpHacimsel} (en × boy × yükseklik / 3000; ağırlık büyükse ağırlık esas alınır, küsurat yukarı yuvarlanır).` : 'Kargoya hazır dış kolinin ölçülerini girin: hacimsel desi hesaplanır.'}</p>
+          <button type="button" class="btn btn--cizgi btn--kucuk" data-kp-hacim-yaz>Hacimsel desiyi kutuya yaz (koli ölçüldü)</button>
+        </details>
+
+        <details class="y-aciklama" open={kp?.paketDetay !== undefined}>
+          <summary>Paketlemeyi malzemeden hesapla (isteğe bağlı)</summary>
+          <div class="y-izgara y-izgara--4" style="margin-top:10px">
+            <div class="y-alan"><label for="kp_patpat">Patpat (m²)</label><input id="kp_patpat" name="kp_patpat" form="kargo-paket-form" inputmode="decimal" value={kp?.paketDetay?.patpatM2 ?? ''} placeholder="Örn. 2" data-kp-malzeme /></div>
+            <div class="y-alan"><label for="kp_koli">Ek dış koli</label>
+              <select id="kp_koli" name="kp_koli" form="kargo-paket-form" data-kp-malzeme>
+                {Object.entries(KOLI_ADLARI).map(([kod, ad]) => <option value={kod} selected={(kp?.paketDetay?.koli ?? 'yok') === kod}>{ad}</option>)}
+              </select></div>
+            <div class="y-alan"><label for="kp_koruyucu">Koruyucu / dolgu (TL)</label><input id="kp_koruyucu" name="kp_koruyucu" form="kargo-paket-form" inputmode="decimal" value={tlYaz(kp?.paketDetay?.koruyucu)} placeholder="Örn. 20" data-kp-malzeme /></div>
+            <div class="y-alan"><label for="kp_sarf">Bant, etiket ve sarf (TL)</label><input id="kp_sarf" name="kp_sarf" form="kargo-paket-form" inputmode="decimal" value={tlYaz(kp?.paketDetay?.sarf ?? ((ambalaj?.bant ?? 500) + (ambalaj?.etiket ?? 300)))} data-kp-malzeme /></div>
+          </div>
+          <p class="y-help" data-kp-malzeme-toplam>Birim fiyatlar (KDV dahil): patpat {finansPara(ambalaj?.patpatM2 ?? 1200)}/m², küçük koli {finansPara(ambalaj?.kucukKoli ?? 3000)}, orta {finansPara(ambalaj?.ortaKoli ?? 5000)}, büyük {finansPara(ambalaj?.buyukKoli ?? 8000)}, sehpa kolisi {finansPara(ambalaj?.sehpaKoli ?? 9500)}.</p>
+          <button type="button" class="btn btn--cizgi btn--kucuk" data-kp-malzeme-yaz>Toplamı paketleme kutusuna yaz</button>
+        </details>
+
+        <div class="y-kart__alt" style="margin-top:14px">
+          <button type="submit" form="kargo-paket-form" class="btn btn--sepet" name="eylem" value="kargo-paket">Kargo ve paketlemeyi kaydet</button>
+        </div>
+      </section>
+      )}
+
       <!-- 5. GÖRSELLER -->
       <section class="y-kart" id="bolum-gorsel" data-bolum="fotograf" hidden>
         <div class="y-kart__bas">
@@ -893,6 +1024,7 @@ const fotoTamam = u.gorseller.length > 0;
         <button class="btn btn--tehlike btn--kucuk" type="submit" name="eylem" value="sil" formnovalidate data-onayla="Bu ürün ve fotoğrafları KALICI olarak silinsin mi?">Ürünü kalıcı olarak sil</button>
       </details>}
     </form>
+    {!yeni && <form method="post" id="kargo-paket-form" hidden></form>}
     <aside class="y-kart y-urun-editor-ozet" aria-label={yeni ? 'Yayınlama kontrolü' : 'Ürün özeti'}>
       <h2><PIkon ad="goz" /> {yeni ? 'Ürün oluşturma rehberi' : 'Mağaza kartı'}</h2>
       {u.gorseller[0] && <img src={u.gorseller[0].src} alt="" width="280" height="200" decoding="async" />}
@@ -919,6 +1051,49 @@ const fotoTamam = u.gorseller.length > 0;
   </div>
 </Yonetim>
 <script>
+  // Kargo ve paketleme: hacimsel desi ve malzeme toplamı (yalnız kutuya yazar; kayıt "Kaydet" ile, sahibin onayıyla)
+  const kp = document.querySelector<HTMLElement>('[data-kp]');
+  if (kp) {
+    const sayi = (v?: string | null) => { const n = Number((v ?? '').trim().replace(/\s/g, '').replace(',', '.')); return Number.isFinite(n) && (v ?? '').trim() ? n : undefined; };
+    const yaz = (n: number) => String(Math.round(n * 100) / 100).replace('.', ',');
+    const girdi = (ad: string) => kp.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${ad}"]`);
+    const desiKutu = kp.querySelector<HTMLInputElement>('[data-kp-desi]');
+    const kaynakKutu = kp.querySelector<HTMLSelectElement>('[data-kp-desi-kaynak]');
+    const paketKutu = kp.querySelector<HTMLInputElement>('[data-kp-paketleme]');
+    const hacim = () => {
+      const en = sayi(girdi('kp_en')?.value), boy = sayi(girdi('kp_boy')?.value), yuk = sayi(girdi('kp_yukseklik')?.value), kg = sayi(girdi('kp_kg')?.value) ?? 0;
+      return en && boy && yuk ? Math.max(0, Math.ceil(Math.max((en * boy * yuk) / 3000, kg) - 1e-9)) : undefined;
+    };
+    const malzeme = () => {
+      const d = kp.dataset;
+      const koli = (girdi('kp_koli')?.value ?? 'yok') as string;
+      const koliTL = koli === 'yok' ? 0 : Number(d[koli] ?? 0) / 100;
+      return (sayi(girdi('kp_patpat')?.value) ?? 0) * Number(d.patpat) / 100 + koliTL + (sayi(girdi('kp_koruyucu')?.value) ?? 0) + (sayi(girdi('kp_sarf')?.value) ?? 0);
+    };
+    const hacimYazi = kp.querySelector<HTMLElement>('[data-kp-hacim]');
+    const malzemeYazi = kp.querySelector<HTMLElement>('[data-kp-malzeme-toplam]');
+    const yenile = () => {
+      const h = hacim();
+      if (hacimYazi && h !== undefined) hacimYazi.textContent = `Hacimsel desi: ${h} (en × boy × yükseklik / 3000; ağırlık büyükse ağırlık esas alınır, küsurat yukarı yuvarlanır).`;
+      if (malzemeYazi) malzemeYazi.dataset.toplam = String(malzeme());
+    };
+    kp.querySelectorAll('[data-kp-olcu],[data-kp-malzeme]').forEach((x) => x.addEventListener('input', yenile));
+    kp.querySelector('[data-kp-hacim-yaz]')?.addEventListener('click', () => {
+      const h = hacim();
+      if (h === undefined || !desiKutu) return;
+      desiKutu.value = String(h);
+      if (kaynakKutu) kaynakKutu.value = 'olculen';
+    });
+    kp.querySelector('[data-kp-malzeme-yaz]')?.addEventListener('click', () => { if (paketKutu) paketKutu.value = yaz(malzeme()); });
+    kp.querySelector<HTMLElement>('[data-kp-uygula-paket]')?.addEventListener('click', (e) => {
+      if (paketKutu) paketKutu.value = (e.currentTarget as HTMLElement).dataset.kpUygulaPaket ?? '';
+    });
+    kp.querySelector<HTMLElement>('[data-kp-uygula-desi]')?.addEventListener('click', (e) => {
+      const b = e.currentTarget as HTMLElement;
+      if (desiKutu) desiKutu.value = b.dataset.kpUygulaDesi ?? '';
+      if (kaynakKutu && b.dataset.kpUygulaKaynak) kaynakKutu.value = b.dataset.kpUygulaKaynak;
+    });
+  }
   for (const b of document.querySelectorAll<HTMLElement>('[data-adim-ac]')) {
     b.addEventListener('click', () => {
       const hedef = b.dataset.adimAc;

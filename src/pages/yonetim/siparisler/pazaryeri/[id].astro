@@ -5,7 +5,7 @@ import PIkon from '../../../../components/yonetim/PIkon.astro';
 import Yonetim from '../../../../layouts/Yonetim.astro';
 import { pazaryeriDurumu } from '../../../../components/yonetim/pazaryeriGorunumu';
 import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../../lib/depo';
-import { finansOku } from '../../../../lib/finansDepo';
+import { finansOku, siparisPaketlemeKaydet } from '../../../../lib/finansDepo';
 import { evet, metin } from '../../../../lib/form';
 import { yonetimGeriAdresi } from '../../../../lib/istek';
 import { KANALLAR, PY_DURUM_ADLARI, PY_DURUM_RENK, STOK_AKTIF, kalemIadeBekliyor, kurusTL, testKaydiMi, type PazaryeriSiparisi } from '../../../../lib/pazaryeri';
@@ -40,6 +40,15 @@ if (kayit && Astro.request.method === 'POST') {
     const f = await Astro.request.formData();
     geriHam = metin(f, 'geri');
     const tur = metin(f, 'eylem');
+    if (metin(f, 'eylem') === 'paketleme-duzelt') {
+      // Siparişte gerçekten kullanılan ambalaj (ör. ek dış koli): yalnız bu siparişin kârını değiştirir
+      const sifirla = metin(f, 'sifirla') === '1';
+      const ham = metin(f, 'paketleme').trim().replace(/\s/g, '').replace(',', '.');
+      const tl = Number(ham);
+      if (!sifirla && (!ham || !Number.isFinite(tl) || tl < 0 || tl > 5000)) throw new DogrulamaHatasi(['Paketleme tutarını 0 ile 5.000 TL arasında girin.']);
+      await siparisPaketlemeKaydet(kayit.id, sifirla ? undefined : Math.round(tl * 100), metin(f, 'not'), Astro.locals.rol);
+      return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, Astro.url.pathname, { tur: 'ok', mesaj: sifirla ? 'Paketleme ürün standardına döndü.' : 'Bu siparişin paketleme maliyeti kaydedildi.' }), 303);
+    }
     if (tur.startsWith('ty-')) {
       if (kayit.kanal !== 'trendyol' || !kayit.paketNo) throw new DogrulamaHatasi(['Bu işlem yalnız Trendyol paketlerinde yapılabilir.']);
       if (!['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'))) throw new DogrulamaHatasi(['Trendyol bağlantısı kurulmamış.']);

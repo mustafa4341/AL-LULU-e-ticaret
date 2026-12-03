@@ -7,7 +7,7 @@ import SiparisSonraki from '../../../components/yonetim/SiparisSonraki.astro';
 import SiparisAdimlari from '../../../components/yonetim/SiparisAdimlari.astro';
 import { webYolculugu } from '../../../lib/siparisAdimlari';
 import Ikon from '../../../components/Ikon.astro';
-import { finansOku } from '../../../lib/finansDepo';
+import { finansOku, siparisPaketlemeKaydet } from '../../../lib/finansDepo';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import { magazaOku, siparisleriOku, webKalemIadesi } from '../../../lib/depo';
 import { formatTL } from '../../../lib/fiyat';
@@ -36,6 +36,15 @@ if (Astro.request.method === 'POST') {
   const geriHam = metin(f, 'geri');
   const varsayilanAdres = '/yonetim/siparisler/' + no;
   try {
+    if (metin(f, 'eylem') === 'paketleme-duzelt') {
+      // Siparişte gerçekten kullanılan ambalaj (ör. ek dış koli): yalnız bu siparişin kârını değiştirir
+      const sifirla = metin(f, 'sifirla') === '1';
+      const ham = metin(f, 'paketleme').trim().replace(/\s/g, '').replace(',', '.');
+      const tl = Number(ham);
+      if (!sifirla && (!ham || !Number.isFinite(tl) || tl < 0 || tl > 5000)) throw new Error('Paketleme tutarını 0 ile 5.000 TL arasında girin.');
+      await siparisPaketlemeKaydet(no, sifirla ? undefined : Math.round(tl * 100), metin(f, 'not'), Astro.locals.rol);
+      return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, varsayilanAdres, { tur: 'ok', mesaj: sifirla ? 'Paketleme ürün standardına döndü.' : 'Bu siparişin paketleme maliyeti kaydedildi.' }), 303);
+    }
     if (metin(f, 'eylem') === 'eposta') {
       const r = await epostaYenidenGonder(no, metin(f, 'epostaTur'), Astro.url.origin);
       if (r === 'hata') throw new Error('E-posta gönderilemedi. Ayrıntı aşağıdaki E-postalar bölümünde.');
