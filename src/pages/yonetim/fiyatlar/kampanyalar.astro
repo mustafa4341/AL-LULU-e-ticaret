@@ -14,7 +14,7 @@ import { INDIRIM_TURLERI, KAMPANYA_TURLERI, indirimOlcumu, kampanyaDurumu, kampa
 import { DEFTER_KANAL_ADLARI, satisDefteri } from '../../../lib/satisDefteri';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { KANALLAR, bosAyarlar } from '../../../lib/pazaryeri';
-import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
+import { envanterAyarlariOku, pazaryeriSiparisleriOku, sonKargoFirmalari } from '../../../lib/pazaryeriDepo';
 import { yTarih } from '../../../lib/yonetimRapor';
 
 /**
@@ -85,11 +85,12 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const [magaza, finans, envanter, py, web] = await Promise.all([
+const [magaza, finans, envanter, py, web, kargoFirmalari] = await Promise.all([
   magazaOku(), finansOku(),
   envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı.'); return bosAyarlar(); }),
   pazaryeriSiparisleriOku().catch(() => { hatalar.push('Pazaryeri siparişleri okunamadı.'); return []; }),
   siparisleriOku().catch(() => { hatalar.push('Web siparişleri okunamadı.'); return []; }),
+  sonKargoFirmalari().catch(() => ({})),
 ]);
 /* Ölçüm dönemi: son 30 / 90 / 365 gün; tanımlı kampanyaların sonucu için en eski kampanyanın başlangıcı da kapsanır */
 const OLCUM_GUNLERI = [30, 90, 365] as const;
@@ -107,7 +108,7 @@ const satistaki = magaza.urunler.filter((u) => u.durum !== 'gizli').sort((a, b) 
 
 /** Kampanyanın kapsadığı satıştaki ürünlerde tahmini kâr (en düşük ve en yüksek) */
 const etki = (k: Kampanya) => satistaki.filter((u) => kampanyaKapsar(k, k.kanal, u.id)).flatMap((u) => {
-  const g = kanalGirdisi(u, k.kanal, finans, envanter);
+  const g = kanalGirdisi(u, k.kanal, finans, envanter, kargoFirmalari);
   if (!g.bagli || !g.fiyat) return [];
   return [{ u, sonuc: kampanyaHesabi(g.fiyat, [k], g.girdi) }];
 });
@@ -120,7 +121,7 @@ const liste = finans.kampanyalar.map((k) => {
 const vitrin = satistaki.flatMap((u) => {
   const e = envanter.kanallar.trendyol.urunler[u.id];
   if (!e?.kod) return [];
-  const o = kampanyaOzeti(u, 'trendyol', finans, envanter);
+  const o = kampanyaOzeti(u, 'trendyol', finans, envanter, undefined, kargoFirmalari);
   const komisyonDegisti = e.komisyonOncekiBp !== undefined && e.komisyonDegisim && Date.now() - Date.parse(e.komisyonDegisim) < 30 * 86_400_000;
   return o?.gorunen || komisyonDegisti ? [{ u, e, gorunen: o?.gorunen, komisyonDegisti }] : [];
 });

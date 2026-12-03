@@ -71,7 +71,8 @@ export function kanalKargoFirmasi(
   if (kanal === 'trendyol' && /^trendyol\s*express/i.test(ad.trim())) return 'tex';
   const gercek = kargoKodu(ad);
   if (gercek) return gercek;
-  return (kanal === 'trendyol' ? ayar.tyKargoFirmasi : undefined) || ayar.hbKargoFirmasi || 'aras';
+  // Gönderi yoksa: Trendyol'da işletmenin anlaşmalı firması DHL eCommerce (sahibin beyanı, 03.12.2026); HB'de panel ayarı
+  return kanal === 'trendyol' ? (ayar.tyKargoFirmasi || 'dhl') : (ayar.hbKargoFirmasi || 'aras');
 }
 export const kargoFirmaAdi = (kod: string) => KARGO_FIRMALARI.find((k) => k.kod === kod)?.ad ?? (kod === 'tex' ? 'Trendyol Express' : kod);
 
@@ -129,6 +130,8 @@ export type HesapGirdisi = {
   kargoNet?: number;
   /** Paketleme maliyeti, KDV hariç (pazaryeri kesmez; hesaba yatandan düşmez, kârdan düşer) */
   paketleme?: number;
+  /** Satış tutarına bağlı kargo (Trendyol baremi): verilirse satisHesabi kargoyu fiyatla buradan alır; başabaş/hedef fiyat kargoNet ile */
+  kargoFn?: (fiyat: number) => number | undefined;
 };
 
 const kdvEkle = (kurus: number) => Math.round(kurus * HIZMET_KDV / 100);
@@ -139,7 +142,7 @@ export function satisHesabi(g: HesapGirdisi) {
   const hamKomisyon = Math.round(g.fiyat * g.oranBp / 10_000);
   const komisyonNet = g.komisyonKdvDahil ? Math.round(hamKomisyon * 100 / (100 + HIZMET_KDV)) : hamKomisyon;
   const komisyonKdv = g.komisyonKdvDahil ? hamKomisyon - komisyonNet : kdvEkle(komisyonNet);
-  const kargo = g.kargoNet ?? kargoUcreti(g.kargoFirmasi, g.desi);
+  const kargo = g.kargoFn?.(g.fiyat) ?? g.kargoNet ?? kargoUcreti(g.kargoFirmasi, g.desi);
   const kargoNet = kargo ?? 0;
   const paketleme = g.paketleme ?? 0;
   const kalemler = [

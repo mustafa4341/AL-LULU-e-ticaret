@@ -3,11 +3,11 @@
  * veritabanı şemasını veya ham kanal durumlarını bozmadan tek bir operasyonel
  * görünüm modelinde (lojistik aşama + 9 bağımsız iş boyutu + tek birincil işlem + kâr/hakediş) birleştirir.
  */
-import { belgeGecerli, finansGunu, finansPara, gonderiPaketlemesi, hakEdis, hbIsaretli, hbKomisyonBul, maliyetBul, paketlemeBul, posKomisyonOraniBul, type Belge, type FaturaKaydi, type Finans } from './finans';
+import { belgeGecerli, finansGunu, finansPara, gonderiPaketlemesi, hakEdis, hbIsaretli, hbKomisyonBul, maliyetBul, paketlemeBul, posBrutKesinti, posKomisyonOraniBul, posMaliyeti, type Belge, type FaturaKaydi, type Finans } from './finans';
 import { faturaAdaylari, kdvBulucu, type FaturaAdayi, type FaturaKanali } from './faturaMerkezi';
 import { hbGrubu, odendi as hbOdendi } from './hepsiburadaFinans';
 import { HIZMET_KDV, KARGO_TABLO_TARIHI, kargoKodu } from './hepsiburadaTarife';
-import { kargoTahmini, tyHizmetBedeli } from './kargoTarife';
+import { kargoTahmini, tyHizmetBedeli, tyKargoKalemi } from './kargoTarife';
 import { KARGO_SABLONLARI, siparisKargoBaglantisi, takipBaglantisi } from './kargoTakip';
 import {
   KANALLAR,
@@ -439,19 +439,7 @@ const siparisKargoKodu = kargoKodu;
  * Trendyol kargo faturası detayındaki bu siparişin gönderi bedeli (cargo-invoice items). Yoksa undefined.
  * Kalem tutarının KDV durumu faturada belirlenir (kdvDahil); belirlenemediyse KDV dahil kabul edilir (hakedişten düşen tutar).
  */
-export function tyKargoGercegi(f: Pick<Finans, 'tyKargoFaturalari'>, siparisNo: string): { net: number; dahil: number; desi?: number } | undefined {
-  let net = 0, dahil = 0, desi: number | undefined, bulundu = false;
-  for (const fatura of Object.values(f.tyKargoFaturalari ?? {})) {
-    for (const k of fatura.kalemler) {
-      if (k.siparisNo !== siparisNo || k.tur !== 'gonderi') continue;
-      bulundu = true;
-      if (fatura.kdvDahil === false) { net += k.tutar; dahil += k.tutar + Math.round((k.tutar * HIZMET_KDV) / 100); }
-      else { dahil += k.tutar; net += Math.round((k.tutar * 100) / (100 + HIZMET_KDV)); }
-      if (k.desi !== undefined) desi = (desi ?? 0) + k.desi;
-    }
-  }
-  return bulundu ? { net, dahil, ...(desi !== undefined ? { desi } : {}) } : undefined;
-}
+export const tyKargoGercegi = (f: Pick<Finans, 'tyKargoFaturalari'>, siparisNo: string) => tyKargoKalemi(f, siparisNo, 'gonderi');
 
 /**
  * Merkezi kâr formülünün son adımı (03.12.2026): paketleme maliyeti ve (Trendyol'da) platform hizmet bedeli tahmini.
@@ -518,7 +506,10 @@ export function webPosKesintisi(s: Pick<Siparis, 'no' | 'toplam' | 'paytr'>, fin
   if (p) return { tutar: Math.max(0, odenen - (p.tahsilat - p.kesinti)), kaynak: 'paytr', taksit: p.taksit };
   if (TAKSIT_ACIK) return { kaynak: 'eksik' };
   const o = posKomisyonOraniBul(finans?.onMuhasebe, 1);
-  return o.oranBp === undefined ? { kaynak: 'eksik' } : { tutar: Math.round(odenen * o.oranBp / 10_000) + (finans?.onMuhasebe.posSabit ?? 0), kaynak: o.kaynak, taksit: 0 };
+  return o.oranBp === undefined ? { kaynak: 'eksik' } : {
+    tutar: posBrutKesinti(Math.round(odenen * o.oranBp / 10_000) + (finans?.onMuhasebe.posSabit ?? 0), finans?.onMuhasebe.posVergi),
+    kaynak: o.kaynak, taksit: 0,
+  };
 }
 
 export function webKazancHesapla(
@@ -610,9 +601,12 @@ function webKazancHam(
   const kargoMaliyeti = webTahmin.net;
   // PayTR kesintisi (QA-04): gerçek kesinti okunduysa o, yoksa taksit/oran matrisi; bilinmiyorsa undefined (kâr eksik)
   const posKomisyonu = webPosKesintisi(s, finans).tutar;
-  const kesintiKdvHaric = kargoMaliyeti === undefined || posKomisyonu === undefined
+  // Kâra yazılan POS maliyeti: KDV'si indirilebiliyorsa KDV hariç; vergi durumu doğrulanmadıysa kesintinin tamamı
+  const posVergi = finans?.onMuhasebe.posVergi;
+  const posNet = posKomisyonu === undefined ? undefined : posMaliyeti(posKomisyonu, posVergi);
+  const kesintiKdvHaric = kargoMaliyeti === undefined || posNet === undefined
     ? undefined
-    : kargoMaliyeti + posKomisyonu;
+    : kargoMaliyeti + posNet;
   const tamEksik = maliyetEksik || kesintiKdvHaric === undefined;
   const tahminiNetKar = !tamEksik
     ? agirlikliHaricSatis - kesintiKdvHaric! - urunMaliyeti
@@ -647,6 +641,7 @@ function webKazancHam(
     not: [
       posKomisyonu === undefined ? 'PayTR komisyon oranı girilmedi ve kesinti PayTR’den okunmadı; kâr ve hakediş eksik.' : undefined,
       kargoMaliyeti !== undefined ? `Kargo maliyeti doğrulanmadı (web kargo anlaşması yok; ${webTahmin.firmaAdi} tarifesiyle tahmin).` : undefined,
+      posKomisyonu && (!posVergi || posVergi === 'dogrulanmadi') ? 'PayTR komisyonunun vergi durumu doğrulanmadı; kesintinin tamamı gider sayıldı.' : undefined,
     ].filter(Boolean).join(' ') || undefined,
   };
 }

@@ -282,12 +282,17 @@ const giderNet = (g: Pick<Gider, 'tutar' | 'kdv'>) => g.tutar - (g.kdv ?? 0);
  * Kargo faturası ve platform hizmet bedeli sipariş kârında olduğundan düşülmez; kargo faturasının detayı çekildiyse
  * iade kargosu ve sistemde satışı olmayan siparişlerin gönderileri (dağıtılamayan kısım) yine gider yazılır.
  */
-export function tyTopluKesintiKarPayi(f: Pick<Finans, 'tyKargoFaturalari'>, x: Pick<TrendyolSatiri, 'id' | 'komisyon' | 'diger' | 'kargo'>, tySiparisleri: ReadonlySet<string>): number {
+export function tyTopluKesintiKarPayi(
+  f: Pick<Finans, 'tyKargoFaturalari'>, x: Pick<TrendyolSatiri, 'id' | 'komisyon' | 'diger' | 'kargo'>, tySiparisleri: ReadonlySet<string>,
+  iadeZarariYazilan: ReadonlySet<string> = new Set(),
+): number {
   let dagitilamayan = 0;
   const detay = f.tyKargoFaturalari?.[x.id.replace(/^TY-K-/, '')];
   if (detay && x.kargo) {
     for (const k of detay.kalemler) {
       if (k.tur === 'gonderi' && tySiparisleri.has(k.siparisNo)) continue;
+      // Dönüş kargosu siparişin iade zararı satırında (tam/kısmi iade) yazıldıysa burada tekrar düşülmez
+      if (k.tur === 'iade' && iadeZarariYazilan.has(k.siparisNo)) continue;
       dagitilamayan += detay.kdvDahil === false ? k.tutar + Math.round(k.tutar / 5) : k.tutar;
     }
   }
@@ -336,9 +341,10 @@ export function ceteleHareketleri(f: Finans, defter: DefterSatiri[], bas: string
   // Siparişe bağlı olmayan Trendyol kesintileri (reklam, ceza…): kâra gider olarak yazılır. Toplu kargo faturası ve platform
   // hizmet bedeli siparişlerin kârında zaten var (tarife tahmini ya da kargo faturası detayı): ikinci kez düşülmez (03.12.2026).
   const tySiparisleri = new Set(defter.filter((r) => r.kanal === 'trendyol' && r.tur === 'satis').map((r) => r.siparisNo));
+  const tyIadeZarari = new Set(defter.filter((r) => r.kanal === 'trendyol' && r.tur === 'iade-kaybi').map((r) => r.siparisNo));
   for (const x of f.trendyol) {
     if (!x.id.startsWith('TY-K-') || !aralikta(x.tarih)) continue;
-    const dahil = tyTopluKesintiKarPayi(f, x, tySiparisleri);
+    const dahil = tyTopluKesintiKarPayi(f, x, tySiparisleri, tyIadeZarari);
     if (!dahil) continue;
     h.push({ anahtar: 'k:' + x.id, gun: x.tarih, zamanMs: gunZamani(x.tarih), tur: 'pazaryeri-kesinti', kanal: 'trendyol', aciklama: 'Trendyol sipariş dışı kesinti', kar: -Math.round(dahil / 1.2), kdv: dahil - Math.round(dahil / 1.2) });
   }
@@ -411,7 +417,7 @@ export function kdvTablosu(f: Finans, defter: DefterSatiri[], aylar: string[]): 
       if (r.kesintiKdvHaric === undefined) continue;
       // Paketleme pazaryeri kesintisi değildir (KDV'si ambalaj alış faturasında indirilir): burada sayılmaz
       const toplamKdv = r.komisyon + r.kargo + r.hizmet - (r.kesintiKdvHaric - (r.paketlemeKdvHaric ?? 0));
-      if (r.durum === 'kesin' && !r.hizmetTahmini) {
+      if (r.durum === 'kesin' && !r.hizmetTahmini && !r.kargoTahmini) {
         indirilecekKesinti += toplamKdv;
       } else if (r.durum === 'kesin' || r.kargoTahmini) {
         // Ekstre var ama kargo ve/veya Trendyol hizmet bedeli tarifeden tahmin: yalnız kesinleşen kısmın KDV'si indirilir

@@ -256,6 +256,12 @@ export const OnMuhasebeAyarSema = z.object({
   posOranBp: z.number().int().min(0).max(4000).optional(),
   /** PayTR taksit sayısına göre komisyon oranı matrisi (baz puan: "1", "2", "3", "6", "9", "12" vb.) */
   posTaksitOranlari: z.record(z.string(), z.number().int().min(0).max(4000)).default({}),
+  /**
+   * PayTR komisyonunun vergi durumu (03.12.2026). Sözleşme/dekontla doğrulanana kadar "dogrulanmadi": kesintinin tamamı gider
+   * sayılır, KDV indirimi varsayılmaz. bsmv-dahil: oran BSMV dahil, KDV yok (tamamı gider) · kdv-dahil: oran %20 KDV dahil
+   * (KDV indirilir, kâra KDV hariç yazılır) · kdv-haric: oranın üstüne %20 KDV eklenir (kesinti oran × 1,2; kâra oran kadar).
+   */
+  posVergi: z.enum(['dogrulanmadi', 'bsmv-dahil', 'kdv-dahil', 'kdv-haric']).default('dogrulanmadi'),
   posSabit: k.default(0),
   /** Kâr hedefi (marj, baz puan) — altına düşen ürün uyarısı */
   hedefMarjBp: z.number().int().min(0).max(9000).default(1000),
@@ -277,6 +283,12 @@ export const OnMuhasebeAyarSema = z.object({
 });
 
 /** Taksit sayısına göre geçerli PayTR POS komisyon oranını (baz puan) çözer. */
+export type PosVergi = z.infer<typeof OnMuhasebeAyarSema>['posVergi'];
+/** Oranla hesaplanan POS komisyonundan müşterinin ödediğinden düşülen brüt kesinti (kdv-haric'te KDV eklenir) */
+export const posBrutKesinti = (oranliTutar: number, vergi: PosVergi | undefined) => vergi === 'kdv-haric' ? oranliTutar + Math.round(oranliTutar / 5) : oranliTutar;
+/** Brüt POS kesintisinin kâra yazılacak kısmı: KDV'li durumlarda KDV hariç (KDV indirilir), BSMV/doğrulanmamışta tamamı */
+export const posMaliyeti = (brut: number, vergi: PosVergi | undefined) => vergi === 'kdv-dahil' || vergi === 'kdv-haric' ? Math.round((brut * 100) / 120) : brut;
+
 export function posKomisyonOraniBul(
   ayar: Pick<z.infer<typeof OnMuhasebeAyarSema>, 'posOranBp' | 'posTaksitOranlari'> | undefined,
   taksitSayisi?: number,

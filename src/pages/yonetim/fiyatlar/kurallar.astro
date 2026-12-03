@@ -60,7 +60,9 @@ if (Astro.request.method === 'POST') {
         if (!Number.isFinite(o) || o < 0 || o > 40) throw new Error(`${t} taksit komisyonu %0 ile %40 arasında olmalı.`);
         posTaksitOranlari[String(t)] = Math.round(o * 100);
       }
-      await onMuhasebeAyarKaydet({ posTaksitOranlari, posOranBp: oran === undefined ? undefined : Math.round(oran * 100), posSabit: sabitHam ? paraOku(sabitHam) : 0, hedefMarjBp: Math.round(hedef * 100) });
+      const vergiHam = metin(f, 'posVergi');
+      const posVergi = (['dogrulanmadi', 'bsmv-dahil', 'kdv-dahil', 'kdv-haric'] as const).find((x) => x === vergiHam) ?? 'dogrulanmadi';
+      await onMuhasebeAyarKaydet({ posTaksitOranlari, posOranBp: oran === undefined ? undefined : Math.round(oran * 100), posSabit: sabitHam ? paraOku(sabitHam) : 0, hedefMarjBp: Math.round(hedef * 100), posVergi });
       return Astro.redirect(YOL.fiyatKurallari + '?ok=' + encodeURIComponent('Kart komisyonu ve hedef kâr kaydedildi.') + '#kesintiler', 303);
     }
     if (eylem === 'paytr-kesintiler') {
@@ -127,6 +129,15 @@ const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
           <label class="y-alan">PayTR tek çekim komisyonu (%)<input name="posOran" inputmode="decimal" placeholder="Ör. 2,49" value={yuzde(on.posOranBp)} /></label>
           <label class="y-alan">İşlem başı sabit ücret (TL)<input name="posSabit" inputmode="decimal" placeholder="0,00" value={on.posSabit ? tl(on.posSabit) : ''} /></label>
         </div>
+        <label class="y-alan">PayTR komisyonunun vergi durumu
+          <select name="posVergi">
+            <option value="dogrulanmadi" selected={(on.posVergi ?? 'dogrulanmadi') === 'dogrulanmadi'}>Doğrulanmadı (kesintinin tamamı gider sayılır)</option>
+            <option value="bsmv-dahil" selected={on.posVergi === 'bsmv-dahil'}>BSMV dahil, KDV yok (dekontta KDV satırı yok)</option>
+            <option value="kdv-dahil" selected={on.posVergi === 'kdv-dahil'}>Oran %20 KDV dahil (KDV indirilir)</option>
+            <option value="kdv-haric" selected={on.posVergi === 'kdv-haric'}>Oranın üstüne %20 KDV eklenir</option>
+          </select>
+          <small class="muted">Sözleşmenizdeki ve PayTR dekontundaki ifadeye göre seçin. Emin değilseniz “Doğrulanmadı” kalsın: kâr temkinli hesaplanır.</small>
+        </label>
         <details class="y-aciklama" open={TAKSIT_ACIK}>
           <summary>Taksit başına PayTR komisyonu · {Object.keys(on.posTaksitOranlari).length} oran girili</summary>
           <p class="y-help">{TAKSIT_ACIK ? 'Sözleşmenizdeki satıcı komisyonlarını girin. Boş taksitte kâr tahmin edilmez.' : 'Sitede taksit kapalı; oranlar taksit açıldığında fiyat ve kâr tahmininde kullanılır.'} Gerçekleşen satışta PayTR’den okunan kesinti her zaman önceliklidir.</p>

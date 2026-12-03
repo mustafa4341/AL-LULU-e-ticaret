@@ -11,6 +11,7 @@
  *  - Web: kendi kargo anlaşmamız yok. Tahmin HB belgesindeki seçili firma tarifesiyle yapılır ama her zaman
  *    "doğrulanmadı" işaretlenir; sıfır kargo varsayılmaz.
  */
+import type { Finans } from './finans';
 import { KARGO_TABLO_TARIHI, desiYuvarla, kargoKodu, kargoUcreti } from './hepsiburadaTarife';
 import {
   TY_BAREM, TY_BAREM_BANTLARI, TY_BAREM_DESI_SINIRI, TY_BAREM_TARIHI, TY_HIZMET_BEDELI, TY_KARGO_TABLOSU, TY_SON_DESI, TY_TABLO_TARIHI,
@@ -101,6 +102,24 @@ const KARGO_ADLARI: Record<string, string> = {
 export function tyHizmetBedeli(gun?: string, ayniGun = false): number {
   if (gun && gun < TY_HIZMET_BEDELI.baslangic) return 0;
   return ayniGun ? TY_HIZMET_BEDELI.ayniGun : TY_HIZMET_BEDELI.standart;
+}
+
+/**
+ * Trendyol kargo faturası detayındaki bu siparişin gönderi ya da iade (dönüş) kargo bedeli. Yoksa undefined.
+ * Kalem tutarının KDV durumu faturada belirlenir (kdvDahil); belirlenemediyse KDV dahil kabul edilir (hakedişten düşen tutar).
+ */
+export function tyKargoKalemi(f: Pick<Finans, 'tyKargoFaturalari'>, siparisNo: string, tur: 'gonderi' | 'iade'): { net: number; dahil: number; desi?: number } | undefined {
+  let net = 0, dahil = 0, desi: number | undefined, bulundu = false;
+  for (const fatura of Object.values(f.tyKargoFaturalari ?? {})) {
+    for (const k of fatura.kalemler) {
+      if (k.siparisNo !== siparisNo || k.tur !== tur) continue;
+      bulundu = true;
+      if (fatura.kdvDahil === false) { net += k.tutar; dahil += k.tutar + Math.round(k.tutar / 5); }
+      else { dahil += k.tutar; net += Math.round((k.tutar * 100) / 120); }
+      if (k.desi !== undefined) desi = (desi ?? 0) + k.desi;
+    }
+  }
+  return bulundu ? { net, dahil, ...(desi !== undefined ? { desi } : {}) } : undefined;
 }
 
 /**

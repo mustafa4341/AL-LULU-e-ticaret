@@ -6,7 +6,7 @@ import PIkon from '../../components/yonetim/PIkon.astro';
 import KanalLogo from '../../components/yonetim/KanalLogo.astro';
 import KampanyaSatiri from '../../components/yonetim/KampanyaSatiri.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
-import { finansPara, paraOku } from '../../lib/finans';
+import { finansPara, paraOku, posBrutKesinti, posMaliyeti } from '../../lib/finans';
 import { finansOku, hbUrunleriGuncelle } from '../../lib/finansDepo';
 import { metin } from '../../lib/form';
 import { fiyatGuvenlikKontrolu, fiyatOzeti, kanalFiyatlariniYenile, pazaryeriFiyatlariEsitle } from '../../lib/kanalFiyat';
@@ -443,6 +443,7 @@ const hbKargoFirmasi = kanalKargoFirmasi('hepsiburada', sonFirmalar, firmaAyari)
 const hedefMarj = (finans.onMuhasebe.hedefMarjBp ?? 1000) / 10_000;
 const posOran = finans.onMuhasebe.posOranBp;
 const posSabit = finans.onMuhasebe.posSabit ?? 0;
+const posVergi = finans.onMuhasebe.posVergi ?? 'dogrulanmadi';
 const tyApi = pazaryeriApiDurumu('trendyol');
 const hbApi = pazaryeriApiDurumu('hepsiburada');
 
@@ -501,9 +502,11 @@ const satirlar = urunler.map((u) => {
   const webMusteriKargo = u.fiyat >= magaza.site.kargo.ucretsizEsik ? 0 : Math.round(magaza.site.kargo.ucret * 100);
   const webSatisKdvHaric = Math.round((webFiyatKurus + webMusteriKargo) * 100 / (100 + urunKdv));
   // Kartlı satışta PayTR komisyonu (oran girildiyse) da düşülür — satış defteriyle aynı kural
-  const webPos = posOran === undefined ? 0 : Math.round((webFiyatKurus + webMusteriKargo) * posOran / 10_000) + posSabit;
-  const webNetKar = maliyet !== undefined ? webSatisKdvHaric - kargoNet - webPos - paketlemeNet - maliyet : undefined;
-  const webGirdi = { oranBp: posOran ?? 0, komisyonKdvDahil: false, urunKdv, desi, kargoFirmasi, kargoNet: webKargo.net, paketleme: paketlemeNet, islemBedeli: posSabit, hizmetBedeli: 0, stopajBp: 0, maliyet };
+  // PayTR: brüt kesinti ve kâra yazılan kısmı vergi ayarına göre (doğrulanmamışsa tamamı gider) — sipariş hesabıyla aynı kural
+  const webPos = posOran === undefined ? 0 : posBrutKesinti(Math.round((webFiyatKurus + webMusteriKargo) * posOran / 10_000) + posSabit, posVergi);
+  const webPosNet = posMaliyeti(webPos, posVergi);
+  const webNetKar = maliyet !== undefined ? webSatisKdvHaric - kargoNet - webPosNet - paketlemeNet - maliyet : undefined;
+  const webGirdi = { oranBp: posOran ?? 0, komisyonKdvDahil: posVergi === 'kdv-dahil', urunKdv, desi, kargoFirmasi, kargoNet: webKargo.net, paketleme: paketlemeNet, islemBedeli: posSabit, hizmetBedeli: 0, stopajBp: 0, maliyet };
   const webMarj = webNetKar !== undefined && webSatisKdvHaric > 0 ? webNetKar / webSatisKdvHaric : undefined;
 
   // 2) Trendyol hesabı (KDV dahil komisyon)
@@ -547,9 +550,9 @@ const satirlar = urunler.map((u) => {
     u, urunKdv, desi, maliyet, kargoNet, tyKargoNet, hbKargoNet, paketleme, paketlemeNet, tyHizmet, webKargo, tyKargo,
     desiKaynak: hbBilgi?.desiKaynak,
     kampanya: {
-      web: kampanyaOzeti(u, 'web', finans, envanter),
-      ty: tyBagli ? kampanyaOzeti(u, 'trendyol', finans, envanter) : undefined,
-      hb: hbBagli ? kampanyaOzeti(u, 'hepsiburada', finans, envanter) : undefined,
+      web: kampanyaOzeti(u, 'web', finans, envanter, undefined, sonFirmalar),
+      ty: tyBagli ? kampanyaOzeti(u, 'trendyol', finans, envanter, undefined, sonFirmalar) : undefined,
+      hb: hbBagli ? kampanyaOzeti(u, 'hepsiburada', finans, envanter, undefined, sonFirmalar) : undefined,
     },
     bilerekSifir: Boolean(envanter.bilerekStoktaYok[u.id]),
     webNetKar, webMarj, webPos, webBasaBas: hedefFiyat(webGirdi, 0), webHedef: marjFiyati(webGirdi, hedefMarj),
@@ -692,6 +695,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                   data-alt-ty={ty.basaBas ?? ''}
                   data-alt-hb={hb.basaBas ?? ''}
                   data-pos-oran={posOran ?? ''}
+                  data-pos-vergi={posVergi}
                   data-pos-sabit={posSabit}
                   data-kdv={s.urunKdv}
                   data-kargo-net={s.kargoNet}
@@ -794,7 +798,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                       <details class="y-aciklama"><summary>Ayrıntı</summary><dl class="fkm-ayrinti">
                         <div><dt>Zararsız en düşük</dt><dd>{para(s.webBasaBas)}</dd></div>
                         <div><dt>Hedef kâr fiyatı</dt><dd>{para(s.webHedef)}</dd></div>
-                        <div><dt>Kart komisyonu</dt><dd>{posOran === undefined ? 'Oran girilmedi' : para(s.webPos)}</dd></div>
+                        <div><dt>Kart komisyonu</dt><dd>{posOran === undefined ? 'Oran girilmedi' : <>{para(s.webPos)}{posVergi === 'dogrulanmadi' && <small class="muted"> · vergi durumu doğrulanmadı</small>}</>}</dd></div>
                         <div><dt>Kargo ({sayiYazi(s.desi)} desi)</dt><dd title={s.webKargo.uyari}>{para(s.kargoNet + Math.round(s.kargoNet / 5))} · doğrulanmadı</dd></div>
                         <div><dt>Paketleme</dt><dd>{s.paketleme === undefined ? 'Girilmedi' : para(s.paketleme)}</dd></div>
                       </dl></details>
@@ -1058,7 +1062,10 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
           const musteriKargo = webTL >= ucretsizEsik ? 0 : Math.round(webKargo * 100);
           const satisNet = Math.round((Math.round(webTL * 100) + musteriKargo) * 100 / (100 + kdv));
           const posOran = satir.dataset.posOran ? Number(satir.dataset.posOran) : undefined;
-          const pos = posOran === undefined ? 0 : Math.round((Math.round(webTL * 100) + musteriKargo) * posOran / 10_000) + Number(satir.dataset.posSabit || '0');
+          const posVergi = satir.dataset.posVergi;
+          const posOranli = posOran === undefined ? 0 : Math.round((Math.round(webTL * 100) + musteriKargo) * posOran / 10_000) + Number(satir.dataset.posSabit || '0');
+          const posBrut = posVergi === 'kdv-haric' ? posOranli + Math.round(posOranli / 5) : posOranli;
+          const pos = posVergi === 'kdv-dahil' || posVergi === 'kdv-haric' ? Math.round(posBrut * 100 / 120) : posBrut;
           const kar = satisNet - kargoNet - pos - paketlemeNet - maliyet;
           const marj = satisNet > 0 ? Math.round((kar / satisNet) * 100) : 0;
           webOzet.innerHTML = `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Kâr <strong>${para(kar)}</strong> (${yuzdeYaz(marj)})</span>`;

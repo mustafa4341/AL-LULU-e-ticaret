@@ -17,7 +17,7 @@ import { hedefFiyat, marjFiyati, satisHesabi } from '../../lib/hepsiburadaTarife
 import { setGirdisi } from '../../lib/kampanya';
 import { KANALLAR, KANAL_LISTESI, bosAyarlar, type Kanal } from '../../lib/pazaryeri';
 import { kanalStokOku, pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
-import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../lib/pazaryeriDepo';
+import { envanterAyarlariGuncelle, envanterAyarlariOku, sonKargoFirmalari } from '../../lib/pazaryeriDepo';
 import { stokDegisimiKuyrugaAl } from '../../lib/pazaryeriSenkron';
 import { setIlanBagla, setIlanKaldir, setIlanSatis } from '../../lib/setIlan';
 import { yTarih } from '../../lib/yonetimRapor';
@@ -93,12 +93,12 @@ const setSatilabilirAdet = (setKaydi: UrunSeti) => {
   });
   return Math.max(0, Math.min(...adetler));
 };
-const [setAyar, setFinans] = await Promise.all([envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı.'); return bosAyarlar(); }), finansOku().catch(() => undefined)]);
+const [setAyar, setFinans, kargoFirmalari] = await Promise.all([envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı.'); return bosAyarlar(); }), finansOku().catch(() => undefined), sonKargoFirmalari().catch(() => ({}))]);
 const urunHaritasi = new Map(m.urunler.map((u) => [u.id, u]));
 const kanaldaki = (setId: string) => KANAL_LISTESI.filter((kanal) => setAyar.kanallar[kanal].setIlanlari[setId]);
 const setKanallari = s && !yeni ? KANAL_LISTESI.map((kanal) => {
   const e = setAyar.kanallar[kanal].setIlanlari[s.id];
-  const girdi = setFinans ? setGirdisi(s, kanal, setFinans, setAyar, urunHaritasi) : undefined;
+  const girdi = setFinans ? setGirdisi(s, kanal, setFinans, setAyar, urunHaritasi, kargoFirmalari) : undefined;
   const tam = girdi?.oranBp !== undefined && girdi.maliyet !== undefined ? { ...girdi, oranBp: girdi.oranBp } : undefined;
   const hesap = tam && e?.kanalFiyat ? satisHesabi({ ...tam, fiyat: Math.round(e.kanalFiyat * 100) }) : undefined;
   return { kanal, e, girdi, hesap, alt: tam ? hedefFiyat(tam, 0) : undefined, hedef: tam ? marjFiyati(tam, (setFinans!.onMuhasebe.hedefMarjBp ?? 1000) / 10_000) : undefined, api: ['canli', 'test'].includes(pazaryeriApiDurumu(kanal)) };
