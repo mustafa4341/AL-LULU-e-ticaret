@@ -6,7 +6,7 @@
 import { belgeGecerli, finansGunu, finansPara, hakEdis, hbIsaretli, hbKomisyonBul, maliyetBul, type Belge, type FaturaKaydi, type Finans } from './finans';
 import { faturaAdaylari, kdvBulucu, type FaturaAdayi, type FaturaKanali } from './faturaMerkezi';
 import { hbGrubu, odendi as hbOdendi } from './hepsiburadaFinans';
-import { HIZMET_KDV, KARGO_FIRMALARI, KARGO_TABLO_TARIHI, kargoUcretiTarihli } from './hepsiburadaTarife';
+import { HIZMET_KDV, KARGO_TABLO_TARIHI, kargoKodu, kargoUcretiTarihli } from './hepsiburadaTarife';
 import { KARGO_SABLONLARI, siparisKargoBaglantisi, takipBaglantisi } from './kargoTakip';
 import {
   KANALLAR,
@@ -416,14 +416,7 @@ export function kalemlerdenKdvHaricGelir(
   return haric;
 }
 
-const siparisKargoKodu = (ad?: string) => {
-  const temiz = (ad ?? '').toLocaleLowerCase('tr').replace(/[^a-z]/g, '');
-  if (!temiz) return undefined;
-  return KARGO_FIRMALARI.find((k) => {
-    const kAd = k.ad.toLocaleLowerCase('tr').replace(/[^a-z]/g, '');
-    return k.kod === temiz || kAd.startsWith(temiz) || temiz.startsWith(k.kod);
-  })?.kod;
-};
+const siparisKargoKodu = kargoKodu;
 
 export function webKazancHesapla(
   s: Siparis,

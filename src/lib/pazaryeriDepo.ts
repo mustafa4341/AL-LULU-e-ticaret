@@ -122,6 +122,24 @@ function siparisCoz(satir: SiparisSatiri): PazaryeriSiparisi {
   return { ...s, surum: satir.surum };
 }
 
+/**
+ * Her kanalda en son gönderilen siparişin kargo firması adı (ör. Trendyol "DHL eCommerce Marketplace", HB "hepsiJET").
+ * Fiyat ekranı ve fiyat güvenlik kontrolü kargoyu bu firmanın tarifesiyle hesaplar. Okunamazsa boş döner (ayar yedeklenir).
+ */
+export async function sonKargoFirmalari(): Promise<Partial<Record<Kanal, string>>> {
+  const sb = supabaseIstemci();
+  if (!sb) return {};
+  const sonuc: Partial<Record<Kanal, string>> = {};
+  await Promise.all((['trendyol', 'hepsiburada'] as const).map(async (kanal) => {
+    const { data, error } = await sb.from('pazaryeri_siparisleri')
+      .select('firma:veri->>kargoFirma').eq('kanal', kanal).not('veri->>kargoFirma', 'is', null)
+      .order('tarih', { ascending: false }).limit(1);
+    const firma = !error && data?.[0] ? (data[0] as { firma?: unknown }).firma : undefined;
+    if (typeof firma === 'string' && firma.trim()) sonuc[kanal] = firma.trim();
+  }));
+  return sonuc;
+}
+
 async function siparisSayfalari(sb: Depo): Promise<PazaryeriSiparisi[]> {
   const kayitlar: PazaryeriSiparisi[] = [];
   let sonId = '';

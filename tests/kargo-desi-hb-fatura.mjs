@@ -1,0 +1,104 @@
+/**
+ * AL LULU HOME — 03.12.2026: kanal başına gerçek kargo firması, HB/Trendyol siparişinden desi, HB "fatura yüklü" bilgisi.
+ * Dış ağa çıkmaz, canlı veriye dokunmaz.
+ * Çalıştırma: node tests/kargo-desi-hb-fatura.mjs
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+for (const k of Object.keys(process.env)) {
+  if (/^(SUPABASE|TRENDYOL|HEPSIBURADA|PAYTR|SMTP|CRON|ZAMANLAYICI|PAZARYERI|YONETIM|OTURUM|MUHASEBECI|VERCEL|DIS_SERVIS|ILK_KURULUM)/.test(k)) delete process.env[k];
+}
+process.env.VERI_KLASORU = fs.mkdtempSync(path.join(os.tmpdir(), 'kargo-desi-'));
+process.env.TZ = 'Europe/Istanbul';
+const kok = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(pathToFileURL(path.join(kok, 'package.json')).href);
+const { createServer } = await import(pathToFileURL(require.resolve('vite')).href);
+const vite = await createServer({ root: kok, logLevel: 'error', server: { middlewareMode: true }, appType: 'custom' });
+
+let gecen = 0; let kalan = 0;
+async function test(ad, fn) {
+  try { await fn(); gecen++; console.log(`  PASS  ${ad}`); }
+  catch (e) { kalan++; console.error(`  FAIL  ${ad}\n        → ${e.stack}`); }
+}
+
+try {
+  const tarife = await vite.ssrLoadModule('/src/lib/hepsiburadaTarife.ts');
+  const py = await vite.ssrLoadModule('/src/lib/pazaryeri.ts');
+
+  await test('Kargo firması adı tablo koduna çevrilir (Trendyol DHL eCommerce, HB hepsiJET)', () => {
+    assert.equal(tarife.kargoKodu('DHL eCommerce Marketplace'), 'dhl');
+    assert.equal(tarife.kargoKodu('hepsiJET'), 'hepsijet');
+    assert.equal(tarife.kargoKodu('hepsiJET XL'), 'hepsijetxl');
+    assert.equal(tarife.kargoKodu('Aras Kargo Marketplace'), 'aras');
+    assert.equal(tarife.kargoKodu(''), undefined);
+  });
+
+  await test('Fiyat hesabında her kanal kendi son gerçek kargo firmasını kullanır; yoksa ayar', () => {
+    const son = { trendyol: 'DHL eCommerce Marketplace', hepsiburada: 'hepsiJET' };
+    const ayar = { hbKargoFirmasi: 'aras' };
+    assert.equal(tarife.kanalKargoFirmasi('trendyol', son, ayar), 'dhl');
+    assert.equal(tarife.kanalKargoFirmasi('hepsiburada', son, ayar), 'hepsijet');
+    assert.equal(tarife.kanalKargoFirmasi('web', son, ayar), 'aras');
+    assert.equal(tarife.kanalKargoFirmasi('trendyol', {}, { hbKargoFirmasi: 'aras', tyKargoFirmasi: 'surat' }), 'surat');
+    assert.equal(tarife.kanalKargoFirmasi('hepsiburada', {}, {}), 'aras');
+  });
+
+  await test('24 desilik sehpa: Trendyol (DHL) kargosu Aras’tan yüksek, kâr buna göre düşer', () => {
+    const g = { fiyat: 400000, oranBp: 440, komisyonKdvDahil: true, urunKdv: 10, desi: 24, islemBedeli: 0, hizmetBedeli: 0, stopajBp: 100, maliyet: 68182 };
+    const aras = tarife.satisHesabi({ ...g, kargoFirmasi: 'aras' });
+    const dhl = tarife.satisHesabi({ ...g, kargoFirmasi: 'dhl' });
+    assert.equal(aras.kalemler[1].net, 28238);
+    assert.equal(dhl.kalemler[1].net, 44099);
+    assert.equal(aras.netKar - dhl.netKar, 44099 - 28238);
+    // Stopaj kârdan düşmez (gelir vergisine mahsup edilen peşin vergi), yalnız hesaba yatandan düşer
+    assert.equal(dhl.stopaj, Math.round(dhl.kdvHaricSatis / 100));
+    assert.equal(dhl.netKar, dhl.kdvHaricSatis - dhl.kesintiNet - g.maliyet);
+  });
+
+  const hbSatir = (ek = {}) => ({
+    orderNumber: '4453128653', orderDate: '2026-12-02T11:46:24Z', lineItemId: 'l1', quantity: 1, totalPrice: 1500,
+    merchantSku: 'K1330404', productName: 'Tefal', status: 'Delivered', cargoCompanyModel: { name: 'hepsiJET' }, ...ek,
+  });
+
+  await test('HB sipariş satırındaki birim desi (deci) kaleme yazılır', () => {
+    const [s] = py.hepsiburadaSatirlari([hbSatir({ deci: 0.75 })]);
+    assert.equal(s.kalemler[0].desi, 0.75);
+    const [s2] = py.hepsiburadaSatirlari([hbSatir({ deci: 0 })]);
+    assert.equal(s2.kalemler[0].desi, undefined);
+  });
+
+  await test('HB "hasInvoice: true" siparişte fatura yüklü olarak işaretlenir', () => {
+    assert.equal(py.hepsiburadaSatirlari([hbSatir({ hasInvoice: true })])[0].faturaYuklu, true);
+    assert.equal(py.hepsiburadaSatirlari([hbSatir({ hasInvoice: false })])[0].faturaYuklu, undefined);
+  });
+
+  await test('Trendyol paketi cargoDeci verirse tek ürünlü pakette birim desi olur; vermezse dokunulmaz', () => {
+    const paket = (ek = {}) => ({
+      shipmentPackageId: 4409539388, orderNumber: '11898419292', orderDate: Date.parse('2026-12-02T15:49:00Z'),
+      shipmentPackageStatus: 'Shipped', cargoProviderName: 'DHL eCommerce Marketplace', packageTotalPrice: 2500,
+      lines: [{ quantity: 1, lineUnitPrice: 2500, barcode: 'ALH-ZIG-5234-CVZ', productName: 'Zigon', id: 1 }], ...ek,
+    });
+    assert.equal(py.trendyolPaketi(paket({ cargoDeci: 18 })).kalemler[0].desi, 18);
+    assert.equal(py.trendyolPaketi(paket()).kalemler[0].desi, undefined);
+  });
+
+  await test('Birleştirmede kanalın "fatura yüklü" bilgisi siparişe kalıcı yazılır', () => {
+    const ayar = py.bosAyarlar();
+    const magaza = { urunler: [] };
+    const [gelen] = py.hepsiburadaSatirlari([hbSatir({ hasInvoice: true, deci: 0.75 })]);
+    const sonuc = py.birlestir([gelen], new Map(), magaza, ayar, 'api', '2026-12-03T12:00:00.000Z');
+    const kayit = sonuc.kayitlar[0];
+    assert.ok(kayit, 'kayıt oluşmalı');
+    assert.ok(kayit.kanalFaturaYuklu, 'kanalFaturaYuklu yazılmalı');
+    assert.equal(kayit.kalemler[0].desi, 0.75);
+  });
+} finally {
+  await vite.close();
+}
+console.log(`\n${gecen} geçti, ${kalan} kaldı`);
+process.exit(kalan ? 1 : 0);

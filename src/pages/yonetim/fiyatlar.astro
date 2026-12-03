@@ -9,11 +9,11 @@ import { finansPara, paraOku } from '../../lib/finans';
 import { finansOku, hbUrunleriGuncelle } from '../../lib/finansDepo';
 import { metin } from '../../lib/form';
 import { fiyatGuvenlikKontrolu, fiyatOzeti, kanalFiyatlariniYenile, pazaryeriFiyatlariEsitle } from '../../lib/kanalFiyat';
-import { hbKategori, hedefFiyat, kargoUcreti, kategoriOnerisi, marjFiyati, satisHesabi } from '../../lib/hepsiburadaTarife';
+import { hbKategori, hedefFiyat, kanalKargoFirmasi, kargoFirmaAdi, kargoUcreti, kategoriOnerisi, marjFiyati, satisHesabi } from '../../lib/hepsiburadaTarife';
 import { hbKomisyonlariniGuncelle } from '../../lib/hepsiburadaKomisyon';
 import { KANAL_LISTESI, KANALLAR, bosAyarlar, kanalHedefFiyati, type KanalAyari } from '../../lib/pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
-import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../lib/pazaryeriDepo';
+import { envanterAyarlariGuncelle, envanterAyarlariOku, sonKargoFirmalari } from '../../lib/pazaryeriDepo';
 import { stokDegisimiKuyrugaAl } from '../../lib/pazaryeriSenkron';
 import { kanalFiyatiniKoru, tyKomisyonlariniGuncelle } from '../../lib/trendyolIceAktar';
 import { fiyatUygula } from '../../lib/urunIslem';
@@ -98,10 +98,11 @@ if (Astro.request.method === 'POST') {
 
     if (eylem === 'kaydet' || eylem === 'kaydet-ve-gonder' || eylem.startsWith('tek-gonder:')) {
       const zararinaOnay = f.get('zararinaOnay') === 'on';
-      const [mevcutMagaza, mevcutAyar, mevcutFinans] = await Promise.all([
+      const [mevcutMagaza, mevcutAyar, mevcutFinans, sonFirmalarKontrol] = await Promise.all([
         magazaOku(true),
         envanterAyarlariOku(),
         finansOku(),
+        sonKargoFirmalari().catch(() => ({})),
       ]);
       const yayindakiUrunler = mevcutMagaza.urunler.filter((u) => u.durum !== 'gizli');
       const webDegisenler: { id: string; ad: string; yeniFiyat?: number; eskiFiyat: number; yeniOnceki?: number | null; eskiOnceki: number | null; yeniStok?: number; eskiStok: number }[] = [];
@@ -111,7 +112,9 @@ if (Astro.request.method === 'POST') {
       const gonderilecekTy = new Set<string>();
       const gonderilecekHb = new Set<string>();
       const riskUyarilari: string[] = [];
-      const kargoFirmasiKontrol = mevcutFinans.hbAyar.kargoFirmasi || 'aras';
+      const firmaAyariKontrol = { hbKargoFirmasi: mevcutFinans.hbAyar.kargoFirmasi, tyKargoFirmasi: mevcutFinans.onMuhasebe.tyKargoFirmasi };
+      const tyKargoKontrol = kanalKargoFirmasi('trendyol', sonFirmalarKontrol, firmaAyariKontrol);
+      const hbKargoKontrol = kanalKargoFirmasi('hepsiburada', sonFirmalarKontrol, firmaAyariKontrol);
 
       for (const u of yayindakiUrunler) {
         const id = u.id;
@@ -259,7 +262,7 @@ if (Astro.request.method === 'POST') {
             const tyHedef = tyOzel ?? kanalHedefFiyati({ ...u, fiyat: yeniFiyat ?? u.fiyat }, mevcutAyar.kanallar.trendyol).hedef;
             const tyOran = mevcutAyar.kanallar.trendyol.urunler[id]?.komisyonBp;
             const tyBasaBas = guncelMaliyet !== undefined && tyOran !== undefined
-              ? hedefFiyat({ oranBp: tyOran, komisyonKdvDahil: true, urunKdv: guncelKdv, desi: guncelDesi, kargoFirmasi: kargoFirmasiKontrol, islemBedeli: 0, hizmetBedeli: 0, stopajBp: 100, maliyet: guncelMaliyet }, 0)
+              ? hedefFiyat({ oranBp: tyOran, komisyonKdvDahil: true, urunKdv: guncelKdv, desi: guncelDesi, kargoFirmasi: tyKargoKontrol, islemBedeli: 0, hizmetBedeli: 0, stopajBp: 100, maliyet: guncelMaliyet }, 0)
               : undefined;
             const tyMevcut = mevcutAyar.kanallar.trendyol.urunler[id]?.kanalFiyat ?? eskiTy ?? undefined;
             const tyK = fiyatGuvenlikKontrolu({ hedefTL: tyHedef, mevcutTL: tyMevcut, maliyetKurus: guncelMaliyet, basaBasKurus: tyBasaBas });
@@ -269,8 +272,8 @@ if (Astro.request.method === 'POST') {
             const hbHedef = hbOzel ?? kanalHedefFiyati({ ...u, fiyat: yeniFiyat ?? u.fiyat }, mevcutAyar.kanallar.hepsiburada).hedef;
             const guncelHbOran = maliyetDegisenler.find((m) => m.id === id)?.oranBp
               ?? (kayitliHb ? (kayitliHb.kategori === 'elle' ? kayitliHb.oranBp : hbKategori(kayitliHb.kategori)?.oranBp) : hbKategori(kategoriOnerisi(u.kategoriler))?.oranBp);
-            const hbBasaBas = guncelMaliyet !== undefined && guncelHbOran !== undefined && mevcutFinans.hbAyar.kargoFirmasi
-              ? hedefFiyat({ oranBp: guncelHbOran, komisyonKdvDahil: false, urunKdv: guncelKdv, desi: guncelDesi, kargoFirmasi: mevcutFinans.hbAyar.kargoFirmasi, islemBedeli: mevcutFinans.hbAyar.islemBedeli, hizmetBedeli: mevcutFinans.hbAyar.hizmetBedeli, stopajBp: mevcutFinans.hbAyar.stopajBp, maliyet: guncelMaliyet }, 0)
+            const hbBasaBas = guncelMaliyet !== undefined && guncelHbOran !== undefined
+              ? hedefFiyat({ oranBp: guncelHbOran, komisyonKdvDahil: false, urunKdv: guncelKdv, desi: guncelDesi, kargoFirmasi: hbKargoKontrol, islemBedeli: mevcutFinans.hbAyar.islemBedeli, hizmetBedeli: mevcutFinans.hbAyar.hizmetBedeli, stopajBp: mevcutFinans.hbAyar.stopajBp, maliyet: guncelMaliyet }, 0)
               : undefined;
             const hbMevcut = mevcutAyar.kanallar.hepsiburada.urunler[id]?.kanalFiyat ?? eskiHb ?? undefined;
             const hbK = fiyatGuvenlikKontrolu({ hedefTL: hbHedef, mevcutTL: hbMevcut, maliyetKurus: guncelMaliyet, basaBasKurus: hbBasaBas });
@@ -420,13 +423,18 @@ if (Astro.request.method === 'GET') {
   if (bekleyenGonderim) await kanalFiyatlariniYenile({ zamanAsimi: 5000 }).catch(() => undefined);
 }
 
-const [magaza, envanter, finans] = await Promise.all([
+const [magaza, envanter, finans, sonFirmalar] = await Promise.all([
   magazaOku(),
   envanterAyarlariOku().catch(() => bosAyarlar()),
   finansOku(),
+  sonKargoFirmalari().catch(() => ({})),
 ]);
 
-const kargoFirmasi = finans.hbAyar.kargoFirmasi || 'aras';
+// Her kanal kendi gerçek kargo firmasının desi tarifesiyle hesaplanır (Trendyol: DHL eCommerce, HB: hepsiJET; 03.12.2026)
+const firmaAyari = { hbKargoFirmasi: finans.hbAyar.kargoFirmasi, tyKargoFirmasi: finans.onMuhasebe.tyKargoFirmasi, webKargoFirmasi: finans.onMuhasebe.webKargoFirmasi };
+const kargoFirmasi = kanalKargoFirmasi('web', sonFirmalar, firmaAyari);
+const tyKargoFirmasi = kanalKargoFirmasi('trendyol', sonFirmalar, firmaAyari);
+const hbKargoFirmasi = kanalKargoFirmasi('hepsiburada', sonFirmalar, firmaAyari);
 const hedefMarj = (finans.onMuhasebe.hedefMarjBp ?? 1000) / 10_000;
 const posOran = finans.onMuhasebe.posOranBp;
 const posSabit = finans.onMuhasebe.posSabit ?? 0;
@@ -473,6 +481,8 @@ const satirlar = urunler.map((u) => {
   const desi = hbBilgi?.desi ?? tyIlan?.desi ?? 3;
   const maliyet = hbBilgi?.maliyet;
   const kargoNet = kargoUcreti(kargoFirmasi, desi) ?? 0;
+  const tyKargoNet = kargoUcreti(tyKargoFirmasi, desi) ?? 0;
+  const hbKargoNet = kargoUcreti(hbKargoFirmasi, desi) ?? 0;
 
   // 1) Web hesabı: KDV hariç satış − kargo (ücretsiz kargo eşiğindeyse satıcı öder, altındaysa müşteri kargo öder) − alış maliyeti
   const webFiyatKurus = Math.round(u.fiyat * 100);
@@ -491,7 +501,7 @@ const satirlar = urunler.map((u) => {
   const tyFiyatTL = tyKayit?.ozelFiyat ?? (tyKayit?.kanalFiyat && tyKayit.kanalFiyat > 0 ? tyKayit.kanalFiyat : (tyBagli ? kanalHedefFiyati(u, envanter.kanallar.trendyol).hedef : undefined));
   const tyOranBp = tyKayit?.komisyonBp;
   const tyGirdi = tyOranBp !== undefined ? {
-    oranBp: tyOranBp, komisyonKdvDahil: true, urunKdv, desi, kargoFirmasi,
+    oranBp: tyOranBp, komisyonKdvDahil: true, urunKdv, desi, kargoFirmasi: tyKargoFirmasi,
     islemBedeli: 0, hizmetBedeli: 0, stopajBp: 100, maliyet,
   } : undefined;
   const tyHesap = tyGirdi && tyFiyatTL ? satisHesabi({ ...tyGirdi, fiyat: Math.round(tyFiyatTL * 100) }) : undefined;
@@ -506,7 +516,7 @@ const satirlar = urunler.map((u) => {
   const hbOranBp = hbBilgi ? (hbBilgi.kategori === 'elle' ? hbBilgi.oranBp : hbKategori(hbBilgi.kategori)?.oranBp) : hbKategori(kategoriOnerisi(u.kategoriler))?.oranBp;
   const hbFiyatTL = hbKayit?.ozelFiyat ?? (hbKayit?.kanalFiyat && hbKayit.kanalFiyat > 0 ? hbKayit.kanalFiyat : (hbBagli ? kanalHedefFiyati(u, envanter.kanallar.hepsiburada).hedef : undefined));
   const hbGirdi = hbOranBp !== undefined ? {
-    oranBp: hbOranBp, komisyonKdvDahil: false, urunKdv, desi, kargoFirmasi,
+    oranBp: hbOranBp, komisyonKdvDahil: false, urunKdv, desi, kargoFirmasi: hbKargoFirmasi,
     islemBedeli: finans.hbAyar.islemBedeli, hizmetBedeli: finans.hbAyar.hizmetBedeli, stopajBp: finans.hbAyar.stopajBp, maliyet,
   } : undefined;
   const hbHesap = hbGirdi && hbFiyatTL ? satisHesabi({ ...hbGirdi, fiyat: Math.round(hbFiyatTL * 100) }) : undefined;
@@ -518,7 +528,7 @@ const satirlar = urunler.map((u) => {
     : (hbBilgi?.oranKaynak === 'elle' || hbBilgi?.kategori === 'elle') ? 'elle girildi' : 'kategori tablosu';
 
   return {
-    u, urunKdv, desi, maliyet, kargoNet,
+    u, urunKdv, desi, maliyet, kargoNet, tyKargoNet, hbKargoNet,
     bilerekSifir: Boolean(envanter.bilerekStoktaYok[u.id]),
     webNetKar, webMarj, webPos, webBasaBas: hedefFiyat(webGirdi, 0), webHedef: marjFiyati(webGirdi, hedefMarj),
     ty: {
@@ -661,6 +671,8 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                   data-pos-sabit={posSabit}
                   data-kdv={s.urunKdv}
                   data-kargo-net={s.kargoNet}
+                  data-ty-kargo-net={s.tyKargoNet}
+                  data-hb-kargo-net={s.hbKargoNet}
                   data-ucretsiz-esik={magaza.site.kargo.ucretsizEsik}
                   data-web-kargo={magaza.site.kargo.ucret}
                   data-ty-oran={ty.oranBp ?? ''}
@@ -713,7 +725,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                         />
                       </label>
                     </div>
-                    <small class="y-table-note fkm-alis-not">Faturadaki KDV hariç birim fiyat{s.maliyet === undefined ? '' : <> · KDV %{s.urunKdv} ile <b>{para(Math.round(s.maliyet * (100 + s.urunKdv) / 100))}</b></>}<br />Kargo {para(s.kargoNet)} + KDV</small>
+                    <small class="y-table-note fkm-alis-not">Faturadaki KDV hariç birim fiyat{s.maliyet === undefined ? '' : <> · KDV %{s.urunKdv} ile <b>{para(Math.round(s.maliyet * (100 + s.urunKdv) / 100))}</b></>}<br />Kargo ({sayiYazi(s.desi)} desi, KDV hariç): Trendyol {kargoFirmaAdi(tyKargoFirmasi)} {para(s.tyKargoNet)} · HB {kargoFirmaAdi(hbKargoFirmasi)} {para(s.hbKargoNet)} · Web {kargoFirmaAdi(kargoFirmasi)} {para(s.kargoNet)}</small>
                   </td>
 
                   {gosterWeb && (
@@ -818,7 +830,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                           </div>
                           {ty.hesap && <details class="y-aciklama"><summary>Ayrıntı</summary><dl class="fkm-ayrinti">
                             {ty.komisyonTutar !== undefined && <div><dt>Komisyon</dt><dd>{para(ty.komisyonTutar)}</dd></div>}
-                            {ty.kargoTutar !== undefined && <div><dt>Kargo ({s.desi} desi)</dt><dd>{para(ty.kargoTutar)}</dd></div>}
+                            {ty.kargoTutar !== undefined && <div><dt>Kargo {kargoFirmaAdi(tyKargoFirmasi)} ({sayiYazi(s.desi)} desi)</dt><dd>{para(ty.kargoTutar)}</dd></div>}
                             <div><dt>Zararsız en düşük</dt><dd>{para(ty.basaBas)}</dd></div>
                             <div><dt>Hedef kâr fiyatı</dt><dd>{para(ty.hedef)}</dd></div>
                             {ty.kanaldakiKar !== undefined && <div><dt>Trendyol’daki {tlYaz(ty.kanalFiyat!)} ile kâr</dt><dd class:list={{ 'y-yazi-kirmizi': ty.kanaldakiKar < 0 }}>{para(ty.kanaldakiKar)}</dd></div>}
@@ -914,7 +926,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                           </div>
                           {hb.hesap && <details class="y-aciklama"><summary>Ayrıntı</summary><dl class="fkm-ayrinti">
                             <div><dt>Komisyon</dt><dd>{para(hb.hesap.kalemler[0]!.net + hb.hesap.kalemler[0]!.kdv)}</dd></div>
-                            {!hb.hesap.kargoBulunamadi && <div><dt>Kargo ({s.desi} desi)</dt><dd>{para(hb.hesap.kalemler[1]!.net + hb.hesap.kalemler[1]!.kdv)}</dd></div>}
+                            {!hb.hesap.kargoBulunamadi && <div><dt>Kargo {kargoFirmaAdi(hbKargoFirmasi)} ({sayiYazi(s.desi)} desi)</dt><dd>{para(hb.hesap.kalemler[1]!.net + hb.hesap.kalemler[1]!.kdv)}</dd></div>}
                             <div><dt>Zararsız en düşük</dt><dd>{para(hb.basaBas)}</dd></div>
                             <div><dt>Hedef kâr fiyatı</dt><dd>{para(hb.hedef)}</dd></div>
                             {hb.kanalFiyat && <div><dt>Hepsiburada’da şu an</dt><dd>{tlYaz(hb.kanalFiyat)}{hb.kanalFiyatTarih ? ` · ${saatYaz(hb.kanalFiyatTarih)}` : ''}</dd></div>}
@@ -971,6 +983,8 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   for (const satir of document.querySelectorAll<HTMLTableRowElement>('[data-fkm-satir]')) {
     const kdv = Number(satir.dataset.kdv || '20');
     const kargoNet = Number(satir.dataset.kargoNet || '0');
+    const tyKargoNet = Number(satir.dataset.tyKargoNet || satir.dataset.kargoNet || '0');
+    const hbKargoNet = Number(satir.dataset.hbKargoNet || satir.dataset.kargoNet || '0');
     const ucretsizEsik = Number(satir.dataset.ucretsizEsik || '0');
     const webKargo = Number(satir.dataset.webKargo || '0');
     const tyOran = satir.dataset.tyOran ? Number(satir.dataset.tyOran) : undefined;
@@ -1023,10 +1037,10 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
           const satisNet = Math.round(f * 100 / (100 + kdv));
           const komToplam = Math.round(f * tyOran / 10_000);
           const komNet = Math.round(komToplam * 100 / 120);
-          const kargoKdv = Math.round(kargoNet * 0.2);
+          const kargoKdv = Math.round(tyKargoNet * 0.2);
           const stopaj = Math.round(satisNet * 0.01);
-          const yatan = f - komToplam - kargoNet - kargoKdv - stopaj;
-          const kar = maliyet !== undefined ? satisNet - komNet - kargoNet - maliyet : undefined;
+          const yatan = f - komToplam - tyKargoNet - kargoKdv - stopaj;
+          const kar = maliyet !== undefined ? satisNet - komNet - tyKargoNet - maliyet : undefined;
           const marj = kar !== undefined && satisNet > 0 ? Math.round((kar / satisNet) * 100) : undefined;
           tyOzet.innerHTML = (kar !== undefined ? `<span class="${kar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}">Kâr <strong>${para(kar)}</strong>${marj !== undefined ? ` (${yuzdeYaz(marj)})` : ''}</span>` : '') +
             `<small class="fkm-kesinti">Yatan ${para(yatan)}</small>`;
@@ -1041,7 +1055,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
           const oranBp = Math.round(oranYuzde * 100);
           const satisNet = Math.round(f * 100 / (100 + kdv));
           const komNet = Math.round(f * oranBp / 10_000);
-          const kesintiNet = komNet + kargoNet + hbIslem + hbHizmet;
+          const kesintiNet = komNet + hbKargoNet + hbIslem + hbHizmet;
           const kesintiKdv = Math.round(kesintiNet * 0.2);
           const stopaj = Math.round(satisNet * hbStopaj / 10_000);
           const yatan = f - kesintiNet - kesintiKdv - stopaj;

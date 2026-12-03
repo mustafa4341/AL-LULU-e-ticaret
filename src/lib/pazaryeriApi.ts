@@ -293,6 +293,9 @@ function hbAcikSatir(satir: Ham, durum: string): Ham {
     // İndirimi kimin karşıladığı ve satış anı oranları (QA02-007): hbDiscount = Hepsiburada, merchantDiscount = satıcı bütçesi
     hbDiscount: alan(satir, 'hbDiscount'), merchantDiscount: alan(satir, 'merchantDiscount'),
     commission: alan(satir, 'commission'), commissionRate: alan(satir, 'commissionRate'), vatRate: alan(satir, 'vatRate'),
+    // Sipariş detayında (03.12.2026 canlıda görüldü): deci = ürünün HB'deki birim desisi, hasInvoice = satıcı faturayı HB'ye yükledi.
+    // HB fatura dosyasının bağlantısını vermiyor; yalnız yüklü olduğunu söylüyor.
+    deci: alan(satir, 'deci'), hasInvoice: alan(satir, 'hasInvoice'),
     // Fatura kesmek için alıcı bilgisi (alan adları ilk gerçek bağlantıda doğrulanacak)
     invoice: alan(satir, 'invoice'), invoiceAddress: alan(satir, 'invoiceAddress') ?? alan(satir, 'billingAddress'),
     customer: alan(satir, 'customer'),

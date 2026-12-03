@@ -177,3 +177,46 @@ export async function trendyolFaturalariniAl(secenek: { enFazlaSorgu?: number; s
   }
   return sonuc;
 }
+
+/**
+ * Hepsiburada'ya (satıcı panelinden) yüklenmiş faturaları Fatura merkezine işler (03.12.2026, mağaza sahibinin isteği:
+ * "Hepsiburada'ya faturalar girilmiş fakat API ile çekilmiyor").
+ * HB sipariş servisi faturanın YÜKLÜ olduğunu (`hasInvoice: true`) bildiriyor ama dosyanın bağlantısını vermiyor (canlıda denendi).
+ * Bu yüzden kayıt "Hepsiburada'da yüklü" olarak açılır, sipariş "Faturası kesilecek" listesinden düşer; numara "HB-<paket no>"
+ * yazılır ve panelden gerçek GİB numarasıyla değiştirilebilir, PDF muhasebe arşivi için elle eklenebilir.
+ * Ağ isteği yapmaz: bilgi sipariş eşitlemesiyle gelir.
+ */
+export async function hepsiburadaFaturalariniIsaretle(secenek: { siparisNo?: string } = {}): Promise<KanalFaturaSonucu> {
+  const sonuc: KanalFaturaSonucu = { alinan: [], kontrolEdilen: 0, hatalar: [], dosyasiTamamlanan: [] };
+  const [finans, web, py, ayar] = await Promise.all([finansOku(), siparisleriOku(), pazaryeriSiparisleriOku(), envanterAyarlariOku().catch(() => undefined)]);
+  const adaylar = faturaAdaylari(finans, web, py, ayar)
+    .filter((a) => a.kanal === 'hepsiburada' && !a.fatura && a.py?.kanalFaturaYuklu && (!secenek.siparisNo || a.siparisNo === secenek.siparisNo));
+  const kullanilan = new Set(finans.faturalar.filter((x) => !x.iptal).map((x) => x.no.toUpperCase()));
+  for (const a of adaylar) {
+    sonuc.kontrolEdilen++;
+    const temel = ('HB-' + (a.paketNo ?? a.siparisNo)).replace(/[^A-Z0-9./-]/gi, '').slice(0, 36).toUpperCase();
+    let no = temel;
+    for (let i = 2; kullanilan.has(no); i++) no = `${temel}-${i}`.slice(0, 40);
+    try {
+      const { kayit } = await faturaKaydet({
+        kanal: 'hepsiburada', kayit: a.kayit, siparisNo: a.siparisNo, no,
+        tarih: finansGunu(Date.parse(a.py!.kanalFaturaYuklu ?? '') || Date.now()),
+        alici: (a.alici.firma || a.alici.ad || 'Hepsiburada müşterisi').slice(0, 200),
+        matrah: a.toplam.matrah, kdv: a.toplam.kdv, toplam: a.toplam.genel,
+      });
+      await faturaGuncelle(kayit.id, (x) => {
+        x.kanalDeneme = new Date().toISOString();
+        x.iletim = {
+          durum: 'gonderildi', tarih: new Date().toISOString(),
+          mesaj: 'Hepsiburada satıcı panelinde yüklü olduğu doğrulandı (HB dosya bağlantısını vermiyor). Gerçek fatura numarasını yazabilir, muhasebe arşivi için PDF’i ekleyebilirsiniz.',
+        };
+      });
+      kullanilan.add(no);
+      sonuc.alinan.push({ siparisNo: a.siparisNo, no, dosya: false });
+    } catch (e) {
+      const m = e instanceof Error ? e.message : '';
+      if (!/zaten kayıtlı/i.test(m)) sonuc.hatalar.push(`${a.siparisNo}: ${m.slice(0, 160) || 'fatura kaydedilemedi'}`);
+    }
+  }
+  return sonuc;
+}

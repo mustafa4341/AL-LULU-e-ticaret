@@ -194,6 +194,8 @@ export interface GelenSiparis {
   fatura?: FaturaAlicisi;
   /** Kanalda pakete yüklenmiş faturanın bağlantısı (Trendyol invoiceLink: satıcı panelinden ya da API ile yüklenen) */
   faturaLink?: string;
+  /** Kanal faturanın yüklü olduğunu bildiriyor ama bağlantı vermiyor (Hepsiburada hasInvoice) */
+  faturaYuklu?: boolean;
 }
 
 /** Faturadaki alıcı: bireyselde ad + TCKN (yoksa 11111111111), kurumsalda unvan + vergi dairesi/no */
@@ -309,6 +311,8 @@ export const PazaryeriSiparisSema = z.object({
    * site bunu görünce faturayı kendi Fatura merkezine alır (bkz. lib/faturaKanaldan.ts).
    */
   kanalFatura: z.object({ link: z.string().max(1000), tarih: z.string() }).optional(),
+  /** Kanalın "fatura yüklü" dediği ilk an (Hepsiburada hasInvoice; bağlantı vermez). Fatura merkezi buna göre kayıt açar. */
+  kanalFaturaYuklu: z.string().optional(),
   /** Veritabanı sürümü (çakışma denetimi); kayıtta saklanmaz, okurken eklenir */
   surum: z.number().int().min(0).default(0),
 });
@@ -809,6 +813,12 @@ export function trendyolPaketi(p: Ham): GelenSiparis | undefined {
     });
   }
   if (!kalemler.length) return undefined;
+  // Paketin kargo desisi (Trendyol pakette "cargoDeci" verirse): tek ürünlü pakette birim desiye çevrilip kâra yazılır.
+  // Alan gelmezse hiçbir şey değişmez (panelde girilen desi kullanılır).
+  const paketDesi = sayi(p.cargoDeci);
+  if (paketDesi !== undefined && paketDesi > 0 && paketDesi <= 4500 && kalemler.length === 1) {
+    kalemler[0]!.desi = Math.round((paketDesi / kalemler[0]!.adet) * 100) / 100;
+  }
   const sonKargo = sayi(p.agreedDeliveryDate);
   const asilPaketler = Array.isArray(p.originPackageIds)
     ? p.originPackageIds.map((x) => yazi(x)).filter((x): x is string => !!x) : undefined;
@@ -915,6 +925,9 @@ export function hepsiburadaSatirlari(satirlar: Ham[]): GelenSiparis[] {
     const komisyonTutari = paraKurus(nesne(l.commission).amount, typeof l.commission === 'object' ? nesne(l.commission).value : undefined);
     const hamKdv = sayi(l.vatRate);
     const kdvOrani = hamKdv !== undefined && [0, 1, 10, 20].includes(Math.round(hamKdv)) ? Math.round(hamKdv) : undefined;
+    // HB'nin bu ürün için kullandığı birim desi (kargo ücreti buna göre kesilir); panelde elle girilen desiden önce gelir
+    const hbDesi = sayi(l.deci);
+    if (l.hasInvoice === true || l.hasInvoice === 'true') g.faturaYuklu = true;
     g.kalemler.push({
       stokKodu: yazi(l.merchantSKU, l.merchantSku), barkod: yazi(l.productBarcode, l.ean),
       satirId: yazi(l.lineItemId, l.id),
@@ -925,6 +938,7 @@ export function hepsiburadaSatirlari(satirlar: Ham[]): GelenSiparis[] {
       ...(komisyonBp !== undefined ? { komisyonBp } : {}),
       ...(komisyonTutari !== undefined && komisyonTutari > 0 ? { komisyonTutari } : {}),
       ...(kdvOrani !== undefined ? { kdvOrani } : {}),
+      ...(hbDesi !== undefined && hbDesi > 0 && hbDesi <= 4500 ? { desi: hbDesi } : {}),
     });
   }
   for (const siparis of gruplar.values()) {
@@ -1227,6 +1241,7 @@ export function birlestir(
       kanalFatura: g.faturaLink
         ? { link: g.faturaLink, tarih: eski?.kanalFatura?.link === g.faturaLink ? eski.kanalFatura.tarih : simdi }
         : eski?.kanalFatura,
+      kanalFaturaYuklu: g.faturaYuklu ? (eski?.kanalFaturaYuklu ?? simdi) : eski?.kanalFaturaYuklu,
     });
     if (!eski || eski.durum !== durum) {
       // Tanınmayan durumda kanalın ham durum adı geçmişe yazılır: eşleme tablosu buna göre genişletilir.
