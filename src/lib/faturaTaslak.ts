@@ -12,60 +12,56 @@
 import { createHash } from 'node:crypto';
 import type { FaturaTaslakKaydi, TaslakDuzeltme, TaslakIcerik } from './finans';
 import type { FaturaAdayi } from './faturaMerkezi';
+import { tasiyiciDurumu } from './tasiyici';
+import { tcknGecerli, vknGecerli } from './kimlikNo';
 
 /** Bireysel alıcının TCKN'si bilinmiyorsa e-Arşiv'de kullanılan genel numara (nihai tüketici) */
 export const GENEL_TCKN = '11111111111';
 
 export type KontrolSeviyesi = 'engel' | 'uyari' | 'bilgi';
 export type TaslakKontrol = { kod: string; seviye: KontrolSeviyesi; mesaj: string };
-export type TaslakDurumu = 'eksik' | 'inceleme' | 'degisti' | 'onayli' | 'iletilecek' | 'hata' | 'tamam';
+export type TaslakDurumu = 'eksik' | 'inceleme' | 'degisti' | 'onayli' | 'gib' | 'iletilecek' | 'hata' | 'tamam';
 
 /** Durum adı, rozet rengi ve sıradaki iş (ekranda yalnız bu tek iş gösterilir) */
 export const TASLAK_DURUMLARI: Record<TaslakDurumu, { ad: string; ton: 'kirmizi' | 'turuncu' | 'mavi' | 'yesil' | 'gri'; is: string }> = {
   eksik: { ad: 'Eksik bilgi', ton: 'kirmizi', is: 'Eksik bilgiyi tamamlayın' },
   inceleme: { ad: 'Taslak hazır', ton: 'turuncu', is: 'İnceleyip onaylayın' },
   degisti: { ad: 'Onaydan sonra değişti', ton: 'turuncu', is: 'Yeniden inceleyip onaylayın' },
-  onayli: { ad: 'Onaylandı', ton: 'mavi', is: 'GİB’de kesip numarasını kaydedin' },
+  onayli: { ad: 'Onaylandı', ton: 'mavi', is: 'GİB’e aktarın' },
+  gib: { ad: 'GİB’de imza bekliyor', ton: 'mavi', is: 'GİB portalında imzalayıp numarayı kaydedin' },
   iletilecek: { ad: 'İletim bekliyor', ton: 'turuncu', is: 'Faturayı müşteriye / kanala iletin' },
   hata: { ad: 'İletim hatası', ton: 'kirmizi', is: 'İletimi yeniden deneyin' },
   tamam: { ad: 'Tamamlandı', ton: 'yesil', is: '' },
 };
 
-/** Onay formundaki dört kontrol kutusu (görseldeki sırayla) */
+/**
+ * Onay: makinenin doğrulayabildiği her şey (mükerrer fatura, tutar, KDV kaynağı, alıcı alanları, taşıyıcı, tarihler) otomatik
+ * kontrol edilir ve ekranda ✓ olarak gösterilir. Kullanıcıdan yalnız tek bir açık son onay istenir; turuncu uyarı varsa
+ * onları okuduğunu ayrıca işaretler. (Eskiden her siparişte dört kutu vardı; çoğu makinenin zaten bildiği şeylerdi.)
+ */
 export const ONAY_KUTULARI = [
-  ['alici', 'Alıcı ve fatura adresi doğru'],
-  ['urunler', 'Ürünler ve adetler doğru'],
-  ['tutar', 'KDV ve toplam tutar doğru'],
-  ['mukerrer', 'Bu sipariş için daha önce fatura düzenlenmedi'],
+  ['incelendi', 'Taslağı inceledim: alıcı, ürünler, tutar ve kargo bilgileri doğru'],
+  ['uyarilar', 'Turuncu uyarıları okudum ve kabul ediyorum'],
 ] as const;
+/** Bu taslakta işaretlenmesi gereken kutular */
+export const gerekliKutular = (k: TaslakKontrol[]) => ONAY_KUTULARI.filter(([kod]) => kod === 'incelendi' || k.some((x) => x.seviye === 'uyari')).map(([kod]) => kod);
+
+/** Otomatik doğrulama grupları (ekranda ✓ / ✗): hangi kontrol kodları hangi gruba girer */
+const GRUP_KODLARI: [string, string[]][] = [
+  ['Mükerrer fatura yok', ['mukerrer']],
+  ['Alıcı ve fatura adresi tam', ['alici-ad', 'fatura-adresi', 'vkn-yok', 'vkn-bicim', 'vd-yok', 'tckn-gecersiz']],
+  ['Tutar siparişle tutarlı', ['tutar-farki', 'satir-yok', 'kanal-indirimi-teyit']],
+  ['KDV oranları doğrulandı', ['kdv-yok', 'kdv-celiski']],
+  ['Ödeme, taşıyıcı ve gönderim bilgisi tam', ['odeme-tarihi', 'tasiyici-yok', 'tasiyici-taninmadi', 'tasiyici-eksik', 'tasiyici-dogrulanmadi', 'gonderim-yok']],
+];
+export function otomatikKontroller(a: Pick<FaturaAdayi, 'fatura' | 'taslak'>): { ad: string; tamam: boolean }[] {
+  const engeller = new Set(a.taslak.kontroller.filter((k) => k.seviye === 'engel').map((k) => k.kod));
+  return GRUP_KODLARI.map(([ad, kodlar]) => ({ ad, tamam: ad === 'Mükerrer fatura yok' ? !a.fatura : !kodlar.some((k) => engeller.has(k)) }));
+}
 
 const rakam = (s?: string) => (s ?? '').replace(/\s+/g, '');
 
-/** T.C. kimlik numarası kontrol haneleri */
-export function tcknGecerli(t?: string): boolean {
-  const s = rakam(t);
-  if (!/^[1-9]\d{10}$/.test(s)) return false;
-  const d = [...s].map(Number);
-  const tek = d[0]! + d[2]! + d[4]! + d[6]! + d[8]!;
-  const cift = d[1]! + d[3]! + d[5]! + d[7]!;
-  if ((((tek * 7 - cift) % 10) + 10) % 10 !== d[9]) return false;
-  return d.slice(0, 10).reduce((a, b) => a + b, 0) % 10 === d[10];
-}
-
-/** Vergi kimlik numarası (10 hane) kontrol hanesi */
-export function vknGecerli(v?: string): boolean {
-  const s = rakam(v);
-  if (!/^\d{10}$/.test(s)) return false;
-  const d = [...s].map(Number);
-  let toplam = 0;
-  for (let i = 0; i < 9; i++) {
-    const t = (d[i]! + 9 - i) % 10;
-    let x = (t * 2 ** (9 - i)) % 9;
-    if (t !== 0 && x === 0) x = 9;
-    toplam += x;
-  }
-  return (10 - (toplam % 10)) % 10 === d[9];
-}
+export { tcknGecerli, vknGecerli };
 
 /** Kanalın maskelediği ("12*******90") ya da bozuk numara: bilinmiyor sayılır, uydurulmaz */
 const maskeli = (t?: string) => !!t && /[^0-9\s]/.test(t);
@@ -97,7 +93,7 @@ export function duzeltmeUygula(alici: Alici, d: TaslakDuzeltme = {}): Alici {
 }
 
 /** Onaylanacak / GİB'e aktarılacak içerik. Alan sırası sabittir (özet bu sırayla hesaplanır). */
-export function taslakIcerigi(a: Pick<FaturaAdayi, 'kanal' | 'siparisNo' | 'paketNo' | 'alici' | 'satirlar' | 'toplam' | 'aciklama'>): TaslakIcerik {
+export function taslakIcerigi(a: Pick<FaturaAdayi, 'kanal' | 'siparisNo' | 'paketNo' | 'alici' | 'satirlar' | 'toplam' | 'aciklama'> & Partial<Pick<FaturaAdayi, 'internet'>>): TaslakIcerik {
   const al = a.alici;
   const alici: TaslakIcerik['alici'] = { tip: al.tip, ad: al.ad.trim(), adres: al.adres.trim() };
   if (al.tip === 'bireysel') alici.tckn = al.tckn || GENEL_TCKN;
@@ -113,11 +109,22 @@ export function taslakIcerigi(a: Pick<FaturaAdayi, 'kanal' | 'siparisNo' | 'pake
     aciklama: a.aciklama,
   };
   if (a.paketNo) icerik.paketNo = a.paketNo;
+  if (a.internet) {
+    const i = a.internet;
+    const gonderim = i.gonderimGercek ?? i.gonderimPlanli;
+    icerik.internet = {
+      webAdresi: i.webAdresi, odemeSekli: i.odemeSekli,
+      ...(i.odemeTarihi ? { odemeTarihi: i.odemeTarihi } : {}),
+      ...(i.tasiyici ? { tasiyiciUnvan: i.tasiyici.unvan, tasiyiciVkn: i.tasiyici.vkn } : {}),
+      ...(gonderim ? { gonderimTarihi: gonderim, gonderimTuru: i.gonderimGercek ? 'gercek' as const : 'planli' as const } : {}),
+    };
+  }
   return icerik;
 }
 
 export const icerikOzeti = (i: TaslakIcerik): string => createHash('sha256').update(JSON.stringify(i), 'utf8').digest('hex');
 
+const gunYaz = (g: string) => g.split('-').reverse().join('.');
 const tl = (kurus: number) => (kurus / 100).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' TL';
 const KANAL_ADI = { web: 'Web sitesi', trendyol: 'Trendyol', hepsiburada: 'Hepsiburada' } as const;
 const SATIS = new Set(['yeni', 'hazirlaniyor', 'kargoda', 'teslim-edildi', 'bilinmiyor']);
@@ -130,6 +137,8 @@ export type KontrolBaglami = {
   /** Satırlara yazılamayan fark (web: satır toplamı − sipariş toplamı) */
   webFarki?: number;
   simdi?: number;
+  /** Kullanıcının kanal panelinden teyit ettiği faturalanacak tutar (kuruş) */
+  kanalTutarTeyidi?: number;
 };
 
 /**
@@ -182,7 +191,8 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
     if (satInd > 0) ekle('bilgi', 'satici-indirimi', `Sizin indiriminiz (${tl(satInd)}) satır tutarlarından düşüldü.`);
     if (kanalInd > 0) {
       if (a.kanal === 'trendyol') ekle('bilgi', 'kanal-indirimi', `Trendyol’un karşıladığı ${tl(kanalInd)} indirim düşülmüş tutar faturalanır (Trendyol: paket tutarı = faturalanacak tutar). Bu indirimi Trendyol size hakedişte öder.`);
-      else ekle('uyari', 'kanal-indirimi', `Hepsiburada’nın karşıladığı ${tl(kanalInd)} indirim var. Taslak müşterinin ödediği tutarla hazırlandı; Hepsiburada panelindeki faturalanacak tutarla karşılaştırın.`);
+      else if (b.kanalTutarTeyidi === a.toplam.genel) ekle('bilgi', 'kanal-indirimi', `Hepsiburada’nın karşıladığı ${tl(kanalInd)} indirim var; faturalanacak tutarın (${tl(a.toplam.genel)}) Hepsiburada panelindekiyle aynı olduğunu teyit ettiniz.`);
+      else ekle('engel', 'kanal-indirimi-teyit', `Hepsiburada’nın karşıladığı ${tl(kanalInd)} indirim var. Bu indirimin faturaya nasıl yansıyacağı Hepsiburada belgelerinde doğrulanamadı: Hepsiburada satıcı panelindeki “faturalanacak tutar”ı ${tl(a.toplam.genel)} ile karşılaştırıp “Alıcıyı düzelt” bölümünden teyit edin.`);
     }
     if ((b.paketSayisi ?? 1) > 1) ekle('bilgi', 'bolunmus-paket', `Bu sipariş ${b.paketSayisi} pakete bölünmüş. Bu taslak yalnız bu paketin kalemlerini içerir; her paket ayrı faturalanır.`);
   }
@@ -192,9 +202,38 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
     if (a.web.kalemler.some((x) => (x.iadeAdet ?? 0) > 0)) ekle('uyari', 'kismi-iade', 'Bu siparişte kısmi iade var; taslak satılan tüm adetleri içerir. İade fatura kesilmeden önce olduysa adetleri muhasebecinizle teyit edin.');
   }
 
-  // KDV oranı: sipariş anındaki orandan ya da kanal ilanından gelmediyse %20 varsayılır
-  const varsayilan = a.satirlar.filter((s) => s.kdvKaynak === 'varsayilan');
-  if (varsayilan.length) ekle('uyari', 'kdv-varsayilan', `${varsayilan.map((s) => s.ad).join(', ')} için KDV oranı kayıtlı değil; %20 varsayıldı. Doğruysa onaylayın.`);
+  // KDV: oran yoksa ya da kaynaklar çelişiyorsa onay verilmez (yanlış oran vergi tutarını değiştirir: 2.700 TL'de %10 ile %20 arası 204,55 TL)
+  const kdvsiz = a.satirlar.filter((s) => s.kdvKaynak === 'varsayilan');
+  if (kdvsiz.length) ekle('engel', 'kdv-yok', `${kdvsiz.map((s) => s.ad).join(', ')} için KDV oranı hiçbir kayıtta yok (ekrandaki %20 geçicidir). “Alıcıyı düzelt” bölümünden doğru oranı seçin ya da ürünün kanal kaydına KDV girin.`);
+  for (const s of a.satirlar.filter((x) => x.kdvCeliski && x.kdvKaynak === 'kayit')) ekle('engel', 'kdv-celiski', `${s.ad}: KDV kayıtları çelişiyor (${s.kdvCeliski}). Doğru oranı “Alıcıyı düzelt” bölümünden seçin.`);
+  const elle = a.satirlar.filter((s) => s.kdvKaynak === 'elle');
+  if (elle.length) ekle('bilgi', 'kdv-elle', `${elle.map((s) => `${s.ad} %${s.kdvOrani}`).join(', ')}: KDV oranı taslakta elle doğrulandı.`);
+
+  // Kurumsal alıcı: e-Fatura / e-Arşiv ayrımı (iki taraf da e-Fatura kayıtlı kullanıcıysa e-Fatura zorunludur)
+  if (al.tip === 'kurumsal' && !a.fatura) ekle('uyari', 'efatura', 'Kurumsal alıcı: işletmeniz ve alıcı e-Fatura kayıtlı kullanıcıysa e-Arşiv değil e-Fatura düzenlenmelidir. Alıcının durumu buradan otomatik doğrulanamıyor; GİB portalı VKN girildiğinde bildirir.');
+
+  // İnternet satışı bilgileri (509 Sıra No'lu VUK GT): ödeme tarihi, taşıyıcı unvan/VKN, gönderim tarihi
+  const i = a.internet;
+  if (i && !a.fatura) {
+    if (!i.odemeTarihi) ekle('engel', 'odeme-tarihi', 'Ödeme tarihi siparişte bulunamadı.');
+    if (!i.tasiyici) {
+      if (i.kargoAdi) ekle('engel', 'tasiyici-taninmadi', `Siparişteki kargo firması (“${i.kargoAdi}”) Kargo firmaları tablosunda yok. Tabloya unvan ve VKN’siyle ekleyin; başka bir firma varsayılmaz.`);
+      else ekle('engel', 'tasiyici-yok', 'Kargo firması henüz belli değil. Kanal kargo firmasını bildirince ya da “Alıcıyı düzelt” bölümünden taşıyıcı seçince tamamlanır.');
+    } else {
+      const td = tasiyiciDurumu(i.tasiyici);
+      if (td === 'eksik') ekle('engel', 'tasiyici-eksik', `${i.tasiyici.ad}: ticari unvan ve VKN Kargo firmaları tablosunda eksik.`);
+      else if (td === 'vkn-hatali') ekle('engel', 'tasiyici-eksik', `${i.tasiyici.ad}: kayıtlı VKN’nin kontrol hanesi tutmuyor.`);
+      else if (td === 'dogrulanmadi') ekle('engel', 'tasiyici-dogrulanmadi', `${i.tasiyici.ad} unvan/VKN bilgisi kargo faturasıyla doğrulanmadı. Kargo firmaları tablosunda bir kargo faturanızla karşılaştırıp “Doğruladım” deyin.`);
+      if (i.tasiyiciElle && i.kargoAdi) ekle('bilgi', 'tasiyici-elle', `Taşıyıcı elle seçildi (siparişte “${i.kargoAdi}” yazıyor).`);
+    }
+    if (i.gonderimGercek) {
+      if (i.gonderimPlanli && i.gonderimPlanli !== i.gonderimGercek) ekle('bilgi', 'gonderim-gercek', `Gerçek gönderim tarihi (${gunYaz(i.gonderimGercek)}) planlanandan (${gunYaz(i.gonderimPlanli)}) farklı; faturaya gerçek tarih yazılır.`);
+    } else if (i.gonderimPlanli) {
+      ekle('uyari', 'gonderim-planli', `Henüz kargoya verilmedi; faturaya planlanan sevk günü (${gunYaz(i.gonderimPlanli)}) yazılır. Kargo bu gün verilmezse faturayı kesmeden önce düzeltin.`);
+    } else {
+      ekle('engel', 'gonderim-yok', 'Gönderim tarihi yok. Kargoya verildiyse sipariş durumunu güncelleyin; vermeden kesecekseniz planlanan sevk gününü girin (gerçek tarih uydurulmaz).');
+    }
+  }
 
   // Süre: genel kural teslimden itibaren en geç 7 gün. Teslim tarihi her kanalda bilinmediği için sipariş tarihinden uyarılır.
   if (!a.fatura) {
@@ -210,7 +249,10 @@ export const engelVar = (k: TaslakKontrol[]) => k.some((x) => x.seviye === 'enge
 export function taslakDurumu(a: Pick<FaturaAdayi, 'fatura'>, kontroller: TaslakKontrol[], kayit: FaturaTaslakKaydi | undefined, ozet: string): TaslakDurumu {
   if (a.fatura) return a.fatura.iletim.durum === 'hata' ? 'hata' : a.fatura.iletim.durum === 'bekliyor' ? 'iletilecek' : 'tamam';
   if (engelVar(kontroller)) return 'eksik';
-  if (kayit?.onay) return kayit.onay.ozet === ozet ? 'onayli' : 'degisti';
+  if (kayit?.onay) {
+    if (kayit.onay.ozet !== ozet) return 'degisti';
+    return kayit.gib && kayit.gib.ozet === ozet ? 'gib' : 'onayli';
+  }
   return 'inceleme';
 }
 
@@ -223,46 +265,96 @@ export function onayDenetimi(a: FaturaAdayi, formOzet: string, isaretler: string
   const t = a.taslak;
   if (engelVar(t.kontroller)) return 'Önce eksik/hatalı bilgileri tamamlayın: ' + t.kontroller.filter((x) => x.seviye === 'engel').map((x) => x.mesaj).join(' ');
   if (formOzet !== t.ozet) return 'Taslak siz incelerken değişti (sipariş güncellendi ya da başka bir sekmede düzeltildi). Yeni hâlini inceleyip tekrar onaylayın.';
-  const eksik = ONAY_KUTULARI.filter(([kod]) => !isaretler.includes(kod));
-  if (eksik.length) return 'Onay için dört kontrolü de işaretleyin: ' + eksik.map(([, ad]) => ad).join(', ') + '.';
+  const eksik = gerekliKutular(t.kontroller).filter((kod) => !isaretler.includes(kod));
+  if (eksik.length) return 'Onay için işaretleyin: ' + ONAY_KUTULARI.filter(([kod]) => eksik.includes(kod)).map(([, ad]) => ad).join(', ') + '.';
   return undefined;
 }
 
 export const DUZELTME_ALANLARI = {
   tip: 'Fatura türü', ad: 'Alıcı ad soyad', tckn: 'TC kimlik no', firma: 'Firma unvanı', vergiDairesi: 'Vergi dairesi',
   vergiNo: 'Vergi no', adres: 'Fatura adresi', il: 'İl', ilce: 'İlçe',
-} as const satisfies Record<keyof TaslakDuzeltme, string>;
+} as const satisfies Record<AliciAlani, string>;
+export type AliciAlani = 'tip' | 'ad' | 'tckn' | 'firma' | 'vergiDairesi' | 'vergiNo' | 'adres' | 'il' | 'ilce';
 
 /**
  * Düzeltme formunu okur ve doğrular. Yalnız etkin alıcıdan farklı olan alanlar döner (eski → yeni izi için).
  * TCKN/VKN biçimi burada reddedilir; kontrol hanesi uyarıları taslak kontrollerinde görünür.
  */
-export function duzeltmeOku(form: (ad: string) => string | undefined, mevcut: Alici): { duzeltme: TaslakDuzeltme; degisenler: { alan: keyof TaslakDuzeltme; eski: string; yeni: string }[] } {
+export function duzeltmeOku(form: (ad: string) => string | undefined, mevcut: Alici): { duzeltme: TaslakDuzeltme; degisenler: { alan: AliciAlani; eski: string; yeni: string }[] } {
   const al = (ad: string, en: number) => form(ad)?.replace(/\s+/g, ' ').trim().slice(0, en);
   const tipHam = form('tip');
   const tip = tipHam === 'kurumsal' || tipHam === 'bireysel' ? tipHam : mevcut.tip;
-  const tcknHam = rakam(form('tckn'));
-  const vnoHam = rakam(form('vergiNo'));
+  const tcknHam = form('tckn') === undefined ? undefined : rakam(form('tckn'));
+  const vnoHam = form('vergiNo') === undefined ? undefined : rakam(form('vergiNo'));
   if (tcknHam && tcknHam !== GENEL_TCKN && !/^\d{11}$/.test(tcknHam)) throw new Error('TC kimlik numarası 11 haneli olmalı (bilinmiyorsa boş bırakın).');
   if (vnoHam && !/^\d{10,11}$/.test(vnoHam)) throw new Error('Vergi numarası 10 ya da 11 haneli olmalı.');
-  const yeni: Required<{ [K in keyof TaslakDuzeltme]: string }> = {
-    tip, ad: al('ad', 200) ?? mevcut.ad, tckn: tcknHam === GENEL_TCKN ? '' : tcknHam,
-    firma: al('firma', 200) ?? mevcut.firma ?? '', vergiDairesi: al('vergiDairesi', 120) ?? mevcut.vergiDairesi ?? '', vergiNo: vnoHam,
+  const yeni: Record<AliciAlani, string> = {
+    tip, ad: al('ad', 200) ?? mevcut.ad, tckn: tcknHam === undefined ? (mevcut.tcknBilinmiyor ? '' : mevcut.tckn ?? '') : tcknHam === GENEL_TCKN ? '' : tcknHam,
+    firma: al('firma', 200) ?? mevcut.firma ?? '', vergiDairesi: al('vergiDairesi', 120) ?? mevcut.vergiDairesi ?? '', vergiNo: vnoHam ?? mevcut.vergiNo ?? '',
     adres: form('adres')?.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ', ').trim().slice(0, 500) ?? mevcut.adres,
     il: al('il', 60) ?? mevcut.il ?? '', ilce: al('ilce', 60) ?? mevcut.ilce ?? '',
   };
-  const eski: Required<{ [K in keyof TaslakDuzeltme]: string }> = {
+  const eski: Record<AliciAlani, string> = {
     tip: mevcut.tip, ad: mevcut.ad, tckn: mevcut.tcknBilinmiyor ? '' : (mevcut.tckn ?? ''),
     firma: mevcut.firma ?? '', vergiDairesi: mevcut.vergiDairesi ?? '', vergiNo: mevcut.vergiNo ?? '',
     adres: mevcut.adres, il: mevcut.il ?? '', ilce: mevcut.ilce ?? '',
   };
   if (tip === 'kurumsal') yeni.tckn = eski.tckn; // kurumsalda TCKN alanı kullanılmaz; izde boş değişiklik oluşmasın
   const duzeltme: TaslakDuzeltme = {};
-  const degisenler: { alan: keyof TaslakDuzeltme; eski: string; yeni: string }[] = [];
-  for (const alan of Object.keys(DUZELTME_ALANLARI) as (keyof TaslakDuzeltme)[]) {
+  const degisenler: { alan: AliciAlani; eski: string; yeni: string }[] = [];
+  for (const alan of Object.keys(DUZELTME_ALANLARI) as AliciAlani[]) {
     if (yeni[alan] === eski[alan]) continue;
     (duzeltme as Record<string, string>)[alan] = yeni[alan];
     degisenler.push({ alan, eski: eski[alan], yeni: yeni[alan] });
   }
   return { duzeltme, degisenler };
 }
+
+const KDV_ORANLARI = ['0', '1', '10', '20'];
+/**
+ * Taslağa özgü diğer düzeltmeler: satır KDV'si (elle doğrulama), planlanan sevk günü, taşıyıcı seçimi ve kanal tutarı teyidi.
+ * Formda bulunmayan alan değişmez; boş değer "temizle" demektir.
+ */
+export function faturaBilgisiOku(form: (ad: string) => string | undefined, a: Pick<FaturaAdayi, 'satirlar' | 'toplam' | 'internet' | 'taslak'>): { duzeltme: TaslakDuzeltme; degisenler: { alan: string; eski: string; yeni: string }[] } {
+  const d = a.taslak.kayit?.duzeltme ?? {};
+  const duzeltme: TaslakDuzeltme = {};
+  const degisenler: { alan: string; eski: string; yeni: string }[] = [];
+  const kdv: Record<string, 0 | 1 | 10 | 20> = {};
+  for (const s of a.satirlar) {
+    if (!s.anahtar || s.kdvKaynak === 'siparis' || s.kdvKaynak === 'sabit') continue;
+    const v = form('kdv:' + s.anahtar);
+    if (!v) continue;
+    if (!KDV_ORANLARI.includes(v)) throw new Error('KDV oranı %0, %1, %10 ya da %20 olmalı.');
+    const oran = Number(v) as 0 | 1 | 10 | 20;
+    if (s.kdvKaynak === 'elle' && s.kdvOrani === oran) continue;
+    kdv[s.anahtar] = oran;
+    degisenler.push({ alan: 'kdv', eski: `${s.ad}: %${s.kdvOrani}${s.kdvKaynak === 'varsayilan' ? ' (geçici)' : ''}`, yeni: `%${oran}` });
+  }
+  if (Object.keys(kdv).length) duzeltme.kdv = kdv;
+  const plan = form('planliGonderim');
+  if (plan !== undefined && plan !== (d.planliGonderim ?? '')) {
+    if (plan && !/^\d{4}-\d{2}-\d{2}$/.test(plan)) throw new Error('Planlanan sevk gününü seçin.');
+    (duzeltme as Record<string, unknown>).planliGonderim = plan;
+    degisenler.push({ alan: 'planliGonderim', eski: d.planliGonderim ?? '', yeni: plan });
+  }
+  const tk = form('tasiyiciKod');
+  if (tk !== undefined && tk !== (d.tasiyiciKod ?? '')) {
+    if (tk && !/^[a-z0-9-]{2,40}$/.test(tk)) throw new Error('Geçersiz kargo firması.');
+    duzeltme.tasiyiciKod = tk;
+    degisenler.push({ alan: 'tasiyiciKod', eski: d.tasiyiciKod ?? '', yeni: tk });
+  }
+  const teyit = form('kanalTutarTeyidi');
+  if (teyit !== undefined && teyit !== '') {
+    if (Number(teyit) !== a.toplam.genel) throw new Error('Teyit edilen tutar taslak toplamıyla aynı değil; sayfayı yenileyin.');
+    if (d.kanalTutarTeyidi !== a.toplam.genel) {
+      duzeltme.kanalTutarTeyidi = a.toplam.genel;
+      degisenler.push({ alan: 'kanalTutarTeyidi', eski: d.kanalTutarTeyidi !== undefined ? String(d.kanalTutarTeyidi / 100) : '', yeni: String(a.toplam.genel / 100) + ' TL' });
+    }
+  }
+  return { duzeltme, degisenler };
+}
+
+/** İzde gösterilen alan adları */
+export const IZ_ALAN_ADLARI: Record<string, string> = {
+  ...DUZELTME_ALANLARI, kdv: 'KDV oranı', planliGonderim: 'Planlanan sevk günü', tasiyiciKod: 'Taşıyıcı (elle)', kanalTutarTeyidi: 'Kanal tutarı teyidi',
+};

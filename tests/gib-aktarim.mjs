@@ -1,0 +1,147 @@
+/**
+ * AL LULU HOME — GİB taslak aktarım eklentisinin çekirdeği (araclar/gib-eklentisi/gib-cekirdek.js), SAHTE bir portal yanıtlayıcıyla.
+ * Gerçek GİB'e bağlanmaz, fatura/taslak oluşturmaz.
+ * Çalıştırma: node tests/gib-aktarim.mjs
+ */
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const kok = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// Eklenti dosyası tarayıcıdaki gibi (modül değil, düz betik) ayrı bir bağlamda çalıştırılır
+const baglamG = vm.createContext({ crypto: globalThis.crypto, URLSearchParams, Intl, Date, JSON, Math, Set, Error, TypeError, Object, Array, String, Number, Promise });
+vm.runInContext(fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/gib-cekirdek.js'), 'utf8'), baglamG);
+const G = baglamG.AlluluGib;
+
+let gecen = 0; let kalan = 0;
+async function test(ad, fn) {
+  try { await fn(); gecen++; console.log(`  PASS  ${ad}`); }
+  catch (e) { kalan++; console.error(`  FAIL  ${ad}\n        → ${e.stack}`); }
+}
+
+/** Sahte portal: taslak listesi bellekte; istekleri kaydeder */
+function portal(o = {}) {
+  const belgeler = [...(o.belgeler ?? [])];
+  const ayrintilar = new Map(Object.entries(o.ayrintilar ?? {}));
+  const istekler = [];
+  const fetch = async (url, init) => {
+    const p = new URLSearchParams(init.body);
+    const jp = JSON.parse(p.get('jp'));
+    istekler.push({ url, cmd: p.get('cmd'), pageName: p.get('pageName'), token: p.get('token'), callid: p.get('callid'), jp });
+    const yanit = (data) => ({ text: async () => JSON.stringify({ data }) });
+    if (o.oturumDustu) return { text: async () => '<html>Giriş</html>' };
+    switch (p.get('cmd')) {
+      case 'EARSIV_PORTAL_TASLAKLARI_GETIR': return yanit(belgeler);
+      case 'EARSIV_PORTAL_FATURA_GETIR': return yanit(ayrintilar.get(jp.ettn) ?? {});
+      case 'EARSIV_PORTAL_FATURA_OLUSTUR': {
+        if (o.olusturHata) return { text: async () => JSON.stringify({ error: '1', messages: [{ type: '4', text: o.olusturHata }] }) };
+        if (o.agKoptu) throw new TypeError('Failed to fetch');
+        const adet = o.yeniTaslakSayisi ?? 1;
+        for (let i = 0; i < adet; i++) {
+          const ettn = `aaaaaaaa-0000-4000-8000-00000000000${belgeler.length}`;
+          belgeler.push({ ettn, belgeNumarasi: `GIB202600000000${belgeler.length}`, aliciVknTckn: o.farkliAlici ? '99999999999' : jp.vknTckn, onayDurumu: 'Onaylanmadı' });
+          ayrintilar.set(ettn, { siparisNumarasi: jp.siparisNumarasi, not: jp.not });
+        }
+        return yanit('Faturanız başarıyla oluşturulmuştur. Düzenlenen Belgeler menüsünden faturanıza ulaşabilirsiniz.');
+      }
+      default: return yanit(null);
+    }
+  };
+  return { fetch, istekler, belgeler };
+}
+
+const paket = (o = {}) => ({
+  surum: 1, kaynak: 'alluluhome', anahtar: 'trendyol:trendyol-900', ozet: 'x'.repeat(64), kanal: 'trendyol', siparisNo: '11861062951',
+  vknTckn: '11111111111', toplam: 1429900, olusturma: '2026-12-03T10:00:00Z',
+  fatura: { faturaUuid: '', belgeNumarasi: '', faturaTarihi: '', saat: '', vknTckn: '11111111111', siparisNumarasi: '11861062951', not: 'Bu satış internet üzerinden yapılmıştır. Trendyol sipariş no: 11861062951.', malHizmetTable: [{}], odenecekTutar: 14299 },
+  ...o,
+});
+const SIMDI = new Date('2026-12-03T09:30:00Z');
+const baglam = (p, ek = {}) => ({ fetch: p.fetch, kok: 'https://earsivportal.efatura.gov.tr', token: 'tkn', simdi: SIMDI, ...ek });
+
+await test('Taslak oluşur: önce liste, sonra oluştur, sonra yeni ETTN tek anlamlı bulunur; tarih/saat aktarım anında yazılır', async () => {
+  const p = portal();
+  const r = await G.aktar(paket(), baglam(p));
+  assert.equal(r.durum, 'taslak');
+  assert.match(r.ettn, /^aaaaaaaa-/);
+  assert.equal(r.belgeNo, 'GIB2026000000000');
+  assert.deepEqual(p.istekler.map((x) => x.cmd), ['EARSIV_PORTAL_TASLAKLARI_GETIR', 'EARSIV_PORTAL_FATURA_OLUSTUR', 'EARSIV_PORTAL_TASLAKLARI_GETIR']);
+  const olustur = p.istekler[1];
+  assert.equal(olustur.pageName, 'RG_BASITFATURA');
+  assert.equal(olustur.token, 'tkn');
+  assert.equal(olustur.url, 'https://earsivportal.efatura.gov.tr/earsiv-services/dispatch');
+  assert.equal(olustur.jp.faturaUuid, '', 'ETTN istemcide üretilmez');
+  assert.equal(olustur.jp.faturaTarihi, '03/12/2026');
+  assert.match(olustur.jp.saat, /^12:30:\d{2}$/, 'Türkiye saatiyle');
+  assert.equal(p.istekler[0].jp.baslangic, '27/11/2026', 'en fazla 7 günlük aralık');
+  assert.equal(p.istekler[0].jp.hangiTip, '5000/30000');
+});
+
+await test('Mükerrer engeli: aynı sipariş için portalda belge varsa yenisi OLUŞTURULMAZ', async () => {
+  const p = portal({
+    belgeler: [{ ettn: 'bbbbbbbb-0000-4000-8000-000000000001', belgeNumarasi: 'GIB2026000000077', aliciVknTckn: '11111111111', onayDurumu: 'Onaylandı' }],
+    ayrintilar: { 'bbbbbbbb-0000-4000-8000-000000000001': { siparisNumarasi: '11861062951' } },
+  });
+  const r = await G.aktar(paket(), baglam(p));
+  assert.equal(r.durum, 'mevcut');
+  assert.equal(r.belgeNo, 'GIB2026000000077');
+  assert.ok(!p.istekler.some((x) => x.cmd === 'EARSIV_PORTAL_FATURA_OLUSTUR'));
+});
+
+await test('Silinmiş taslak ya da başka siparişin belgesi mükerrer sayılmaz', async () => {
+  const p = portal({
+    belgeler: [
+      { ettn: 'cccccccc-0000-4000-8000-000000000001', belgeNumarasi: 'GIB2026000000010', aliciVknTckn: '11111111111', onayDurumu: 'Silinmiş' },
+      { ettn: 'cccccccc-0000-4000-8000-000000000002', belgeNumarasi: 'GIB2026000000011', aliciVknTckn: '11111111111', onayDurumu: 'Onaylandı' },
+    ],
+    ayrintilar: { 'cccccccc-0000-4000-8000-000000000001': { siparisNumarasi: '11861062951' }, 'cccccccc-0000-4000-8000-000000000002': { siparisNumarasi: '99999', not: 'başka' } },
+  });
+  assert.equal((await G.aktar(paket(), baglam(p))).durum, 'taslak');
+});
+
+await test('Belirsiz: GİB "oluşturuldu" der ama yeni taslak tek anlamlı bulunamazsa tekrar denenmez', async () => {
+  for (const o of [{ yeniTaslakSayisi: 2 }, { yeniTaslakSayisi: 0 }, { farkliAlici: true }]) {
+    const p = portal(o);
+    const r = await G.aktar(paket(), baglam(p));
+    assert.equal(r.durum, 'belirsiz', JSON.stringify(o));
+    assert.equal(p.istekler.filter((x) => x.cmd === 'EARSIV_PORTAL_FATURA_OLUSTUR').length, 1, 'yalnız bir kez oluşturma isteği');
+  }
+});
+
+await test('Zaman aşımı / bağlantı kopması: oluşturma sırasında kopan istek "belirsiz" döner, kendiliğinden tekrar denenmez', async () => {
+  const p = portal({ agKoptu: true });
+  const r = await G.aktar(paket(), baglam(p));
+  assert.equal(r.durum, 'belirsiz');
+  assert.match(r.mesaj, /tekrar aktarmayın/);
+  assert.equal(p.istekler.filter((x) => x.cmd === 'EARSIV_PORTAL_FATURA_OLUSTUR').length, 1);
+});
+
+await test('GİB hata verirse ya da oturum düşmüşse açık hata; oturum yoksa hiç istek yapılmaz', async () => {
+  await assert.rejects(() => G.aktar(paket(), baglam(portal({ olusturHata: 'Alıcı soyadı boş olamaz' }))), (e) => e instanceof G.GibHatasi && /soyadı/.test(e.message));
+  await assert.rejects(() => G.aktar(paket(), baglam(portal({ oturumDustu: true }))), /oturumu kapanmış/);
+  const p = portal();
+  await assert.rejects(() => G.aktar(paket(), baglam(p, { token: '' })), /giriş yapın/);
+  assert.equal(p.istekler.length, 0);
+  await assert.rejects(() => G.aktar({ ...paket(), kaynak: 'baska' }, baglam(portal())), /paketi tanınmadı/);
+});
+
+await test('Test portalı: liste isteği test türüyle yapılır', async () => {
+  const p = portal();
+  await G.aktar(paket(), baglam(p, { kok: 'https://earsivportaltest.efatura.gov.tr', test: true }));
+  assert.equal(p.istekler[0].jp.hangiTip, 'Buyuk');
+  assert.ok(p.istekler[0].url.startsWith('https://earsivportaltest.'));
+});
+
+await test('Eklenti izinleri: yalnız GİB portalı ve panelin Faturalar sayfası; şifre/çerez izni yok', async () => {
+  const m = JSON.parse(fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/manifest.json'), 'utf8'));
+  assert.equal(m.manifest_version, 3);
+  assert.deepEqual(m.permissions, ['storage']);
+  assert.ok(m.host_permissions.every((h) => /^https:\/\/earsivportal(test)?\.efatura\.gov\.tr\/\*$/.test(h)));
+  const tum = JSON.stringify(m) + fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/gib.js'), 'utf8') + fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/gib-cekirdek.js'), 'utf8');
+  for (const yasak of ['cookies', 'webRequest', 'sifre', 'password', 'SMSSIFRE', 'assos-login', '0lhozfib5410mp']) assert.ok(!tum.includes(yasak), 'eklentide olmamalı: ' + yasak);
+});
+
+console.log(`\n${gecen} geçti, ${kalan} kaldı`);
+process.exit(kalan ? 1 : 0);

@@ -32,18 +32,27 @@ try {
   const fm = await yukle('/src/lib/faturaMerkezi.ts');
   const ft = await yukle('/src/lib/faturaTaslak.ts');
   const fd = await yukle('/src/lib/finansDepo.ts');
+  const gp = await yukle('/src/lib/gibPortal.ts');
+  const ts = await yukle('/src/lib/tasiyici.ts');
+  const sd = await yukle('/src/lib/satisDefteri.ts');
   const SIMDI = Date.parse('2026-11-12T12:00:00Z');
-  const finansYap = (ek = {}) => finansMod.FinansSema.parse({ belgeler: [], giderler: [], trendyol: [], olaylar: [], ...ek });
+  /** DHL'i kargo faturasıyla doğrulanmış sayan taşıyıcı kaydı (gerçek akışta kullanıcı doğrular) */
+  const DHL_DOGRULU = { ...ts.VARSAYILAN_TASIYICILAR[0], dogrulama: { tarih: '2026-11-01T00:00:00Z', belge: 'TEST-KARGO-FATURASI' } };
+  const finansYap = (ek = {}) => finansMod.FinansSema.parse({
+    belgeler: [], giderler: [], trendyol: [], olaylar: [], tasiyicilar: [DHL_DOGRULU],
+    hbUrunler: { u1: { kategori: 'elle', kdv: 20 } }, ...ek,
+  });
 
   /** Trendyol / Hepsiburada paketi (tutarlar kuruş) */
-  const kalem = (o = {}) => ({ anahtar: 'k' + Math.random(), stok: 'dusuldu', dusulen: 1, eksik: 0, durum: 'yeni', urunId: 'u1', ad: 'Düdüklü Tencere', adet: 1, tutar: 1429900, ...o });
+  const kalem = (o = {}) => ({ anahtar: 'k' + Math.random(), stok: 'dusuldu', dusulen: 1, eksik: 0, durum: 'yeni', urunId: 'u1', ad: 'Düdüklü Tencere', adet: 1, tutar: 1429900, kdvOrani: 20, ...o });
   const py = (o = {}) => {
     const kalemler = o.kalemler ?? [kalem()];
     return {
       id: 'trendyol-' + (o.paketNo ?? '900'), kanal: 'trendyol', siparisNo: '11861062951', paketNo: '900', tarih: '2026-11-10T09:00:00Z', durum: 'yeni', hamDurum: '',
       musteri: 'Ayşe Yılmaz', il: 'İstanbul', ilce: 'Kadıköy',
       toplam: kalemler.filter((k) => k.durum !== 'iptal').reduce((t, k) => t + k.tutar, 0),
-      kaynak: 'api', stokDisi: false, ilkAktarim: '2026-11-10', sonAktarim: '2026-11-10', gecmis: [], surum: 0,
+      kaynak: 'api', stokDisi: false, ilkAktarim: '2026-11-10', sonAktarim: '2026-11-10', surum: 0,
+      kargoFirma: 'DHL eCommerce Marketplace', gecmis: [{ tarih: '2026-11-11T08:00:00Z', durum: 'kargoda' }],
       fatura: { ad: 'Ayşe Yılmaz', adres: 'Moda Cad. 5', il: 'İstanbul', ilce: 'Kadıköy' },
       ...o, kalemler,
     };
@@ -55,12 +64,14 @@ try {
     teslimat: { il: 'Ankara', ilce: 'Çankaya', adres: 'Atatürk Blv. 1' }, fatura: { tip: 'bireysel' },
     kalemler: [{ tip: 'urun', id: 'u1', ad: 'Buhar Aparatı', adet: 1, birimFiyat: 1049, indirim: 0, toplam: 1049, parcalar: [] }],
     urunlerToplami: 1049, setIndirimi: 0, sepetIndirimi: 0, kampanyaIndirimi: 0, kargo: 0, toplam: 1049, stokDusuldu: true,
-    paytr: { ref: 'AL' + '0'.repeat(32), test: false, beklemeBitis: 0, sonuc: 'odendi' }, gecmis: [],
+    paytr: { ref: 'AL' + '0'.repeat(32), test: false, beklemeBitis: 0, sonuc: 'odendi' }, kargoFirma: 'MNG / DHL',
+    gecmis: [{ tarih: '2026-11-10T09:05:00Z', durum: 'odendi' }, { tarih: '2026-11-11T10:00:00Z', durum: 'kargoda' }],
     ...o,
   });
   const aday = (f, w, p) => fm.faturaAdaylari(f ?? finansYap(), w ?? [], p ?? [], undefined, SIMDI);
   const kodlar = (a, seviye) => a.taslak.kontroller.filter((k) => !seviye || k.seviye === seviye).map((k) => k.kod);
   const TUM_KUTULAR = ft.ONAY_KUTULARI.map(([k]) => k);
+  const kurusTL = (k) => k / 100;
 
   // Geçerli kontrol haneleriyle sentetik numaralar üretir (gerçek kişi/firma numarası kullanılmaz)
   const tcknUret = (ilk9) => {
@@ -83,7 +94,7 @@ try {
     assert.equal(ft.vknGecerli('12345'), false);
   });
 
-  await test('1) Bireysel Trendyol siparişi: taslak hazır, engel yok, dört kutuyla onaylanabilir', () => {
+  await test('1) Bireysel Trendyol siparişi: taslak hazır, engel yok, otomatik kontroller tamam, tek son onayla onaylanır', () => {
     const a = aday(null, [], [py()])[0];
     assert.equal(a.taslak.durum, 'inceleme');
     assert.deepEqual(kodlar(a, 'engel'), []);
@@ -91,8 +102,9 @@ try {
     assert.equal(a.alici.tckn, ft.GENEL_TCKN);
     assert.equal(a.toplam.genel, 1429900);
     assert.equal(a.toplam.matrah + a.toplam.kdv, a.toplam.genel, 'KDV hariç + KDV = toplam (kuruş)');
-    assert.equal(ft.onayDenetimi(a, a.taslak.ozet, TUM_KUTULAR), undefined);
-    assert.match(ft.onayDenetimi(a, a.taslak.ozet, TUM_KUTULAR.slice(0, 3)), /dört kontrol/);
+    assert.equal(ft.onayDenetimi(a, a.taslak.ozet, ['incelendi']), undefined, 'uyarısız taslakta tek son onay yeter');
+    assert.match(ft.onayDenetimi(a, a.taslak.ozet, []), /işaretleyin/);
+    assert.deepEqual(ft.otomatikKontroller(a).map((x) => x.tamam), [true, true, true, true, true]);
   });
 
   await test('2) Kurumsal Trendyol siparişi: vergi dairesi yoksa onay engellenir; tamamsa geçer', () => {
@@ -154,8 +166,15 @@ try {
     assert.ok(kodlar(tyK, 'bilgi').includes('satici-indirimi'));
     assert.ok(kodlar(tyK, 'bilgi').includes('kanal-indirimi'));
     assert.deepEqual(kodlar(tyK, 'engel'), []);
-    const hbK = aday(null, [], [py({ kanal: 'hepsiburada', id: 'hepsiburada-2', kalemler: [kalem({ tutar: 199900, kanalIndirimi: 20000 })] })])[0];
-    assert.ok(kodlar(hbK, 'uyari').includes('kanal-indirimi'), 'HB kuralı doğrulanmadı: kullanıcıya teyit ettirilir');
+    const s0 = tyK.satirlar[0];
+    assert.equal(s0.brut - s0.saticiIndirimi - s0.kanalIndirimi, s0.dahil, 'indirimsiz − satıcı − platform indirimi = fatura satırı');
+    const hbP = py({ kanal: 'hepsiburada', id: 'hepsiburada-2', kargoFirma: 'MNG Kargo', kalemler: [kalem({ tutar: 199900, kanalIndirimi: 20000 })] });
+    const hbK = aday(null, [], [hbP])[0];
+    assert.ok(kodlar(hbK, 'engel').includes('kanal-indirimi-teyit'), 'HB indirimi doğrulanmadan onay ENGELLENİR');
+    const teyitli = aday(finansYap({ faturaTaslaklari: [{ anahtar: hbK.anahtar, duzeltme: { kanalTutarTeyidi: 199900 } }] }), [], [hbP])[0];
+    assert.ok(!kodlar(teyitli, 'engel').includes('kanal-indirimi-teyit'), 'HB panelindeki tutar teyit edilince engel kalkar');
+    const eskiTeyit = aday(finansYap({ faturaTaslaklari: [{ anahtar: hbK.anahtar, duzeltme: { kanalTutarTeyidi: 180000 } }] }), [], [hbP])[0];
+    assert.ok(kodlar(eskiTeyit, 'engel').includes('kanal-indirimi-teyit'), 'tutar değişince eski teyit geçmez');
   });
 
   await test('9) Farklı KDV oranları: her kalemin vergisi ayrı, oran bazında toplanır; sipariş anındaki oran önceliklidir', () => {
@@ -164,9 +183,10 @@ try {
     assert.equal(a.satirlar[0].kdv, 20000);
     assert.equal(a.satirlar[1].kdv, 10000);
     assert.equal(a.satirlar[0].kdvKaynak, 'siparis');
-    const v = aday(null, [], [py()])[0];
+    const v = aday(finansYap({ hbUrunler: {} }), [], [py({ kalemler: [kalem({ kdvOrani: undefined })] })])[0];
     assert.equal(v.satirlar[0].kdvKaynak, 'varsayilan');
-    assert.ok(kodlar(v, 'uyari').includes('kdv-varsayilan'), 'KDV oranı kayıtlı değilse uyarılır');
+    assert.ok(kodlar(v, 'engel').includes('kdv-yok'), 'KDV oranı hiçbir kayıtta yoksa onay ENGELLENİR (%20 varsayılmaz)');
+    assert.equal(v.taslak.durum, 'eksik');
   });
 
   await test('10) Birden fazla ürün ve adet: birim fiyat KDV hariç, toplam kuruş kaybetmez', () => {
@@ -265,7 +285,7 @@ try {
     const kayit = f.faturaTaslaklari.find((x) => x.anahtar === a.anahtar);
     assert.equal(kayit.iz.length, 1);
     assert.equal(kayit.iz[0].neden, 'Müşteri bildirdi');
-    assert.equal(aday(f, [], [py()])[0].taslak.durum, 'degisti', 'düzeltme eski onayı düşürür');
+    assert.equal(aday(finansYap({ faturaTaslaklari: f.faturaTaslaklari }), [], [py()])[0].taslak.durum, 'degisti', 'düzeltme eski onayı düşürür');
     await assert.rejects(() => fd.faturaTaslagiDuzelt(a.anahtar, { duzeltme: {}, degisenler: [{ alan: 'ad', eski: 'a', yeni: 'b' }], neden: '' }), /nedenini/);
   });
 
@@ -283,6 +303,113 @@ try {
     assert.equal(t.onay.ozet, a.taslak.ozet, 'özet ve onay izi kalır');
     await assert.rejects(() => fd.faturaTaslagiOnayla(a.anahtar, { ozet: 'x'.repeat(64), icerik: ft.taslakIcerigi(a), beklenenDuzeltme: '{}' }), /zaten kayıtlı/);
     await assert.rejects(() => fd.faturaTaslakOnayiniKaldir(a.anahtar, 'deneme'), /geri alınamaz/);
+  });
+
+  await test('KDV: elle doğrulanan oran toplamı korur, KDV yeniden ayrılır (2.700 TL %10 = 2.454,55 + 245,45); çelişen kayıtlar engellenir', () => {
+    const web10 = web({ kalemler: [{ tip: 'urun', id: 'u9', ad: 'Zigon Sehpa', adet: 1, birimFiyat: 2700, indirim: 0, toplam: 2700, parcalar: [] }], urunlerToplami: 2700, toplam: 2700 });
+    const kdvsiz = aday(null, [web10], [])[0];
+    assert.ok(kodlar(kdvsiz, 'engel').includes('kdv-yok'));
+    const f = finansYap({ faturaTaslaklari: [{ anahtar: kdvsiz.anahtar, duzeltme: { kdv: { [kdvsiz.satirlar[0].anahtar]: 10 } } }] });
+    const elle = aday(f, [web10], [])[0];
+    assert.equal(elle.satirlar[0].kdvKaynak, 'elle');
+    assert.deepEqual([elle.toplam.matrah, elle.toplam.kdv, elle.toplam.genel], [245455, 24545, 270000]);
+    assert.ok(!kodlar(elle, 'engel').includes('kdv-yok'));
+    const ayar = { kanallar: { trendyol: { ilanlar: { u1: { kdv: 10 } } } } };
+    const celiski = fm.faturaAdaylari(finansYap(), [web()], [], ayar, SIMDI)[0];
+    assert.ok(kodlar(celiski, 'engel').includes('kdv-celiski'), 'Trendyol ilanı %10, HB ayarı %20: onay engellenir');
+    assert.throws(() => ft.faturaBilgisiOku((ad) => (ad === 'kdv:' + kdvsiz.satirlar[0].anahtar ? '18' : undefined), kdvsiz), /%0, %1, %10 ya da %20/);
+  });
+
+  await test('Taşıyıcı: siparişin gerçek firması; bilinmeyen firma DHL sayılmaz; doğrulanmamış bilgi onayı engeller', () => {
+    const tanimsiz = aday(null, [], [py({ kargoFirma: 'Horoz Lojistik' })])[0];
+    assert.equal(tanimsiz.internet.tasiyici, undefined);
+    assert.ok(kodlar(tanimsiz, 'engel').includes('tasiyici-taninmadi'));
+    const yok = aday(null, [], [py({ kargoFirma: undefined })])[0];
+    assert.ok(kodlar(yok, 'engel').includes('tasiyici-yok'));
+    const dogrulanmamis = aday(finansYap({ tasiyicilar: [] }), [], [py()])[0];
+    assert.equal(dogrulanmamis.internet.tasiyici.kod, 'dhl-ecommerce');
+    assert.ok(kodlar(dogrulanmamis, 'engel').includes('tasiyici-dogrulanmadi'), 'kargo faturasıyla doğrulanmadan onay yok');
+    const hj = aday(null, [], [py({ kargoFirma: 'hepsiJET' })])[0];
+    assert.equal(hj.internet.tasiyici.kod, 'hepsijet');
+    assert.ok(kodlar(hj, 'engel').includes('tasiyici-eksik'), 'unvan/VKN girilmemiş firma');
+    const a = aday(null, [], [py({ kargoFirma: undefined })])[0];
+    const elle = aday(finansYap({ faturaTaslaklari: [{ anahtar: a.anahtar, duzeltme: { tasiyiciKod: 'dhl-ecommerce' } }] }), [], [py({ kargoFirma: undefined })])[0];
+    assert.equal(elle.internet.tasiyici.kod, 'dhl-ecommerce');
+    assert.ok(!kodlar(elle, 'engel').some((k) => k.startsWith('tasiyici')));
+    assert.equal(ts.tasiyiciBul(ts.VARSAYILAN_TASIYICILAR, 'Yurtiçi Kargo Marketplace').kod, 'yurtici');
+    assert.equal(ts.tasiyiciBul(ts.VARSAYILAN_TASIYICILAR, 'MNG / DHL').kod, 'dhl-ecommerce');
+    assert.equal(ft.vknGecerli('6080712084'), true, 'DHL eCommerce (MNG Kargo) VKN kontrol hanesi');
+  });
+
+  await test('Gönderim tarihi: gerçek tarih siparişten; yoksa onay engellenir; planlanan gün ayrı tutulur ve uyarılır', () => {
+    const g = aday(null, [], [py()])[0];
+    assert.equal(g.internet.gonderimGercek, '2026-11-11');
+    const kargosuz = py({ gecmis: [] });
+    const yok = aday(null, [], [kargosuz])[0];
+    assert.ok(kodlar(yok, 'engel').includes('gonderim-yok'), 'gönderim tarihi uydurulmaz');
+    const plan = aday(finansYap({ faturaTaslaklari: [{ anahtar: yok.anahtar, duzeltme: { planliGonderim: '2026-11-13' } }] }), [], [kargosuz])[0];
+    assert.ok(kodlar(plan, 'uyari').includes('gonderim-planli'));
+    assert.equal(ft.taslakIcerigi(plan).internet.gonderimTuru, 'planli');
+    assert.match(ft.onayDenetimi(plan, plan.taslak.ozet, ['incelendi']), /Turuncu uyarıları/, 'uyarı varsa ikinci kutu gerekir');
+    assert.equal(ft.onayDenetimi(plan, plan.taslak.ozet, ['incelendi', 'uyarilar']), undefined);
+    const ikisi = aday(finansYap({ faturaTaslaklari: [{ anahtar: g.anahtar, duzeltme: { planliGonderim: '2026-11-13' } }] }), [], [py()])[0];
+    assert.ok(kodlar(ikisi, 'bilgi').includes('gonderim-gercek'));
+    assert.equal(ft.taslakIcerigi(ikisi).internet.gonderimTarihi, '2026-11-11', 'gerçek tarih planlananın önüne geçer');
+  });
+
+  await test('İnternet satışı faturası: 509 sayılı tebliğin istediği bilgiler not alanında; GİB verisi toplamları tutar', () => {
+    const a = aday(null, [], [py({ kalemler: [kalem({ adet: 2, tutar: 299800, kdvOrani: 20 }), kalem({ urunId: 'u2', ad: 'Zigon', tutar: 270000, kdvOrani: 10 })], fatura: { ad: 'Ayşe Nur Yılmaz', adres: 'Moda Cad. 5', il: 'İstanbul', ilce: 'Kadıköy' } })])[0];
+    const ic = ft.taslakIcerigi(a);
+    const not = gp.faturaNotu(ic);
+    for (const x of ['Bu satış internet üzerinden yapılmıştır.', 'www.trendyol.com', 'Ödeme şekli:', 'Ödeme tarihi: 10.11.2026', 'MNG KARGO YURTİÇİ VE YURTDIŞI TAŞIMACILIK ANONİM ŞİRKETİ (VKN 6080712084)', 'gönderildiği tarih: 11.11.2026', 'İADE BÖLÜMÜ', '11861062951']) assert.ok(not.includes(x), 'notta yok: ' + x);
+    const v = gp.gibFaturaVerisi(ic);
+    assert.equal(v.faturaUuid, '', 'ETTN GİB tarafından verilir');
+    assert.equal(v.hangiTip, '5000/30000');
+    assert.deepEqual([v.aliciAdi, v.aliciSoyadi, v.vknTckn], ['Ayşe Nur', 'Yılmaz', ft.GENEL_TCKN]);
+    assert.equal(v.malHizmetTable.length, 2);
+    assert.ok(v.malHizmetTable.every((x) => x.birim === 'C62'));
+    const top = (k) => Math.round(v.malHizmetTable.reduce((t, x) => t + x[k] * 100, 0));
+    assert.equal(top('malHizmetTutari'), ic.toplam.matrah);
+    assert.equal(top('kdvTutari'), ic.toplam.kdv);
+    assert.equal(Math.round(v.odenecekTutar * 100), ic.toplam.genel);
+    const paket = gp.gibPaketi(a.anahtar, a.taslak.ozet, ic);
+    assert.equal(paket.toplam, ic.toplam.genel);
+    assert.equal(paket.siparisNo, '11861062951');
+    const k = gp.gibFaturaVerisi(ft.taslakIcerigi(aday(null, [], [py({ fatura: { firma: 'Örnek Ltd', ad: 'Örnek Ltd', vergiNo: '6080712084', vergiDairesi: 'İzmit', adres: 'A' } })])[0]));
+    assert.deepEqual([k.aliciUnvan, k.aliciAdi, k.vknTckn, k.vergiDairesi], ['Örnek Ltd', '', '6080712084', 'İzmit']);
+  });
+
+  await test('Fatura kaydı satış gelirini ikinci kez artırmaz: satış defteri fatura kayıtlarından bağımsızdır', () => {
+    const p = py();
+    const magaza = { urunler: [{ id: 'u1', marka: 'Fissler', kisaAd: 'Tencere', kategoriler: [] }], setler: [] };
+    const fatura = { id: '22222222-2222-4222-8222-222222222222', kanal: 'trendyol', kayit: p.id, siparisNo: p.siparisNo, no: 'GIB2026000000099', tarih: '2026-11-12', alici: 'Ayşe', matrah: 1191583, kdv: 238317, toplam: 1429900, olusturma: '2026-11-12T10:00:00Z' };
+    const d1 = sd.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: [p], magaza, finans: finansYap(), kanalDurumuBul: () => 'canli' });
+    const d2 = sd.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: [p], magaza, finans: finansYap({ faturalar: [fatura] }), kanalDurumuBul: () => 'canli' });
+    assert.deepEqual(d2, d1);
+  });
+
+  await test('Depo: taşıyıcı doğrulaması kaydedilir, unvan/VKN değişince düşer; GİB sonucu yalnız onaylı taslağa yazılır', async () => {
+    const t1 = await fd.tasiyiciKaydet({ ...ts.VARSAYILAN_TASIYICILAR[0] }, { belge: 'MNG2026000001' });
+    assert.equal(t1.dogrulama.belge, 'MNG2026000001');
+    const t2 = await fd.tasiyiciKaydet({ ...ts.VARSAYILAN_TASIYICILAR[0], adlar: ['dhl', 'mng', 'dhlecommerce'] });
+    assert.ok(t2.dogrulama, 'yalnız eşleşme adı değişince doğrulama kalır');
+    const t3 = await fd.tasiyiciKaydet({ ...ts.VARSAYILAN_TASIYICILAR[0], vkn: '1234567890' });
+    assert.equal(t3.dogrulama, undefined, 'VKN değişince doğrulama düşer');
+    const p = py({ id: 'trendyol-555', paketNo: '555', siparisNo: '555' });
+    const a = aday(null, [], [p])[0];
+    await assert.rejects(() => fd.faturaTaslagiGibSonucu(a.anahtar, { durum: 'taslak', ozet: a.taslak.ozet }), /Onaylı taslak bulunamadı/);
+    await fd.faturaTaslagiOnayla(a.anahtar, { ozet: a.taslak.ozet, icerik: ft.taslakIcerigi(a), beklenenDuzeltme: '{}' });
+    await fd.faturaTaslagiGibSonucu(a.anahtar, { durum: 'taslak', ettn: '33333333-3333-4333-8333-333333333333', belgeNo: 'GIB2026000000555', ozet: a.taslak.ozet });
+    const f = await fd.finansOku();
+    const b = aday(finansYap({ faturaTaslaklari: f.faturaTaslaklari }), [], [p])[0];
+    assert.equal(b.taslak.durum, 'gib', 'GİB’de imza bekliyor');
+    assert.equal(b.taslak.kayit.gib.belgeNo, 'GIB2026000000555');
+    assert.equal(gp.gibBelgeNoGecerli('GIB2026000000555'), true);
+    assert.equal(gp.gibBelgeNoGecerli('GIB26'), false);
+    await fd.faturaTaslagiDuzelt(a.anahtar, { duzeltme: { planliGonderim: '2026-11-13' }, degisenler: [{ alan: 'planliGonderim', eski: '', yeni: '2026-11-13' }], neden: 'Plan' });
+    await fd.faturaTaslagiDuzelt(a.anahtar, { duzeltme: { planliGonderim: '' }, degisenler: [{ alan: 'planliGonderim', eski: '2026-11-13', yeni: '' }], neden: 'Plan kaldırıldı' });
+    const t = (await fd.finansOku()).faturaTaslaklari.find((x) => x.anahtar === a.anahtar);
+    assert.equal(t.duzeltme.planliGonderim, undefined, 'boş değer alanı temizler');
   });
 
   await test('Eski sürüm uyumu: faturaTaslaklari alanı olmayan finans kaydı okunur; bilinmeyen alanlar korunur', () => {

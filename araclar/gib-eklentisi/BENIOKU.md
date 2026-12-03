@@ -1,0 +1,43 @@
+# Al Lulu Home · GİB Fatura Aktarımı (tarayıcı eklentisi)
+
+Panelde onayladığınız fatura taslağını, **sizin açtığınız** GİB e-Arşiv Portalı oturumunda **taslak** olarak oluşturur.
+Böylece portalda alıcıyı, adresi, ürünleri, KDV'yi ve notu tek tek yazmanız gerekmez.
+
+## Ne yapar, ne yapmaz
+
+| Yapar | Yapmaz |
+|---|---|
+| Panelde onaylı taslağı alır, GİB portalını açar | GİB kullanıcı adınızı, şifrenizi, SMS kodunuzu görmez, saklamaz, siteye göndermez |
+| Siz portala girdikten sonra, **siz tıklayınca** portalda taslak oluşturur | Faturayı imzalamaz (SMS onayı portalda sizde kalır) |
+| Aynı sipariş için portalda belge varsa **yenisini oluşturmaz** | CAPTCHA, SMS ya da başka güvenlik adımını atlatmaz |
+| Oluşan taslağın ETTN ve belge numarasını panele geri getirir | Kendiliğinden (siz tıklamadan) hiçbir istek yapmaz |
+| Sonuç belirsizse "portalda kontrol edin" der, tekrar denemez | Resmî fatura kesmez |
+
+**Önemli:** Eklenti GİB portalının kendi ekranının kullandığı iç istekleri kullanır. Bunlar GİB'in yayımladığı resmî bir API değildir. Portal değişirse eklenti hata verir ya da sonucu "belirsiz" sayar. Bu durumda paneldeki **"Elle kopyalayın"** bölümü her zaman çalışır.
+
+## Kurulum (Brave, Chrome veya Edge)
+
+1. Bu klasörü (`araclar/gib-eklentisi`) bilgisayarınızda bir yere kopyalayın.
+2. Tarayıcıda eklentiler sayfasını açın:
+   - Brave: `brave://extensions`
+   - Chrome: `chrome://extensions`
+   - Edge: `edge://extensions`
+3. Sağ üstten **Geliştirici modu**nu açın.
+4. **Paketlenmemiş öğe yükle** (Edge'de "Paketlenmemiş uzantı yükle") düğmesine basın ve bu klasörü seçin.
+5. Panelde **Finans → Faturalar** sayfasını yenileyin. Onaylı bir taslakta "eklenti kurulu değil" uyarısı kaybolmalı.
+
+## Kullanım
+
+1. Panelde taslağı inceleyip **Taslağı Onayla**'ya basın.
+2. **GİB'e Aktar**'a basın. GİB portalı yeni sekmede açılır.
+3. Portala kendi kullanıcı adınız ve şifrenizle girin.
+4. Sağ altta çıkan **Al Lulu Home** kutusunda **Portalda taslak oluştur**'a basın.
+5. Portalda **Düzenlenen Belgeler**'den taslağı kontrol edin ve **imzalayın** (SMS).
+6. Panele dönün. Üstte çıkan **Sonucu panele işle** düğmesine basın.
+7. Fatura numarası kutuya hazır gelir. PDF'i ekleyip kaydedin. Trendyol / Hepsiburada / müşteri iletimi kendiliğinden başlar.
+
+## İlk deneme için öneri
+
+Gerçek portalda denemeden önce paneldeki **"GİB test portalında dene"** düğmesini kullanın. GİB'in test portalı (earsivportaltest.efatura.gov.tr) kendi sayfasında deneme kullanıcısı verir. Test portalındaki sonuç panele işlenmez.
+
+Gerçek portalda da oluşan **taslak**, imzalanmadıkça fatura değildir. Portalda "Düzenlenen Belgeler"den silinebilir.

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { cakismaHatasi, magazaOku, siparisleriOku, supabaseIstemci, VERI_KOKU } from './depo';
-import { AlisFaturasiSema, GunKapanisiSema, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, FINANS_SEMA_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, FaturaTaslakKaydiSema, TaslakDuzeltmeSema, TaslakIcerikSema, type TaslakDuzeltme, type TaslakIcerik, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, maliyetBul } from './finans';
+import { AlisFaturasiSema, GunKapanisiSema, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, FINANS_SEMA_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, FaturaTaslakKaydiSema, TaslakDuzeltmeSema, TaslakIcerikSema, TasiyiciSema, type Tasiyici, type TaslakDuzeltme, type TaslakIcerik, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, maliyetBul } from './finans';
 import { hbKategori } from './hepsiburadaTarife';
 import { logoDataUri, svgdenPdf, svgdenPng } from './finansPdf';
 import { A4, siparisBelgesiSvg, type SaticiBilgisi } from './belgeSablon';
@@ -634,7 +634,11 @@ export function faturaTaslagiDuzelt(anahtar: string, girdi: { duzeltme: TaslakDu
     if (girdi.neden.trim().length < 3) throw new Error('Düzeltmenin nedenini yazın (ör. “Trendyol panelindeki fatura adresi”).');
     const t = taslakKaydiBul(f, anahtar);
     const tarih = simdi();
-    t.duzeltme = TaslakDuzeltmeSema.parse({ ...t.duzeltme, ...girdi.duzeltme });
+    const yeni: Record<string, unknown> = { ...t.duzeltme, ...girdi.duzeltme };
+    if (girdi.duzeltme.kdv) yeni.kdv = { ...(t.duzeltme.kdv ?? {}), ...girdi.duzeltme.kdv };
+    // Boş değer = alanı temizle (planlanan sevk günü, elle taşıyıcı)
+    for (const k of ['planliGonderim', 'tasiyiciKod'] as const) if (yeni[k] === '') delete yeni[k];
+    t.duzeltme = TaslakDuzeltmeSema.parse(yeni);
     for (const d of girdi.degisenler) {
       t.iz.push({ tarih, alan: d.alan.slice(0, 40), eski: d.eski.slice(0, 600), yeni: d.yeni.slice(0, 600), neden: girdi.neden.trim().slice(0, 300), ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) });
     }
@@ -944,5 +948,42 @@ export function onMuhasebeAyarKaydet(ayar: Partial<OnMuhasebeAyar>) {
     f.onMuhasebe = OnMuhasebeAyarSema.parse({ ...f.onMuhasebe, ...ayar });
     f.olaylar.push({ tarih: simdi(), islem: 'on-muhasebe-ayar' });
     await kaydet(f);
+  });
+}
+
+/**
+ * GİB aktarım sonucunu kaydeder (tarayıcı eklentisinin portalda oluşturduğu taslak). `ozet` aktarılan onaylı içeriğin özetidir:
+ * onay sonradan değiştiyse sonuç yine kaydedilir ama durum "degisti" olarak kalır (portaldaki taslak eski içeriktedir).
+ */
+export function faturaTaslagiGibSonucu(anahtar: string, sonuc: { durum: 'taslak' | 'belirsiz' | 'mevcut'; ettn?: string; belgeNo?: string; ozet: string; mesaj?: string; kaydeden?: string }) {
+  return sirala(async () => {
+    const f = await finansOku();
+    if (faturasiVar(f, anahtar)) throw new Error('Bu siparişin faturası zaten kayıtlı.');
+    const t = f.faturaTaslaklari.find((x) => x.anahtar === anahtar);
+    if (!t?.onay) throw new Error('Onaylı taslak bulunamadı; GİB sonucu kaydedilmedi.');
+    const tarih = simdi();
+    t.gib = { durum: sonuc.durum, tarih, ozet: sonuc.ozet, ...(sonuc.ettn ? { ettn: sonuc.ettn } : {}), ...(sonuc.belgeNo ? { belgeNo: sonuc.belgeNo } : {}), ...(sonuc.mesaj ? { mesaj: sonuc.mesaj.slice(0, 400) } : {}), ...(sonuc.kaydeden ? { kaydeden: sonuc.kaydeden } : {}) };
+    f.olaylar.push({ tarih, islem: `fatura-gib-${sonuc.durum}:${anahtar}${sonuc.belgeNo ? ':' + sonuc.belgeNo : ''}` });
+    await kaydet(f);
+    return t;
+  });
+}
+
+/** Kargo firması bilgisini kaydeder. Unvan/VKN/vergi dairesi değişirse önceki doğrulama düşer. */
+export function tasiyiciKaydet(girdi: Omit<Tasiyici, 'dogrulama' | 'guncelleme'>, dogrulama?: { belge: string; kaydeden?: string }) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const { tasiyiciListesi } = await import('./tasiyici');
+    const eski = tasiyiciListesi(f).find((x) => x.kod === girdi.kod);
+    const tarih = simdi();
+    const ayni = eski && eski.unvan === girdi.unvan && eski.vkn === girdi.vkn && eski.vergiDairesi === girdi.vergiDairesi;
+    const kayit = TasiyiciSema.parse({
+      ...girdi, guncelleme: tarih,
+      ...(dogrulama ? { dogrulama: { tarih, belge: dogrulama.belge, ...(dogrulama.kaydeden ? { kaydeden: dogrulama.kaydeden } : {}) } } : ayni && eski?.dogrulama ? { dogrulama: eski.dogrulama } : {}),
+    });
+    f.tasiyicilar = [...f.tasiyicilar.filter((x) => x.kod !== kayit.kod), kayit];
+    f.olaylar.push({ tarih, islem: `tasiyici-kaydedildi:${kayit.kod}${dogrulama ? ':dogrulandi' : ''}` });
+    await kaydet(f);
+    return kayit;
   });
 }

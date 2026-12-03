@@ -6,9 +6,11 @@ import PIkon from '../../../components/yonetim/PIkon.astro';
 import { epostaBagli } from '../../../lib/altyapi';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, gecerliGun, type FaturaKaydi } from '../../../lib/finans';
-import { faturaDosyaKaydet, faturaEki, faturaGuncelle, faturaKaydet, faturaTaslagiDuzelt, faturaTaslagiOnayla, faturaTaslakOnayiniKaldir, finansOku } from '../../../lib/finansDepo';
+import { faturaDosyaKaydet, faturaEki, faturaGuncelle, faturaKaydet, faturaTaslagiDuzelt, faturaTaslagiGibSonucu, faturaTaslagiOnayla, faturaTaslakOnayiniKaldir, finansOku, tasiyiciKaydet } from '../../../lib/finansDepo';
 import { FATURA_KANAL_ADLARI, GENEL_TCKN, GIB_PORTAL, faturaAdaylari, sayiYaz, tlYaz, type FaturaAdayi, type FaturaKanali } from '../../../lib/faturaMerkezi';
-import { DUZELTME_ALANLARI, ONAY_KUTULARI, TASLAK_DURUMLARI, duzeltmeOku, onayDenetimi, taslakIcerigi, type KontrolSeviyesi, type TaslakDurumu } from '../../../lib/faturaTaslak';
+import { IZ_ALAN_ADLARI, ONAY_KUTULARI, TASLAK_DURUMLARI, duzeltmeOku, faturaBilgisiOku, gerekliKutular, onayDenetimi, otomatikKontroller, taslakIcerigi, type KontrolSeviyesi, type TaslakDurumu } from '../../../lib/faturaTaslak';
+import { GIB_ADRESLERI, ettnGecerli, gibBelgeNoGecerli, gibPaketi } from '../../../lib/gibPortal';
+import { TASIYICI_DURUM_ADLARI, kargoAdiSade, tasiyiciDurumu, tasiyiciListesi } from '../../../lib/tasiyici';
 import { SATIS_DURUMLARI } from '../../../lib/pazaryeri';
 import { evet, liste as formListe, metin } from '../../../lib/form';
 import { yonetimGeriAdresi } from '../../../lib/istek';
@@ -51,6 +53,51 @@ if (Astro.request.method === 'POST') {
       Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, varsayilan, { tur, mesaj }, varsayilanHash), 303);
     const eylem = metin(f, 'eylem');
     const { finans, adaylar } = await veriOku();
+    if (eylem === 'taslak-onayla-toplu') {
+      if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
+      if (!evet(f, 'toplu-onay')) throw new Error('Toplu onay için “Seçtiğim taslakları inceledim” kutusunu işaretleyin.');
+      const secilen = formListe(f, 'sec').slice(0, 50);
+      if (!secilen.length) throw new Error('Onaylanacak taslak seçin.');
+      const onaylanan: string[] = []; const atlanan: string[] = [];
+      for (const anahtar of secilen) {
+        const a = adaylar.find((x) => x.anahtar === anahtar);
+        // Toplu onay yalnız uyarısız, engelsiz ve incelemedeki taslaklarda; ekranda görülen içerikle aynı olmalı
+        if (!a || a.taslak.durum !== 'inceleme' || a.taslak.kontroller.some((k) => k.seviye !== 'bilgi')
+          || onayDenetimi(a, metin(f, 'ozet:' + anahtar), ['incelendi'])) { atlanan.push(a?.siparisNo ?? anahtar); continue; }
+        await faturaTaslagiOnayla(a.anahtar, { ozet: a.taslak.ozet, icerik: taslakIcerigi(a), beklenenDuzeltme: JSON.stringify(a.taslak.kayit?.duzeltme ?? {}), kaydeden: Astro.locals.rol });
+        onaylanan.push(a.siparisNo);
+      }
+      return don(onaylanan.length ? 'ok' : 'hata', `${onaylanan.length} taslak onaylandı${onaylanan.length ? ` (${onaylanan.join(', ')})` : ''}.${atlanan.length ? ` Atlanan (değişmiş ya da uyarılı): ${atlanan.join(', ')}.` : ''}`, `${yol}?durum=onayli`);
+    }
+    if (eylem === 'gib-sonuc') {
+      if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
+      const a = adaylar.find((x) => x.anahtar === metin(f, 'anahtar'));
+      if (!a) throw new Error('GİB sonucu için sipariş bulunamadı.');
+      const durumG = metin(f, 'gibDurum');
+      if (durumG !== 'taslak' && durumG !== 'belirsiz' && durumG !== 'mevcut') throw new Error('GİB sonucu tanınmadı.');
+      const ettn = metin(f, 'ettn'); const belgeNo = metin(f, 'belgeNo').toUpperCase();
+      if (ettn && !ettnGecerli(ettn)) throw new Error('GİB’den gelen ETTN geçersiz.');
+      if (belgeNo && !gibBelgeNoGecerli(belgeNo)) throw new Error('GİB’den gelen belge numarası geçersiz.');
+      await faturaTaslagiGibSonucu(a.anahtar, { durum: durumG, ettn: ettn || undefined, belgeNo: belgeNo || undefined, ozet: metin(f, 'ozet').slice(0, 64), mesaj: metin(f, 'mesaj'), kaydeden: Astro.locals.rol });
+      const ileri = `${yol}?sec=${encodeURIComponent(a.anahtar)}&gibIslendi=${encodeURIComponent(a.anahtar)}`;
+      return don(durumG === 'taslak' ? 'ok' : 'hata', durumG === 'taslak' ? `GİB’de taslak oluştu (${belgeNo || ettn}). Portalda imzaladıktan sonra fatura numarasını kaydedin.` : durumG === 'mevcut' ? `GİB’de bu sipariş için zaten belge var (${belgeNo || ettn}); yeni taslak açılmadı.` : 'GİB aktarımının sonucu belirsiz: portalda “Düzenlenen Belgeler”e bakın, tekrar aktarmayın.', ileri, '#secili');
+    }
+    if (eylem === 'tasiyici-kaydet') {
+      if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
+      const ad = metin(f, 'ad').slice(0, 80);
+      const kod = metin(f, 'kod') || kargoAdiSade(ad).slice(0, 40);
+      if (!/^[a-z0-9-]{2,40}$/.test(kod) || ad.length < 2) throw new Error('Kargo firmasının adını yazın.');
+      const vkn = metin(f, 'vkn').replace(/\s+/g, '');
+      if (vkn && !/^\d{10,11}$/.test(vkn)) throw new Error('VKN 10 haneli (şahıs firmasında 11 haneli TCKN) olmalı.');
+      const dogrula = evet(f, 'dogrula');
+      const belge = metin(f, 'belge').slice(0, 80);
+      if (dogrula && (belge.length < 3 || !vkn || !metin(f, 'unvan'))) throw new Error('Doğrulamak için unvanı, VKN’yi ve karşılaştırdığınız kargo faturasının numarasını yazın.');
+      const kayit = await tasiyiciKaydet({
+        kod, ad, unvan: metin(f, 'unvan').slice(0, 200), vkn, vergiDairesi: metin(f, 'vergiDairesi').slice(0, 120),
+        adlar: metin(f, 'adlar').split(',').map((x) => x.trim()).filter((x) => x.length >= 2).slice(0, 12), kaynak: metin(f, 'kaynak').slice(0, 400),
+      }, dogrula ? { belge, kaydeden: Astro.locals.rol } : undefined);
+      return don('ok', `${kayit.ad} kaydedildi${kayit.dogrulama ? ' ve kargo faturasıyla doğrulandı' : ' (doğrulanmadı)'}.`, `${yol}?tasiyici=1`, '#tasiyicilar');
+    }
     if (eylem === 'taslak-onayla' || eylem === 'taslak-duzelt' || eylem === 'taslak-onay-kaldir') {
       if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
       const a = adaylar.find((x) => x.anahtar === metin(f, 'anahtar'));
@@ -62,15 +109,18 @@ if (Astro.request.method === 'POST') {
         const t = await faturaTaslagiOnayla(a.anahtar, {
           ozet: a.taslak.ozet, icerik: taslakIcerigi(a), beklenenDuzeltme: JSON.stringify(a.taslak.kayit?.duzeltme ?? {}), kaydeden: Astro.locals.rol,
         });
-        return don('ok', `Taslak onaylandı (sürüm ${t.onay?.surum ?? 1}). Şimdi GİB’de kesip fatura numarasını kaydedin.`, secDon, '#secili');
+        return don('ok', `Taslak onaylandı (sürüm ${t.onay?.surum ?? 1}). Şimdi “GİB’e Aktar” ile portala taslak olarak gönderin.`, secDon, '#secili');
       }
       if (eylem === 'taslak-onay-kaldir') {
         await faturaTaslakOnayiniKaldir(a.anahtar, metin(f, 'neden'), Astro.locals.rol);
         return don('ok', 'Onay geri alındı; taslak yeniden incelemenizi bekliyor.', secDon, '#secili');
       }
-      const { duzeltme, degisenler } = duzeltmeOku((ad) => (f.has(ad) ? String(f.get(ad) ?? '') : undefined), a.alici);
-      await faturaTaslagiDuzelt(a.anahtar, { duzeltme, degisenler, neden: metin(f, 'neden'), kaydeden: Astro.locals.rol });
-      return don('ok', `Alıcı bilgileri düzeltildi: ${degisenler.map((d) => DUZELTME_ALANLARI[d.alan]).join(', ')}.${a.taslak.kayit?.onay ? ' Önceki onay geçersiz oldu; taslağı yeniden onaylayın.' : ''}`, secDon, '#secili');
+      const oku = (ad: string) => (f.has(ad) ? String(f.get(ad) ?? '') : undefined);
+      const alici = duzeltmeOku(oku, a.alici);
+      const diger = faturaBilgisiOku(oku, a);
+      const degisenler = [...alici.degisenler, ...diger.degisenler];
+      await faturaTaslagiDuzelt(a.anahtar, { duzeltme: { ...alici.duzeltme, ...diger.duzeltme }, degisenler, neden: metin(f, 'neden'), kaydeden: Astro.locals.rol });
+      return don('ok', `Düzeltildi: ${[...new Set(degisenler.map((d) => IZ_ALAN_ADLARI[d.alan] ?? d.alan))].join(', ')}.${a.taslak.kayit?.onay ? ' Önceki onay geçersiz oldu; taslağı yeniden onaylayın.' : ''}`, secDon, '#secili');
     }
     if (eylem === 'kaydet') {
       const a = adaylar.find((x) => x.anahtar === metin(f, 'anahtar'));
@@ -218,6 +268,27 @@ const rolAdi = (r?: string) => (r === 'yonetici' ? 'Yönetici' : r === 'muhasebe
 const ilkMesaj = (a: FaturaAdayi) => [...a.taslak.kontroller].sort((x, y) => SEVIYE_SIRA[x.seviye] - SEVIYE_SIRA[y.seviye]).find((x) => x.seviye !== 'bilgi');
 const yonetici = Astro.locals.rol === 'yonetici';
 const seciliIndirim = secili ? indirimler(secili) : undefined;
+/** Tutar dökümü: indirimsiz tutar − satıcı indirimi − platform indirimi = fatura toplamı (satırlardan, kuruşu kuruşuna) */
+const seciliDokum = secili ? {
+  brut: secili.satirlar.reduce((t, x) => t + (x.brut ?? x.dahil), 0),
+  satici: secili.satirlar.reduce((t, x) => t + (x.saticiIndirimi ?? 0), 0),
+  kanal: secili.satirlar.reduce((t, x) => t + (x.kanalIndirimi ?? 0), 0),
+} : undefined;
+const seciliOtomatik = secili ? otomatikKontroller(secili) : [];
+const seciliKutular = secili ? gerekliKutular(secili.taslak.kontroller) : [];
+const tasiyicilar = tasiyiciListesi(finans);
+const bugunGun = finansGunu();
+const gunYaz = (g?: string) => (g ? g.split('-').reverse().join('.') : '—');
+/** Onaylı (ya da GİB'e aktarılmış) taslağın aktarım paketi; yalnız sabitlenmiş onay içeriğinden */
+const seciliPaketJson = secili && !secili.fatura && (secili.taslak.durum === 'onayli' || secili.taslak.durum === 'gib') && secili.taslak.kayit?.onay?.icerik
+  ? JSON.stringify(gibPaketi(secili.anahtar, secili.taslak.kayit.onay.ozet, secili.taslak.kayit.onay.icerik)).replace(/</g, '\\u003c')
+  : undefined;
+const seciliGib = secili?.taslak.kayit?.gib;
+const kdvEtiketi = (x: { kdvOrani: number; kdvKaynak?: string; kdvCeliski?: string }) =>
+  `%${x.kdvOrani} KDV` + (x.kdvKaynak === 'varsayilan' ? ' (geçici — doğrulanmadı)' : x.kdvCeliski && x.kdvKaynak === 'kayit' ? ' (kayıtlar çelişiyor)' : x.kdvKaynak === 'elle' ? ' (elle doğrulandı)' : x.kdvKaynak === 'siparis' ? ' (sipariş anı)' : '');
+const gibIslendi = q.get('gibIslendi') ?? '';
+const topluUygun = (a: FaturaAdayi) => a.taslak.durum === 'inceleme' && !a.taslak.kontroller.some((k) => k.seviye !== 'bilgi');
+const topluSayisi = liste.filter(topluUygun).length;
 const seciliFark = (() => {
   const siparis = secili ? siparisTutari(secili) : undefined;
   if (!secili || siparis === undefined) return undefined;
@@ -226,9 +297,9 @@ const seciliFark = (() => {
 })();
 // "Adresler farklı" adreslerin altında ayrıca yazıldığı için listede tekrar edilmez
 const seciliKontroller = secili ? secili.taslak.kontroller.filter((k) => k.kod !== 'adres-farkli').sort((x, y) => SEVIYE_SIRA[x.seviye] - SEVIYE_SIRA[y.seviye]) : [];
-const ALAN_ADI = DUZELTME_ALANLARI as Record<string, string>;
+const ALAN_ADI = IZ_ALAN_ADLARI;
 const seciliGecmis = secili?.taslak.kayit ? [
-  ...secili.taslak.kayit.iz.map((x) => ({ tarih: x.tarih, metin: `${ALAN_ADI[x.alan] ?? x.alan}: ${x.eski || '—'} → ${x.yeni || '—'} · ${x.neden}`, kim: x.kaydeden })),
+  ...secili.taslak.kayit.iz.map((x) => ({ tarih: x.tarih, metin: `${ALAN_ADI[x.alan] ?? IZ_ALAN_ADLARI[x.alan] ?? x.alan}: ${x.eski || '—'} → ${x.yeni || '—'} · ${x.neden}`, kim: x.kaydeden })),
   ...secili.taslak.kayit.onayGecmisi.map((x) => ({ tarih: x.tarih, metin: x.islem === 'onaylandi' ? `Onaylandı (sürüm ${x.surum})` : `Onay geri alındı (sürüm ${x.surum})${x.neden ? ' · ' + x.neden : ''}`, kim: x.kaydeden })),
 ].sort((a, b) => b.tarih.localeCompare(a.tarih)) : [];
 const tarih = (t: string) => yTarih.format(new Date(t));
@@ -271,6 +342,8 @@ const bugun = finansGunu();
     </ol>
     <p class="y-help">Taslak resmî fatura değildir; ciroya, KDV’ye ve vergi ekranına yalnız kaydedilen fatura girer. Bireysel alıcının TC kimlik numarası bilinmiyorsa <strong>{GENEL_TCKN}</strong> kullanılır.</p>
   </details>
+
+  <div id="gib-sonuclar" class="ft-gib-sonuclar" data-islendi={gibIslendi} hidden></div>
 
   <div class="y-metrics y-metrics--finans ft-metrikler">
     <a class:list={['y-metric y-metric--turuncu', { 'ft-metrik-aktif': durum === 'inceleme' }]} href={filtre({ durum: 'inceleme' })}><PIkon ad="kalem" /><span>Onay bekleyen taslaklar</span><strong>{say('inceleme')}</strong><small>İnceleyip onaylayın</small></a>
@@ -356,23 +429,54 @@ const bugun = finansGunu();
           </div>
           {secili.adresFarkli && <p class="ft-not"><PIkon ad="bilgi" boyut={16} /> Adresler farklı. Fatura, fatura adresine göre hazırlanır.</p>}
 
+          <div class="ft-internet">
+            <strong class="ft-alt-baslik">İnternet satış bilgileri</strong>
+            <dl class="ft-meta">
+              <div><dt>Satış web adresi</dt><dd>{secili.internet.webAdresi}</dd></div>
+              <div><dt>Ödeme şekli</dt><dd>{secili.internet.odemeSekli}</dd></div>
+              <div><dt>Ödeme tarihi</dt><dd>{gunYaz(secili.internet.odemeTarihi)}</dd></div>
+              <div><dt>Kargo firması</dt><dd>{secili.internet.tasiyici?.ad ?? secili.internet.kargoAdi ?? '—'}{secili.internet.tasiyici && secili.internet.kargoAdi && kargoAdiSade(secili.internet.kargoAdi) !== kargoAdiSade(secili.internet.tasiyici.ad) && <small class="muted"> (siparişte: {secili.internet.kargoAdi})</small>}</dd></div>
+              <div><dt>Taşıyıcı unvan / VKN</dt><dd>{secili.internet.tasiyici?.vkn ? <>{secili.internet.tasiyici.unvan}<br />VKN {secili.internet.tasiyici.vkn} <span class:list={['y-chip', 'y-chip--' + TASIYICI_DURUM_ADLARI[tasiyiciDurumu(secili.internet.tasiyici)][1]]}>{TASIYICI_DURUM_ADLARI[tasiyiciDurumu(secili.internet.tasiyici)][0]}</span></> : '—'}</dd></div>
+              <div><dt>Gönderim tarihi</dt><dd>{secili.internet.gonderimGercek ? `${gunYaz(secili.internet.gonderimGercek)} (kargoya verildi)` : secili.internet.gonderimPlanli ? `${gunYaz(secili.internet.gonderimPlanli)} (planlanan)` : '—'}</dd></div>
+            </dl>
+            {!secili.fatura && yonetici && !secili.internet.gonderimGercek && !secili.internet.gonderimPlanli && (
+              <form method="post" class="ft-hizli">
+                <input type="hidden" name="eylem" value="taslak-duzelt" />
+                <input type="hidden" name="anahtar" value={secili.anahtar} />
+                <input type="hidden" name="planliGonderim" value={bugunGun} />
+                <input type="hidden" name="neden" value="Bugün kargoya verilecek (planlanan sevk günü)" />
+                <button class="btn btn--cizgi btn--kucuk" type="submit"><PIkon ad="takvim" boyut={15} />Bugün kargoya verilecek</button>
+                <small class="muted">Gerçek gönderim tarihi kargoya verilince siparişten gelir; planlanan gün ayrıca saklanır.</small>
+              </form>
+            )}
+          </div>
+
           <div class="ft-satirlar">
             {secili.satirlar.map((s) => (
               <div class="ft-satir">
-                <UrunHucre urun={satirUrunu(s)} ad={s.ad} href={null} boyut="kucuk" etiketler={[`${s.adet} adet`, `%${s.kdvOrani} KDV${s.kdvKaynak === 'varsayilan' ? ' (varsayılan)' : ''}`]} />
+                <UrunHucre urun={satirUrunu(s)} ad={s.ad} href={null} boyut="kucuk" etiketler={[`${s.adet} adet`, kdvEtiketi(s)]} />
                 <strong class="ft-satir-tutar">{finansPara(s.dahil)}</strong>
               </div>
             ))}
           </div>
 
-          <dl class="y-hesap ft-hesap">
-            <div><dt>KDV hariç tutar</dt><dd>{finansPara(secili.toplam.matrah)}</dd></div>
-            {secili.toplam.oranlar.map((o) => <div><dt>KDV (%{o.oran})</dt><dd>{finansPara(o.kdv)}</dd></div>)}
-            {seciliIndirim && seciliIndirim.satici > 0 && <div><dt>Sizin indiriminiz <small>(satırlardan düşüldü)</small></dt><dd>−{finansPara(seciliIndirim.satici)}</dd></div>}
-            {seciliIndirim && seciliIndirim.kanal > 0 && <div><dt>{FATURA_KANAL_ADLARI[secili.kanal]} indirimi <small>(kanal karşılar)</small></dt><dd>−{finansPara(seciliIndirim.kanal)}</dd></div>}
-            {seciliIndirim && !seciliIndirim.satici && !seciliIndirim.kanal && <div><dt>İndirim</dt><dd>0 TL</dd></div>}
-            <div class="sonuc"><dt>Fatura toplamı</dt><dd>{finansPara(secili.toplam.genel)}</dd></div>
-          </dl>
+          {seciliDokum && (
+            <dl class="y-hesap ft-hesap">
+              <div><dt>İndirimsiz tutar</dt><dd>{finansPara(seciliDokum.brut)}</dd></div>
+              <div><dt>Satıcı indirimi <small>(sizin)</small></dt><dd>{seciliDokum.satici ? '−' + finansPara(seciliDokum.satici) : '0 TL'}</dd></div>
+              {seciliDokum.kanal > 0 && <div><dt>{FATURA_KANAL_ADLARI[secili.kanal]} indirimi <small>(kanal karşılar)</small></dt><dd>−{finansPara(seciliDokum.kanal)}</dd></div>}
+              <div><dt>KDV hariç tutar</dt><dd>{finansPara(secili.toplam.matrah)}</dd></div>
+              {secili.toplam.oranlar.map((o) => <div><dt>KDV (%{o.oran})</dt><dd>{finansPara(o.kdv)}</dd></div>)}
+              <div class="sonuc"><dt>Fatura toplamı</dt><dd>{finansPara(secili.toplam.genel)}</dd></div>
+            </dl>
+          )}
+          {seciliDokum && (
+            <p class="ft-para-ayrimi">
+              <span>Müşteriye fatura: <strong>{finansPara(secili.toplam.genel)}</strong></span>
+              <span>Satış geliriniz: <strong>{finansPara(secili.toplam.genel + seciliDokum.kanal)}</strong>{seciliDokum.kanal > 0 && <small> (kanalın karşıladığı indirim dahil)</small>}</span>
+              {secili.kanal !== 'web' && <span>Hakediş: komisyon, kargo kesintisi ve stopaj faturadan düşülmez; <a class="y-link" href="/yonetim/finans/hakedis">Hakediş</a> ekranında izlenir.</span>}
+            </p>
+          )}
           {seciliFark !== undefined && (
             <p class:list={['ft-karsilastir', seciliFark.tutuyor ? 'ft-karsilastir--tamam' : 'ft-karsilastir--fark']}>
               {seciliFark.tutuyor ? `✓ Sipariş tutarıyla aynı (${finansPara(seciliFark.siparis)})` : `Sipariş tutarı ${finansPara(seciliFark.siparis)} · fark ${finansPara(Math.abs(seciliFark.fark))}`}
@@ -381,14 +485,20 @@ const bugun = finansGunu();
 
           {seciliKontroller.length > 0 && (
             <ul class="ft-kontroller" aria-label="Otomatik kontroller">
-              {seciliKontroller.map((k) => <li class:list={['ft-kontrol', KONTROL_GORUNUM[k.seviye].sinif]}><PIkon ad={KONTROL_GORUNUM[k.seviye].ikon} boyut={16} /><span>{k.mesaj}</span></li>)}
+              {seciliKontroller.map((k) => <li class:list={['ft-kontrol', KONTROL_GORUNUM[k.seviye].sinif]}><PIkon ad={KONTROL_GORUNUM[k.seviye].ikon} boyut={16} /><span>{k.mesaj}{k.kod.startsWith('tasiyici-') && k.kod !== 'tasiyici-elle' && <> <a class="y-link" href={filtre({ sec: secili.anahtar, tasiyici: '1' }) + '#tasiyicilar'}>Kargo firmaları →</a></>}</span></li>)}
             </ul>
           )}
 
-          {!secili.fatura && (secili.taslak.durum === 'onayli' && secili.taslak.kayit?.onay ? (
+          {!secili.fatura && (
+            <ul class="ft-otomatik" aria-label="Otomatik doğrulamalar">
+              {seciliOtomatik.map((o) => <li class:list={[o.tamam ? 'ft-otomatik--tamam' : 'ft-otomatik--eksik']}>{o.tamam ? '✓' : '✗'} {o.ad}</li>)}
+            </ul>
+          )}
+
+          {!secili.fatura && ((secili.taslak.durum === 'onayli' || secili.taslak.durum === 'gib') && secili.taslak.kayit?.onay ? (
             <div class="ft-onay ft-onay--tamam">
               <p><PIkon ad="tik-daire" boyut={18} /> <strong>Onayladınız</strong> · {anYaz(secili.taslak.kayit.onay.tarih)}{secili.taslak.kayit.onay.kaydeden ? ` · ${rolAdi(secili.taslak.kayit.onay.kaydeden)}` : ''} · sürüm {secili.taslak.kayit.onay.surum}</p>
-              <small>Sağdaki bilgilerle faturayı GİB’de kesin. Sipariş ya da alıcı değişirse onay kendiliğinden düşer.</small>
+              <small>{secili.taslak.durum === 'gib' ? 'Taslak GİB portalına aktarıldı; imzalama portalda sizde.' : 'Sağdaki “GİB’e Aktar” ile portala taslak olarak gönderin.'} Sipariş ya da alıcı değişirse onay kendiliğinden düşer.</small>
               {yonetici && (
                 <details class="fm-dosya-yenile">
                   <summary>Onayı geri al</summary>
@@ -404,7 +514,7 @@ const bugun = finansGunu();
           ) : secili.taslak.durum === 'eksik' ? (
             <div class="ft-onay ft-onay--engel">
               <p><PIkon ad="carpi-daire" boyut={18} /> <strong>Onay için önce kırmızı maddeleri tamamlayın.</strong></p>
-              <small>Aşağıdaki “Alıcı bilgilerini düzelt” ile eksik bilgiyi girin; taslak kendiliğinden yeniden kontrol edilir.</small>
+              <small>Aşağıdaki “Bilgileri düzelt” ile eksik bilgiyi girin (kargo firması bilgisi için sayfa sonundaki Kargo firmaları tablosu); taslak kendiliğinden yeniden kontrol edilir.</small>
             </div>
           ) : (
             <form method="post" class="ft-onay">
@@ -412,16 +522,16 @@ const bugun = finansGunu();
               <input type="hidden" name="anahtar" value={secili.anahtar} />
               <input type="hidden" name="ozet" value={secili.taslak.ozet} />
               {secili.taslak.durum === 'degisti' && <p class="y-uyari" style="margin:0">Taslak onaydan sonra değişti (sipariş ya da alıcı bilgisi güncellendi). Önceki onay geçersiz; yeni hâlini inceleyin.</p>}
-              <strong>Kontrol edip onaylayın</strong>
-              {ONAY_KUTULARI.map(([kod, ad]) => <label class="y-secim"><input type="checkbox" name="kontrol" value={kod} required /> {ad}</label>)}
+              <strong>Son onay</strong>
+              {ONAY_KUTULARI.filter(([kod]) => seciliKutular.includes(kod)).map(([kod, ad]) => <label class="y-secim"><input type="checkbox" name="kontrol" value={kod} required /> {ad}</label>)}
               <button class="btn btn--sepet" type="submit" disabled={!yonetici}><PIkon ad="tik" boyut={17} />Taslağı Onayla</button>
-              <small class="muted">Onay resmî fatura oluşturmaz; GİB’de kesme ve imzalama sizde kalır.</small>
+              <small class="muted">Onay resmî fatura oluşturmaz; GİB’e aktarım ve imzalama sizin tıklamanızla olur.</small>
             </form>
           ))}
 
           {!secili.fatura && yonetici && (
             <details class="ft-duzelt" open={secili.taslak.durum === 'eksik'}>
-              <summary><PIkon ad="kalem" boyut={16} /> Alıcı bilgilerini düzelt</summary>
+              <summary><PIkon ad="kalem" boyut={16} /> Bilgileri düzelt (alıcı, KDV, kargo)</summary>
               <form method="post" class="ft-duzelt-form">
                 <input type="hidden" name="eylem" value="taslak-duzelt" />
                 <input type="hidden" name="anahtar" value={secili.anahtar} />
@@ -440,6 +550,31 @@ const bugun = finansGunu();
                   <label class="y-alan">İlçe<input name="ilce" maxlength="60" value={secili.alici.ilce ?? ''} autocomplete="off" /></label>
                 </div>
                 <label class="y-alan">Fatura adresi<textarea name="adres" rows="2" maxlength="500">{secili.alici.adres}</textarea></label>
+                {secili.satirlar.some((x) => x.anahtar && x.kdvKaynak !== 'siparis' && x.kdvKaynak !== 'sabit') && (
+                  <fieldset class="ft-kdv">
+                    <legend class="fm-etiket">KDV oranı (yalnız kayıtta yoksa ya da yanlışsa seçin)</legend>
+                    {secili.satirlar.filter((x) => x.anahtar && x.kdvKaynak !== 'siparis' && x.kdvKaynak !== 'sabit').map((x) => (
+                      <label class="y-alan">{x.ad} <small>({kdvEtiketi(x)})</small>
+                        <select name={'kdv:' + x.anahtar}>
+                          <option value="">Değiştirme</option>
+                          {[0, 1, 10, 20].map((o) => <option value={String(o)} selected={x.kdvKaynak === 'elle' && x.kdvOrani === o}>%{o}</option>)}
+                        </select>
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
+                <div class="y-izgara y-izgara--2">
+                  <label class="y-alan">Taşıyıcı (kargo firması)
+                    <select name="tasiyiciKod">
+                      <option value="">Siparişteki firma{secili.internet.kargoAdi ? ` (${secili.internet.kargoAdi})` : ' (henüz yok)'}</option>
+                      {tasiyicilar.map((t) => <option value={t.kod} selected={secili.taslak.kayit?.duzeltme.tasiyiciKod === t.kod}>{t.ad}</option>)}
+                    </select>
+                  </label>
+                  <label class="y-alan">Planlanan sevk günü <small>(kargoya verilmediyse)</small><input type="date" name="planliGonderim" value={secili.internet.gonderimPlanli ?? ''} min={secili.tarih.slice(0, 10)} /></label>
+                </div>
+                {secili.kanal === 'hepsiburada' && (seciliDokum?.kanal ?? 0) > 0 && (
+                  <label class="y-secim"><input type="checkbox" name="kanalTutarTeyidi" value={String(secili.toplam.genel)} checked={secili.taslak.kayit?.duzeltme.kanalTutarTeyidi === secili.toplam.genel} /> Hepsiburada satıcı panelindeki faturalanacak tutar {finansPara(secili.toplam.genel)} ile aynı (kontrol ettim)</label>
+                )}
                 <label class="y-alan">Düzeltmenin nedeni<input name="neden" maxlength="300" required minlength="3" placeholder="Ör. Trendyol satıcı panelindeki fatura adresi" autocomplete="off" /></label>
                 <button class="btn btn--cizgi btn--kucuk" type="submit">Düzeltmeyi Kaydet</button>
                 <small class="muted">Eski ve yeni değer, neden ve tarih saklanır. Onaylı taslakta düzeltme onayı düşürür.</small>
@@ -568,12 +703,36 @@ const bugun = finansGunu();
               <div class="fm-calisma-baslik">
                 <span class="fm-adim-no fm-adim-no--sag">2</span>
                 <div>
-                  <strong>GİB’de Kesin ve Kaydedin</strong>
-                  <small>{secili.taslak.durum === 'onayli' ? 'Her satırı “Kopyala” ile GİB portalına yapıştırın; imzayı portalda siz atarsınız.' : 'Taslağı onaylayınca GİB’e yazılacak bilgiler burada kopyalanmaya hazır açılır.'}</small>
+                  <strong>GİB’e Aktarın, İmzalayın, Kaydedin</strong>
+                  <small>{secili.taslak.durum === 'onayli' ? 'Onaylı taslak, GİB portalına sizin oturumunuzla taslak olarak gönderilir; imzayı portalda siz atarsınız.' : secili.taslak.durum === 'gib' ? 'Taslak GİB’de. Portalda imzaladıktan sonra numarayı ve PDF’i buraya kaydedin.' : 'Taslağı onaylayınca GİB’e aktarım burada açılır.'}</small>
                 </div>
               </div>
-              {secili.taslak.durum === 'onayli' ? (
-                <>
+              {secili.taslak.durum === 'onayli' && seciliPaketJson ? (
+                <div class="ft-gib">
+                  <script type="application/json" id="gib-paketi" is:inline set:html={seciliPaketJson}></script>
+                  <button type="button" class="btn btn--sepet ft-gib-dugme" data-gib-aktar="gib-paketi" data-gib-adres={GIB_ADRESLERI.canli}><PIkon ad="gonder" boyut={17} />GİB’e Aktar</button>
+                  <button type="button" class="btn btn--cizgi btn--kucuk" data-gib-aktar="gib-paketi" data-gib-adres={GIB_ADRESLERI.test}>GİB test portalında dene</button>
+                  <p class="y-uyari" data-gib-eklenti-yok hidden>Bu tarayıcıda “Al Lulu Home · GİB Fatura Aktarımı” eklentisi kurulu değil. Kurulana kadar aşağıdaki “Elle kopyalayın” bölümünü kullanın.</p>
+                  <p class="ft-gib-kuyruk" data-gib-kuyruk hidden>Taslak eklentiye verildi. Açılan GİB sekmesinde kendi kullanıcı adınızla giriş yapın ve sağ alttaki “Portalda taslak oluştur”a basın. Sonuç bu sayfaya döndüğünüzde işlenir.</p>
+                  <small class="muted">GİB şifreniz ve SMS kodunuz bu siteye gelmez; eklenti yalnız sizin açtığınız portal oturumunda, sizin tıklamanızla çalışır.</small>
+                </div>
+              ) : secili.taslak.durum === 'gib' && seciliGib ? (
+                <div class:list={['ft-gib', seciliGib.durum === 'taslak' ? 'ft-gib--tamam' : 'ft-gib--belirsiz']}>
+                  {seciliGib.durum === 'belirsiz'
+                    ? <p><strong>Aktarım sonucu belirsiz.</strong> {seciliGib.mesaj} GİB portalında “Düzenlenen Belgeler”e bakın; taslak yoksa “Onayı geri al” deyip yeniden onaylayarak tekrar gönderebilirsiniz.</p>
+                    : <p><strong>{seciliGib.durum === 'mevcut' ? 'Portalda bu sipariş için belge zaten var' : 'GİB’de taslak oluştu'}</strong>: belge no <strong>{seciliGib.belgeNo ?? '—'}</strong>{seciliGib.ettn && <> · ETTN <code>{seciliGib.ettn}</code></>} · {anYaz(seciliGib.tarih)}</p>}
+                  <ol class="ft-gib-adim">
+                    <li>GİB portalında <a class="y-link" href={GIB_ADRESLERI.canli} target="_blank" rel="noopener noreferrer">Düzenlenen Belgeler ↗</a> ekranında taslağı açıp kontrol edin.</li>
+                    <li>Portalda imzalayın (SMS onayı sizde).</li>
+                    <li>Aşağıda fatura numarasını ({seciliGib.belgeNo ?? 'portaldaki'}) ve PDF’i kaydedin; Trendyol / Hepsiburada / müşteri iletimi kendiliğinden başlar.</li>
+                  </ol>
+                </div>
+              ) : (
+                <p class="ft-sonraki"><PIkon ad="ok-sag" boyut={16} /> Sıradaki iş: <strong>{seciliDurum.is}</strong></p>
+              )}
+              {(secili.taslak.durum === 'onayli' || secili.taslak.durum === 'gib') && (
+                <details class="ft-elle">
+                  <summary>Elle kopyalayın (eklenti yoksa ya da portal değiştiyse)</summary>
           <div class="fm-kopya-izgara">
             {secili.alici.tip === 'kurumsal' ? (
               <>
@@ -642,12 +801,10 @@ const bugun = finansGunu();
             <div class="sonuc"><dt>Ödenecek Genel Toplam (KDV dahil)</dt><dd>{finansPara(secili.toplam.genel)}</dd></div>
           </dl>
           <p class="y-help" style="margin-top:8px">Kuruş farkı oluşursa portalda birim fiyatı “KDV dahil” ({secili.satirlar.map((s) => sayiYaz(s.birimDahil)).join(' / ')} TL) seçerek hesaplatabilirsiniz.</p>
-                </>
-              ) : (
-                <p class="ft-sonraki"><PIkon ad="ok-sag" boyut={16} /> Sıradaki iş: <strong>{seciliDurum.is}</strong></p>
+                </details>
               )}
-              <details class="ft-kaydet" open={secili.taslak.durum === 'onayli'}>
-                <summary>{secili.taslak.durum === 'onayli' ? 'Kestiğiniz faturanın numarasını ve PDF’ini kaydedin' : 'Bu faturayı GİB’de zaten kestiyseniz kaydedin'}</summary>
+              <details class="ft-kaydet" open={secili.taslak.durum === 'gib'}>
+                <summary>{secili.taslak.durum === 'gib' ? 'İmzaladıktan sonra fatura numarasını ve PDF’i kaydedin' : 'Bu faturayı GİB’de zaten kestiyseniz kaydedin'}</summary>
             <div style="display:grid;gap:12px">
               {secili.kanal === 'trendyol' && tyBagli && (
                 <form method="post" class="fm-dosya-kutu" style="background:#f2f7fd;border-color:#cde0f5">
@@ -662,7 +819,7 @@ const bugun = finansGunu();
                 <input type="hidden" name="eylem" value="kaydet" />
                 <input type="hidden" name="anahtar" value={secili.anahtar} />
                 <div class="y-izgara y-izgara--2">
-                  <label class="y-alan">Fatura Numarası (16 hane)<input name="no" required maxlength="40" placeholder="GIB2026000000012" autocomplete="off" /></label>
+                  <label class="y-alan">Fatura Numarası (16 hane)<input name="no" required maxlength="40" placeholder="GIB2026000000012" value={seciliGib?.belgeNo ?? ''} autocomplete="off" /></label>
                   <label class="y-alan">Fatura Tarihi<input type="date" name="tarih" value={bugun} max={bugun} required /></label>
                 </div>
                 <label class="fm-dosya-kutu" style="width:100%">
@@ -700,6 +857,15 @@ const bugun = finansGunu();
     </table></div> : <p class="y-bos">İptal edilen fatura yok.</p>}
   </section> : <section class="y-kart">
     <div class="y-kart__bas"><h2><PIkon ad="fatura" /> {liste.length} sipariş</h2></div>
+    {yonetici && topluSayisi > 0 && (
+      <form id="toplu-onay" method="post" class="ft-toplu">
+        <input type="hidden" name="eylem" value="taslak-onayla-toplu" />
+        <span><strong>Toplu onay:</strong> uyarısız {topluSayisi} taslak işaretlenebilir (satırdaki “Toplu onaya ekle”).</span>
+        <label class="y-secim"><input type="checkbox" name="toplu-onay" required /> Seçtiğim taslakları inceledim; alıcı, ürünler, tutar ve kargo bilgileri doğru</label>
+        <button class="btn btn--sepet btn--kucuk" type="submit"><PIkon ad="tik" boyut={15} />Seçilenleri Onayla</button>
+        <small class="muted">Toplu onay yalnız kırmızı/turuncu uyarısı olmayan taslaklarda çalışır; resmî fatura oluşturmaz.</small>
+      </form>
+    )}
 
     {liste.length ? (
       <div class="y-tablo-kap y-tablo-kap--kart fm-tablo-kap">
@@ -754,6 +920,9 @@ const bugun = finansGunu();
                       <div>
                         <span class:list={['y-chip', 'y-chip--' + TASLAK_DURUMLARI[a.taslak.durum].ton]}>{TASLAK_DURUMLARI[a.taslak.durum].ad}</span>
                         {ilkMesaj(a) && <small class:list={['y-table-note fm-durum-notu', { 'ft-not-kirmizi': ilkMesaj(a)!.seviye === 'engel' }]}>{ilkMesaj(a)!.mesaj}</small>}
+                        {yonetici && topluUygun(a) && (
+                          <label class="ft-sec"><input type="checkbox" name="sec" value={a.anahtar} form="toplu-onay" /> Toplu onaya ekle<input type="hidden" name={'ozet:' + a.anahtar} value={a.taslak.ozet} form="toplu-onay" /></label>
+                        )}
                       </div>
                     )}
                   </td>
@@ -796,7 +965,104 @@ const bugun = finansGunu();
       <p class="y-bos">{durum === 'kesilecek' ? 'Faturası kesilecek sipariş kalmadı.' : durum === 'inceleme' ? 'Onay bekleyen taslak yok.' : durum === 'eksik' ? 'Eksik bilgili taslak yok.' : durum === 'onayli' ? 'GİB’de kesilmeyi bekleyen onaylı taslak yok.' : durum === 'iletilecek' ? 'İletim bekleyen fatura kalmadı; tüm faturalar tamamlandı.' : 'Bu filtrede kayıt bulunmuyor.'}</p>
     )}
   </section>}
+
+  <details class="y-kart ft-tasiyicilar" id="tasiyicilar" open={q.get('tasiyici') === '1'}>
+    <summary><PIkon ad="paket-tik" boyut={18} /> Kargo firmaları — faturadaki taşıyıcı bilgileri</summary>
+    <p class="y-help">İnternet satışı faturasında gönderiyi taşıyan firmanın unvanı ve VKN’si yazılır (509 Sıra No’lu VUK Genel Tebliği). Firma, siparişe atanan gerçek kargodan bulunur; bilinmeyen firma başka bir firmaya yuvarlanmaz. Bilgiyi elinizdeki bir kargo faturasıyla karşılaştırıp “doğruladım” işaretlemeden o firmayla fatura onaylanmaz.</p>
+    <div class="ft-tasiyici-liste">
+      {tasiyicilar.map((t) => {
+        const d = tasiyiciDurumu(t);
+        return (
+          <details class="ft-tasiyici">
+            <summary><strong>{t.ad}</strong> <span class:list={['y-chip', 'y-chip--' + TASIYICI_DURUM_ADLARI[d][1]]}>{TASIYICI_DURUM_ADLARI[d][0]}</span>{t.vkn && <small class="muted"> · VKN {t.vkn}</small>}</summary>
+            {t.dogrulama && <p class="y-help">Doğrulandı: {anYaz(t.dogrulama.tarih)} · karşılaştırılan kargo faturası: {t.dogrulama.belge}{t.dogrulama.kaydeden ? ` (${rolAdi(t.dogrulama.kaydeden)})` : ''}</p>}
+            {t.kaynak && <p class="y-help">Kaynak: {t.kaynak}</p>}
+            {yonetici ? (
+              <form method="post" class="ft-tasiyici-form">
+                <input type="hidden" name="eylem" value="tasiyici-kaydet" />
+                <input type="hidden" name="kod" value={t.kod} />
+                <div class="y-izgara y-izgara--2">
+                  <label class="y-alan">Görünen ad<input name="ad" maxlength="80" value={t.ad} required /></label>
+                  <label class="y-alan">Eşleşme adları <small>(virgülle; siparişte geçen)</small><input name="adlar" maxlength="300" value={t.adlar.join(', ')} /></label>
+                  <label class="y-alan">Ticari unvan<input name="unvan" maxlength="200" value={t.unvan} /></label>
+                  <label class="y-alan">VKN<input name="vkn" inputmode="numeric" maxlength="11" value={t.vkn} /></label>
+                  <label class="y-alan">Vergi dairesi<input name="vergiDairesi" maxlength="120" value={t.vergiDairesi} /></label>
+                  <label class="y-alan">Karşılaştırdığınız kargo faturasının no’su<input name="belge" maxlength="80" placeholder="Ör. MNG2026000012345" /></label>
+                </div>
+                <label class="y-alan">Kaynak / not<textarea name="kaynak" rows="2" maxlength="400">{t.kaynak}</textarea></label>
+                <label class="y-secim"><input type="checkbox" name="dogrula" /> Unvanı ve VKN’yi bu kargo faturasıyla karşılaştırdım, aynı</label>
+                <button class="btn btn--cizgi btn--kucuk" type="submit">Kaydet</button>
+              </form>
+            ) : null}
+          </details>
+        );
+      })}
+      {yonetici && (
+        <details class="ft-tasiyici">
+          <summary><strong>+ Yeni kargo firması ekle</strong></summary>
+          <form method="post" class="ft-tasiyici-form">
+            <input type="hidden" name="eylem" value="tasiyici-kaydet" />
+            <div class="y-izgara y-izgara--2">
+              <label class="y-alan">Görünen ad<input name="ad" maxlength="80" required placeholder="Ör. Horoz Lojistik" /></label>
+              <label class="y-alan">Eşleşme adları <small>(virgülle)</small><input name="adlar" maxlength="300" placeholder="horoz" /></label>
+              <label class="y-alan">Ticari unvan<input name="unvan" maxlength="200" /></label>
+              <label class="y-alan">VKN<input name="vkn" inputmode="numeric" maxlength="11" /></label>
+              <label class="y-alan">Vergi dairesi<input name="vergiDairesi" maxlength="120" /></label>
+              <label class="y-alan">Karşılaştırdığınız kargo faturasının no’su<input name="belge" maxlength="80" /></label>
+            </div>
+            <label class="y-alan">Kaynak / not<textarea name="kaynak" rows="2" maxlength="400"></textarea></label>
+            <label class="y-secim"><input type="checkbox" name="dogrula" /> Unvanı ve VKN’yi kargo faturasıyla karşılaştırdım</label>
+            <button class="btn btn--cizgi btn--kucuk" type="submit">Ekle</button>
+          </form>
+        </details>
+      )}
+    </div>
+  </details>
 </Yonetim>
+<script>
+  // GİB tarayıcı eklentisiyle köprü: eklentinin portalda oluşturduğu taslak sonucunu kullanıcıya gösterir; kaydetmek kullanıcının tıklamasıyla
+  const kutu = document.getElementById('gib-sonuclar');
+  const islendi = kutu?.dataset.islendi ?? '';
+  if (islendi) document.dispatchEvent(new CustomEvent('allulu-gib-islendi', { detail: islendi }));
+  type Sonuc = { anahtar: string; durum: string; ettn?: string; belgeNo?: string; ozet?: string; mesaj?: string; siparisNo?: string; test?: boolean };
+  const gizli = (f: HTMLFormElement, ad: string, deger: string) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = ad; i.value = deger; f.append(i); };
+  document.addEventListener('allulu-gib-sonuclar', (e) => {
+    if (!kutu) return;
+    let veri: Record<string, Sonuc> = {};
+    try { veri = JSON.parse(String((e as CustomEvent).detail ?? '{}')); } catch { return; }
+    kutu.replaceChildren();
+    for (const [anahtar, r] of Object.entries(veri)) {
+      if (anahtar === islendi) continue;
+      const satir = document.createElement('div');
+      satir.className = 'ft-gib-sonuc';
+      const yazi = document.createElement('p');
+      yazi.textContent = `${r.test ? 'GİB TEST portalı · ' : ''}Sipariş ${r.siparisNo ?? anahtar}: ${r.mesaj ?? r.durum}${r.belgeNo ? ` (belge no ${r.belgeNo})` : ''}`;
+      satir.append(yazi);
+      if (r.test) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn btn--cizgi btn--kucuk'; b.textContent = 'Tamam (test sonucu panele işlenmez)';
+        b.addEventListener('click', () => { document.dispatchEvent(new CustomEvent('allulu-gib-islendi', { detail: anahtar })); satir.remove(); });
+        satir.append(b);
+      } else {
+        const f = document.createElement('form');
+        f.method = 'post';
+        gizli(f, 'eylem', 'gib-sonuc'); gizli(f, 'anahtar', anahtar); gizli(f, 'gibDurum', r.durum);
+        gizli(f, 'ettn', r.ettn ?? ''); gizli(f, 'belgeNo', r.belgeNo ?? ''); gizli(f, 'ozet', r.ozet ?? ''); gizli(f, 'mesaj', r.mesaj ?? '');
+        const b = document.createElement('button');
+        b.type = 'submit'; b.className = 'btn btn--sepet btn--kucuk'; b.textContent = 'Sonucu panele işle';
+        f.append(b);
+        satir.append(f);
+      }
+      kutu.append(satir);
+    }
+    kutu.hidden = !kutu.childElementCount;
+  });
+  document.addEventListener('allulu-gib-kuyrukta', () => document.querySelectorAll<HTMLElement>('[data-gib-kuyruk]').forEach((x) => { x.hidden = false; }));
+  document.dispatchEvent(new CustomEvent('allulu-gib-sonuc-iste'));
+  setTimeout(() => {
+    if (!document.documentElement.dataset.alluluGibEklenti) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-yok]').forEach((x) => { x.hidden = false; });
+  }, 800);
+</script>
 <style>
   h3 { font-size: 15.5px; margin: 16px 0 8px; }
   .fm-adimlar { margin: 10px 0; padding-left: 20px; display: grid; gap: 8px; font-size: 14.5px; }
@@ -931,6 +1197,34 @@ const bugun = finansGunu();
   .ft-kaydet { margin-top: 12px; }
   .ft-kaydet > div { margin-top: 10px; }
   .ft-not-kirmizi { color: #b3261e !important; }
+  .ft-alt-baslik { display: block; font-size: 14.5px; margin-bottom: 8px; color: #22180f; }
+  .ft-internet { padding-top: 12px; border-top: 1px solid #efe6da; display: grid; gap: 8px; }
+  .ft-hizli { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ft-para-ayrimi { display: grid; gap: 3px; margin: -4px 0 0; padding: 10px 12px; border-radius: 10px; background: #f6f2ec; font-size: 13.5px; color: #4d3b2a; }
+  .ft-otomatik { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .ft-otomatik li { padding: 5px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+  .ft-otomatik--tamam { background: #eaf6ee; color: #1f6b3e; }
+  .ft-otomatik--eksik { background: #fdf1ef; color: #9a2219; }
+  .ft-kdv { display: grid; gap: 8px; border: 1px dashed #e0d3c2; border-radius: 10px; padding: 10px 12px; margin: 0; }
+  .ft-gib { display: grid; gap: 10px; justify-items: start; padding: 14px 15px; border-radius: 12px; border: 1.5px solid #cde0f5; background: #f2f7fd; margin-bottom: 12px; }
+  .ft-gib p { margin: 0; }
+  .ft-gib--tamam { border-color: #b9dcc6; background: #f0f8f2; }
+  .ft-gib--belirsiz { border-color: #f4dcbc; background: #fff6ea; }
+  .ft-gib-dugme { font-size: 16px; padding: 11px 20px; }
+  .ft-gib-adim { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; }
+  .ft-gib-adim code { font-size: 12px; overflow-wrap: anywhere; }
+  .ft-gib-sonuclar { display: grid; gap: 8px; margin-bottom: 14px; }
+  .ft-gib-sonuclar :global(.ft-gib-sonuc) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1.5px solid #cde0f5; background: #f2f7fd; }
+  .ft-gib-sonuclar :global(.ft-gib-sonuc p) { margin: 0; flex: 1 1 260px; }
+  .ft-elle { margin: 4px 0 12px; }
+  .ft-elle summary { cursor: pointer; font-size: 14px; font-weight: 700; color: #4d3b2a; margin-bottom: 8px; }
+  .ft-toplu { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: #f2f7fd; border: 1px solid #cde0f5; }
+  .ft-sec { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; font-weight: 600; color: #2b4a73; }
+  .ft-tasiyicilar > summary { cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 800; }
+  .ft-tasiyici-liste { display: grid; gap: 8px; }
+  .ft-tasiyici { padding: 10px 12px; border: 1px solid #e6dccf; border-radius: 12px; background: #fff; }
+  .ft-tasiyici > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ft-tasiyici-form { display: grid; gap: 10px; margin-top: 10px; }
   @media (max-width: 640px) {
     .ft-adresler { grid-template-columns: 1fr; }
     .ft-satir { align-items: flex-start; }

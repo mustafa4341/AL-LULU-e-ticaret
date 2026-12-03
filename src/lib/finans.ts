@@ -170,8 +170,36 @@ export const TaslakDuzeltmeSema = z.object({
   ad: taslakMetin(200).optional(), tckn: taslakMetin(11).optional(),
   firma: taslakMetin(200).optional(), vergiDairesi: taslakMetin(120).optional(), vergiNo: taslakMetin(11).optional(),
   adres: taslakMetin(500).optional(), il: taslakMetin(60).optional(), ilce: taslakMetin(60).optional(),
+  /** Satır anahtarı → elle doğrulanmış KDV oranı (kayıtlı oran yok ya da kaynaklar çelişiyorsa) */
+  kdv: z.record(z.string().max(120), z.union([z.literal(0), z.literal(1), z.literal(10), z.literal(20)])).optional(),
+  /** Henüz kargoya verilmediyse kullanıcının doğruladığı planlanan sevk günü (YYYY-MM-DD); gerçek gönderim tarihiyle karıştırılmaz */
+  planliGonderim: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  /** Siparişte kargo firması yoksa ya da yanlışsa elle seçilen taşıyıcı (Kargo firmaları tablosundaki kod) */
+  tasiyiciKod: z.string().max(40).optional(),
+  /** Hepsiburada indirimli siparişte kullanıcının HB panelinden teyit ettiği faturalanacak tutar (kuruş) */
+  kanalTutarTeyidi: z.number().int().min(0).optional(),
 });
 export type TaslakDuzeltme = z.infer<typeof TaslakDuzeltmeSema>;
+
+/**
+ * Faturadaki taşıyıcı (kargo firması) bilgisi — 509 Sıra No'lu VUK Genel Tebliği: internet satışında
+ * "gönderiyi taşıyanın adı soyadı/unvanı ve VKN/TCKN bilgisi" faturada yer alır. Tek merkezden yönetilir; kayıtlı bilgi
+ * kullanıcı kargo faturasıyla karşılaştırıp doğrulayana kadar fatura onayı verilmez.
+ */
+export const TasiyiciSema = z.object({
+  kod: z.string().regex(/^[a-z0-9-]{2,40}$/),
+  ad: z.string().trim().min(2).max(80),
+  unvan: z.string().trim().max(200).default(''),
+  vkn: z.string().trim().regex(/^(\d{10,11})?$/).default(''),
+  vergiDairesi: z.string().trim().max(120).default(''),
+  /** Kanalın / sipariş kaydının kullandığı adlarla eşleşme (sade yazımla "içerir"): ör. dhl, mng */
+  adlar: z.array(z.string().trim().min(2).max(40)).max(12).default([]),
+  kaynak: z.string().max(400).default(''),
+  /** Kullanıcının kargo faturasıyla karşılaştırıp doğruladığı an; unvan/VKN değişince silinir */
+  dogrulama: z.object({ tarih: z.string(), belge: z.string().trim().max(80), kaydeden: z.string().max(60).optional() }).optional(),
+  guncelleme: z.string().optional(),
+});
+export type Tasiyici = z.infer<typeof TasiyiciSema>;
 const taslakSatiri = z.object({
   ad: z.string().max(220), adet: z.number().int().min(1), kdvOrani: z.number().int().min(0).max(20),
   dahil: z.number().int(), haric: z.number().int(), kdv: z.number().int(),
@@ -188,6 +216,12 @@ export const TaslakIcerikSema = z.object({
   satirlar: z.array(taslakSatiri).max(200),
   toplam: z.object({ matrah: z.number().int(), kdv: z.number().int(), genel: z.number().int() }),
   aciklama: z.string().max(300),
+  /** İnternet satışı bilgileri (509 Sıra No'lu VUK GT): faturanın "Not" alanına yazılır */
+  internet: z.object({
+    webAdresi: z.string().max(120), odemeSekli: z.string().max(120), odemeTarihi: z.string().max(10).optional(),
+    tasiyiciUnvan: z.string().max(200).optional(), tasiyiciVkn: z.string().max(11).optional(),
+    gonderimTarihi: z.string().max(10).optional(), gonderimTuru: z.enum(['gercek', 'planli']).optional(),
+  }).optional(),
 });
 export type TaslakIcerik = z.infer<typeof TaslakIcerikSema>;
 export const FaturaTaslakKaydiSema = z.object({
@@ -206,6 +240,11 @@ export const FaturaTaslakKaydiSema = z.object({
   }).optional(),
   /** Onay sayacı: her yeni onay bir sonraki sürümdür */
   surum: z.number().int().min(0).default(0),
+  /** GİB portalına aktarım sonucu (tarayıcı eklentisinden): portalda oluşan taslağın ETTN'i ve belge numarası */
+  gib: z.object({
+    durum: z.enum(['taslak', 'belirsiz', 'mevcut']), ettn: z.string().max(40).optional(), belgeNo: z.string().max(20).optional(),
+    tarih: z.string(), ozet: z.string().max(64), mesaj: z.string().max(400).optional(), kaydeden: z.string().max(60).optional(),
+  }).optional(),
   /** Verilen ve geri alınan onayların izi */
   onayGecmisi: z.array(z.object({
     tarih: z.string(), islem: z.enum(['onaylandi', 'geri-alindi']), surum: z.number().int().min(0), ozet: z.string().max(64),
@@ -323,6 +362,8 @@ export const FinansSema = z.looseObject({
   faturalar: z.array(faturaKaydi).default([]),
   /** Fatura taslaklarının elle düzeltmeleri ve onayları (içerik siparişten hesaplanır) */
   faturaTaslaklari: z.array(FaturaTaslakKaydiSema).default([]),
+  /** Kargo firmalarının fatura bilgileri (varsayılan listenin üstüne yazılır; bkz. lib/tasiyici.ts) */
+  tasiyicilar: z.array(TasiyiciSema).default([]),
   ayarlar: bosIseVarsayilan(BelgeAyarSema),
   /** Belge türü ve yıla göre son verilen sıra numarası, ör. { "ozet-2026": 12 } */
   sayaclar: z.record(z.string(), z.number().int().nonnegative()).default({}),
