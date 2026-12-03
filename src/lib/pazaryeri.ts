@@ -572,39 +572,6 @@ export function kanalHedefFiyati(
   return { hedef: site, site, kaynak: 'site' };
 }
 
-/**
- * "Web fiyatına bağlı" (03.12.2026): kanala özel fiyat yok ve otomatik takip açık. Web fiyatı değişince kanal fiyatı
- * kanal kuralıyla (%, +TL, ,90) yeniden hesaplanır ve zamanlayıcı/“Kaydet ve kanallara gönder” onu kanala yollar.
- * Kanal panelinde elle değiştirilen fiyat panele alınırsa özel fiyat olur ve bağ kendiliğinden kopar.
- */
-export function webeBagliMi(k: Pick<KanalAyari, 'urunler' | 'ilanlar'>, urunId: string): boolean {
-  const e = k.urunler[urunId];
-  return !!e?.kod && e.satista !== false && e.fiyatTakip === true && e.ozelFiyat === undefined && k.ilanlar[urunId]?.fiyat === undefined;
-}
-
-/**
- * Bağla: kanala özel fiyat silinir, otomatik takip açılır (hedef = web fiyatı + kanal kuralı).
- * Bağı kopar: kanal fiyatı o anki hedefte (kanaldaki fiyat) sabitlenir ve takip kapanır; web fiyatı artık o kanalı değiştirmez.
- * Döner: işlemden sonraki hedef fiyat (TL).
- */
-export function webBaginiUygula(
-  k: Pick<KanalAyari, 'urunler' | 'ilanlar' | 'fiyatKurali'>, u: Pick<Urun, 'id' | 'fiyat' | 'sepetteIndirim' | 'firsat'>, bagla: boolean,
-): number {
-  const e = k.urunler[u.id];
-  if (!e?.kod) throw new Error('Bu ürün bu kanalda bir ilanla eşleşmemiş. Önce Ürün eşleştirme ekranından bağlayın.');
-  if (bagla) {
-    delete e.ozelFiyat;
-    const ilan = k.ilanlar[u.id];
-    if (ilan) delete ilan.fiyat;
-    e.fiyatTakip = true;
-  } else {
-    const sabit = webeBagliMi(k, u.id) ? kanalHedefFiyati(u, k).hedef : (e.ozelFiyat ?? e.kanalFiyat ?? kanalHedefFiyati(u, k).hedef);
-    e.ozelFiyat = sabit;
-    e.fiyatTakip = false;
-  }
-  return kanalHedefFiyati(u, k).hedef;
-}
-
 export const EnvanterAyarSema = z.object({
   /** Tüm ürünler için kritik stok eşiği (ürüne özel eşik yoksa) */
   kritikVarsayilan: z.number().int().min(0).max(100000).default(3),
