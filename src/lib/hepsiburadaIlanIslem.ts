@@ -102,7 +102,7 @@ export const HB_TALEP_ADLARI: Record<string, string> = {
 };
 export type HbTalep = {
   no: string; siparisNo?: string; sku?: string; adet?: number; tur?: string; durum: string; tarih?: string;
-  musteri?: string; aciklama?: string; tutar?: number; sonTarih?: string;
+  musteri?: string; aciklama?: string; tutar?: number; sonTarih?: string; urun?: string;
 };
 
 function talepOku(x: Ham, durum: string): HbTalep | undefined {
@@ -112,6 +112,7 @@ function talepOku(x: Ham, durum: string): HbTalep | undefined {
     no, siparisNo: yazi(x.orderNumber), sku: yazi(x.sku), adet: sayi(x.quantity), tur: yazi(x.claimType), durum: yazi(x.status) ?? durum,
     tarih: yazi(x.claimDate), musteri: yazi(x.customerName), aciklama: yazi(x.explanation)?.slice(0, 400),
     tutar: sayi(x.totalPriceAmount) ?? sayi(x.priceAmount), sonTarih: yazi(x.awaitingPreApprovalExpireDate),
+    urun: yazi(x.productName)?.slice(0, 80),
   };
 }
 
@@ -150,9 +151,16 @@ export async function hbTalepleriTakipEt(): Promise<{ yeni: HbTalep[]; bekleyen:
   const yeni = talepler.filter((t) => !islenen.has(`${t.no}:${t.durum}`));
   const bekleyen = talepler.filter((t) => t.durum === 'AwaitingAction' || t.durum === 'AwaitingPreApproval').length;
   const acik = talepler.length - bekleyen;
+  const liste = talepler.slice(0, 20).map((t) => ({
+    siparisNo: String(t.siparisNo ?? t.no).slice(0, 40),
+    urun: (t.urun ?? (/^return/i.test(t.tur ?? '') ? 'İade talebi' : /cancel/i.test(t.tur ?? '') ? 'İptal talebi' : 'İade/iptal talebi')).slice(0, 80),
+    ...(t.aciklama ? { sebep: t.aciklama.slice(0, 80) } : {}),
+    bekliyor: t.durum === 'AwaitingAction' || t.durum === 'AwaitingPreApproval',
+  }));
   await envanterAyarlariGuncelle((a) => {
     const x = a.kanallar.hepsiburada.iade;
     x.bekleyen = bekleyen; x.acik = acik; x.tarih = new Date().toISOString();
+    x.liste = liste.sort((p, q) => Number(q.bekliyor) - Number(p.bekliyor));
     x.islenen = [...new Set([...yeni.map((t) => `${t.no}:${t.durum}`), ...x.islenen])].slice(0, 400);
   });
   return { yeni, bekleyen, acik };

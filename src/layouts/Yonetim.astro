@@ -27,9 +27,9 @@ const { baslik, altBaslik, aktif, basari, hatalar = [] } = Astro.props;
 const tadilat = Astro.locals.katalog?.site.tadilat.aktif;
 const baglanti = supabaseDurumu();
 /* Rozetler: hazırlanacak/kargolanacak sipariş ve stok uyarısı sayısı (ara katman okumayı önceden başlatır) */
-const { web: bekleyenWeb, pazar: bekleyenPazar, stok: stokUyari } = await (Astro.locals.panelRozet ?? panelRozetiOku());
+const { web: bekleyenWeb, pazar: bekleyenPazar, stok: stokUyari, iade: acikIade = 0 } = await (Astro.locals.panelRozet ?? panelRozetiOku());
 const bekleyen = bekleyenWeb + bekleyenPazar;
-const dikkat = bekleyen + stokUyari;
+const dikkat = bekleyen + stokUyari + acikIade;
 const IKON: Record<MenuBolumu, PanelIkonAdi> = { ozet: 'ev', siparisler: 'sepet', urunler: 'kutu', kanallar: 'zincir', finans: 'grafik', site: 'magaza', ayarlar: 'ayar' };
 /* Menü, alt sayfa ve konum tek kaynaktan: lib/panelNavigasyon.ts */
 const konum = panelKonumu(Astro.url);
@@ -86,6 +86,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
           <div>
             <strong>Dikkat bekleyenler</strong>
             <a href="/yonetim/siparisler?durum=islem"><PIkon ad="sepet" boyut={17} /><span>{bekleyen ? `${bekleyen} sipariş hazırlanacak / kargolanacak` : 'Hazırlanacak sipariş yok'}<small>Web {bekleyenWeb} · Pazaryeri {bekleyenPazar}</small></span>{bekleyen > 0 && <b class="y-chip y-chip--turuncu">{bekleyen}</b>}</a>
+            <a href="/yonetim/siparisler/iadeler"><PIkon ad="degistir" boyut={17} /><span>{acikIade ? `${acikIade} açık iade talebi` : 'Açık iade talebi yok'}<small>Trendyol ve Hepsiburada · müşteri başlattı ya da onayınızı bekliyor</small></span>{acikIade > 0 && <b class="y-chip y-chip--kirmizi">{acikIade}</b>}</a>
             <a href="/yonetim/urunler?filtre=kritik"><PIkon ad="uyari" boyut={17} /><span>{stokUyari ? `${stokUyari} ürün stok uyarısında` : 'Stok uyarısı yok'}<small>Tükenen veya uyarı eşiğine inen yayındaki ürünler</small></span>{stokUyari > 0 && <b class="y-chip y-chip--kirmizi">{stokUyari}</b>}</a>
             <a href="/yonetim"><PIkon ad="takvim-tik" boyut={17} /><span>İş Merkezi’nin tamamı<small>Fatura, iade, eşleştirme ve otomatik işler</small></span></a>
           </div>

@@ -75,6 +75,12 @@ export async function panelIsleriniOku() {
   const k = new Katalog(m);
   const taslakSetler = m.setler.filter((s) => s.durum === 'taslak' && k.setEngelleri(s).length === 0);
 
+  /** Açık iade taleplerinin özeti: "11886249284 · Rondo — Bedeni küçük geldi" (en fazla 3), ardından ne yapılacağı */
+  const iadeAciklama = (k: Kanal, bekliyor: boolean, ne: string) => {
+    const l = (envanter.kanallar[k].iade?.liste ?? []).filter((x) => x.bekliyor === bekliyor);
+    const ozet = l.slice(0, 3).map((x) => `${x.siparisNo} · ${x.urun}${x.sebep ? ' — ' + x.sebep : ''}`).join(' | ');
+    return ozet ? `${ozet}${l.length > 3 ? ` (+${l.length - 3})` : ''}. ${ne}` : ne;
+  };
   type Is = { ad: string; sayi: number | string; url: string; ton: 'turuncu' | 'kirmizi' | 'gri'; aciklama?: string; eylem?: string; kanal?: 'web' | 'trendyol' | 'hepsiburada' };
   const isler: Is[] = ([
     { ad: 'Pazaryeri siparişleri okunamadı — liste eksik', aciklama: okumaHatasi, eylem: 'Servis Kontrolü Aç', sayi: okumaHatasi ? '!' : 0, url: '/yonetim/servis-kontrol', ton: 'kirmizi' },
@@ -105,10 +111,11 @@ export async function panelIsleriniOku() {
       aciklama: 'Senkronizasyon ekranından son çekimi kontrol edip yeniden çalıştırın.', eylem: 'Kanalı Aç', kanal: k,
       sayi: '!', url: '/yonetim/kanallar/senkron', ton: 'turuncu' as const,
     })),
-    { ad: 'Trendyol iadesi depoya ulaştı, onayınız bekleniyor', aciklama: 'Ürünü kontrol edip iadeyi onaylayın; sonra siparişte “satılabilir / satılamaz” seçin.', eylem: 'İadeleri Aç', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.iade?.bekleyen ?? 0, url: '/yonetim/siparisler/iadeler?kanal=trendyol', ton: 'kirmizi' },
-    { ad: 'Yolda olan Trendyol iadesi', aciklama: 'Müşteri iade başlattı; ürün depoya ulaşınca onayınız istenecek.', eylem: 'İadeleri Gör', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.iade?.acik ?? 0, url: '/yonetim/siparisler/iadeler?kanal=trendyol', ton: 'gri' },
-    { ad: 'Hepsiburada iadesi işleminizi bekliyor', aciklama: 'Ürün depoya ulaştı ya da ön onay istendi; talebi kontrol edip kabul edin veya reddedin.', eylem: 'İadeleri Aç', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.iade?.bekleyen ?? 0, url: '/yonetim/siparisler/iadeler?kanal=hepsiburada', ton: 'kirmizi' },
-    { ad: 'Açık Hepsiburada iade / iptal talebi', aciklama: 'Müşteri talep başlattı; ürün depoya ulaşınca işleminiz istenecek.', eylem: 'Talepleri Gör', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.iade?.acik ?? 0, url: '/yonetim/siparisler/iadeler?kanal=hepsiburada', ton: 'gri' },
+    // İadeler (03.12.2026): müşteri iade başlattığı anda da "Önce bunlar"da görünür; hangi sipariş, ürün ve sebep yazılır.
+    { ad: 'Trendyol iadesi depoya ulaştı, onayınız bekleniyor', aciklama: iadeAciklama('trendyol', true, 'Ürünü kontrol edip iadeyi onaylayın; sonra siparişte “satılabilir / satılamaz” seçin.'), eylem: 'İadeleri Aç', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.iade?.bekleyen ?? 0, url: '/yonetim/siparisler/iadeler?kanal=trendyol', ton: 'kirmizi' },
+    { ad: 'Trendyol’da iade başlatıldı (ürün size geri geliyor)', aciklama: iadeAciklama('trendyol', false, 'Ürün depoya ulaşınca onayınız istenecek; o sırada ürünü kontrol edin.'), eylem: 'İadeleri Gör', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.iade?.acik ?? 0, url: '/yonetim/siparisler/iadeler?kanal=trendyol', ton: 'kirmizi' },
+    { ad: 'Hepsiburada iadesi işleminizi bekliyor', aciklama: iadeAciklama('hepsiburada', true, 'Ürün depoya ulaştı ya da ön onay istendi; talebi kontrol edip kabul edin veya reddedin.'), eylem: 'İadeleri Aç', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.iade?.bekleyen ?? 0, url: '/yonetim/siparisler/iadeler?kanal=hepsiburada', ton: 'kirmizi' },
+    { ad: 'Hepsiburada’da iade / iptal talebi açıldı', aciklama: iadeAciklama('hepsiburada', false, 'Ürün depoya ulaşınca işleminiz istenecek.'), eylem: 'Talepleri Gör', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.iade?.acik ?? 0, url: '/yonetim/siparisler/iadeler?kanal=hepsiburada', ton: 'kirmizi' },
     { ad: 'Cevap bekleyen Hepsiburada müşteri sorusu', aciklama: 'Hızlı cevap mağaza puanını ve satışı etkiler; panelden cevaplayın.', eylem: 'Soruları Cevapla', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.soru?.bekleyen ?? 0, url: '/yonetim/siparisler/sorular?kanal=hepsiburada', ton: 'turuncu' },
     ...KANAL_LISTESI.map((k) => ({
       ad: `${KANALLAR[k]} panelinde değişen stok onayınızı bekliyor`, aciklama: 'Kanaldaki adet siteden farklı. Siteye alınsın mı, yoksa sitedeki adet kanala mı yazılsın?', eylem: 'Stok Farkını Aç', kanal: k,

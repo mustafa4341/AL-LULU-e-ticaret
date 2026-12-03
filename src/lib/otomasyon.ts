@@ -164,12 +164,17 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       const yeni: string[] = [];
       let bekleyen = 0;
       let acik = 0;
+      const liste: { siparisNo: string; urun: string; sebep?: string; bekliyor: boolean }[] = [];
       for (const c of talepler) {
         const s = pySip.find((x) => x.kanal === 'trendyol' && x.siparisNo === c.siparisNo && (!c.paketId || x.paketNo === c.paketId))
           ?? pySip.find((x) => x.kanal === 'trendyol' && x.siparisNo === c.siparisNo);
         for (const k of c.kalemler) {
-          if (k.durum === 'WaitingInAction') bekleyen++;
+          const bekliyor = k.durum === 'WaitingInAction';
+          if (bekliyor) bekleyen++;
           else if (['Created', 'WaitingFraudCheck', 'InAnalysis'].includes(k.durum)) acik++;
+          if (bekliyor || ['Created', 'WaitingFraudCheck', 'InAnalysis'].includes(k.durum)) {
+            liste.push({ siparisNo: String(c.siparisNo).slice(0, 40), urun: k.urun.slice(0, 80), ...(k.sebep ? { sebep: k.sebep.slice(0, 80) } : {}), bekliyor });
+          }
           const anahtar = `${k.kalemId}:${k.durum}`.slice(0, 160);
           if (islenen.has(anahtar)) continue;
           const not = `İade talebi: ${k.urun.slice(0, 60)} — ${IADE_DURUMU[k.durum] ?? k.durum}${k.sebep ? ` (sebep: ${k.sebep.slice(0, 60)})` : ''}`;
@@ -181,6 +186,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       await envanterAyarlariGuncelle((a) => {
         const x = a.kanallar.trendyol.iade;
         x.bekleyen = bekleyen; x.acik = acik; x.tarih = new Date().toISOString();
+        x.liste = liste.sort((p, q) => Number(q.bekliyor) - Number(p.bekliyor)).slice(0, 20);
         x.islenen = [...yeni, ...x.islenen.filter((y) => !yeni.includes(y))].slice(0, 400);
       });
     } catch (e) {

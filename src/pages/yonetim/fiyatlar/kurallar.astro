@@ -13,7 +13,7 @@ import { KARGO_FIRMALARI } from '../../../lib/hepsiburadaTarife';
 import { kanalApiHazir, kanalHatalari, kanalIslemi } from '../../../lib/kanalPanel';
 import { magazaOku } from '../../../lib/depo';
 import { YOL } from '../../../lib/panelNavigasyon';
-import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalHedefFiyati } from '../../../lib/pazaryeri';
+import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalHedefFiyati, webeBagliMi } from '../../../lib/pazaryeri';
 import { envanterAyarlariOku, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
 import { fiyatDegisimleriListesi } from '../../../lib/urunIslem';
 import { yTarih } from '../../../lib/yonetimRapor';
@@ -115,7 +115,7 @@ const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
   </div>
 
   <section class="y-kart" id="takip">
-    <div class="y-kart__bas"><div><h2><PIkon ad="yenile" /> Otomatik fiyat takibi</h2><p class="y-kart__alt">Takibi açık ürünün kanal fiyatı hedefle aynı tutulur: ürüne özel fiyat, yoksa kanal kuralı, yoksa web fiyatı.</p></div>
+    <div class="y-kart__bas"><div><h2><PIkon ad="yenile" /> Otomatik fiyat takibi</h2><p class="y-kart__alt">Takibi açık ürünün kanal fiyatı hedefle aynı tutulur: ürüne özel fiyat, yoksa kanal kuralı, yoksa web fiyatı. “Web fiyatına bağla” derseniz özel fiyat kalkar; web fiyatını değiştirdiğinizde kanal fiyatı da kurala göre değişir.</p></div>
       <form method="post"><button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="fiyat-esitle" disabled={!depoHazir || !KANAL_LISTESI.some(kanalApiHazir)}>Takiptekileri şimdi gönder</button></form></div>
     {KANAL_LISTESI.map((k) => {
       const liste = bagli(k);
@@ -125,19 +125,22 @@ const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
           <input type="hidden" name="eylem" value="toplu-fiyat" /><input type="hidden" name="kanal" value={k} />
           <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
             <thead>
-              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Ürün</th><th colspan="2" class={k === 'trendyol' ? 'bolge--ty' : 'bolge--hb'}><KanalLogo kanal={k} boyut="kucuk" />{KANALLAR[k]} fiyatı</th><th class="bolge--islem">Takip</th></tr>
-              <tr><th>Seç</th><th>Ürün</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Hedef fiyat</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Kanaldaki fiyat</th><th class="bolge--islem">Otomatik takip</th></tr>
+              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Ürün</th><th colspan="2" class={k === 'trendyol' ? 'bolge--ty' : 'bolge--hb'}><KanalLogo kanal={k} boyut="kucuk" />{KANALLAR[k]} fiyatı</th><th colspan="2" class="bolge--islem">Takip</th></tr>
+              <tr><th>Seç</th><th>Ürün</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Hedef fiyat</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Kanaldaki fiyat</th><th class="bolge--islem">Fiyat kaynağı</th><th class="bolge--islem">Otomatik takip</th></tr>
             </thead>
             <tbody>{liste.map((u) => { const e = ayar.kanallar[k].urunler[u.id]!; return <tr>
               <td data-etiket="Seç"><input type="checkbox" name="secili" value={u.id} aria-label={`${u.kisaAd} seç`} /></td>
               <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk" href={`${YOL.fiyatlar}?gorunum=${k}#f-${encodeURIComponent(u.id)}`} /></td>
               <td data-etiket="Hedef fiyat" class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}><strong class="y-tutar">{tlYaz(kanalHedefFiyati(u, ayar.kanallar[k]).hedef)}</strong></td>
               <td data-etiket="Kanaldaki fiyat" class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>{tlYaz(e.kanalFiyat)}</td>
+              <td data-etiket="Fiyat kaynağı" class="bolge--islem">{webeBagliMi(ayar.kanallar[k], u.id) ? <span class="y-chip y-chip--yesil">Web fiyatına bağlı</span> : kanalHedefFiyati(u, ayar.kanallar[k]).kaynak === 'ozel' ? <span class="y-chip y-chip--gri">Kanala özel fiyat</span> : <span class="y-chip">Web fiyatı + kural</span>}</td>
               <td data-etiket="Takip" class="bolge--islem"><span class:list={['y-chip', e.fiyatTakip ? 'y-chip--yesil' : 'y-chip--gri']}>{e.fiyatTakip ? 'Açık' : 'Kapalı'}</span></td>
             </tr>; })}</tbody>
           </table></div>
           <div class="y-ust-aksiyonlar" style="margin-top:10px">
             <button class="btn btn--sepet btn--kucuk" type="submit" name="islem" value="gonder" disabled={!depoHazir || !kanalApiHazir(k)} data-onayla={`Seçilen ürünlerin fiyatı ${KANALLAR[k]}’a gönderilsin mi? Fiyat canlıda değişir.`}>Seçilenlerin fiyatını gönder</button>
+            <button class="btn btn--cizgi btn--kucuk" type="submit" name="islem" value="web-bagla" disabled={!depoHazir} data-onayla={`Seçilen ürünlerin ${KANALLAR[k]} fiyatı web fiyatına (+ kanal kuralı) bağlansın mı? Yeni fiyat birkaç dakika içinde ${KANALLAR[k]}’a gönderilir.`}>Web fiyatına bağla</button>
+            <button class="btn btn--cizgi btn--kucuk" type="submit" name="islem" value="web-coz" disabled={!depoHazir}>Bağı kopar (fiyatı sabitle)</button>
             <button class="btn btn--cizgi btn--kucuk" type="submit" name="islem" value="takip-ac" disabled={!depoHazir}>Takibi aç</button>
             <button class="btn btn--cizgi btn--kucuk" type="submit" name="islem" value="takip-kapat" disabled={!depoHazir}>Takibi kapat</button>
           </div>

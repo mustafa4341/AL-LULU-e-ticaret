@@ -5,7 +5,7 @@
 import { bekleyenBildirimler } from './kanalBildirim';
 import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from './depo';
 import { fiyatOzeti, hepsiburadaIlanlariniEsle, pazaryeriFiyatlariEsitle, trendyolIlanlariniEsle } from './kanalFiyat';
-import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalHedefStok, kanalMi, kodNormal, tarihOku, testKaydiMi, type EnvanterAyarlari, type Kanal } from './pazaryeri';
+import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalHedefStok, kanalMi, kodNormal, tarihOku, testKaydiMi, webBaginiUygula, type EnvanterAyarlari, type Kanal } from './pazaryeri';
 import { BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, otomatikStokYazmaAcik, pazaryeriApiDurumu, pazaryeriApiNedeni, pazaryeriOrtam } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi, pazaryeriSiparisleriOku, stokHareketleriOku } from './pazaryeriDepo';
 import { pazaryeriSenkron } from './pazaryeriSenkron';
@@ -103,6 +103,18 @@ export async function kanalIslemi(f: FormData, ctx: { ayar: EnvanterAyarlari; ma
       return adres(YOL.fiyatKurallari, { ok: islem === 'takip-ac'
         ? `${secili.length} üründe otomatik fiyat takibi açıldı: hedef fiyat 5 dakika içinde ${KANALLAR[kanal]}’a gider ve aynı tutulur.`
         : `${secili.length} üründe otomatik fiyat takibi kapatıldı. ${KANALLAR[kanal]}’daki fiyatları artık yalnız siz değiştirirsiniz.` }, '#takip');
+    }
+    if (islem === 'web-bagla' || islem === 'web-coz') {
+      // Web fiyatına bağla: kanala özel fiyat silinir, takip açılır (hedef = web fiyatı + kanal kuralı). Bağı kopar: o anki fiyat sabitlenir.
+      await envanterAyarlariGuncelle((a) => {
+        for (const id of secili) {
+          const u = magaza.urunler.find((x) => x.id === id);
+          if (u && a.kanallar[kanal].urunler[id]?.kod) webBaginiUygula(a.kanallar[kanal], u, islem === 'web-bagla');
+        }
+      });
+      return adres(YOL.fiyatKurallari, { ok: islem === 'web-bagla'
+        ? `${secili.length} üründe ${KANALLAR[kanal]} fiyatı web fiyatına bağlandı: web fiyatı değiştiğinde ${KANALLAR[kanal]} fiyatı da kanal kuralına göre değişir ve birkaç dakika içinde gönderilir.`
+        : `${secili.length} üründe ${KANALLAR[kanal]} fiyatı bugünkü tutarında sabitlendi. Web fiyatı artık bu ürünlerin ${KANALLAR[kanal]} fiyatını değiştirmez.` }, '#takip');
     }
     if (islem !== 'gonder') throw new DogrulamaHatasi(['Geçersiz toplu işlem.']);
     const [r] = await pazaryeriFiyatlariEsitle({ kanallar: [kanal], urunIdler: secili });
