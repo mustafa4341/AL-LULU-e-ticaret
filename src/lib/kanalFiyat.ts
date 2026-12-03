@@ -13,9 +13,9 @@
 import { magazaOku } from './depo';
 import { KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kodNormal, type Kanal, type KanalAyari, ilanKodlari } from './pazaryeri';
 import { PazaryeriApiHatasi, hbTumIlanlar, kanalFiyatGonder, kanalFiyatSonucu, kanalStokOku, pazaryeriApiDurumu, trendyolTumIlanlar, type FiyatKalemi } from './pazaryeriApi';
-import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
+import { envanterAyarlariGuncelle, envanterAyarlariOku, sonKargoFirmalari } from './pazaryeriDepo';
 import { finansOku } from './finansDepo';
-import { hbKategori, hedefFiyat, kategoriOnerisi } from './hepsiburadaTarife';
+import { hbKategori, hedefFiyat, kanalKargoFirmasi, kategoriOnerisi } from './hepsiburadaTarife';
 import { urunGtin } from './urunKimlik';
 import { disFiyatiUygula, kanalFiyatOkumasi } from './kanalDisDegisim';
 
@@ -120,10 +120,13 @@ export function disFiyatMesaji(kanal: Kanal, d: DisFiyatDegisimi, ad: string): s
 async function kanalFiyatlariniEsitle(kanal: Kanal, s: FiyatSecenegi, simdi: number): Promise<KanalFiyatSonucu> {
   const sonuc: KanalFiyatSonucu = { kanal, gonderilen: [], onayBekleyen: [], ayni: 0, bekleyen: 0, bulunamayan: [], reddedilen: [] };
   const otomatik = !!s.otomatik;
-  const [ayar, magaza, finans] = await Promise.all([
+  const [ayar, magaza, finans, sonFirmalar] = await Promise.all([
     envanterAyarlariOku(), magazaOku(true),
     finansOku().catch(() => undefined),
+    sonKargoFirmalari().catch(() => ({})),
   ]);
+  // Zararına satış kontrolü kanalın gerçek kargo firmasıyla (Trendyol DHL eCommerce, HB hepsiJET) yapılır; fiyat ekranıyla aynı kural
+  const kargoFirmasi = kanalKargoFirmasi(kanal, sonFirmalar, { hbKargoFirmasi: finans?.hbAyar.kargoFirmasi, tyKargoFirmasi: finans?.onMuhasebe.tyKargoFirmasi });
   const maliyetler = finans?.hbUrunler ?? {};
   await fiyatSonuclariniOku(kanal, ayar.kanallar[kanal], new Map(magaza.urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`])), sonuc);
   const k = ayar.kanallar[kanal];
@@ -166,7 +169,6 @@ async function kanalFiyatlariniEsitle(kanal: Kanal, s: FiyatSecenegi, simdi: num
     if (maliyet !== undefined) {
       const urunKdv = k.ilanlar[urunId]?.kdv ?? hbBilgi?.kdv ?? 20;
       const desi = hbBilgi?.desi ?? k.ilanlar[urunId]?.desi ?? 3;
-      const kargoFirmasi = finans?.hbAyar.kargoFirmasi || (kanal === 'trendyol' ? 'aras' : '');
       if (kanal === 'trendyol' && e.komisyonBp !== undefined && kargoFirmasi) {
         basaBasKurus = hedefFiyat({ oranBp: e.komisyonBp, komisyonKdvDahil: true, urunKdv, desi, kargoFirmasi, islemBedeli: 0, hizmetBedeli: 0, stopajBp: 100, maliyet }, 0);
       } else if (kanal === 'hepsiburada' && kargoFirmasi) {

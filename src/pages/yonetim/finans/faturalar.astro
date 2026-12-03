@@ -13,7 +13,7 @@ import { yonetimGeriAdresi } from '../../../lib/istek';
 import { pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import { faturaIlet } from '../../../lib/faturaIlet';
-import { faturaKanalLinki, trendyolFaturalariniAl } from '../../../lib/faturaKanaldan';
+import { faturaKanalLinki, hepsiburadaFaturalariniIsaretle, trendyolFaturalariniAl } from '../../../lib/faturaKanaldan';
 import { urunBulucu } from '../../../lib/urunBul';
 import { yTarih } from '../../../lib/yonetimRapor';
 
@@ -81,9 +81,12 @@ if (Astro.request.method === 'POST') {
           ? `Kontrol edilen ${r.kontrolEdilen} Trendyol siparişinin faturası Trendyol’a henüz yüklenmemiş; bu bir hata değil. Faturayı GİB’de kesip buradan kaydedin ya da Trendyol satıcı panelinden yükleyin, site birkaç dakika içinde kendiliğinden alır.`
           : 'Faturası beklenen Trendyol siparişi yok.';
       const dosyaNotu = r.dosyasiTamamlanan.length ? ` ${r.dosyasiTamamlanan.length} faturanın dosyası Trendyol’dan indirilip eklendi.` : '';
+      // Aynı düğme Hepsiburada'ya yüklenmiş faturaları da işler (HB yalnız "yüklü" der, dosya bağlantısı vermez)
+      const hbR = siparisNo ? undefined : await hepsiburadaFaturalariniIsaretle().catch(() => undefined);
+      const hbNotu = hbR?.alinan.length ? ` Hepsiburada’ya yüklenmiş ${hbR.alinan.length} fatura işlendi: ${hbR.alinan.map((x) => x.siparisNo).join(', ')}.` : '';
       const hata = r.hatalar.length ? ' Sorun: ' + r.hatalar.slice(0, 2).join(' · ') : '';
       const varsayilan = `${yol}${siparisNo ? '?sec=' + encodeURIComponent('trendyol:' + (adaylar.find((x) => x.kanal === 'trendyol' && x.siparisNo === siparisNo)?.kayit ?? '')) : ''}`;
-      return don(r.alinan.length || !hata ? 'ok' : 'hata', mesaj + dosyaNotu + hata, varsayilan, siparisNo ? '#secili' : '');
+      return don(r.alinan.length || !hata ? 'ok' : 'hata', mesaj + dosyaNotu + hbNotu + hata, varsayilan, siparisNo ? '#secili' : '');
     }
     const k = finans.faturalar.find((x) => x.id === metin(f, 'id'));
     if (!k) throw new Error('Fatura kaydı bulunamadı.');
@@ -94,7 +97,7 @@ if (Astro.request.method === 'POST') {
       if (finans.faturalar.some((x) => x.id !== k.id && !x.iptal && x.no.toUpperCase() === no)) throw new Error('Bu fatura numarası başka bir siparişte kayıtlı.');
       // Gerçek bir numara değiştiriliyorsa neden zorunlu; önceki numara izde saklanır (QA-01 P2-03)
       const neden = metin(f, 'neden').trim().slice(0, 300);
-      const gercekNo = !k.no.startsWith('TY-') && k.no !== no;
+      const gercekNo = !/^(TY|HB)-/.test(k.no) && k.no !== no;
       if (gercekNo && neden.length < 3) throw new Error('Kayıtlı fatura numarasını değiştirmenin nedenini yazın (ör. “GİB numarası yanlış yazılmıştı”).');
       await faturaGuncelle(k.id, (x) => {
         if (x.no !== no) x.duzeltmeler.push({ tarih: new Date().toISOString(), alan: 'no', eski: x.no, yeni: no, neden: neden || 'İlk gerçek numara girildi', kaydeden: Astro.locals.rol });
@@ -190,7 +193,7 @@ const bugun = finansGunu();
     <a class="btn btn--cizgi" href={GIB_PORTAL} target="_blank" rel="noopener noreferrer"><PIkon ad="dis-baglanti" boyut={17} />GİB portalı ↗</a>
     {tyBagli && (
       <form method="post" style="display:inline">
-        <button class="btn btn--cizgi" name="eylem" value="trendyoldan-al" type="submit"><PIkon ad="indir" boyut={17} />Trendyol faturalarını çek</button>
+        <button class="btn btn--cizgi" name="eylem" value="trendyoldan-al" type="submit"><PIkon ad="indir" boyut={17} />Trendyol ve HB faturalarını çek</button>
       </form>
     )}
   </div>
@@ -409,7 +412,7 @@ const bugun = finansGunu();
                 <div style="display:grid;gap:10px;margin-top:10px">
                   <form method="post" class="fm-dosya-kutu">
                     <input type="hidden" name="id" value={secili.fatura.id} />
-                    <label class="y-alan">Fatura numarası<input name="no" required maxlength="40" value={secili.fatura.no.startsWith('TY-') ? '' : secili.fatura.no} placeholder="GIB2026000000012" autocomplete="off" /></label>
+                    <label class="y-alan">Fatura numarası<input name="no" required maxlength="40" value={/^(TY|HB)-/.test(secili.fatura.no) ? '' : secili.fatura.no} placeholder="GIB2026000000012" autocomplete="off" /></label>
                     <label class="y-alan">Değişiklik nedeni<input name="neden" maxlength="300" placeholder="Kayıtlı numarayı değiştiriyorsanız zorunlu" autocomplete="off" /></label>
                     <button class="btn btn--cizgi btn--kucuk" name="eylem" value="no-duzelt" type="submit">Numarayı Güncelle</button>
                   </form>

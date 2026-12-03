@@ -45,6 +45,33 @@ export const hbKategori = (kod: string) => HB_KATEGORILER.find((k) => k.kod === 
 
 export const KARGO_FIRMALARI = KARGO_TABLOSU.map(({ kod, ad }) => ({ kod, ad }));
 
+/** Kanalın verdiği kargo firması adından tablo kodu: "DHL eCommerce Marketplace" → dhl, "hepsiJET" → hepsijet. Bilinmiyorsa undefined. */
+export const kargoKodu = (ad?: string) => {
+  const temiz = (ad ?? '').toLocaleLowerCase('tr').replace(/[^a-z]/g, '');
+  if (!temiz) return undefined;
+  return KARGO_FIRMALARI.find((k) => k.kod === temiz)?.kod ?? KARGO_FIRMALARI.find((k) => {
+    const kAd = k.ad.toLocaleLowerCase('tr').replace(/[^a-z]/g, '');
+    return kAd.startsWith(temiz) || temiz.startsWith(k.kod);
+  })?.kod;
+};
+
+/**
+ * Fiyat/kâr hesabında kanalın kargo firması (03.12.2026): önce o kanaldaki EN SON gerçek gönderinin firması
+ * (Trendyol'da DHL eCommerce, Hepsiburada'da hepsiJET), yoksa panel ayarı. Eskiden fiyat ekranı iki kanalı da
+ * "HB kargo firması" ayarıyla (Aras) hesaplıyordu; sipariş kârı ise gerçek firmayla — aynı ürünün kârı iki ekranda farklı çıkıyordu.
+ */
+export function kanalKargoFirmasi(
+  kanal: 'web' | 'trendyol' | 'hepsiburada',
+  sonFirmalar: Partial<Record<'trendyol' | 'hepsiburada', string>>,
+  ayar: { hbKargoFirmasi?: string; tyKargoFirmasi?: string; webKargoFirmasi?: string },
+): string {
+  if (kanal === 'web') return ayar.webKargoFirmasi || ayar.hbKargoFirmasi || 'aras';
+  const gercek = kargoKodu(sonFirmalar[kanal]);
+  if (gercek) return gercek;
+  return (kanal === 'trendyol' ? ayar.tyKargoFirmasi : undefined) || ayar.hbKargoFirmasi || 'aras';
+}
+export const kargoFirmaAdi = (kod: string) => KARGO_FIRMALARI.find((k) => k.kod === kod)?.ad ?? kod;
+
 /** Desi tam sayıya yukarı yuvarlanır (tablo tam sayı desi). */
 export const desiYuvarla = (desi: number) => Math.max(0, Math.ceil(desi - 1e-9));
 

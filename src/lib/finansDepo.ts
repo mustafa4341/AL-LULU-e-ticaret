@@ -614,7 +614,7 @@ export function faturaGuncelle(id: string, degistir: (k: FaturaKaydi) => void, m
     const neden = meta?.neden?.trim().slice(0, 300) ?? '';
     // Belge düzeltmeleri önceki değer, neden ve kullanıcı iziyle saklanır (QA-01 P2-03)
     if (k.no !== eskiNo && k.duzeltmeler.length === eskiSayi) {
-      if (!eskiNo.startsWith('TY-') && neden.length < 3) throw new Error('Kayıtlı fatura numarasını değiştirmenin nedenini yazın.');
+      if (!/^(TY|HB)-/.test(eskiNo) && neden.length < 3) throw new Error('Kayıtlı fatura numarasını değiştirmenin nedenini yazın.');
       k.duzeltmeler.push({ tarih: simdiIso, alan: 'no', eski: eskiNo, yeni: k.no, neden: neden || 'İlk gerçek numara girildi', ...(meta?.kaydeden ? { kaydeden: meta.kaydeden } : {}) });
     }
     if (!eskiIptal && k.iptal && k.duzeltmeler.length === eskiSayi) {

@@ -21,7 +21,7 @@ import { PY_DURUM_ADLARI, testKaydiMi } from './pazaryeri';
 import { trendyolEkstreSatirlari } from './trendyolFinans';
 import { ilanDurumlariniYenile } from './trendyolIlanIslem';
 import { fiyatOzeti, hepsiburadaIlanlariniEsle, pazaryeriFiyatlariEsitle, trendyolIlanlariniEsle } from './kanalFiyat';
-import { trendyolFaturalariniAl } from './faturaKanaldan';
+import { hepsiburadaFaturalariniIsaretle, trendyolFaturalariniAl } from './faturaKanaldan';
 import { hbKomisyonlariniGuncelle } from './hepsiburadaKomisyon';
 import { hbIlanDurumlariniYenile } from './hepsiburadaKatalog';
 import { HB_TALEP_ADLARI, hbBuybox, hbSoruSayisi, hbTalepleriTakipEt, hepsiburadaKatalogu } from './hepsiburadaIlanIslem';
@@ -132,6 +132,14 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       for (const no of r.dosyasiTamamlanan) ozet.push(`Trendyol ${no}: fatura dosyası Trendyol’dan indirilip siteye eklendi`);
       for (const h of r.hatalar.slice(0, 2)) if (!(ot.sonOzet ?? []).some((x) => x.endsWith(h))) ozet.push(`Fatura alma: ${h}`);
     } catch (e) { ozet.push(`Trendyol faturalarını alma: ${mesaj(e)}`); }
+  }
+  // 3c. Hepsiburada'ya yüklenmiş faturalar (HB yalnız "yüklü" der, bağlantı vermez): Fatura merkezinde "HB'de yüklü" kaydı açılır.
+  if (kaldi() > 4000) {
+    try {
+      const r = await hepsiburadaFaturalariniIsaretle();
+      for (const x of r.alinan) ozet.push(`Hepsiburada ${x.siparisNo}: HB’ye yüklenen fatura Fatura merkezine işlendi (${x.no})`);
+      for (const h of r.hatalar.slice(0, 2)) if (!(ot.sonOzet ?? []).some((x) => x.endsWith(h))) ozet.push(`HB fatura işleme: ${h}`);
+    } catch (e) { ozet.push(`Hepsiburada faturalarını işleme: ${mesaj(e)}`); }
   }
 
   // 4. Fiyat: Trendyol/Hepsiburada fiyatı = sitedeki son fiyat. Aynı uyarı her 5 dakikada bir tekrar yazılmaz.
