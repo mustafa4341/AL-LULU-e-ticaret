@@ -66,11 +66,14 @@ export function kanalKargoFirmasi(
   ayar: { hbKargoFirmasi?: string; tyKargoFirmasi?: string; webKargoFirmasi?: string },
 ): string {
   if (kanal === 'web') return ayar.webKargoFirmasi || ayar.hbKargoFirmasi || 'aras';
-  const gercek = kargoKodu(sonFirmalar[kanal]);
+  const ad = sonFirmalar[kanal] ?? '';
+  // Trendyol Express yalnız Trendyol tarifesinde var (HB belgesinde yok)
+  if (kanal === 'trendyol' && /^trendyol\s*express/i.test(ad.trim())) return 'tex';
+  const gercek = kargoKodu(ad);
   if (gercek) return gercek;
   return (kanal === 'trendyol' ? ayar.tyKargoFirmasi : undefined) || ayar.hbKargoFirmasi || 'aras';
 }
-export const kargoFirmaAdi = (kod: string) => KARGO_FIRMALARI.find((k) => k.kod === kod)?.ad ?? kod;
+export const kargoFirmaAdi = (kod: string) => KARGO_FIRMALARI.find((k) => k.kod === kod)?.ad ?? (kod === 'tex' ? 'Trendyol Express' : kod);
 
 /** Desi tam sayıya yukarı yuvarlanır (tablo tam sayı desi). */
 export const desiYuvarla = (desi: number) => Math.max(0, Math.ceil(desi - 1e-9));
@@ -122,6 +125,10 @@ export type HesapGirdisi = {
   hizmetBedeli: number;   // ürün başına, KDV hariç
   stopajBp: number;       // e-ticaret stopajı, KDV hariç satış üzerinden (100 = %1)
   maliyet?: number;       // ürün alış maliyeti, KDV hariç
+  /** Kargo ücreti (KDV hariç) merkezi tarifeden (kargoTarife) verildiyse o kullanılır; yoksa HB belgesi tablosu */
+  kargoNet?: number;
+  /** Paketleme maliyeti, KDV hariç (pazaryeri kesmez; hesaba yatandan düşmez, kârdan düşer) */
+  paketleme?: number;
 };
 
 const kdvEkle = (kurus: number) => Math.round(kurus * HIZMET_KDV / 100);
@@ -132,8 +139,9 @@ export function satisHesabi(g: HesapGirdisi) {
   const hamKomisyon = Math.round(g.fiyat * g.oranBp / 10_000);
   const komisyonNet = g.komisyonKdvDahil ? Math.round(hamKomisyon * 100 / (100 + HIZMET_KDV)) : hamKomisyon;
   const komisyonKdv = g.komisyonKdvDahil ? hamKomisyon - komisyonNet : kdvEkle(komisyonNet);
-  const kargo = kargoUcreti(g.kargoFirmasi, g.desi);
+  const kargo = g.kargoNet ?? kargoUcreti(g.kargoFirmasi, g.desi);
   const kargoNet = kargo ?? 0;
+  const paketleme = g.paketleme ?? 0;
   const kalemler = [
     { ad: 'Komisyon', net: komisyonNet, kdv: komisyonKdv },
     { ad: 'Kargo', net: kargoNet, kdv: kdvEkle(kargoNet) },
@@ -144,9 +152,9 @@ export function satisHesabi(g: HesapGirdisi) {
   const kesintiKdv = kalemler.reduce((t, k) => t + k.kdv, 0);
   const stopaj = Math.round(kdvHaricSatis * g.stopajBp / 10_000);
   const hesabaYatan = g.fiyat - kesintiNet - kesintiKdv - stopaj;
-  const netKar = g.maliyet === undefined || kargo === undefined ? undefined : kdvHaricSatis - kesintiNet - g.maliyet;
+  const netKar = g.maliyet === undefined || kargo === undefined ? undefined : kdvHaricSatis - kesintiNet - paketleme - g.maliyet;
   return {
-    kdvHaricSatis, satisKdv, kalemler, kesintiNet, kesintiKdv, stopaj, hesabaYatan, netKar,
+    kdvHaricSatis, satisKdv, kalemler, kesintiNet, kesintiKdv, stopaj, hesabaYatan, netKar, paketleme,
     kargoBulunamadi: kargo === undefined,
     marj: netKar === undefined || kdvHaricSatis <= 0 ? undefined : netKar / kdvHaricSatis,
     /** Devlete ödenecek KDV farkı (ürün alışındaki KDV hariç): satış KDV'si − kesintilerin KDV'si */
@@ -163,9 +171,9 @@ export function satisHesabi(g: HesapGirdisi) {
 export function hedefFiyat(g: Omit<HesapGirdisi, 'fiyat'>, hedefKar: number): number | undefined {
   if (g.maliyet === undefined) return undefined;
   // Kargo ücreti tabloda yoksa fiyat hesaplanmaz (eskiden 0 TL sayılıp gerçekte zarar ettiren fiyat çıkıyordu — denetim AUD-024)
-  const kargo = kargoUcreti(g.kargoFirmasi, g.desi);
+  const kargo = g.kargoNet ?? kargoUcreti(g.kargoFirmasi, g.desi);
   if (kargo === undefined) return undefined;
-  const pay = hedefKar + kargo + g.islemBedeli + g.hizmetBedeli + g.maliyet;
+  const pay = hedefKar + kargo + g.islemBedeli + g.hizmetBedeli + (g.paketleme ?? 0) + g.maliyet;
   const komisyonKdvHaricOran = g.komisyonKdvDahil
     ? (g.oranBp / 10_000) * (100 / (100 + HIZMET_KDV))
     : g.oranBp / 10_000;
@@ -179,12 +187,12 @@ export function hedefFiyat(g: Omit<HesapGirdisi, 'fiyat'>, hedefKar: number): nu
 /** Hedef kâr marjına (net kâr / KDV hariç satış) ulaşan en düşük fiyat; tam liraya yukarı yuvarlanır. Ulaşılamıyorsa undefined. */
 export function marjFiyati(g: Omit<HesapGirdisi, 'fiyat'>, marj: number): number | undefined {
   if (g.maliyet === undefined) return undefined;
-  const kargo = kargoUcreti(g.kargoFirmasi, g.desi);
+  const kargo = g.kargoNet ?? kargoUcreti(g.kargoFirmasi, g.desi);
   if (kargo === undefined) return undefined;
   const oran = g.komisyonKdvDahil ? (g.oranBp / 10_000) * (100 / (100 + HIZMET_KDV)) : g.oranBp / 10_000;
   const payda = (1 - marj) * 100 / (100 + g.urunKdv) - oran;
   if (payda <= 0) return undefined;
-  let fiyat = Math.ceil((kargo + g.islemBedeli + g.hizmetBedeli + g.maliyet) / payda / 100) * 100;
+  let fiyat = Math.ceil((kargo + g.islemBedeli + g.hizmetBedeli + (g.paketleme ?? 0) + g.maliyet) / payda / 100) * 100;
   for (let i = 0; i < 5 && (satisHesabi({ ...g, fiyat }).marj ?? -1) < marj; i++) fiyat += 100;
   return fiyat;
 }

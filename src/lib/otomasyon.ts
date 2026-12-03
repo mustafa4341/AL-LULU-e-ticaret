@@ -22,6 +22,7 @@ import { trendyolEkstreSatirlari } from './trendyolFinans';
 import { ilanDurumlariniYenile } from './trendyolIlanIslem';
 import { fiyatOzeti, hepsiburadaIlanlariniEsle, pazaryeriFiyatlariEsitle, trendyolIlanlariniEsle } from './kanalFiyat';
 import { hepsiburadaFaturalariniIsaretle, trendyolFaturalariniAl } from './faturaKanaldan';
+import { trendyolKargoFaturalariniCek } from './tyKargoFatura';
 import { hbKomisyonlariniGuncelle } from './hepsiburadaKomisyon';
 import { hbIlanDurumlariniYenile } from './hepsiburadaKatalog';
 import { HB_TALEP_ADLARI, hbBuybox, hbSoruSayisi, hbTalepleriTakipEt, hepsiburadaKatalogu } from './hepsiburadaIlanIslem';
@@ -330,6 +331,14 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
         ozet.push(e.kayit ? `Trendyol hakedişi güncellendi (${e.satirlar.length} satır)` : 'Trendyol hakedişinde yeni kayıt yok');
         gunlukBitti = true;
       } catch (e) { ozet.push(`Trendyol hakedişi: ${mesaj(e)}`); }
+    }
+    // Toplu kargo faturalarının sipariş bazında detayı (gerçek desi ve tutar): tahmini kargo yerine geçer
+    if (kaldi() > 6000) {
+      try {
+        const r = await trendyolKargoFaturalariniCek({ enFazla: 3, sureMs: Math.min(15_000, kaldi() - 3000) });
+        for (const x of r.cekilen) ozet.push(`Trendyol kargo faturası ${x.seriNo}: ${x.kalem} gönderinin gerçek kargo tutarı siparişlere işlendi`);
+        for (const h of r.hatalar.slice(0, 2)) ozet.push(`Kargo faturası detayı: ${h}`);
+      } catch (e) { ozet.push(`Kargo faturası detayı: ${mesaj(e)}`); }
     }
     if (kaldi() > 6000) {
       try {

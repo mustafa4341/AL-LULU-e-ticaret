@@ -14,7 +14,7 @@
 import { finansGunu, hbKayitGunu, maliyetBul, type Finans, type MaliyetSonucu, type TrendyolSatiri } from './finans';
 import { kdvBulucu } from './faturaMerkezi';
 import { hbGrubu } from './hepsiburadaFinans';
-import { kargoUcretiTarihli } from './hepsiburadaTarife';
+import { kargoTahmini } from './kargoTarife';
 import { KANALLAR, SATIS_DURUMLARI, satisMi, testKaydiMi, type EnvanterAyarlari, type Kanal, type PazaryeriSiparisi } from './pazaryeri';
 import { pazaryeriApiDurumu } from './pazaryeriApi';
 import type { Magaza, Siparis } from './sema';
@@ -71,6 +71,9 @@ export type DefterSatiri = {
   komisyon: number;
   kargo: number;
   hizmet: number;
+  /** Paketleme (koli, patpat, bant…) KDV dahil ve hariç; kesintiKdvHaric'in içindedir. Pazaryeri kesmez, hakedişi etkilemez. */
+  paketleme?: number;
+  paketlemeKdvHaric?: number;
   kesintiKdvHaric?: number;
   stopaj: number;
   hakedis?: number;
@@ -85,6 +88,13 @@ export type DefterSatiri = {
   ciroMarji?: number;
   /** Kargo kesintisi henüz faturada kesinleşmeyip tarifeden tahmin edildi mi */
   kargoTahmini?: boolean;
+  /** Trendyol platform hizmet bedeli ekstrede yok, tarifeden tahmin (KDV'si kesin indirilecek KDV sayılmaz) */
+  hizmetTahmini?: boolean;
+  /**
+   * Bir ürünün paketleme maliyeti girilmemiş: kâr 0 TL paketlemeyle hesaplandı, KESİN kâra sayılmaz (tahmini kârda kalır).
+   * `durum` alanı ekstre/hakediş durumudur ve buna göre değişmez (hakediş ve KDV hesabı onu kullanır).
+   */
+  paketlemeEksik?: boolean;
   durum: DefterDurumu;
   not?: string;
 };
@@ -107,6 +117,8 @@ export type UrunKarlilik = {
   komisyon: number;
   kargo: number;
   hizmet: number;
+  /** Paketleme, KDV dahil */
+  paketleme: number;
   stopaj: number;
   /** Yalnız kârı hesaplanabilen satırların toplamı */
   netKar: number;
@@ -135,10 +147,11 @@ export type DefterToplami = Omit<
   eksikGelir: number;
   karliMaliyet: number;
   karliKesinti: number;
-  /** karliKesinti'nin KDV hariç kırılımı; üçünün toplamı her zaman karliKesinti'ye eşittir */
+  /** karliKesinti'nin KDV hariç kırılımı; dördünün toplamı her zaman karliKesinti'ye eşittir */
   karliKomisyon: number;
   karliKargo: number;
   karliHizmet: number;
+  karliPaketleme: number;
 };
 
 export type DefterGirdisi = {
@@ -207,6 +220,8 @@ function satirlaraBol(
   const komisyon = paylastir(kz.komisyon ?? 0, agirlik);
   const kargo = paylastir(kz.kargoKesintisi ?? 0, agirlik);
   const hizmet = paylastir(kz.hizmetKesintisi ?? 0, agirlik);
+  const paketleme = paylastir(kz.paketleme ?? 0, agirlik);
+  const paketlemeH = paylastir(kz.paketlemeKdvHaric ?? 0, agirlik);
   const stopaj = paylastir(kz.stopaj ?? 0, agirlik);
   const hakedis = kz.beklenenHakedis === undefined ? undefined : paylastir(kz.beklenenHakedis, agirlik);
   const ilkTahmini = kz.ilkTahminiNetKar === undefined ? undefined : paylastir(kz.ilkTahminiNetKar, agirlik);
@@ -260,6 +275,7 @@ function satirlaraBol(
       komisyon: komisyon[i]!,
       kargo: kargo[i]!,
       hizmet: hizmet[i]!,
+      ...(kz.paketleme !== undefined ? { paketleme: paketleme[i]!, paketlemeKdvHaric: paketlemeH[i]! } : {}),
       kesintiKdvHaric: kesintiH,
       stopaj: stopaj[i]!,
       hakedis: hakedis?.[i],
@@ -269,12 +285,16 @@ function satirlaraBol(
       marj: netKar !== undefined && gelir[i]! > 0 ? netKar / gelir[i]! : undefined,
       ciroMarji: netKar !== undefined && saticiSatir > 0 ? netKar / saticiSatir : undefined,
       ...(kz.kargoTahmini ? { kargoTahmini: true } : {}),
+      ...(kz.hizmetTahmini ? { hizmetTahmini: true } : {}),
+      ...(kz.paketlemeEksik ? { paketlemeEksik: true } : {}),
       durum,
       not: [
         durum === 'eksik' ? (kz.eksikNeden ?? 'Eksik bilgi') : undefined,
         kz.kargoTahmini ? 'Komisyon kesinleşti; kargo faturası bekleniyor (tarife tahmini)' : undefined,
         !kz.kargoTahmini && kz.kaynak === 'tahmini-tarife' ? 'Ekstre gelene kadar tarife ile tahmini' : undefined,
         kz.kaynak === 'web-hesabi' ? kz.not : undefined,
+        kz.kaynak !== 'web-hesabi' && kz.paketlemeEksik ? 'Paketleme maliyeti girilmemiş ürün var' : undefined,
+        kz.kaynak !== 'web-hesabi' && kz.hizmetTahmini ? 'Trendyol hizmet bedeli tahmini' : undefined,
       ]
         .filter(Boolean)
         .join(' · ') || undefined,
@@ -307,10 +327,13 @@ function tersKayit(r: DefterSatiri, zamanMs: number): DefterSatiri {
     komisyon: -r.komisyon,
     kargo: -r.kargo,
     hizmet: -r.hizmet,
-    kesintiKdvHaric: eksi(r.kesintiKdvHaric),
+    // Tüketilen ambalaj geri kazanılmış sayılmaz: paketleme ters kayda girmez, iadede gider olarak kalır
+    paketleme: 0,
+    paketlemeKdvHaric: 0,
+    kesintiKdvHaric: r.kesintiKdvHaric === undefined ? undefined : -(r.kesintiKdvHaric - (r.paketlemeKdvHaric ?? 0)),
     stopaj: -r.stopaj,
     hakedis: eksi(r.hakedis),
-    netKar: eksi(r.netKar),
+    netKar: r.netKar === undefined ? undefined : -(r.netKar + (r.paketlemeKdvHaric ?? 0)),
     not: `İade/iptal: ${r.gun.split('-').reverse().join('.')} tarihli satışın ters kaydı (ürün stoğa döndü)` + (r.durum === 'eksik' && r.not ? ' · ' + r.not : ''),
   };
 }
@@ -355,6 +378,8 @@ function kismiTersKayit(r: DefterSatiri, iadeAdet: number, zamanMs: number, once
     komisyon: -komisyonIade,
     kargo: 0,
     hizmet: 0,
+    paketleme: 0,
+    paketlemeKdvHaric: 0,
     kesintiKdvHaric: kesintiHaricIade === undefined ? undefined : -kesintiHaricIade,
     stopaj: -stopajIade,
     hakedis: hakedisIade === undefined ? undefined : -hakedisIade,
@@ -386,7 +411,7 @@ function hasarliKayip(r: DefterSatiri, x: KismiIade, sira: number): DefterSatiri
   return {
     ...kalan, anahtar: `${r.anahtar}:hasarli:${x.id ?? sira}`, tur: 'iade-kaybi', gun: finansGunu(x.ms), zamanMs: x.ms, adet: 0, birimSatisFiyati: 0,
     urunSatisTutari: 0, kargoTahsilati: 0, musteriOdedigi: 0, saticiIndirimi: 0, kanalIndirimi: 0, saticiGeliri: 0, kdvHaricGelir: 0,
-    maliyet, maliyetKaynagi: 'iade', komisyon: 0, kargo: 0, hizmet: 0, kesintiKdvHaric: 0, stopaj: 0, hakedis: 0, netKar: -maliyet,
+    maliyet, maliyetKaynagi: 'iade', komisyon: 0, kargo: 0, hizmet: 0, paketleme: 0, paketlemeKdvHaric: 0, kesintiKdvHaric: 0, stopaj: 0, hakedis: 0, netKar: -maliyet,
     durum: 'kesin', not: `Kısmi iadede ${x.adet} adet satılamaz ayrıldı; alış maliyeti zarar yazıldı`,
   };
 }
@@ -498,7 +523,7 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
           }
         }
         const satisGunu = !Number.isNaN(satisZamani) ? finansGunu(satisZamani) : finansGunu(iadeZamani);
-        const kargoNet = desiEksik ? undefined : kargoUcretiTarihli(kargoFirmasi, Math.max(1, desi), satisGunu);
+        const kargoNet = desiEksik ? undefined : kargoTahmini({ kanal: 'web', firma: kargoFirmasi, desi: Math.max(1, desi), gun: satisGunu }).net;
         if (!kargoNet) continue;
         const kargoDahil = Math.round(kargoNet * 1.2);
         const ilkKalem = s.kalemler[0];
@@ -757,6 +782,7 @@ const bosUrun = (anahtar: string, urunId: string | undefined, urunAdi: string): 
   komisyon: 0,
   kargo: 0,
   hizmet: 0,
+  paketleme: 0,
   stopaj: 0,
   netKar: 0,
   karliGelir: 0,
@@ -785,6 +811,7 @@ export function urunKarliligi(satirlar: DefterSatiri[]): UrunKarlilik[] {
     u.komisyon += r.komisyon;
     u.kargo += r.kargo;
     u.hizmet += r.hizmet;
+    u.paketleme += r.paketleme ?? 0;
     u.stopaj += r.stopaj;
     if (r.netKar !== undefined) {
       u.netKar += r.netKar;
@@ -794,7 +821,7 @@ export function urunKarliligi(satirlar: DefterSatiri[]): UrunKarlilik[] {
       u.karliSatir++;
     }
     if (r.durum === 'eksik') u.eksikSatir++;
-    if (r.durum === 'tahmini') u.tahminiSatir++;
+    if (r.durum === 'tahmini' || (r.durum === 'kesin' && r.paketlemeEksik)) u.tahminiSatir++;
     u.kanallar[r.kanal] = (u.kanallar[r.kanal] ?? 0) + r.adet;
     tablo.set(anahtar, u);
   }
@@ -830,6 +857,7 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
     komisyon: 0,
     kargo: 0,
     hizmet: 0,
+    paketleme: 0,
     stopaj: 0,
     netKar: 0,
     karliGelir: 0,
@@ -844,6 +872,7 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
     karliKomisyon: 0,
     karliKargo: 0,
     karliHizmet: 0,
+    karliPaketleme: 0,
   };
   const brut = { komisyon: 0, kargo: 0, hizmet: 0 };
   for (const r of satirlar) {
@@ -857,11 +886,13 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
     t.komisyon += r.komisyon;
     t.kargo += r.kargo;
     t.hizmet += r.hizmet;
+    t.paketleme += r.paketleme ?? 0;
     t.stopaj += r.stopaj;
     if (r.netKar !== undefined) {
       t.netKar += r.netKar;
       t.karliMaliyet += r.maliyet ?? 0;
       t.karliKesinti += r.kesintiKdvHaric ?? 0;
+      t.karliPaketleme += r.paketlemeKdvHaric ?? 0;
       brut.komisyon += r.komisyon;
       brut.kargo += r.kargo;
       brut.hizmet += r.hizmet;
@@ -869,20 +900,23 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
       t.karliSaticiGeliri += r.saticiGeliri;
       t.karliAdet += r.adet;
       t.karliSatir++;
-      if (r.durum === 'kesin') t.kesinKar += r.netKar;
+      // Paketlemesi girilmemiş satırın kârı kesin sayılmaz
+      if (r.durum === 'kesin' && !r.paketlemeEksik) t.kesinKar += r.netKar;
       else t.tahminiKar += r.netKar;
     }
     if (r.netKar === undefined) t.eksikGelir += r.kdvHaricGelir;
     if (r.durum === 'eksik') t.eksikSatir++;
-    if (r.durum === 'tahmini') t.tahminiSatir++;
+    if (r.durum === 'tahmini' || (r.durum === 'kesin' && r.paketlemeEksik)) t.tahminiSatir++;
   }
-  // Kesintiler aynı KDV oranıyla faturalanır: KDV hariç toplam, KDV dahil paylarla bölünür (kuruş farkı hizmette kalır)
+  // Paketleme KDV hariç tutarıyla ayrı; kalan pazaryeri kesintileri aynı KDV oranıyla faturalanır:
+  // KDV hariç toplam, KDV dahil paylarla bölünür (kuruş farkı hizmette kalır)
+  const pazaryeriKesintisi = t.karliKesinti - t.karliPaketleme;
   const brutToplam = brut.komisyon + brut.kargo + brut.hizmet;
   if (brutToplam !== 0) {
-    t.karliKomisyon = Math.round(t.karliKesinti * brut.komisyon / brutToplam);
-    t.karliKargo = Math.round(t.karliKesinti * brut.kargo / brutToplam);
+    t.karliKomisyon = Math.round(pazaryeriKesintisi * brut.komisyon / brutToplam);
+    t.karliKargo = Math.round(pazaryeriKesintisi * brut.kargo / brutToplam);
   }
-  t.karliHizmet = t.karliKesinti - t.karliKomisyon - t.karliKargo;
+  t.karliHizmet = pazaryeriKesintisi - t.karliKomisyon - t.karliKargo;
   return {
     ...t,
     marj: t.karliGelir > 0 ? t.netKar / t.karliGelir : undefined,
@@ -893,7 +927,9 @@ export function defterToplami(satirlar: DefterSatiri[]): DefterToplami {
 /** Ürün satış kârından düşülen dönem giderleri. Ürün alımı (stok), komisyon/hizmet (ekstreden satırlarda),
  *  web kargo faturası (satırlarda tahmini kargo olarak) zaten satış defterinde olduğundan burada ikinci kez düşülmez.
  *  Reklam bakiyesi yüklemesi ön ödemedir: yalnız "Reklam (harcanan)" kâr düşürür. */
-export const FAALIYET_GIDERLERI = ['reklam', 'paket', 'iade', 'diger'] as const;
+// 'paket' (ambalaj alımı) faaliyet gideri DEĞİLDİR (03.12.2026): kullanılan ambalaj her siparişin kârından paketleme maliyeti
+// olarak düşülür; alım faturası da ayrıca düşülürse aynı para iki kez gider olur. Alım nakit çıkışı + indirilecek KDV olarak kalır.
+export const FAALIYET_GIDERLERI = ['reklam', 'iade', 'diger'] as const;
 /** Satış satırı var ve hiçbirinin kârı hesaplanamıyorsa toplam, sıfır kâr olarak gösterilmez. */
 export const karGosterilebilir = (ozet: Pick<DefterToplami, 'karliSatir' | 'eksikSatir'>) => ozet.eksikSatir === 0 || ozet.karliSatir > 0;
 

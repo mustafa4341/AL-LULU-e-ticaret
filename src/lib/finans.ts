@@ -17,7 +17,7 @@ export const BELGE_DURUMLARI = {
 /** Etkin (geçerli) belge: iptal ve hata kayıtları sayılmaz */
 export const belgeGecerli = (b: { durum: string }) => b.durum === 'duzenlendi' || b.durum === 'gonderildi';
 export const GIDER_KATEGORILERI = {
-  urun: 'Ürün alış maliyeti', kargo: 'Kargo', paket: 'Paketleme', komisyon: 'Trendyol komisyonu',
+  urun: 'Ürün alış maliyeti', kargo: 'Kargo', paket: 'Ambalaj alımı (tüketimi sipariş kârında)', komisyon: 'Trendyol komisyonu',
   hizmet: 'Pazaryeri hizmet bedeli', reklam: 'Reklam (harcanan)', iade: 'İade ve hasar', diger: 'Diğer',
   'reklam-bakiye': 'Reklam bakiyesi yükleme (henüz gider değil)',
 } as const;
@@ -25,7 +25,7 @@ export const GIDER_KATEGORILERI = {
 export const MANUEL_GIDER_KATEGORILERI = {
   reklam: 'Reklam ve pazarlama (harcanan tutar)',
   'reklam-bakiye': 'Reklam bakiyesi yükleme (ön ödeme; harcanınca ayrıca “Reklam” girin)',
-  paket: 'Koli, bant ve paketleme',
+  paket: 'Koli, patpat, bant alımı (stok; kullanılanı sipariş kârından düşülür)',
   kargo: 'Web kargo faturası (pazaryeri dışı)',
   iade: 'Hasar ve zayi',
   diger: 'Muhasebe, yazılım ve diğer dış giderler',
@@ -177,6 +177,25 @@ export const HbUrunAyarSema = z.object({
   oranTarih: z.string().optional(),
   /** Hepsiburada'nın bu ilan için verdiği ödeme vadesi (gün) */
   vadeGun: z.number().int().min(0).max(365).optional(),
+  /**
+   * Desinin dayanağı (03.12.2026): tahmini = elle/varsayım · olculen = kargoya hazır koli ölçüldü ·
+   * kargo-faturasi = gerçek kargo faturasındaki desi onaylandı · kanal = pazaryerinin bildirdiği desi onaylandı.
+   * Ölçülmemiş ürüne kesin desi etiketi konmaz.
+   */
+  desiKaynak: z.enum(['tahmini', 'olculen', 'kargo-faturasi', 'kanal']).optional(),
+  /** Kargoya hazır dış paket ölçüleri (cm) ve brüt ağırlık (kg); hacimsel desi = en×boy×yükseklik/3000 */
+  paketOlcu: z.object({
+    en: z.number().min(0).max(500), boy: z.number().min(0).max(500), yukseklik: z.number().min(0).max(500), kg: z.number().min(0).max(2000).optional(),
+  }).optional(),
+  /** Standart paketleme maliyeti (koli, patpat, bant, etiket, dolgu…), KDV DAHİL kuruş. Gönderi başına tahmini tüketim. */
+  paketleme: k.optional(),
+  /** İsteğe bağlı malzeme dökümü (hesaplayıcının girdisi; toplam `paketleme` alanına yazılır) */
+  paketDetay: z.object({
+    patpatM2: z.number().min(0).max(100).default(0),
+    koli: z.enum(['yok', 'kucuk', 'orta', 'buyuk', 'sehpa']).default('yok'),
+    koruyucu: k.default(0),
+    sarf: k.default(0),
+  }).optional(),
 });
 export type HbKayit = z.infer<typeof hbKayit>;
 export type HbPerformans = z.infer<typeof hbPerformans>;
@@ -238,6 +257,16 @@ export const OnMuhasebeAyarSema = z.object({
   tyKargoFirmasi: z.string().max(40).optional(),
   /** Sistem öncesi dönemden devreden başlangıç KDV'si (kuruş; QA-01 P1-10) */
   devredenKdvBaslangic: k.default(0),
+  /**
+   * Ambalaj malzemesi birim fiyatları, KDV DAHİL kuruş (03.12.2026 başlangıç bütçeleri; gerçek alış faturasıyla güncellenir).
+   * Ürünün paketleme hesaplayıcısı bunları kullanır; tutarlar ürüne kaydedilir (fiyat değişince eski satışlar değişmez).
+   */
+  ambalajFiyatlari: bosIseVarsayilan(z.object({
+    patpatM2: k.default(1200), kucukKoli: k.default(3000), ortaKoli: k.default(5000), buyukKoli: k.default(8000), sehpaKoli: k.default(9500),
+    bant: k.default(500), etiket: k.default(300), dolgu: k.default(1000), koseKoruyucu: k.default(2000),
+  })),
+  /** Paketleme giderlerinin indirilebilir KDV oranı (%); kârdan KDV hariç tutar düşülür */
+  paketlemeKdvOrani: z.number().int().min(0).max(20).default(20),
 });
 export type Tedarikci = z.infer<typeof TedarikciSema>;
 export type AlisKalemi = z.infer<typeof AlisKalemiSema>;
@@ -250,9 +279,9 @@ export type OnMuhasebeAyar = z.infer<typeof OnMuhasebeAyarSema>;
 /**
  * Finans kaydının veri şeması sürümü (QA02-003). Yeni alan eklenince artırılır. Veritabanı, daha düşük sürümle yazmayı reddeder
  * (migration 20261202100000): eski yayına dönülürse finans okunur ama yazılamaz, yeni alanlar silinmez.
- * 1: ön muhasebe + QA-01 alanları · 2: sürüm damgası
+ * 1: ön muhasebe + QA-01 alanları · 2: sürüm damgası · 3: paketleme, paket ölçüsü, Trendyol kargo faturası detayları
  */
-export const FINANS_SEMA_SURUMU = 2;
+export const FINANS_SEMA_SURUMU = 3;
 export const FinansSema = z.looseObject({
   semaSurumu: z.number().int().min(0).default(0),
   belgeler: z.array(belge), giderler: z.array(gider).transform((giderler) => giderler.map((g) => {
@@ -287,6 +316,28 @@ export const FinansSema = z.looseObject({
     an: z.string(), oranBp: z.number().int().min(0).max(5000).nullable(), kaynak: z.enum(['elle', 'hepsiburada', 'kategori']).optional(),
   }))).default({}),
   giderIslemleri: z.record(z.string().uuid(), z.object({ ozet: z.string().length(64), sonuc: gider })).default({}),
+  /**
+   * Ürün paketleme maliyeti geçmişi (KDV dahil kuruş; null = silindi). "Bu andan itibaren geçerli" kayıtlar:
+   * bugün paketleme değişse geçmiş satışın kârı değişmez.
+   */
+  paketlemeGecmisi: z.record(z.string(), z.array(z.object({ an: z.string(), tutar: k.nullable(), kaydeden: z.string().max(60).optional() }))).default({}),
+  /** Sipariş/paket bazında gerçekleşen paketleme düzeltmesi (anahtar: web sipariş no ya da pazaryeri kayıt kimliği). KDV dahil kuruş. */
+  siparisPaketleme: z.record(z.string().max(120), z.object({
+    tutar: k, not: z.string().max(300).optional(), an: z.string(), kaydeden: z.string().max(60).optional(),
+  })).default({}),
+  /**
+   * Trendyol kargo faturası detayları (cargo-invoice/{seriNo}/items). Anahtar: DeductionInvoices kaydının kimliği (fatura seri no).
+   * Kalem tutarı API'deki gibi (kuruş); `kdvDahil` fatura toplamıyla karşılaştırılarak belirlenir. Aynı fatura bir kez çekilir.
+   */
+  tyKargoFaturalari: z.record(z.string().max(120), z.object({
+    cekim: z.string(), faturaToplami: z.number().int(), tarih: z.string().optional(),
+    kdvDahil: z.boolean().optional(),
+    kalemler: z.array(z.object({
+      siparisNo: z.string().max(60), parcelId: z.string().max(40), tur: z.enum(['gonderi', 'iade', 'diger']),
+      tutar: z.number().int(), desi: z.number().min(0).max(10_000).optional(),
+    })).max(5000),
+    hata: z.string().max(300).optional(),
+  })).default({}),
   /**
    * Trendyol cari hareketlerinden kâra/hakedişe katılmayanlar (ödeme emri, komisyon mutabakat faturası, TY bütçeli indirim)
    * ve türü tanınmayanlar. Kaynak kimliğiyle saklanır; sessizce silinmez (QA-01 P0-06).
@@ -324,6 +375,42 @@ export function maliyetBul(f: Pick<Finans, 'maliyetGecmisi'>, urunId: string | u
     }
   }
   return tutar == null ? { kaynak: 'eksik' } : { maliyet: tutar, kaynak: 'satis-ani' };
+}
+
+export type PaketlemeSonucu = { tutar?: number; kaynak: 'satis-ani' | 'ilk-kayit' | 'eksik' };
+/**
+ * Ürünün satış anındaki standart paketleme maliyeti (KDV dahil kuruş). Satıştan önce kayıt yoksa ürünün ilk paketleme
+ * kaydı kullanılır (paketleme o satışta da yapıldı; kaynak "ilk-kayit" olarak görünür). Hiç yoksa eksik.
+ */
+export function paketlemeBul(f: Pick<Finans, 'paketlemeGecmisi' | 'hbUrunler'>, urunId: string | undefined, anMs: number): PaketlemeSonucu {
+  if (!urunId) return { kaynak: 'eksik' };
+  const gecmis = [...(f.paketlemeGecmisi?.[urunId] ?? [])].sort((a, b) => Date.parse(a.an) - Date.parse(b.an));
+  if (gecmis.length) {
+    const once = gecmis.filter((x) => Date.parse(x.an) <= anMs).at(-1);
+    if (once) return once.tutar == null ? { kaynak: 'eksik' } : { tutar: once.tutar, kaynak: 'satis-ani' };
+    const ilk = gecmis.find((x) => x.tutar != null);
+    return ilk ? { tutar: ilk.tutar!, kaynak: 'ilk-kayit' } : { kaynak: 'eksik' };
+  }
+  const simdiki = f.hbUrunler?.[urunId]?.paketleme;
+  return simdiki === undefined ? { kaynak: 'eksik' } : { tutar: simdiki, kaynak: 'ilk-kayit' };
+}
+
+/**
+ * Bir gönderinin paketleme maliyeti (KDV dahil kuruş). Aynı pakette birden çok ürün varsa ortak koli ve bant her ürüne tam
+ * yazılmaz: en büyük paketlemeli birim tam, diğer her birim kendi tutarının yarısı (koruyucu sargı) sayılır; toplam, ürünlere
+ * kendi tutarlarıyla orantılı dağıtılabilir. Bir ürünün paketlemesi girilmemişse `eksik` döner (0 TL kesin sayılmaz).
+ */
+export function gonderiPaketlemesi(birimler: { tutar?: number; adet: number }[]): { tutar: number; eksik: boolean } {
+  let eksik = false;
+  const tutarlar: number[] = [];
+  for (const b of birimler) {
+    if (b.tutar === undefined) { eksik = true; continue; }
+    for (let i = 0; i < b.adet; i++) tutarlar.push(b.tutar);
+  }
+  if (!tutarlar.length) return { tutar: 0, eksik: true };
+  tutarlar.sort((a, b) => b - a);
+  const tutar = tutarlar[0]! + tutarlar.slice(1).reduce((t, x) => t + Math.round(x / 2), 0);
+  return { tutar, eksik };
 }
 
 /**

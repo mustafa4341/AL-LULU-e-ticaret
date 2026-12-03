@@ -863,6 +863,49 @@ export function gunRevizeOnayla(gun: string, ozet: Record<string, number>) {
     await kaydet(f);
   });
 }
+/** Trendyol kargo faturası detayını kaydeder (aynı seri no bir kez; yeniden çekilirse üzerine yazılır, mükerrer gider oluşmaz). */
+export function tyKargoFaturasiKaydet(seriNo: string, kayit: Finans['tyKargoFaturalari'][string]) {
+  return sirala(async () => {
+    const f = await finansOku();
+    f.tyKargoFaturalari[seriNo.slice(0, 120)] = kayit;
+    f.olaylar.push({ tarih: simdi(), islem: 'ty-kargo-faturasi:' + seriNo.slice(0, 60) });
+    await kaydet(f);
+  });
+}
+
+/**
+ * Ürünün kargo ve paketleme ayarlarını kaydeder (desi, desi dayanağı, paket ölçüsü, paketleme). Paketleme değişirse
+ * "bu andan itibaren geçerli" geçmiş kaydı eklenir: eski satışların kârı değişmez.
+ */
+export function urunKargoPaketKaydet(urunId: string, varsayilan: Pick<HbUrunAyar, 'kategori' | 'kdv'>, degisim: Partial<Pick<HbUrunAyar, 'desi' | 'desiKaynak' | 'paketOlcu' | 'paketleme' | 'paketDetay'>>, kaydeden?: string) {
+  if (!/^[a-z0-9-]{1,80}$/.test(urunId)) throw new Error('Ürün bulunamadı.');
+  return sirala(async () => {
+    const f = await finansOku();
+    const onceki = f.hbUrunler[urunId];
+    const yeni = HbUrunAyarSema.parse({ ...(onceki ?? varsayilan), ...degisim });
+    for (const a of ['desi', 'desiKaynak', 'paketOlcu', 'paketleme', 'paketDetay'] as const) if (a in degisim && degisim[a] === undefined) delete yeni[a];
+    f.hbUrunler[urunId] = yeni;
+    if ('paketleme' in degisim && onceki?.paketleme !== yeni.paketleme) {
+      const gecmis = f.paketlemeGecmisi[urunId] ?? (f.paketlemeGecmisi[urunId] = []);
+      gecmis.push({ an: simdi(), tutar: yeni.paketleme ?? null, ...(kaydeden ? { kaydeden: kaydeden.slice(0, 60) } : {}) });
+    }
+    f.olaylar.push({ tarih: simdi(), islem: 'urun-kargo-paket:' + urunId });
+    await kaydet(f);
+  });
+}
+
+/** Siparişin gerçekleşen paketleme maliyetini düzeltir (KDV dahil kuruş); undefined = düzeltmeyi kaldır, ürün standardına dön. */
+export function siparisPaketlemeKaydet(anahtar: string, tutar: number | undefined, not?: string, kaydeden?: string) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const k = anahtar.slice(0, 120);
+    if (tutar === undefined) delete f.siparisPaketleme[k];
+    else f.siparisPaketleme[k] = { tutar, an: simdi(), ...(not ? { not: not.slice(0, 300) } : {}), ...(kaydeden ? { kaydeden: kaydeden.slice(0, 60) } : {}) };
+    f.olaylar.push({ tarih: simdi(), islem: 'siparis-paketleme:' + k });
+    await kaydet(f);
+  });
+}
+
 export function onMuhasebeAyarKaydet(ayar: Partial<OnMuhasebeAyar>) {
   return sirala(async () => {
     const f = await finansOku();

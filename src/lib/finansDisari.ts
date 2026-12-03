@@ -58,7 +58,8 @@ function satisDefteriSayfasiOlustur(defter: DefterSatiri[]): Satirlar {
     'Komisyon (TL, KDV dahil)',
     'Kargo (TL, KDV dahil)',
     'Hizmet/diğer (TL, KDV dahil)',
-    'Kesintiler KDV hariç (TL)',
+    'Paketleme (TL, KDV dahil; pazaryeri kesmez)',
+    'Kesintiler + paketleme KDV hariç (TL)',
     'Net kâr (TL, KDV hariç)',
     'Kâr marjı (%)',
     'Satışa göre kâr (%)',
@@ -90,6 +91,7 @@ function satisDefteriSayfasiOlustur(defter: DefterSatiri[]): Satirlar {
     tl(r.komisyon),
     tl(r.kargo),
     tl(r.hizmet),
+    tl(r.paketleme ?? 0),
     r.kesintiKdvHaric === undefined ? '' : tl(r.kesintiKdvHaric),
     r.netKar === undefined ? '' : tl(r.netKar),
     yuzde(r.marj),
@@ -125,6 +127,7 @@ function satisDefteriSayfasiOlustur(defter: DefterSatiri[]): Satirlar {
       tl(t.komisyon),
       tl(t.kargo),
       tl(t.hizmet),
+      tl(t.paketleme),
       tumuEksik && t.kesintiKdvHaric === 0 ? '' : tl(t.kesintiKdvHaric),
       tumuEksik ? '' : tl(t.netKar),
       yuzde(t.marj),
@@ -157,7 +160,8 @@ function urunKarliligiSayfasiOlustur(defter: DefterSatiri[]): Satirlar {
     'Ürün maliyeti (TL)',
     'Komisyon (TL, KDV dahil)',
     'Kargo + hizmet (TL, KDV dahil)',
-    'Komisyon + kargo + hizmet KDV hariç (TL)',
+    'Paketleme (TL, KDV dahil)',
+    'Komisyon + kargo + hizmet + paketleme KDV hariç (TL)',
     'Net kâr (TL)',
     'Kâr marjı (%)',
     'Satışa göre kâr (%)',
@@ -181,6 +185,7 @@ function urunKarliligiSayfasiOlustur(defter: DefterSatiri[]): Satirlar {
     u.tumSatirlarEksik ? '' : tl(u.maliyet),
     tl(u.komisyon),
     tl(u.kargo + u.hizmet),
+    tl(u.paketleme),
     u.tumSatirlarEksik && u.kesintiKdvHaric === 0 ? '' : tl(u.kesintiKdvHaric),
     u.tumSatirlarEksik ? '' : tl(u.netKar),
     yuzde(u.marj),
@@ -215,6 +220,7 @@ function urunKarliligiSayfasiOlustur(defter: DefterSatiri[]): Satirlar {
       tumuEksik ? '' : tl(t.maliyet),
       tl(t.komisyon),
       tl(t.kargo + t.hizmet),
+      tl(t.paketleme),
       tumuEksik && t.kesintiKdvHaric === 0 ? '' : tl(t.kesintiKdvHaric),
       tumuEksik ? '' : tl(t.netKar),
       yuzde(t.marj),
@@ -354,7 +360,7 @@ export function urunNetKarTablolari(
     return [
       ad, sku, t.adet, ...k, t.adet > 0 ? tl(Math.round(t.urunSatisTutari / t.adet)) : '',
       tl(t.musteriOdedigi), tl(topla(l, (x) => x.saticiIndirimi)), tl(topla(l, (x) => x.kanalIndirimi)), tl(t.saticiGeliri - t.kdvHaricGelir), tl(t.kdvHaricGelir), tl(t.eksikGelir),
-      karVar ? tl(t.karliMaliyet) : '', karVar ? tl(t.karliKomisyon) : '', karVar ? tl(t.karliKargo) : '', karVar ? tl(t.karliHizmet) : '',
+      karVar ? tl(t.karliMaliyet) : '', karVar ? tl(t.karliKomisyon) : '', karVar ? tl(t.karliKargo) : '', karVar ? tl(t.karliHizmet) : '', karVar ? tl(t.karliPaketleme) : '',
       karVar ? tl(t.netKar) : '', tl(genelGider), karVar ? tl(net) : '', karVar && gelir > 0 ? yuzde(net / gelir) : '',
       karVar && t.karliAdet > 0 ? tl(Math.round(net / t.karliAdet)) : '', tl(t.stopaj), durum,
     ];
@@ -362,7 +368,7 @@ export function urunNetKarTablolari(
   const baslik = [
     'Ürün', 'SKU', 'Satılan adet', 'Web adet', 'Trendyol adet', 'Hepsiburada adet', 'Ortalama satış fiyatı (TL, KDV dahil)',
     'Müşterinin ödediği (TL, KDV dahil)', 'Sizin kuponunuz / indiriminiz (TL)', 'Pazaryeri kuponu (TL, kanal karşılar)', 'Satış KDV’si (TL)', 'KDV hariç gelir (TL)', 'Bilgisi eksik gelir (TL, kâra katılmadı)',
-    'Alış maliyeti (TL, KDV hariç)', 'Komisyon (TL, KDV hariç)', 'Kargo (TL, KDV hariç)', 'Hizmet ve işlem bedeli (TL, KDV hariç)',
+    'Alış maliyeti (TL, KDV hariç)', 'Komisyon (TL, KDV hariç)', 'Kargo (TL, KDV hariç)', 'Hizmet ve işlem bedeli (TL, KDV hariç)', 'Paketleme (TL, KDV hariç)',
     'Ürün kârı (TL)', 'Genel gider payı (TL)', 'NET KÂR (TL)', 'Net kâr marjı (%)', 'Adet başı net kâr (TL)', 'Stopaj (TL, vergiden düşülür)', 'Durum',
   ];
   const durumu = (t: Toplam) => t.karliSatir === 0 && t.eksikSatir > 0 ? 'Maliyet/komisyon eksik; kâr hesaplanmadı'
@@ -376,7 +382,8 @@ export function urunNetKarTablolari(
     ...sirali.map((u) => satir(u.ad, u.sku, [u.kanal('web'), u.kanal('trendyol'), u.kanal('hepsiburada')], u.l, u.t, u.pay, durumu(u.t))),
     satir('TOPLAM', '', [kanalAdedi('web'), kanalAdedi('trendyol'), kanalAdedi('hepsiburada')], defter, ozet, ozet.faaliyetGideri, durumu(ozet)),
   ];
-  const giderAdlari = [['reklam', '− Reklam'], ['paket', '− Koli ve paketleme'], ['iade', '− İade ve hasar'], ['diger', '− Muhasebe, yazılım ve diğer']] as const;
+  // Ambalaj alımı burada yok: kullanılan ambalaj sipariş başına "− Paketleme" satırında düşülür (iki kez gider yazılmaz)
+  const giderAdlari = [['reklam', '− Reklam'], ['iade', '− İade ve hasar'], ['diger', '− Muhasebe, yazılım ve diğer']] as const;
   const ozetSatirlari: Satirlar = [
     ['Net kâra giden yol', 'Tutar (TL)', 'Açıklama'],
     ['Dönem', `${gunYaz(bas)} – ${gunYaz(son)}`, kanal ? DEFTER_KANAL_ADLARI[kanal] + ' (genel giderler kanala dağıtılmaz)' : 'Tüm kanallar'],
@@ -389,6 +396,7 @@ export function urunNetKarTablolari(
     ['− Komisyon', eksi(ozet.karliKomisyon), 'KDV hariç'],
     ['− Kargo', eksi(ozet.karliKargo), 'KDV hariç'],
     ['− Hizmet ve işlem bedeli', eksi(ozet.karliHizmet), 'KDV hariç'],
+    ['− Paketleme', eksi(ozet.karliPaketleme), 'Gönderi başına kullanılan ambalaj, KDV hariç'],
     ['= Ürün kârı', tl(ozet.netKar), ''],
     ...(kanal ? [] : giderAdlari.map(([k, ad]): (string | number)[] => [ad, eksi(giderKalemi(k)), 'KDV hariç'])),
     ['TOPLAM NET KÂR', tl(ozet.faaliyetKari), kanal ? 'Genel giderler düşülmedi' : 'Ekrandaki faaliyet kârıyla aynı'],

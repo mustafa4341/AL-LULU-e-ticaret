@@ -11,7 +11,7 @@
  */
 import {
   finansGunu, hakEdis, hbIsaretli, hbKayitGunu,
-  type AlisFaturasi, type AlisKalemi, type Finans, type GunKapanisi, type Gider,
+  type AlisFaturasi, type AlisKalemi, type Finans, type GunKapanisi, type Gider, type TrendyolSatiri,
 } from './finans';
 import { odendi } from './hepsiburadaFinans';
 import { defterToplami, FAALIYET_GIDERLERI, paylastir, urunKarliligi, type DefterSatiri } from './satisDefteri';
@@ -277,6 +277,23 @@ const gunZamani = (g: string) => Date.parse(g + 'T12:00:00+03:00');
 const giderNet = (g: Pick<Gider, 'tutar' | 'kdv'>) => g.tutar - (g.kdv ?? 0);
 
 /** Bütün finans hareketleri tek listede (en yeni üstte). Satışlar satış defterinden gelir; kâr/nakit/borç etkileri ayrı sütunlarda. */
+/**
+ * Siparişe bağlanmamış Trendyol kesinti satırının (TY-K-…) kâra AYRICA yazılacak kısmı, KDV dahil kuruş.
+ * Kargo faturası ve platform hizmet bedeli sipariş kârında olduğundan düşülmez; kargo faturasının detayı çekildiyse
+ * iade kargosu ve sistemde satışı olmayan siparişlerin gönderileri (dağıtılamayan kısım) yine gider yazılır.
+ */
+export function tyTopluKesintiKarPayi(f: Pick<Finans, 'tyKargoFaturalari'>, x: Pick<TrendyolSatiri, 'id' | 'komisyon' | 'diger' | 'kargo'>, tySiparisleri: ReadonlySet<string>): number {
+  let dagitilamayan = 0;
+  const detay = f.tyKargoFaturalari?.[x.id.replace(/^TY-K-/, '')];
+  if (detay && x.kargo) {
+    for (const k of detay.kalemler) {
+      if (k.tur === 'gonderi' && tySiparisleri.has(k.siparisNo)) continue;
+      dagitilamayan += detay.kdvDahil === false ? k.tutar + Math.round(k.tutar / 5) : k.tutar;
+    }
+  }
+  return x.komisyon + x.diger + dagitilamayan;
+}
+
 export function ceteleHareketleri(f: Finans, defter: DefterSatiri[], bas: string, son: string): CeteleHareketi[] {
   const aralikta = (g: string) => g >= bas && g <= son;
   const h: CeteleHareketi[] = [];
@@ -316,10 +333,12 @@ export function ceteleHareketleri(f: Finans, defter: DefterSatiri[], bas: string
     if (!aralikta(t.tarih)) continue;
     h.push({ anahtar: 't:' + t.id, gun: t.tarih, zamanMs: gunZamani(t.tarih), tur: 'tahsilat', kanal: t.kanal, aciklama: t.aciklama || 'Tahsilat', nakit: t.tutar, href: '/yonetim/finans/hakedis' });
   }
-  // Siparişe bağlı olmayan Trendyol kesintileri (reklam, ceza, hizmet bedeli faturası…): kâra gider olarak yazılır
+  // Siparişe bağlı olmayan Trendyol kesintileri (reklam, ceza…): kâra gider olarak yazılır. Toplu kargo faturası ve platform
+  // hizmet bedeli siparişlerin kârında zaten var (tarife tahmini ya da kargo faturası detayı): ikinci kez düşülmez (03.12.2026).
+  const tySiparisleri = new Set(defter.filter((r) => r.kanal === 'trendyol' && r.tur === 'satis').map((r) => r.siparisNo));
   for (const x of f.trendyol) {
     if (!x.id.startsWith('TY-K-') || !aralikta(x.tarih)) continue;
-    const dahil = x.komisyon + x.hizmet + x.kargo + x.diger;
+    const dahil = tyTopluKesintiKarPayi(f, x, tySiparisleri);
     if (!dahil) continue;
     h.push({ anahtar: 'k:' + x.id, gun: x.tarih, zamanMs: gunZamani(x.tarih), tur: 'pazaryeri-kesinti', kanal: 'trendyol', aciklama: 'Trendyol sipariş dışı kesinti', kar: -Math.round(dahil / 1.2), kdv: dahil - Math.round(dahil / 1.2) });
   }
@@ -390,11 +409,13 @@ export function kdvTablosu(f: Finans, defter: DefterSatiri[], aylar: string[]): 
     let tahminiKesintiKdv = 0;
     for (const r of satirlar) {
       if (r.kesintiKdvHaric === undefined) continue;
-      const toplamKdv = r.komisyon + r.kargo + r.hizmet - r.kesintiKdvHaric;
-      if (r.durum === 'kesin') {
+      // Paketleme pazaryeri kesintisi değildir (KDV'si ambalaj alış faturasında indirilir): burada sayılmaz
+      const toplamKdv = r.komisyon + r.kargo + r.hizmet - (r.kesintiKdvHaric - (r.paketlemeKdvHaric ?? 0));
+      if (r.durum === 'kesin' && !r.hizmetTahmini) {
         indirilecekKesinti += toplamKdv;
-      } else if (r.kargoTahmini) {
-        const kesinDahil = r.komisyon + r.hizmet;
+      } else if (r.durum === 'kesin' || r.kargoTahmini) {
+        // Ekstre var ama kargo ve/veya Trendyol hizmet bedeli tarifeden tahmin: yalnız kesinleşen kısmın KDV'si indirilir
+        const kesinDahil = r.komisyon + (r.kargoTahmini ? 0 : r.kargo) + (r.hizmetTahmini ? 0 : r.hizmet);
         const kesinKdv = kesinDahil - Math.round((kesinDahil * 100) / 120);
         indirilecekKesinti += kesinKdv;
         tahminiKesintiKdv += toplamKdv - kesinKdv;
@@ -448,6 +469,15 @@ export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'uru
   const dusuk = urunKarliligi(defter.filter((r) => r.gun >= finansGunu(Date.now() - 30 * GUN_MS))).filter((u) => u.netKar >= 0 && u.marj !== undefined && u.marj < hedef);
   if (dusuk.length) g.push({ kod: 'hedef', seviye: 'turuncu', metin: `${dusuk.length} ürün hedef kâr marjının (%${(hedef * 100).toLocaleString('tr-TR')}) altında satıldı`, href: '/yonetim/finans/karlilik', sayi: dusuk.length });
   if (kesilecekFatura > 0) g.push({ kod: 'fatura', seviye: 'turuncu', metin: `Faturası kesilecek ${kesilecekFatura} satış`, href: '/yonetim/finans/faturalar', sayi: kesilecekFatura });
+  // Kargo ve paketleme (03.12.2026 maliyet denetimi): eksik gider 0 TL sayılıp kesin kâr gösterilmez
+  const paketlemesiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.paketleme === undefined);
+  if (paketlemesiz.length) g.push({ kod: 'paketleme', seviye: 'turuncu', metin: `${paketlemesiz.length} yayındaki ürünün paketleme maliyeti girilmemiş (kâr kesin sayılmıyor)`, href: '/yonetim/urunler/' + encodeURIComponent(paketlemesiz[0]!.id) + '#bolum-kargo', sayi: paketlemesiz.length });
+  const desisiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.desi === undefined);
+  if (desisiz.length) g.push({ kod: 'desi', seviye: 'turuncu', metin: `${desisiz.length} yayındaki ürünün desisi girilmemiş (kargo tahmin edilemiyor)`, href: '/yonetim/urunler/' + encodeURIComponent(desisiz[0]!.id) + '#bolum-kargo', sayi: desisiz.length });
+  const kargoHatali = Object.entries(f.tyKargoFaturalari ?? {}).filter(([, x]) => x.hata);
+  if (kargoHatali.length) g.push({ kod: 'kargo-faturasi', seviye: 'bilgi', metin: `${kargoHatali.length} Trendyol kargo faturasının gönderi detayı alınamadı; siparişlerde tahmini kargo kullanılıyor`, href: '/yonetim/finans/hakedis?kanal=trendyol', sayi: kargoHatali.length });
+  const kdvBelirsiz = Object.values(f.tyKargoFaturalari ?? {}).filter((x) => !x.hata && x.kalemler.length && x.kdvDahil === undefined);
+  if (kdvBelirsiz.length) g.push({ kod: 'kargo-kdv', seviye: 'bilgi', metin: `${kdvBelirsiz.length} Trendyol kargo faturasında kalem toplamı fatura tutarıyla tutmadı (KDV dahil kabul edildi); faturayla karşılaştırın`, href: '/yonetim/finans/hakedis?kanal=trendyol', sayi: kdvBelirsiz.length });
   const taslak = f.alisFaturalari.filter((x) => x.durum === 'taslak');
   if (taslak.length) g.push({ kod: 'alis-taslak', seviye: 'turuncu', metin: `${taslak.length} alış faturası onay bekliyor (stok maliyetine işlenmedi)`, href: '/yonetim/finans/alis', sayi: taslak.length });
   const yedi = finansGunu(Date.now() + 7 * GUN_MS);

@@ -457,6 +457,37 @@ async function tyEkstreSayfalari(servis: 'settlements' | 'otherfinancials', turl
   return tumu;
 }
 
+export type TyKargoFaturaKalemi = { siparisNo: string; parcelId: string; tur: 'gonderi' | 'iade' | 'diger'; tutar: number; desi?: number };
+/**
+ * Kargo faturası detayı (getCargoInvoiceItems, belge 18.02.2026): GET /integration/finance/che/sellers/{id}/cargo-invoice/{seriNo}/items.
+ * Seri no, cari ekstredeki "Kargo Faturası" DeductionInvoices kaydının kimliğidir. Kalem: shipmentPackageType
+ * ("Gönderi Kargo Bedeli" / "İade Kargo Bedeli"), parcelUniqueId, orderNumber, amount (TL), desi. Tutarın KDV durumu belgede yok.
+ */
+export async function tyKargoFaturaKalemleri(seriNo: string, s: AbortSignal): Promise<TyKargoFaturaKalemi[]> {
+  const tumu: TyKargoFaturaKalemi[] = [];
+  for (let sayfa = 0; sayfa < 40; sayfa++) {
+    const y = nesne(await trendyolCagir((id) => `/finance/che/sellers/${id}/cargo-invoice/${encodeURIComponent(seriNo)}/items`, 'Trendyol kargo faturası detayı', s, {
+      sorgu: { page: sayfa, size: 500 },
+    }));
+    const icerik = dizi(y.content);
+    for (const x of icerik) {
+      const siparisNo = yazi(x.orderNumber)?.slice(0, 60);
+      const tutar = typeof x.amount === 'number' ? x.amount : Number(yazi(x.amount)?.replace(',', '.'));
+      if (!siparisNo || !Number.isFinite(tutar)) continue;
+      const tip = (yazi(x.shipmentPackageType) ?? '').toLocaleLowerCase('tr');
+      const desi = typeof x.desi === 'number' && x.desi >= 0 ? x.desi : undefined;
+      tumu.push({
+        siparisNo, parcelId: (yazi(x.parcelUniqueId) ?? '').slice(0, 40), tur: /iade/.test(tip) ? 'iade' : /gönderi|gonderi/.test(tip) ? 'gonderi' : 'diger',
+        tutar: Math.round(tutar * 100), ...(desi !== undefined ? { desi } : {}),
+      });
+    }
+    const toplamSayfa = tam(y.totalPages) ?? 0;
+    if (sayfa + 1 >= toplamSayfa) return tumu;
+    if (!icerik.length) throw new PazaryeriApiHatasi(`Trendyol kargo faturası ${seriNo} detayı eksik geldi; kaydedilmedi.`);
+  }
+  throw new PazaryeriApiHatasi(`Trendyol kargo faturası ${seriNo} detayı sayfa sınırını aştı.`);
+}
+
 export async function trendyolEkstreCek(bas: number, son: number, s: AbortSignal) {
   const [satislar, diger] = await Promise.all([
     tyEkstreSayfalari('settlements', TY_SATIS_TURLERI, bas, son, s),
