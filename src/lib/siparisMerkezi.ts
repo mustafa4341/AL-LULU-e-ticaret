@@ -197,6 +197,8 @@ export type SiparisKazancOzeti = {
   kargoTahmini?: boolean;
   /** Web: kargo anlaşması tanımlı değil, tutar başka bir tarifeyle tahmin (03.12.2026) */
   kargoDogrulanmadi?: boolean;
+  /** Kargo tutarının dayanağı: pazaryeri ekstresi, Trendyol kargo faturası detayı ya da tarife tahmini (ekranda etiket) */
+  kargoKaynagi?: 'ekstre' | 'kargo-faturasi' | 'tarife';
   /** Paketleme (koli, patpat, bant…) KDV dahil ve KDV hariç (kuruş). Pazaryeri kesmez; kârdan düşer, hakedişi etkilemez. */
   paketleme?: number;
   paketlemeKdvHaric?: number;
@@ -466,7 +468,8 @@ function dogrudanGiderleriEkle(
       const dahil = net + Math.round((net * HIZMET_KDV) / 100);
       dus(net);
       sonuc.hizmetKesintisi = dahil;
-      if (sonuc.beklenenHakedis !== undefined) sonuc.beklenenHakedis -= dahil;
+      // Ekstre kesinleştiyse hakediş ekstrenin söylediğidir (hizmet bedeli ayrı faturayla toplu düşülür); değilse tahmine eklenir
+      if (sonuc.beklenenHakedis !== undefined && sonuc.kesinlesenHakedis === undefined) sonuc.beklenenHakedis -= dahil;
       sonuc.hizmetTahmini = true;
     }
   }
@@ -777,7 +780,8 @@ function pazaryeriKazancHam(
       const brut = paketPayi(ekstre.brut);
       // API'den gelen parçalı ekstrede yalnızca Sale gelip henüz DeliveryFee gelmediyse kargo 0 sayılmaz; desi tarifesiyle tahmin edilir
       const parcaliEkstre = Boolean(ekstre.parcalar && Object.keys(ekstre.parcalar).length > 0);
-      const ekstreKargoVar = !parcaliEkstre || ekstre.kargo !== 0 || Object.values(ekstre.parcalar!).some((p) => p.tur?.startsWith('DeliveryFee') || (p.tur === 'DeductionInvoices' && p.kargo !== 0));
+      // Parçasız (elle yüklenen) ekstrede kargo 0 ise "kargo yok" değil "kargo bu satırda değil" demektir: kargo faturası/tarife kullanılır
+      const ekstreKargoVar = ekstre.kargo !== 0 || (parcaliEkstre && Object.values(ekstre.parcalar!).some((p) => p.tur?.startsWith('DeliveryFee') || (p.tur === 'DeductionInvoices' && p.kargo !== 0)));
       // Toplu kargo faturasının (TY-K) sipariş satırı: ekstrede siparişe bağlı kargo yoksa gerçek tutar budur
       const faturaKargoDahil = !ekstreKargoVar && tyGercekKargo ? paketPayi(tyGercekKargo.dahil) : undefined;
       const kargoKesinlesti = ekstreKargoVar || faturaKargoDahil !== undefined;
@@ -786,7 +790,8 @@ function pazaryeriKazancHam(
       const kargoEksik = !kargoKesinlesti && tahminiKargoDahil === undefined;
       const beklenenEkstre = paketPayi(hakEdis(ekstre));
       const beklenen = ekstreKargoVar ? beklenenEkstre : (kargo !== undefined ? beklenenEkstre - kargo : undefined);
-      const kesinlesen = ekstre.banka !== undefined ? paketPayi(ekstre.banka) : (kargoKesinlesti ? beklenenEkstre : undefined);
+      // Kargo ayrı kargo faturasıyla kesildiyse siparişin kesinleşen hakedişi ekstre − o fatura kalemidir (beklenenle aynı tabandan)
+      const kesinlesen = ekstre.banka !== undefined ? paketPayi(ekstre.banka) : (kargoKesinlesti ? beklenen : undefined);
       const kesintiKdvHaric = kargo === undefined ? undefined : Math.round((komisyon + kargo + hizmet) / 1.2);
       const netSatisKdvHaric = kalemlerdenKdvHaricGelir(brut - indirim - iade, kalemAgirliklari);
       const tamEksik = maliyetEksik || kargoEksik;
@@ -812,6 +817,7 @@ function pazaryeriKazancHam(
         ...(ilkTahminiNetKar !== undefined ? { ilkTahminiNetKar } : {}),
         ...(karFarki !== undefined ? { karFarki } : {}),
         ...(!kargoKesinlesti ? { kargoTahmini: true } : {}),
+        kargoKaynagi: ekstreKargoVar ? 'ekstre' : faturaKargoDahil !== undefined ? 'kargo-faturasi' : 'tarife',
         ...(kanalIndirimi ? { kanalIndirimi } : {}),
         ...(saticiIndirimi ? { saticiIndirimi, ...(indirimKarEtkisi !== undefined ? { indirimKarEtkisi } : {}) } : {}),
         ...(indirimAdlari?.length ? { indirimAdlari } : {}),
@@ -864,6 +870,7 @@ function pazaryeriKazancHam(
       ...(saticiIndirimi ? { saticiIndirimi, ...(indirimKarEtkisi !== undefined ? { indirimKarEtkisi } : {}) } : {}),
       ...(indirimAdlari?.length ? { indirimAdlari } : {}),
       kaynak: 'tahmini-tarife',
+      kargoKaynagi: tyGercekKargo ? 'kargo-faturasi' : 'tarife',
       not: [indirimNotu, tyGercekKargo
         ? 'Komisyon tahmini; kargo Trendyol kargo faturası detayından.'
         : `Ekstre kesinleşene kadar kayıtlı komisyon ve ${tyTahmin.firmaAdi} ${tyTahmin.tarife ?? ''} kargo tarifesiyle${tyTahmin.barem ? ' (barem)' : ''} tahmini hesaplandı.`].filter(Boolean).join(' '),

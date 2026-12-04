@@ -8,6 +8,7 @@ import { YOL } from '../../../lib/panelNavigasyon';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, finansRaporSecimi } from '../../../lib/finans';
 import { finansOku } from '../../../lib/finansDepo';
+import { tyBilinenSiparisler, tyTopluKesintiKarPayi } from '../../../lib/onMuhasebe';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import {
   DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, faaliyetOzeti, karGosterilebilir, satisDefteri, urunKarliligi,
@@ -44,7 +45,8 @@ const isaretli = (k?: number) => k === undefined ? '—' : (k < 0 ? '−' : '') 
 /** Düşülen tutar: sıfırsa "−0 TL" yerine "0 TL" */
 const eksi = (k: number) => (k > 0 ? '−' : '') + finansPara(k);
 // Giderler kanala ayrılmaz: kanal süzülse de dönemin bütün giderleri düşülür; bunu kartta açıkça yaz
-const giderNotu = 'Reklam, paketleme ve diğer giderler (' + eksi(ozet.faaliyetGideri) + ') sonrası';
+// Ambalaj alımı burada yok: kullanılan ambalaj sipariş başına "paketleme" olarak ürün kârından düşülür (03.12.2026)
+const giderNotu = 'Reklam, hasar ve diğer giderler (' + eksi(ozet.faaliyetGideri) + ') sonrası';
 const tarih = (g: string) => g.split('-').reverse().join('.');
 const link = (ek: Record<string, string | undefined>) => {
   const p = new URLSearchParams({ baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}), ...(gorunum === 'defter' ? { gorunum } : {}) });
@@ -55,7 +57,11 @@ const DEFTER_SINIRI = 500;
 // Siparişe bağlı olmayan Trendyol kesinti faturaları (reklam, ceza, hizmet bedeli; KDV dahil). Eski Trendyol Kârlılık
 // ekranında bilgi olarak görünüyordu (denetim F-02); satış defterindeki ürün kârına katılmaz, Günlük çetele'de gider yazılır.
 const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finans
-  ? finans.trendyol.filter((x) => x.id.startsWith('TY-K-') && x.tarih >= bas && x.tarih <= son).reduce((t, x) => t + x.komisyon + x.hizmet + x.kargo + x.diger, 0)
+  // Toplu kargo/hizmet faturası siparişlere dağıtıldığından yalnız dağıtılamayan kısım (çetelede gider yazılan) gösterilir
+  ? (() => {
+    const bilinen = tyBilinenSiparisler(py);
+    return finans.trendyol.filter((x) => x.id.startsWith('TY-K-') && x.tarih >= bas && x.tarih <= son).reduce((t, x) => t + tyTopluKesintiKarPayi(finans, x, bilinen, bilinen), 0);
+  })()
   : 0;
 ---
 <Yonetim baslik="Satış ve Kârlılık" altBaslik="Satılan her ürünün adedi, maliyeti, kesintisi ve net kârı. Üç kanal tek ekranda." aktif="finans" genis {hatalar}>
@@ -82,7 +88,7 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
   {aralikGecerli && <Olculer etiket="Dönem özeti" kutular={[
     { ad: 'Satış (müşterinin ödediği)', deger: finansPara(ozet.musteriOdedigi), not: `${ozet.siparis} sipariş · ${ozet.adet} adet`, ikon: 'sepet' },
     { ad: 'KDV hariç gelir', deger: finansPara(ozet.kdvHaricGelir), not: ozet.eksikSatir > 0 ? `${finansPara(ozet.eksikGelir)} bilgisi eksik satış` : 'Pazaryeri kuponu dahil', ikon: 'yuzde' },
-    { ad: 'Maliyet ve kesinti', deger: eksi(ozet.karliMaliyet + ozet.karliKesinti), not: `Ürün ${finansPara(ozet.karliMaliyet)} · komisyon ${finansPara(ozet.karliKomisyon)} · kargo ${finansPara(ozet.karliKargo)}${ozet.karliHizmet ? ` · hizmet ${finansPara(ozet.karliHizmet)}` : ''}`, ikon: 'cuzdan', ton: 'kirmizi' },
+    { ad: 'Maliyet ve kesinti', deger: eksi(ozet.karliMaliyet + ozet.karliKesinti), not: `Ürün ${finansPara(ozet.karliMaliyet)} · komisyon ${finansPara(ozet.karliKomisyon)} · kargo ${finansPara(ozet.karliKargo)}${ozet.karliHizmet ? ` · hizmet ${finansPara(ozet.karliHizmet)}` : ''}${ozet.karliPaketleme ? ` · paketleme ${finansPara(ozet.karliPaketleme)}` : ''}`, ikon: 'cuzdan', ton: 'kirmizi' },
     { ad: 'Ürün satış kârı', deger: karHesaplanabilir ? isaretli(ozet.netKar) : '—', not: karHesaplanabilir ? `Marj ${yuzde(ozet.marj)} · kesin ${isaretli(ozet.kesinKar)} · tahmini ${isaretli(ozet.tahminiKar)}` : 'Satış bilgileri tamamlanınca görünür', ikon: 'trend', ton: ozet.netKar < 0 ? 'kirmizi' : 'yesil' },
     kanal
       ? { ad: 'Faaliyet kârı', deger: '—', not: 'Genel giderler kanala dağıtılmaz; Tüm kanallarda görünür', ikon: 'para' }
@@ -96,7 +102,7 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
       {ozet.eksikSatir > maliyetiEksikSatir && <> Diğer satırlarda komisyon veya kargo kaydını satış defterinden inceleyin.</>}
     </p>
   )}
-  {tySiparisDisi > 0 && <p class="y-help">Bu dönemde siparişe bağlı olmayan Trendyol kesinti faturaları (reklam, ceza, hizmet bedeli): {finansPara(tySiparisDisi)} (KDV dahil). Bu tutar yukarıdaki ürün kârına katılmadı; <a class="y-link" href="/yonetim/finans/cetele">Günlük çetele</a>’de kesinti günü gider olarak görünür.</p>}
+  {tySiparisDisi > 0 && <p class="y-help">Bu dönemde siparişe dağıtılamayan Trendyol kesintileri (reklam, ceza, sistemde satışı olmayan gönderilerin kargosu): {finansPara(tySiparisDisi)} (KDV dahil). Bu tutar yukarıdaki ürün kârına katılmadı; <a class="y-link" href="/yonetim/finans/cetele">Günlük çetele</a>’de kesinti günü gider olarak görünür.</p>}
   {ozet.stopaj > 0 && <p class="y-help">Bu dönemde pazaryerlerinin kestiği %1 stopaj: {finansPara(ozet.stopaj)}. Stopaj gider değildir, gelir vergisinden mahsup edilir; kâra değil yalnız bankaya geçen paraya etki eder.</p>}
 
   <nav class="y-sekmeler" aria-label="Görünüm" style="margin:6px 0 12px">
@@ -116,7 +122,7 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
               <th class="y-sayi bolge--satis">Ort. fiyat</th>
               <th class="y-sayi bolge--satis">Toplam satış</th>
               <th class="y-sayi bolge--gider">Maliyet</th>
-              <th class="y-sayi bolge--gider">Komisyon + kargo</th>
+              <th class="y-sayi bolge--gider">Komisyon, kargo, paketleme</th>
               <th class="y-sayi bolge--kar">Net kâr · marj</th>
               <th class="y-sayi bolge--kar">Adet başı</th>
             </tr>
@@ -171,7 +177,7 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
                 <th class="y-sayi bolge--satis">Satış fiyatı</th>
                 <th class="y-sayi bolge--gider">Maliyet</th>
                 <th class="y-sayi bolge--gider">Komisyon</th>
-                <th class="y-sayi bolge--gider">Kargo + hizmet</th>
+                <th class="y-sayi bolge--gider">Kargo, hizmet, paketleme</th>
                 <th class="y-sayi bolge--kar">Net kâr</th>
                 <th class="bolge--kar">Durum</th>
               </tr>
@@ -184,7 +190,7 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
                   <td data-etiket="Satış fiyatı" class="y-sayi bolge--satis">{finansPara(r.musteriOdedigi)}{r.kanalIndirimi > 0 && <small class="sk-alt">+{finansPara(r.kanalIndirimi)} pazaryeri kuponu</small>}</td>
                   <td data-etiket="Maliyet" class="y-sayi bolge--gider">{r.maliyet === undefined ? '—' : finansPara(r.maliyet)}</td>
                   <td data-etiket="Komisyon" class="y-sayi bolge--gider">{finansPara(r.komisyon)}</td>
-                  <td data-etiket="Kargo + hizmet" class="y-sayi bolge--gider">{finansPara(r.kargo + r.hizmet)}</td>
+                  <td data-etiket="Kargo, hizmet, paketleme" class="y-sayi bolge--gider">{finansPara(r.kargo + r.hizmet + (r.paketleme ?? 0))}</td>
                   <td data-etiket="Net kâr" class="y-sayi bolge--kar"><span class:list={['y-kar-rozet', r.netKar === undefined ? 'y-kar-rozet--gri' : r.netKar < 0 && 'y-kar-rozet--zarar']}>{isaretli(r.netKar)}</span>{r.marj !== undefined && <small class="sk-alt">{yuzde(r.marj)}</small>}</td>
                   <td data-etiket="Durum" class="bolge--kar"><span class:list={['y-chip', r.durum === 'kesin' ? 'y-chip--yesil' : r.durum === 'tahmini' ? 'y-chip--gri' : 'y-chip--kirmizi']} title={r.not}>{DEFTER_DURUM_ADLARI[r.durum]}</span></td>
                 </tr>

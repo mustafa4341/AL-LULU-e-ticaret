@@ -157,7 +157,7 @@ try {
     const [bas, satir] = aylik.satirlar;
     const sut = (ad) => { const i = bas.findIndex((x) => x.startsWith(ad)); assert.ok(i >= 0, ad + ' sütunu yok'); return Math.round(satir[i] * 100); };
     assert.equal(sut('KDV hariç satış geliri') - sut('Maliyeti/komisyonu eksik') - sut('Satılan ürün maliyeti') - sut('Komisyon + kargo + hizmet'), sut('Ürün satış kârı'));
-    assert.equal(sut('Ürün satış kârı') - sut('Reklam, paketleme'), sut('Faaliyet kârı'));
+    assert.equal(sut('Ürün satış kârı') - sut('Reklam, hasar'), sut('Faaliyet kârı'));
   });
 
   await test('Platformun karşıladığı kupon satıcı gelirini düşürmez (tahmini tarife)', () => {

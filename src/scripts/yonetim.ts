@@ -293,7 +293,9 @@ window.addEventListener('beforeunload', (e) => {
 window.addEventListener('pageshow', () => { gonderiliyor = false; });
 
 function alanOzeti(alan: ParentNode) {
-  return JSON.stringify([...alan.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input[name]:not([name="aktifBolum"]), textarea[name], select[name]')].map((x) => [
+  // Başka bir forma ait alanlar (form="…" özniteliği, ör. ürün sayfasındaki "Kargo ve paketleme") bu formun değişikliği sayılmaz
+  return JSON.stringify([...alan.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input[name]:not([name="aktifBolum"]), textarea[name], select[name]')]
+    .filter((x) => !x.form || x.form === x.closest('form')).map((x) => [
     x.name,
     x instanceof HTMLInputElement && x.type === 'file' ? [...(x.files ?? [])].map((f) => [f.name, f.size, f.lastModified]) :
       x instanceof HTMLInputElement && ['checkbox', 'radio'].includes(x.type) ? [x.value, x.checked] : x.value,

@@ -18,6 +18,8 @@ import {
   type SiparisSekmesi,
 } from '../../../lib/siparisMerkezi';
 import { yTarih } from '../../../lib/yonetimRapor';
+import { satisDefteri } from '../../../lib/satisDefteri';
+import type { SiparisMerkeziKaydi } from '../../../lib/siparisMerkezi';
 
 // Filtreler adreste görünür. Menüden yeniden açıldığında üç kanalın güncel kuyruğu gösterilir.
 const p = Astro.url.searchParams;
@@ -42,6 +44,30 @@ const simdi = Date.now();
 const ayrilan = webAyrilanAdetleri(webSiparisleri, simdi, magaza.paytrStokIslemleri);
 const urunSecenekleri = [...magaza.urunler].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
 const kullanilabilirStok = (u: { id: string; stok: number }) => Math.max(0, u.stok - (ayrilan.get(u.id) ?? 0));
+
+/**
+ * İade/iptal edilen siparişin gerçek sonucu (04.12.2026): satış defterinin aynı siparişe ait satırları (satış + ters kayıt +
+ * iade zararı). Ayrı formül yok; Finans › Kârlılık ve muhasebeci Excel'iyle aynı rakamlar.
+ */
+const iadeOzeti = (k: SiparisMerkeziKaydi) => {
+  if (k.kazanc.kaynak !== 'iptal-iade') return undefined;
+  const web = k.kanal === 'web' ? webSiparisleri.filter((x) => 'web:' + x.no === k.anahtar) : [];
+  const py = k.kanal !== 'web' ? (pazaryeri ?? []).filter((x) => x.id === k.anahtar) : [];
+  if (!web.length && !py.length) return undefined;
+  const satirlar = satisDefteri({ webSiparisleri: web, pazaryeriSiparisleri: py, magaza, finans, envanter });
+  if (!satirlar.length) return { satirYok: true as const };
+  const kayip = satirlar.filter((r) => r.tur === 'iade-kaybi');
+  const top = (fn: (r: (typeof satirlar)[number]) => number) => kayip.reduce((t, r) => t + fn(r), 0);
+  const eksik = satirlar.some((r) => r.netKar === undefined);
+  return {
+    satirYok: false as const,
+    net: eksik ? undefined : satirlar.reduce((t, r) => t + (r.netKar ?? 0), 0),
+    kargo: top((r) => r.kargo), hizmet: top((r) => r.hizmet), komisyon: top((r) => r.komisyon), hasarli: top((r) => r.maliyet ?? 0),
+    paketleme: satirlar.reduce((t, r) => t + (r.tur === 'satis' || r.tur === 'iade-kaybi' ? r.paketleme ?? 0 : 0), 0),
+    tahmini: satirlar.some((r) => r.durum !== 'kesin' || r.kargoTahmini || r.hizmetTahmini),
+    notlar: [...new Set(kayip.map((r) => r.not).filter((x): x is string => !!x))],
+  };
+};
 
 const sorunluKanallar = envanter ? KANAL_LISTESI.filter((k) => {
   const a = envanter.kanallar[k];
@@ -509,6 +535,7 @@ const acikIndeks = secParam
               urunSecenekleri={urunSecenekleri}
               kullanilabilirStok={kullanilabilirStok}
               origin={Astro.url.origin}
+              iadeOzeti={iadeOzeti(s)}
             />
           ))}
         </aside>

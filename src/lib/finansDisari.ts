@@ -10,7 +10,7 @@ import { iadeEdildi } from './siparisAkisi';
 import { odemeEtiketi } from './yonetimRapor';
 import { TRENDYOL_BASLIK } from './trendyolDosya';
 import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, defterToplami, faaliyetOzeti, karGosterilebilir, paylastir, urunKarliligi, type DefterKanali, type DefterSatiri } from './satisDefteri';
-import { CETELE_TUR_ADLARI, cariHesaplar, ceteleHareketleri, kdvTablosu } from './onMuhasebe';
+import { CETELE_TUR_ADLARI, cariHesaplar, ceteleHareketleri, kdvTablosu, tyBilinenSiparisler } from './onMuhasebe';
 import { TAHSILAT_KANALLARI } from './finans';
 import type { Magaza } from './sema';
 
@@ -267,7 +267,7 @@ export const muhasebeTablolari = (
     { ad: 'Aylık özet', kod: 'aylik', satirlar: [
       ['Ay', 'Başlangıç', 'Bitiş', 'Sipariş', 'Satılan adet', 'Müşterinin ödediği (TL, KDV dahil)', 'KDV hariç satış geliri (TL)',
         'Maliyeti/komisyonu eksik satışların geliri (TL, kâra katılmadı)', 'Satılan ürün maliyeti (TL, KDV hariç, eksik satırlar hariç)',
-        'Komisyon + kargo + hizmet (TL, KDV hariç, eksik satırlar hariç)', 'Ürün satış kârı (TL)', 'Kâr marjı (%)', 'Reklam, paketleme ve diğer giderler (TL)', 'Faaliyet kârı (TL)',
+        'Komisyon + kargo + hizmet + paketleme (TL, KDV hariç, eksik satırlar hariç)', 'Ürün satış kârı (TL)', 'Kâr marjı (%)', 'Reklam, hasar ve diğer giderler (TL)', 'Faaliyet kârı (TL)',
         'Stopaj (TL, kârdan düşülmez, vergiden mahsup)', 'Eksik bilgili satır', 'Tahmini satır', 'Not'],
       ...aylik,
     ] },
@@ -314,7 +314,7 @@ export const muhasebeTablolari = (
       ['Belge no', 'Sipariş no', 'Kanal', 'Belge tarihi', 'Tür', 'Durum', 'Belge niteliği'],
       ...r.belge.map((x) => [x.belgeNo ?? '—', x.siparisNo, 'Web', saat.format(new Date(x.olusturma)), BELGE_TURLERI[x.tur], BELGE_DURUMLARI[x.durum], 'Mağaza belgesi (resmî fatura değildir)']),
     ] },
-    ...onMuhasebeTablolari(f, defter, bas, son, magaza),
+    ...onMuhasebeTablolari(f, defter, bas, son, magaza, tyBilinenSiparisler(pazaryeri)),
   ];
   if (!kanal) return tablolar;
   // Kanal dosyası: yalnız o kanalın satış/kâr sayfaları ve kanala ait ham kayıtlar. Üç kanalın toplamı yer almaz.
@@ -325,7 +325,7 @@ export const muhasebeTablolari = (
       ['Alan', 'Değer'],
       ['Kanal', DEFTER_KANAL_ADLARI[kanal]],
       ['Dönem', bas + ' – ' + son],
-      ['Not', 'Bu dosya yalnız seçilen kanalın satışlarını içerir. Reklam, paketleme ve diğer genel giderler kanallara dağıtılmadığı için faaliyet kârı bu dosyada hesaplanmaz; “Tüm kanallar” dosyasında düşülür.'],
+      ['Not', 'Bu dosya yalnız seçilen kanalın satışlarını içerir. Reklam ve diğer genel giderler kanallara dağıtılmadığı için faaliyet kârı bu dosyada hesaplanmaz; “Tüm kanallar” dosyasında düşülür.'],
     ] as Satirlar },
     ...tablolar.filter((t) => kanalKodlari.has(t.kod)),
   ];
@@ -334,7 +334,7 @@ export const muhasebeTablolari = (
 /**
  * Ürün net kâr belgesi: her ürün tek satırda satış adedinden net kâra kadar (kupon, KDV, maliyet, komisyon, kargo, hizmet, genel gider payı).
  * Hesap satış defteri + faaliyetOzeti'dir: "Net kâr" toplamı ekrandaki faaliyet kârıyla kuruşu kuruşuna aynıdır. Bilgisi eksik satışlar
- * kâra katılmaz, geliri ayrı sütunda görünür. Genel giderler (reklam, paketleme, iade, diğer) ürünlere gelir payına göre dağıtılır;
+ * kâra katılmaz, geliri ayrı sütunda görünür. Genel giderler (reklam, iade, diğer) ürünlere gelir payına göre dağıtılır;
  * kanal seçiliyken dağıtılmaz (genel giderler kanala ait değildir).
  */
 export function urunNetKarTablolari(
@@ -572,7 +572,7 @@ export function dosyaYaniti(veri: Uint8Array, tur: string, ad: string, onizle = 
 }
 export const csvYaniti = (satirlar: Satirlar, ad: string) => dosyaYaniti(csvOlustur(satirlar), 'text/csv; charset=utf-8', ad + '.csv');
 
-function onMuhasebeTablolari(f: Finans, defter: DefterSatiri[], bas: string, son: string, magaza?: Pick<Magaza, 'urunler'>) {
+function onMuhasebeTablolari(f: Finans, defter: DefterSatiri[], bas: string, son: string, magaza?: Pick<Magaza, 'urunler'>, tyBilinen?: ReadonlySet<string>) {
   const ted = new Map(f.tedarikciler.map((t) => [t.id, t.ad]));
   const ara = (g: string) => aralikta(g, bas, son);
   const aylarListe = aylar(bas, son).map((a) => a.bas.slice(0, 7));
@@ -613,7 +613,7 @@ function onMuhasebeTablolari(f: Finans, defter: DefterSatiri[], bas: string, son
     ] }] : []),
     { ad: 'Günlük çetele', kod: 'cetele', satirlar: [
       ['Gün', 'Tür', 'Kanal', 'Sipariş no', 'Açıklama', 'Kâra etkisi (TL, KDV hariç)', 'Nakit (TL)', 'Borç (TL)', 'KDV (TL)', 'Durum'],
-      ...ceteleHareketleri(f, defter, bas, son).slice().reverse().map((h) => [h.gun, CETELE_TUR_ADLARI[h.tur], h.kanal ?? '', h.siparisNo ?? '', h.aciklama,
+      ...ceteleHareketleri(f, defter, bas, son, tyBilinen).slice().reverse().map((h) => [h.gun, CETELE_TUR_ADLARI[h.tur], h.kanal ?? '', h.siparisNo ?? '', h.aciklama,
         h.kar === undefined ? '' : tl(h.kar), h.nakit === undefined ? '' : tl(h.nakit), h.borc === undefined ? '' : tl(h.borc), h.kdv === undefined ? '' : tl(h.kdv), h.durum ?? '']),
     ] },
   ];
