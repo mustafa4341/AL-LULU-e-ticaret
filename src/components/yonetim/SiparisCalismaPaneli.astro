@@ -35,6 +35,8 @@ interface Props {
   urunSecenekleri: Urun[];
   kullanilabilirStok: (u: Urun) => number;
   origin: string;
+  /** İade/iptal edilen siparişin satış defterindeki sonucu (net etki ve zarar kalemleri, kuruş) */
+  iadeOzeti?: { satirYok: true } | { satirYok: false; net?: number; kargo: number; hizmet: number; komisyon: number; hasarli: number; paketleme: number; tahmini: boolean; notlar: string[] };
 }
 
 const {
@@ -50,6 +52,7 @@ const {
   urunSecenekleri,
   kullanilabilirStok,
   origin,
+  iadeOzeti,
 } = Astro.props;
 
 const geriAdresi = `${geriBazAdresi}${geriBazAdresi.includes('?') ? '&' : '?'}sec=${encodeURIComponent(s.anahtar)}`;
@@ -827,6 +830,21 @@ const varsayilanSekme = s.birincilIslem.sekme;
         </span>
       </div>
 
+      {iadeOzeti && !iadeOzeti.satirYok ? (
+        <dl class="sp-hesap">
+          <div><dt>İade/iptal sonucu</dt><dd><span class="y-chip y-chip--turuncu">{iadeOzeti.tahmini ? 'Tahmini' : 'Kesinleşti'}</span></dd></div>
+          {iadeOzeti.kargo > 0 && <div><dt>Geri alınmayan kargo (giden + dönüş)</dt><dd>−{kurusTL(iadeOzeti.kargo)}</dd></div>}
+          {iadeOzeti.hizmet > 0 && <div><dt>İade edilmeyen hizmet bedeli</dt><dd>−{kurusTL(iadeOzeti.hizmet)}</dd></div>}
+          {iadeOzeti.komisyon > 0 && <div><dt>Geri alınmayan komisyon / kesinti</dt><dd>−{kurusTL(iadeOzeti.komisyon)}</dd></div>}
+          {iadeOzeti.paketleme > 0 && <div><dt>Kullanılan ambalaj (geri kazanılmaz)</dt><dd>−{kurusTL(iadeOzeti.paketleme)}</dd></div>}
+          {iadeOzeti.hasarli > 0 && <div><dt>Satılamaz dönen ürünün alış maliyeti</dt><dd>−{kurusTL(iadeOzeti.hasarli)}</dd></div>}
+          <div class="sp-hesap__vurgulu"><dt>Bu siparişin kâra net etkisi (KDV hariç)</dt>
+            <dd class:list={[iadeOzeti.net === undefined ? 'muted' : iadeOzeti.net < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil']}>
+              {iadeOzeti.net === undefined ? 'Hesaplanmadı (maliyet eksik)' : <strong>{iadeOzeti.net < 0 ? '−' : '+'}{kurusTL(Math.abs(iadeOzeti.net))}</strong>}
+            </dd></div>
+          {iadeOzeti.notlar.length > 0 && <p class="y-help">{iadeOzeti.notlar.join(' · ')}</p>}
+        </dl>
+      ) : (
       <dl class="sp-hesap">
         <div><dt>Müşterinin Ödediği (KDV dahil)</dt><dd><strong>{kurusTL(s.kazanc.musteriOdedigi)}</strong></dd></div>
         {s.kazanc.indirim > 0 && <div><dt>Uygulanan İndirim</dt><dd>−{kurusTL(s.kazanc.indirim)}</dd></div>}
@@ -843,7 +861,10 @@ const varsayilanSekme = s.birincilIslem.sekme;
           <div><dt>{s.kanalAdi} İndirimi <small class="muted">(kanal karşılar, size ödenir)</small></dt><dd class="y-yazi-yesil">+{kurusTL(s.kazanc.kanalIndirimi)}</dd></div>
         )}
         {s.kazanc.komisyon !== undefined && s.kazanc.komisyon > 0 && <div><dt>Kanal Komisyonu</dt><dd>−{kurusTL(s.kazanc.komisyon)}</dd></div>}
-        {s.kazanc.kargoKesintisi !== undefined && <div><dt>Kargo Kesintisi / Maliyeti{s.kazanc.kargoDogrulanmadi ? <small class="muted"> (doğrulanmadı: web kargo anlaşması yok)</small> : s.kazanc.kargoTahmini ? <small class="muted"> (tarife tahmini)</small> : null}</dt><dd>−{kurusTL(s.kazanc.kargoKesintisi)}</dd></div>}
+        {s.kazanc.kargoKesintisi !== undefined && <div><dt>Kargo Kesintisi / Maliyeti{s.kazanc.kargoDogrulanmadi ? <small class="muted"> (doğrulanmadı: web kargo anlaşması yok)</small>
+          : s.kazanc.kargoKaynagi === 'kargo-faturasi' ? <small class="muted"> (Trendyol kargo faturası)</small>
+          : s.kazanc.kargoKaynagi === 'ekstre' ? <small class="muted"> (ekstre)</small>
+          : s.kazanc.kargoTahmini || s.kazanc.kargoKaynagi === 'tarife' || s.kazanc.kaynak === 'tahmini-tarife' ? <small class="muted"> (tarife tahmini)</small> : null}</dt><dd>−{kurusTL(s.kazanc.kargoKesintisi)}</dd></div>}
         {s.kazanc.hizmetKesintisi !== undefined && s.kazanc.hizmetKesintisi > 0 && <div><dt>Hizmet / İşlem Bedeli{s.kazanc.hizmetTahmini && <small class="muted"> (tarife tahmini)</small>}</dt><dd>−{kurusTL(s.kazanc.hizmetKesintisi)}</dd></div>}
         {s.kazanc.paketleme !== undefined && (
           <div><dt>Paketleme <small class="muted">({s.kazanc.paketlemeElle ? 'bu sipariş için düzeltildi' : s.kazanc.paketlemeEksik ? 'bir üründe girilmemiş' : s.kazanc.paketlemeTahmini ? 'çok ürünlü paket, tahmini' : 'ürünün standart ambalajı'}; pazaryeri kesmez)</small></dt>
@@ -897,6 +918,7 @@ const varsayilanSekme = s.birincilIslem.sekme;
           </div>
         )}
       </dl>
+      )}
 
       {s.kazanc.maliyetEksik && (
         <p class="y-help" style="margin:8px 0 0">

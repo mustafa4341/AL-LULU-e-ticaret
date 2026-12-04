@@ -305,6 +305,18 @@ try {
     assert.equal(h.filter((x) => x.tur === 'pazaryeri-kesinti').length, 0, 'toplu fatura tamamen siparişlere dağıtıldı');
   });
 
+  await test('Tek günlük çetele: o gün satışı olmayan siparişin kargo faturası "sipariş dışı" gider sayılmaz (sistemdeki tüm siparişlere bakılır)', () => {
+    const f = finansYap({
+      trendyol: [{ id: 'TY-K-SERI7', tarih: '2026-12-05', brut: 0, indirim: 0, iade: 0, komisyon: 0, hizmet: 0, kargo: 48000, diger: 0, stopaj: 0 }],
+      tyKargoFaturalari: { SERI7: { cekim: '2026-12-05T10:00:00Z', faturaToplami: 48000, kdvDahil: true, kalemler: [{ siparisNo: '2700', parcelId: '1', tur: 'gonderi', tutar: 48000, desi: 18 }] } },
+    });
+    const bilinen = O.tyBilinenSiparisler([{ kanal: 'trendyol', siparisNo: '2700' }, { kanal: 'trendyol', siparisNo: 'T1', ortam: 'test' }]);
+    assert.ok(!bilinen.has('T1'), 'test kaydı sayılmaz');
+    assert.equal(O.ceteleHareketleri(f, [], '2026-12-05', '2026-12-05', bilinen).filter((x) => x.tur === 'pazaryeri-kesinti').length, 0);
+    // Siparişi sistemde olmayan gönderi: gider olarak kalır
+    assert.equal(O.ceteleHareketleri(f, [], '2026-12-05', '2026-12-05', new Set()).filter((x) => x.tur === 'pazaryeri-kesinti').length, 1);
+  });
+
   await test('Teslim edilmeden iptal (kargoya çıkmamış): kargo, hizmet ve ambalaj zararı yazılmaz', () => {
     const s = tySiparis('9200', '2026-11-25T10:00:00Z', 300000, {}, 'iptal');
     const d = defter(finansYap(), [s]);
