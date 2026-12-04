@@ -36,6 +36,7 @@ const PAKETLER = [
   { ad: 'qa03-kabul', dosya: 'tests/qa03-kabul.mjs', gruplar: ['regression'], qa: 'QA-03' },
   { ad: 'qa04-kabul', dosya: 'tests/qa04-kabul.mjs', gruplar: ['finance', 'stock', 'regression'], qa: 'QA-04 (agy)' },
   { ad: 'panel-regresyon', dosya: 'tests/panel-regresyon.mjs', gruplar: ['stock', 'regression'], qa: 'Faz 1-9' },
+  { ad: 'hb-stok-ty-paket', dosya: 'tests/hb-stok-ty-paket.mjs', gruplar: ['marketplace', 'stock', 'regression'], qa: 'canlı hata 04.12 (22f1e04)' },
   { ad: 'kanal-fiyat-iade', dosya: 'tests/kanal-fiyat-iade.mjs', gruplar: ['unit', 'marketplace'], qa: 'QA-03/04' },
   { ad: 'kargo-desi-hb-fatura', dosya: 'tests/kargo-desi-hb-fatura.mjs', gruplar: ['marketplace', 'finance'], qa: 'QA-04 kargo' },
   { ad: 'maliyet-kargo-paketleme', dosya: 'tests/maliyet-kargo-paketleme.mjs', gruplar: ['unit', 'finance'], qa: 'QA-04 kargo' },
