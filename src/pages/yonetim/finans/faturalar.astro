@@ -6,7 +6,7 @@ import PIkon from '../../../components/yonetim/PIkon.astro';
 import { epostaBagli } from '../../../lib/altyapi';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, gecerliGun, type FaturaKaydi } from '../../../lib/finans';
-import { faturaAyarKaydet, faturaBelgesiKaydet, faturaDosyaKaydet, faturaEki, faturaGuncelle, faturaKaydet, faturaTaslagiDuzelt, faturaTaslagiGibSonucu, faturaTaslagiOnayla, faturaTaslakOnayiniKaldir, finansOku, tasiyiciKaydet } from '../../../lib/finansDepo';
+import { faturaAyarKaydet, faturaBelgesiKaydet, faturaIadeKaydet, faturaTaslagiGibBaslat, faturaTaslagiGibSilindi, faturaDosyaKaydet, faturaEki, faturaGuncelle, faturaKaydet, faturaTaslagiDuzelt, faturaTaslagiGibSonucu, faturaTaslagiOnayla, faturaTaslakOnayiniKaldir, finansOku, tasiyiciKaydet } from '../../../lib/finansDepo';
 import { belgeDogrula, belgeEslestir, belgeXmlleri, satisBelgesiOku } from '../../../lib/faturaBelge';
 import { FATURA_KANAL_ADLARI, GENEL_TCKN, GIB_PORTAL, faturaAdaylari, sayiYaz, tlYaz, type FaturaAdayi, type FaturaKanali } from '../../../lib/faturaMerkezi';
 import { IZ_ALAN_ADLARI, ONAY_KUTULARI, TASLAK_DURUMLARI, duzeltmeOku, faturaBilgisiOku, gerekliKutular, onayDenetimi, otomatikKontroller, taslakIcerigi, type KontrolSeviyesi, type TaslakDurumu } from '../../../lib/faturaTaslak';
@@ -86,6 +86,21 @@ if (Astro.request.method === 'POST') {
       }
       const mesaj = (tamam.length ? `${tamam.length} GİB belgesi doğrulanıp eşleştirildi: ${tamam.join(', ')}. İletim için fatura PDF’ini ekleyin.` : 'Hiçbir belge kaydedilmedi.') + (hatalar.length ? ' Sorunlu: ' + hatalar.slice(0, 4).join(' · ') : '');
       return don(tamam.length && !hatalar.length ? 'ok' : 'hata', mesaj.slice(0, 1500), hedef ? `${yol}?sec=${encodeURIComponent(hedef.anahtar)}` : yol, hedef ? '#secili' : '');
+    }
+    if (eylem === 'gib-baslat') {
+      // Eklenti köprüsü (aynı kökenden fetch): yalnız JSON döner, yönlendirme yapmaz
+      const yanit = (veri: unknown, status = 200) => new Response(JSON.stringify(veri), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+      if (Astro.locals.rol !== 'yonetici') return yanit({ tamam: false, neden: 'Bu işlemi yalnız mağaza yöneticisi yapabilir.' }, 403);
+      const a = adaylar.find((x) => x.anahtar === metin(f, 'anahtar'));
+      if (!a) return yanit({ tamam: false, neden: 'Sipariş bulunamadı; sayfayı yenileyin.' }, 404);
+      if (a.taslak.durum !== 'onayli' && a.taslak.durum !== 'gib') return yanit({ tamam: false, neden: 'Taslak onaylı değil ya da onaydan sonra değişti; sayfayı yenileyip yeniden onaylayın.' }, 409);
+      return yanit(await faturaTaslagiGibBaslat(a.anahtar, metin(f, 'ozet'), evet(f, 'zorla'), Astro.locals.rol));
+    }
+    if (eylem === 'gib-silindi') {
+      if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
+      if (!evet(f, 'onay')) throw new Error('Taslağı GİB portalında sildiğinizi işaretleyin.');
+      await faturaTaslagiGibSilindi(metin(f, 'anahtar'), Astro.locals.rol);
+      return don('ok', 'GİB taslağının portaldan silindiği kaydedildi.', yol);
     }
     if (eylem === 'fatura-ayar') {
       if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
@@ -247,6 +262,17 @@ if (Astro.request.method === 'POST') {
       const varsayilanElle = donusDurum ? `${yol}?durum=${encodeURIComponent(donusDurum)}` : yol;
       return don('ok', 'Fatura “İletildi” olarak işaretlendi.', varsayilanElle);
     }
+    if (eylem === 'fatura-iade') {
+      if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
+      const yontem = metin(f, 'yontem');
+      if (!['iade-faturasi', 'gider-pusulasi', 'iade-bolumu', 'diger'].includes(yontem)) throw new Error('Düzenlenen/alınan iade belgesinin türünü seçin.');
+      const tur = metin(f, 'tur') === 'kismi' ? 'kismi' : 'tam';
+      const tutarHam = metin(f, 'tutar').replace(/\./g, '').replace(',', '.');
+      const tutar = tutarHam ? Math.round(Number(tutarHam) * 100) : undefined;
+      if (tutar !== undefined && !Number.isFinite(tutar)) throw new Error('İade tutarını sayı olarak girin.');
+      await faturaIadeKaydet(k.id, { tur, yontem: yontem as 'iade-faturasi', belgeNo: metin(f, 'belgeNo') || undefined, tutar, not: metin(f, 'not') || undefined, kaydeden: Astro.locals.rol });
+      return don('ok', 'İade/iptal belgesi faturaya kaydedildi. Satışın kârdan düşülmesi iade ekranında ayrıca yapılır.', seciliVarsayilan, '#secili');
+    }
     if (eylem === 'iptal') {
       if (!evet(f, 'onay')) throw new Error('İptal için kutucuğu işaretleyin.');
       const neden = metin(f, 'neden').trim().slice(0, 300);
@@ -276,14 +302,14 @@ const faturaUrunu = (a: FaturaAdayi) => {
   const p = a.py?.kalemler[0];
   return p && urunBul({ urunId: p.urunId, kodlar: [p.barkod, p.stokKodu], ad: p.ad });
 };
-const DURUM_FILTRELERI = ['kesilecek', 'inceleme', 'eksik', 'onayli', 'iletilecek', 'hata', 'kesildi', 'iptal', 'tumu'] as const;
+const DURUM_FILTRELERI = ['kesilecek', 'inceleme', 'eksik', 'onayli', 'iletilecek', 'hata', 'iade', 'kesildi', 'iptal', 'tumu'] as const;
 type DurumFiltresi = (typeof DURUM_FILTRELERI)[number];
 const durum: DurumFiltresi = DURUM_FILTRELERI.find((x) => x === q.get('durum')) ?? 'kesilecek';
 const kanal = (['web', 'trendyol', 'hepsiburada'] as const).find((k) => k === q.get('kanal'));
 const kanaldaki = adaylar.filter((a) => !kanal || a.kanal === kanal);
 /** Taslak durumuna göre hangi filtreye girdiği (kartlar ve sekmeler aynı tanımı kullanır) */
 const FILTRE_DURUMLARI: Record<Exclude<DurumFiltresi, 'kesildi' | 'iptal' | 'tumu' | 'kesilecek'>, TaslakDurumu[]> = {
-  inceleme: ['inceleme', 'degisti'], eksik: ['eksik'], onayli: ['onayli', 'gib'], iletilecek: ['iletilecek', 'hata'], hata: ['hata'],
+  inceleme: ['inceleme', 'degisti'], eksik: ['eksik'], onayli: ['onayli', 'gib'], iletilecek: ['iletilecek', 'hata'], hata: ['hata'], iade: ['iade-gerekli'],
 };
 const filtreyeUyar = (a: FaturaAdayi, d: DurumFiltresi) => d === 'kesilecek' ? !a.fatura : d === 'kesildi' ? !!a.fatura : d === 'tumu' ? true : d === 'iptal' ? false : FILTRE_DURUMLARI[d].includes(a.taslak.durum);
 const say = (d: DurumFiltresi) => kanaldaki.filter((a) => filtreyeUyar(a, d)).length;
@@ -333,6 +359,10 @@ const kdvEtiketi = (x: { kdvOrani: number; kdvKaynak?: string; kdvCeliski?: stri
 const gibIslendi = q.get('gibIslendi') ?? '';
 const topluUygun = (a: FaturaAdayi) => a.taslak.durum === 'inceleme' && !a.taslak.kontroller.some((k) => k.seviye !== 'bilgi');
 const topluSayisi = liste.filter(topluUygun).length;
+/** Sipariş iptal edildiği için artık faturalanmayacak ama GİB'de imzasız taslağı kalmış kayıtlar */
+const sahipsizGib = finans.faturaTaslaklari.filter((t) => t.gib && t.gib.durum !== 'silindi' && t.gib.durum !== 'mevcut' && !adaylar.some((a) => a.anahtar === t.anahtar));
+const iadeSayisi = say('iade');
+const YONTEM_ADLARI: Record<string, string> = { 'iade-faturasi': 'Alıcının iade faturası', 'gider-pusulasi': 'Gider pusulası', 'iade-bolumu': 'Faturanın iade bölümü (müşteri doldurdu)', diger: 'Diğer belge' };
 const seciliFark = (() => {
   const siparis = secili ? siparisTutari(secili) : undefined;
   if (!secili || siparis === undefined) return undefined;
@@ -423,6 +453,21 @@ const bugun = finansGunu();
     </div>
   )}
 
+  {(iadeSayisi > 0 || sahipsizGib.length > 0) && (
+    <div class="ft-iade-serit">
+      {iadeSayisi > 0 && <p><PIkon ad="uyari" boyut={17} /> <strong>{iadeSayisi} faturada</strong> kesildikten sonra iade/iptal oldu; resmî belge kaydı bekleniyor. <a class="y-link" href={filtre({ durum: 'iade' })}>Göster →</a></p>}
+      {sahipsizGib.map((t) => (
+        <form method="post" class="ft-sahipsiz">
+          <input type="hidden" name="eylem" value="gib-silindi" />
+          <input type="hidden" name="anahtar" value={t.anahtar} />
+          <span><PIkon ad="uyari" boyut={17} /> İptal edilen sipariş ({t.anahtar.split(':')[1]}) için GİB’de imzasız taslak var{t.gib?.belgeNo ? ` (${t.gib.belgeNo})` : ''}. Portalda “Düzenlenen Belgeler”den silin; imzalamayın.</span>
+          {yonetici && <label class="y-secim"><input type="checkbox" name="onay" required /> Portalda sildim</label>}
+          {yonetici && <button class="btn btn--cizgi btn--kucuk" type="submit">Kaydet</button>}
+        </form>
+      ))}
+    </div>
+  )}
+
   {durum === 'iletilecek' && iletilecek.length > 0 && (
     <div class="y-veri-not" style="margin-bottom:14px">
       <PIkon ad="bilgi" boyut={18} />
@@ -444,8 +489,8 @@ const bugun = finansGunu();
       {(['web', 'trendyol', 'hepsiburada'] as const).map((k) => <a href={filtre({ kanal: k })} aria-current={kanal === k ? 'page' : undefined}>{k === 'hepsiburada' ? 'HB' : FATURA_KANAL_ADLARI[k].replace(' sitesi', '')}</a>)}
     </nav>
   </div>
-  {['inceleme', 'eksik', 'onayli', 'iletilecek', 'hata'].includes(durum) && (
-    <p class="ft-filtre-notu"><span class="y-chip y-chip--gri">Filtre: {({ inceleme: 'Onay bekleyen taslaklar', eksik: 'Eksik bilgi bulunanlar', onayli: 'Onaylı · GİB’e aktarılacak / imzalanacak', iletilecek: 'İletim bekleyenler', hata: 'İletim hatası' } as Record<string, string>)[durum]}</span> <a class="y-link" href={filtre({ durum: 'kesilecek' })}>Filtreyi kaldır ✕</a></p>
+  {['inceleme', 'eksik', 'onayli', 'iletilecek', 'hata', 'iade'].includes(durum) && (
+    <p class="ft-filtre-notu"><span class="y-chip y-chip--gri">Filtre: {({ inceleme: 'Onay bekleyen taslaklar', eksik: 'Eksik bilgi bulunanlar', onayli: 'Onaylı · GİB’e aktarılacak / imzalanacak', iade: 'İade/iptal belgesi gerekli', iletilecek: 'İletim bekleyenler', hata: 'İletim hatası' } as Record<string, string>)[durum]}</span> <a class="y-link" href={filtre({ durum: 'kesilecek' })}>Filtreyi kaldır ✕</a></p>
   )}
 
   {secili && seciliDurum && (
@@ -698,6 +743,29 @@ const bugun = finansGunu();
                 )}
               </div>
 
+              {secili.iade && (
+                <div class:list={['ft-iade', { 'ft-iade--tamam': !secili.iade.belgeGerekli }]}>
+                  <strong>{secili.iade.belgeGerekli ? 'Fatura kesildikten sonra iade/iptal: resmî belge gerekli' : 'İade/iptal belgesi kaydedildi'}</strong>
+                  <p>{secili.iade.aciklama} Kesilmiş fatura silinmez ve değiştirilmez. Satışın kârdan düşülmesi (muhasebe düzeltmesi) iade ekranında ayrıca yapılır; burada yalnız iade için düzenlenen/alınan <strong>resmî belge</strong> izlenir. Hangi belgenin gerektiğini muhasebecinize sorun (ör. kurumsal alıcının iade faturası, gider pusulası, müşterinin doldurduğu iade bölümü). Faturanın GİB’de iptali yalnız mevzuatın izin verdiği durumlarda yapılır; iptal ettiyseniz aşağıdaki “Fatura kaydını iptal et”i kullanın.</p>
+                  {secili.fatura.iadeIslemleri.length > 0 && (
+                    <ul class="y-help">{secili.fatura.iadeIslemleri.map((x) => <li>{anYaz(x.tarih)} · {x.tur === 'tam' ? 'Tam' : 'Kısmi'} · {YONTEM_ADLARI[x.yontem]}{x.belgeNo ? ` · ${x.belgeNo}` : ''}{x.tutar ? ` · ${finansPara(x.tutar)}` : ''}{x.not ? ` · ${x.not}` : ''}</li>)}</ul>
+                  )}
+                  {yonetici && (
+                    <form method="post" class="ft-iade-form">
+                      <input type="hidden" name="eylem" value="fatura-iade" />
+                      <input type="hidden" name="id" value={secili.fatura.id} />
+                      <input type="hidden" name="tur" value={secili.iade.tur} />
+                      <div class="y-izgara y-izgara--2">
+                        <label class="y-alan">Belge türü<select name="yontem" required><option value="">Seçin</option>{Object.entries(YONTEM_ADLARI).map(([k, v]) => <option value={k}>{v}</option>)}</select></label>
+                        <label class="y-alan">Belge no <small>(varsa)</small><input name="belgeNo" maxlength="60" autocomplete="off" /></label>
+                        <label class="y-alan">İade tutarı (TL, KDV dahil) <small>(kısmide)</small><input name="tutar" inputmode="decimal" autocomplete="off" /></label>
+                        <label class="y-alan">Not<input name="not" maxlength="300" autocomplete="off" /></label>
+                      </div>
+                      <button class="btn btn--cizgi btn--kucuk" type="submit">Belgeyi Kaydet</button>
+                    </form>
+                  )}
+                </div>
+              )}
               {secili.fatura.belge ? (
                 <p class="y-help" style="margin:0">GİB belgesi {anYaz(secili.fatura.belge.dogrulama)} tarihinde doğrulandı{secili.fatura.belge.profil ? ` (${secili.fatura.belge.profil === 'EARSIVFATURA' ? 'e-Arşiv' : secili.fatura.belge.profil})` : ''}{secili.fatura.ettn ? ` · ETTN ${secili.fatura.ettn}` : ''} · <a class="y-link" href={'/yonetim/finans/fatura-dosya?xml=1&id=' + secili.fatura.id}>XML’i indir</a></p>
               ) : yonetici && (
@@ -805,6 +873,8 @@ const bugun = finansGunu();
                   <script type="application/json" id="gib-paketi" is:inline set:html={seciliPaketJson}></script>
                   <button type="button" class="btn btn--sepet ft-gib-dugme" data-gib-aktar="gib-paketi" data-gib-adres={GIB_ADRESLERI.canli}><PIkon ad="gonder" boyut={17} />GİB’e Aktar</button>
                   <button type="button" class="btn btn--cizgi btn--kucuk" data-gib-aktar="gib-paketi" data-gib-adres={GIB_ADRESLERI.test}>GİB test portalında dene</button>
+                  {seciliGib?.durum === 'gonderiliyor' && <p class="y-uyari">Bu taslak {anYaz(seciliGib.tarih)} tarihinde GİB’e gönderilmeye başlandı (başka bir sekme ya da cihaz olabilir). Önce portalda “Düzenlenen Belgeler”e bakın; taslak yoksa yeniden gönderebilirsiniz.</p>}
+                  {seciliGib?.durum === 'gonderiliyor' && <label class="y-secim"><input type="checkbox" data-gib-zorla /> Portalda kontrol ettim, taslak yok — yine de gönder</label>}
                   <p class="y-uyari" data-gib-eklenti-yok hidden>Bu tarayıcıda “Al Lulu Home · GİB Fatura Aktarımı” eklentisi kurulu değil. Kurulana kadar aşağıdaki “Elle kopyalayın” bölümünü kullanın.</p>
                   <p class="ft-gib-kuyruk" data-gib-kuyruk hidden>Taslak eklentiye verildi. Açılan GİB sekmesinde kendi kullanıcı adınızla giriş yapın ve sağ alttaki “Portalda taslak oluştur”a basın. Sonuç bu sayfaya döndüğünüzde işlenir.</p>
                   <small class="muted">GİB şifreniz ve SMS kodunuz bu siteye gelmez; eklenti yalnız sizin açtığınız portal oturumunda, sizin tıklamanızla çalışır.</small>
@@ -1336,6 +1406,13 @@ const bugun = finansGunu();
   .ft-genel-yukle input[type=file] { max-width: 100%; }
   .ft-ayar summary { cursor: pointer; font-size: 14px; font-weight: 700; color: #4d3b2a; }
   .ft-ayar-form { display: grid; gap: 10px; margin-top: 8px; max-width: 520px; }
+  .ft-iade-serit { display: grid; gap: 8px; margin-bottom: 14px; }
+  .ft-iade-serit p, .ft-sahipsiz { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 11px 14px; border-radius: 12px; background: #fdf1ef; border: 1px solid #f2d0ca; color: #8f1f17; font-size: 14px; }
+  .ft-sahipsiz > span { flex: 1 1 280px; }
+  .ft-iade { display: grid; gap: 8px; padding: 12px 14px; border-radius: 12px; background: #fdf1ef; border: 1px solid #f2d0ca; }
+  .ft-iade p { margin: 0; font-size: 13.5px; color: #5c2a24; }
+  .ft-iade--tamam { background: #f0f8f2; border-color: #cfe7d7; }
+  .ft-iade-form { display: grid; gap: 8px; }
   @media (max-width: 640px) {
     .ft-adresler { grid-template-columns: 1fr; }
     .ft-satir { align-items: flex-start; }

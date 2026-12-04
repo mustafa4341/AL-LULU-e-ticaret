@@ -20,7 +20,7 @@ export const GENEL_TCKN = '11111111111';
 
 export type KontrolSeviyesi = 'engel' | 'uyari' | 'bilgi';
 export type TaslakKontrol = { kod: string; seviye: KontrolSeviyesi; mesaj: string };
-export type TaslakDurumu = 'eksik' | 'inceleme' | 'degisti' | 'onayli' | 'gib' | 'iletilecek' | 'hata' | 'tamam';
+export type TaslakDurumu = 'eksik' | 'inceleme' | 'degisti' | 'onayli' | 'gib' | 'iletilecek' | 'hata' | 'iade-gerekli' | 'tamam';
 
 /** Durum adı, rozet rengi ve sıradaki iş (ekranda yalnız bu tek iş gösterilir) */
 export const TASLAK_DURUMLARI: Record<TaslakDurumu, { ad: string; ton: 'kirmizi' | 'turuncu' | 'mavi' | 'yesil' | 'gri'; is: string }> = {
@@ -31,6 +31,7 @@ export const TASLAK_DURUMLARI: Record<TaslakDurumu, { ad: string; ton: 'kirmizi'
   gib: { ad: 'GİB’de imza bekliyor', ton: 'mavi', is: 'GİB portalında imzalayıp numarayı kaydedin' },
   iletilecek: { ad: 'İletim bekliyor', ton: 'turuncu', is: 'Faturayı müşteriye / kanala iletin' },
   hata: { ad: 'İletim hatası', ton: 'kirmizi', is: 'İletimi yeniden deneyin' },
+  'iade-gerekli': { ad: 'İade/iptal belgesi gerekli', ton: 'kirmizi', is: 'Fatura kesildikten sonra iade/iptal oldu: resmî belgeyi kaydedin' },
   tamam: { ad: 'Tamamlandı', ton: 'yesil', is: '' },
 };
 
@@ -264,12 +265,13 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
 
 export const engelVar = (k: TaslakKontrol[]) => k.some((x) => x.seviye === 'engel');
 
-export function taslakDurumu(a: Pick<FaturaAdayi, 'fatura'>, kontroller: TaslakKontrol[], kayit: FaturaTaslakKaydi | undefined, ozet: string): TaslakDurumu {
+export function taslakDurumu(a: Pick<FaturaAdayi, 'fatura' | 'iade'>, kontroller: TaslakKontrol[], kayit: FaturaTaslakKaydi | undefined, ozet: string): TaslakDurumu {
+  if (a.fatura && a.iade?.belgeGerekli) return 'iade-gerekli';
   if (a.fatura) return a.fatura.iletim.durum === 'hata' ? 'hata' : a.fatura.iletim.durum === 'bekliyor' ? 'iletilecek' : 'tamam';
   if (engelVar(kontroller)) return 'eksik';
   if (kayit?.onay) {
     if (kayit.onay.ozet !== ozet) return 'degisti';
-    return kayit.gib && kayit.gib.ozet === ozet ? 'gib' : 'onayli';
+    return kayit.gib && kayit.gib.ozet === ozet && kayit.gib.durum !== 'gonderiliyor' && kayit.gib.durum !== 'silindi' ? 'gib' : 'onayli';
   }
   return 'inceleme';
 }

@@ -159,6 +159,14 @@ const faturaKaydi = z.object({
     profil: z.string().max(40).optional(), imzali: z.boolean(), dogrulama: z.string(), xmlBoyut: z.number().int().min(1),
     kaydeden: z.string().max(60).optional(),
   }).optional(),
+  /**
+   * Fatura kesildikten sonraki iade/iptal için düzenlenen RESMÎ belge kaydı (iade faturası, gider pusulası, faturanın iade bölümü…).
+   * Muhasebe düzeltmesi (satışın kârdan düşülmesi) satış defterinde ayrıca yapılır; bu kayıt yalnız belgeyi izler. Fatura silinmez.
+   */
+  iadeIslemleri: z.array(z.object({
+    tarih: z.string(), tur: z.enum(['tam', 'kismi']), yontem: z.enum(['iade-faturasi', 'gider-pusulasi', 'iade-bolumu', 'diger']),
+    belgeNo: z.string().max(60).optional(), tutar: k.optional(), not: z.string().max(300).optional(), kaydeden: z.string().max(60).optional(),
+  })).max(50).default([]),
   /** Numara düzeltme / iptal izi (QA-01 P2-03): eski ve yeni değer, neden, kim, ne zaman. Kayıt silinmez, üstüne yazılmaz. */
   duzeltmeler: z.array(z.object({
     tarih: z.string(), alan: z.enum(['no', 'iptal']), eski: z.string().max(60), yeni: z.string().max(60),
@@ -260,7 +268,7 @@ export const FaturaTaslakKaydiSema = z.object({
   surum: z.number().int().min(0).default(0),
   /** GİB portalına aktarım sonucu (tarayıcı eklentisinden): portalda oluşan taslağın ETTN'i ve belge numarası */
   gib: z.object({
-    durum: z.enum(['taslak', 'belirsiz', 'mevcut']), ettn: z.string().max(40).optional(), belgeNo: z.string().max(20).optional(),
+    durum: z.enum(['gonderiliyor', 'taslak', 'belirsiz', 'mevcut', 'silindi']), ettn: z.string().max(40).optional(), belgeNo: z.string().max(20).optional(),
     tarih: z.string(), ozet: z.string().max(64), mesaj: z.string().max(400).optional(), kaydeden: z.string().max(60).optional(),
   }).optional(),
   /** Verilen ve geri alınan onayların izi */

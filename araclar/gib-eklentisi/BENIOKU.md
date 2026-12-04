@@ -11,6 +11,8 @@ Böylece portalda alıcıyı, adresi, ürünleri, KDV'yi ve notu tek tek yazman�
 | Siz portala girdikten sonra, **siz tıklayınca** portalda taslak oluşturur | Faturayı imzalamaz (SMS onayı portalda sizde kalır) |
 | Aynı sipariş için portalda belge varsa **yenisini oluşturmaz** | CAPTCHA, SMS ya da başka güvenlik adımını atlatmaz |
 | Oluşan taslağın ETTN ve belge numarasını panele geri getirir | Kendiliğinden (siz tıklamadan) hiçbir istek yapmaz |
+| Aktarmadan hemen önce panele "onay hâlâ geçerli mi, başka sekme/cihazdan gönderildi mi" diye sorar | Yalnız `alluluhome.com` panelinden paket alır (başka sayfadan almaz) |
+| 2 saatten eski paketi aktarmaz (onay arada değişmiş olabilir) | Tarayıcıda yalnız "depolama" iznini kullanır (çerez, geçmiş, şifre izni yok) |
 | Sonuç belirsizse "portalda kontrol edin" der, tekrar denemez | Resmî fatura kesmez |
 
 **Önemli:** Eklenti GİB portalının kendi ekranının kullandığı iç istekleri kullanır. Bunlar GİB'in yayımladığı resmî bir API değildir. Portal değişirse eklenti hata verir ya da sonucu "belirsiz" sayar. Bu durumda paneldeki **"Elle kopyalayın"** bölümü her zaman çalışır.
@@ -35,6 +37,11 @@ Böylece portalda alıcıyı, adresi, ürünleri, KDV'yi ve notu tek tek yazman�
 5. Portalda **Düzenlenen Belgeler**'den taslağı kontrol edin ve **imzalayın** (SMS).
 6. Panele dönün. Üstte çıkan **Sonucu panele işle** düğmesine basın.
 7. Fatura numarası kutuya hazır gelir. PDF'i ekleyip kaydedin. Trendyol / Hepsiburada / müşteri iletimi kendiliğinden başlar.
+
+## Sürüm
+
+0.2.0 (04.12.2026): panelde sunucu tarafı aktarım kilidi, paket ömrü, yalnız gerçek panel adresi.
+Yerel test kopyasında (127.0.0.1) eklenti çalışmaz; bu bilerek böyle (sahte sayfadan veri alınmasın).
 
 ## İlk deneme için öneri
 

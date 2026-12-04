@@ -5,7 +5,9 @@
 (function () {
   'use strict';
   const C = globalThis.AlluluGib;
-  if (!C || document.getElementById('allulu-gib-kutu')) return;
+  if (!C || document.getElementById('allulu-gib-kutu') || location.protocol !== 'https:') return;
+  /** Panelde kuyruğa alındıktan sonra bu süreyi geçen paket aktarılmaz (onay arada değişmiş olabilir): panelden yeniden gönderilir */
+  const PAKET_OMRU_MS = 2 * 3600 * 1000;
   const depo = (globalThis.chrome && chrome.storage && chrome.storage.local) || globalThis.__alluluDepo;
   if (!depo) return;
   const token = new URLSearchParams(location.search).get('token') || '';
@@ -70,6 +72,11 @@
     const { bekleyen = {}, sonuclar = {}, kilit = {} } = await oku();
     const paket = bekleyen[anahtar];
     if (!paket) return ciz('Bu taslak artık listede değil.', true);
+    if (!paket.kuyrukTarihi || Date.now() - Date.parse(paket.kuyrukTarihi) > PAKET_OMRU_MS) {
+      delete bekleyen[anahtar];
+      await depo.set({ bekleyen });
+      return ciz('Bu aktarım paketi 2 saatten eski; onay arada değişmiş olabilir. Panelde taslağı açıp “GİB’e Aktar”a yeniden basın.', true);
+    }
     if (kilit[anahtar] && Date.now() - kilit[anahtar] < KILIT_MS) return ciz('Bu sipariş başka bir sekmede aktarılıyor; bekleyin.', true);
     kilit[anahtar] = Date.now();
     await depo.set({ kilit });

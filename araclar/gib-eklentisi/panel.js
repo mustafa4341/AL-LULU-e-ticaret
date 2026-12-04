@@ -6,6 +6,8 @@
  */
 (function () {
   'use strict';
+  // Yalnız gerçek panel (manifest de yalnız bu adreste çalıştırır); başka/sahte sayfadan paket alınmaz
+  if (location.origin !== 'https://alluluhome.com' || !location.pathname.startsWith('/yonetim/finans/faturalar')) return;
   const depo = chrome.storage.local;
   document.documentElement.dataset.alluluGibEklenti = chrome.runtime.getManifest().version;
 
@@ -20,7 +22,18 @@
       alert('Aktarım paketi okunamadı. Sayfayı yenileyip tekrar deneyin.');
       return;
     }
+    // Aktarımdan hemen önce sunucuya sor: onay hâlâ geçerli mi, başka sekme/cihazdan gönderildi mi (kayıt sunucuda tutulur)
+    const govde = new URLSearchParams({ eylem: 'gib-baslat', anahtar: paket.anahtar, ozet: paket.ozet });
+    const zorla = document.querySelector('[data-gib-zorla]');
+    if (zorla && zorla.checked) govde.set('zorla', 'on');
+    let kontrol;
+    try {
+      const y = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: govde.toString() });
+      kontrol = await y.json();
+    } catch { kontrol = { tamam: false, neden: 'Panel sunucusuna ulaşılamadı; sayfayı yenileyip tekrar deneyin.' }; }
+    if (!kontrol || !kontrol.tamam) { alert((kontrol && kontrol.neden) || 'Aktarım başlatılamadı.'); return; }
     const { bekleyen = {} } = await depo.get('bekleyen');
+    paket.kuyrukTarihi = new Date().toISOString();
     bekleyen[paket.anahtar] = paket;
     await depo.set({ bekleyen });
     const adres = b.getAttribute('data-gib-adres') || 'https://earsivportal.efatura.gov.tr/intragiris.html';

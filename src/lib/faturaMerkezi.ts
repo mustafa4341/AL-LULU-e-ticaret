@@ -11,6 +11,7 @@ import { KANALLAR, PY_DURUM_ADLARI, SATIS_DURUMLARI, testKaydiMi } from './pazar
 import type { Finans, FaturaKaydi, FaturaTaslakKaydi } from './finans';
 import { SIPARIS_DURUM_ADLARI, type Siparis } from './sema';
 import { onayliSatis } from './yonetimRapor';
+import { iadeEdildi } from './siparisAkisi';
 import { GENEL_TCKN, duzeltmeUygula, icerikOzeti, taslakDurumu, taslakIcerigi, taslakKontrolleri, type TaslakDurumu, type TaslakKontrol } from './faturaTaslak';
 import { tasiyiciBul, tasiyiciListesi } from './tasiyici';
 import type { Tasiyici } from './finans';
@@ -66,6 +67,8 @@ export type FaturaAdayi = {
   taslak: { kontroller: TaslakKontrol[]; ozet: string; durum: TaslakDurumu; kayit?: FaturaTaslakKaydi; duzeltildi: boolean };
   /** İnternet satışı bilgileri (web adresi, ödeme, taşıyıcı, gönderim) */
   internet: InternetBilgisi;
+  /** Fatura kesildikten sonra iade/iptal: tür ve resmî belgenin henüz kaydedilip kaydedilmediği */
+  iade?: { tur: 'tam' | 'kismi'; aciklama: string; belgeGerekli: boolean };
   fatura?: FaturaKaydi;
   web?: Siparis;
   py?: PazaryeriSiparisi;
@@ -143,7 +146,30 @@ export function webFaturaSatirlari(s: Siparis, kdvHam: KdvBul | ((id?: string) =
 const sade = (s?: string) => (s ?? '').toLocaleLowerCase('tr').replace(/[^a-z0-9ığüşöç]/g, '');
 const farkli = (a?: string, b?: string) => !!sade(a) && !!sade(b) && sade(a) !== sade(b);
 
-type HamAday = Omit<FaturaAdayi, 'fatura' | 'taslak' | 'internet'> & { webFarki?: number };
+type HamAday = Omit<FaturaAdayi, 'fatura' | 'taslak' | 'internet' | 'iade'> & { webFarki?: number };
+
+/**
+ * Faturası kesilmiş siparişte sonradan iptal/iade oldu mu? Resmî belge (iade faturası, gider pusulası, iade bölümü) kaydı
+ * fatura üzerinde yoksa "belge gerekli" döner. Satışın kârdan düşülmesi satış defterinde ayrıca (muhasebe düzeltmesi) yapılır.
+ */
+function iadeDurumu(h: HamAday, fatura: FaturaKaydi): FaturaAdayi['iade'] {
+  let tur: 'tam' | 'kismi' | undefined; let aciklama = '';
+  if (h.web) {
+    const s = h.web;
+    const adet = s.kalemler.reduce((t, k) => t + (k.iadeAdet ?? 0), 0);
+    if (s.durum === 'iptal' || iadeEdildi(s)) { tur = 'tam'; aciklama = s.durum === 'iptal' ? 'Sipariş fatura kesildikten sonra iptal edildi.' : 'Siparişin tamamı iade alındı.'; }
+    else if (adet > 0) { tur = 'kismi'; aciklama = `${adet} adet ürün iade alındı.`; }
+  } else if (h.py) {
+    const k = h.py.kalemler;
+    const iptal = k.filter((x) => x.durum === 'iptal' || x.durum === 'iade');
+    const kismiAdet = k.reduce((t, x) => t + (x.iadeAdet ?? 0), 0);
+    if (iptal.length === k.length) { tur = 'tam'; aciklama = iptal.some((x) => x.durum === 'iade') ? 'Paketin tamamı iade edildi.' : 'Paket fatura kesildikten sonra iptal edildi.'; }
+    else if (iptal.length || kismiAdet) { tur = 'kismi'; aciklama = `${iptal.length ? `${iptal.length} kalem iptal/iade` : ''}${iptal.length && kismiAdet ? ', ' : ''}${kismiAdet ? `${kismiAdet} adet kısmi iade` : ''}.`; }
+  }
+  if (!tur) return undefined;
+  const kayitli = fatura.iadeIslemleri.some((x) => x.tur === tur || x.tur === 'tam');
+  return { tur, aciklama, belgeGerekli: !kayitli };
+}
 
 function webAdayi(s: Siparis, kdv: KdvBul): HamAday {
   const { satirlar, fark } = webFaturaSatirlari(s, kdv);
@@ -257,7 +283,7 @@ function kdvDuzelt(satirlar: FaturaSatiri[], kdv?: Record<string, number>): Fatu
 function taslakla(h: HamAday, fatura: FaturaKaydi | undefined, kayit: FaturaTaslakKaydi | undefined, paketSayisi: number, simdi: number, tasiyicilar: Tasiyici[], isletmeEfatura?: boolean): FaturaAdayi {
   const { webFarki, ...ham } = h;
   const duzeltildi = !!kayit && Object.keys(kayit.duzeltme).length > 0;
-  const a = { ...ham, fatura, internet: internetBilgisi(h, kayit, tasiyicilar) } as FaturaAdayi;
+  const a = { ...ham, fatura, internet: internetBilgisi(h, kayit, tasiyicilar), ...(fatura && !fatura.iptal ? { iade: iadeDurumu(h, fatura) } : {}) } as FaturaAdayi;
   if (kayit?.duzeltme.kdv) {
     a.satirlar = kdvDuzelt(ham.satirlar, kayit.duzeltme.kdv);
     a.toplam = toplamlar(a.satirlar);

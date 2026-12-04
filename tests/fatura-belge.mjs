@@ -165,6 +165,43 @@ try {
     const gec = fm.faturaAdaylari(finansYap(), [], [py({ gecmis: [{ tarih: '2026-11-03T08:00:00Z', durum: 'kargoda' }] })], undefined, Date.parse('2026-11-12T12:00:00Z'))[0];
     assert.ok(gec.taslak.kontroller.some((k) => k.kod === 'sure' && /kargoya verildi/.test(k.mesaj) && /dolmuş/.test(k.mesaj)));
   });
+  await test('İade/iptal: fatura kesildikten sonra iptal/iade "belge gerekli"; resmî belge kaydedilince kapanır; fatura silinmez', async () => {
+    const fatura = (kayit, ek = {}) => ({ id: '44444444-4444-4444-8444-44444444444' + kayit.slice(-1), kanal: 'trendyol', kayit, siparisNo: '1', no: 'GIB202600000000' + kayit.slice(-1), tarih: '2026-11-11', alici: 'A', matrah: 1, kdv: 0, toplam: 1429900, olusturma: '2026-11-11T10:00:00Z', ...ek });
+    const iptalPaket = py({ id: 'trendyol-1', paketNo: '1', kalemler: [{ anahtar: 'k1', stok: 'geri-alindi', dusulen: 0, eksik: 0, durum: 'iptal', urunId: 'u1', ad: 'Tencere', adet: 1, tutar: 1429900, kdvOrani: 20 }] });
+    const a = adaylar(finansYap({ faturalar: [fatura('trendyol-1')] }), [iptalPaket])[0];
+    assert.equal(a.taslak.durum, 'iade-gerekli'); assert.equal(a.iade.tur, 'tam');
+    const kapandi = adaylar(finansYap({ faturalar: [fatura('trendyol-1', { iadeIslemleri: [{ tarih: '2026-11-12T00:00:00Z', tur: 'tam', yontem: 'gider-pusulasi' }] })] }), [iptalPaket])[0];
+    assert.notEqual(kapandi.taslak.durum, 'iade-gerekli');
+    const kismi = py({ id: 'trendyol-2', paketNo: '2', kalemler: [{ anahtar: 'k1', stok: 'dusuldu', dusulen: 2, eksik: 0, durum: 'teslim-edildi', urunId: 'u1', ad: 'Tencere', adet: 2, tutar: 1429900, kdvOrani: 20, iadeAdet: 1 }] });
+    const k = adaylar(finansYap({ faturalar: [fatura('trendyol-2')] }), [kismi])[0];
+    assert.equal(k.iade.tur, 'kismi'); assert.equal(k.taslak.durum, 'iade-gerekli');
+    // Fatura kesilmeden iptal: aday listeden çıkar (faturalanmaz)
+    assert.equal(adaylar(finansYap(), [iptalPaket]).length, 0);
+    const kayit = await fd.faturaKaydet({ kanal: 'trendyol', kayit: 'trendyol-3', siparisNo: '3', no: 'GIB2026000000003', tarih: '2026-11-11', alici: 'x', matrah: 100, kdv: 20, toplam: 120 });
+    await assert.rejects(() => fd.faturaIadeKaydet(kayit.kayit.id, { tur: 'kismi', yontem: 'gider-pusulasi', tutar: 500 }), /aşamaz/);
+    const g = await fd.faturaIadeKaydet(kayit.kayit.id, { tur: 'tam', yontem: 'iade-faturasi', belgeNo: 'ABC2026000000001' });
+    assert.equal(g.iadeIslemleri.length, 1); assert.equal(g.iptal, false, 'fatura iptal edilmez, silinmez');
+  });
+
+  await test('GİB aktarım kilidi (sunucuda): onay geçersizse ya da başka cihazdan gönderildiyse aktarım başlamaz; "yine de gönder" ile açılır', async () => {
+    const ft = await vite.ssrLoadModule('/src/lib/faturaTaslak.ts');
+    const p = py({ id: 'trendyol-77', paketNo: '77', siparisNo: '77' });
+    const a = adaylar(undefined, [p])[0];
+    assert.equal((await fd.faturaTaslagiGibBaslat(a.anahtar, a.taslak.ozet, false)).tamam, false, 'onaysız taslak aktarılamaz');
+    await fd.faturaTaslagiOnayla(a.anahtar, { ozet: a.taslak.ozet, icerik: ft.taslakIcerigi(a), beklenenDuzeltme: '{}' });
+    assert.equal((await fd.faturaTaslagiGibBaslat(a.anahtar, 'x'.repeat(64), false)).tamam, false, 'eski özetle (değişmiş taslak) aktarılamaz');
+    assert.equal((await fd.faturaTaslagiGibBaslat(a.anahtar, a.taslak.ozet, false)).tamam, true);
+    const ikinci = await fd.faturaTaslagiGibBaslat(a.anahtar, a.taslak.ozet, false);
+    assert.equal(ikinci.tamam, false); assert.match(ikinci.neden, /başka bir sekme ya da cihaz/);
+    assert.equal((await fd.faturaTaslagiGibBaslat(a.anahtar, a.taslak.ozet, true)).tamam, true, 'kullanıcı portalda kontrol edip zorlayabilir');
+    await fd.faturaTaslagiGibSonucu(a.anahtar, { durum: 'taslak', ettn: '77777777-7777-4777-8777-777777777777', belgeNo: 'GIB2026000000077', ozet: a.taslak.ozet });
+    assert.match((await fd.faturaTaslagiGibBaslat(a.anahtar, a.taslak.ozet, false)).neden, /zaten belge var/);
+    const f = await fd.finansOku();
+    assert.equal(adaylar(finansYap({ faturaTaslaklari: f.faturaTaslaklari }), [p])[0].taslak.durum, 'gib');
+    // Sipariş iptal edilirse GİB taslağı "sahipsiz" kalır; portalda silindiği kaydedilir
+    await fd.faturaTaslagiGibSilindi(a.anahtar);
+    assert.equal((await fd.finansOku()).faturaTaslaklari.find((x) => x.anahtar === a.anahtar).gib.durum, 'silindi');
+  });
 } finally {
   await vite.close();
 }

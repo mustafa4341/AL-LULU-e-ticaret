@@ -548,7 +548,7 @@ async function ekHazirla(dosya: File, sinir = EK_SINIRI_MB * 1024 * 1024) {
 
 /** Fatura merkezi: kesilen faturayı (no, tarih, dosya) kaydeder. Aynı siparişte geçerli fatura varsa reddeder. */
 export function faturaKaydet(
-  girdi: Omit<FaturaKaydi, 'id' | 'olusturma' | 'ek' | 'iletim' | 'iptal' | 'duzeltmeler'> & { duzeltmeler?: FaturaKaydi['duzeltmeler'] },
+  girdi: Omit<FaturaKaydi, 'id' | 'olusturma' | 'ek' | 'iletim' | 'iptal' | 'duzeltmeler' | 'iadeIslemleri'> & { duzeltmeler?: FaturaKaydi['duzeltmeler'] },
   dosya?: File,
 ) {
   return sirala(async () => {
@@ -1089,5 +1089,58 @@ export function faturaAyarKaydet(ayar: { efaturaKullanicisi?: boolean; saticiVkn
     f.olaylar.push({ tarih: simdi(), islem: 'fatura-ayar-guncellendi' });
     await kaydet(f);
     return f.faturaAyar;
+  });
+}
+
+/** Kesilmiş faturaya iade/iptal için düzenlenen resmî belgeyi kaydeder (fatura silinmez, değiştirilmez; iz kalır). */
+export function faturaIadeKaydet(id: string, girdi: { tur: 'tam' | 'kismi'; yontem: 'iade-faturasi' | 'gider-pusulasi' | 'iade-bolumu' | 'diger'; belgeNo?: string; tutar?: number; not?: string; kaydeden?: string }) {
+  if (!idGecerli(id)) throw new Error('Fatura bulunamadı.');
+  return sirala(async () => {
+    const f = await finansOku();
+    const k = f.faturalar.find((x) => x.id === id && !x.iptal);
+    if (!k) throw new Error('Geçerli fatura kaydı bulunamadı.');
+    if (girdi.tutar !== undefined && (girdi.tutar <= 0 || girdi.tutar > k.toplam)) throw new Error('İade tutarı faturanın toplamını aşamaz.');
+    const tarih = simdi();
+    k.iadeIslemleri.push({ tarih, tur: girdi.tur, yontem: girdi.yontem, ...(girdi.belgeNo ? { belgeNo: girdi.belgeNo.slice(0, 60) } : {}), ...(girdi.tutar !== undefined ? { tutar: girdi.tutar } : {}), ...(girdi.not ? { not: girdi.not.slice(0, 300) } : {}), ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) });
+    f.olaylar.push({ tarih, islem: `fatura-iade-belgesi:${k.id}:${girdi.yontem}` });
+    await kaydet(f);
+    return k;
+  });
+}
+
+/** Sipariş iptal edildiği için GİB'de imzasız kalan taslağın portaldan silindiğini kaydeder */
+export function faturaTaslagiGibSilindi(anahtar: string, kaydeden?: string) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const t = f.faturaTaslaklari.find((x) => x.anahtar === anahtar);
+    if (!t?.gib) throw new Error('GİB taslağı kaydı bulunamadı.');
+    t.gib = { ...t.gib, durum: 'silindi', tarih: simdi(), ...(kaydeden ? { kaydeden } : {}) };
+    f.olaylar.push({ tarih: t.gib.tarih, islem: 'fatura-gib-taslagi-silindi:' + anahtar });
+    await kaydet(f);
+    return t;
+  });
+}
+
+/**
+ * Eklenti GİB'e aktarmadan hemen önce çağırır: onay hâlâ geçerli mi (özet aynı, fatura yok) ve aynı sipariş başka bir sekme/cihazdan
+ * GİB'e gönderildi mi? Geçerliyse "gönderiliyor" kaydı yazılır (tüm cihazlarda görünür). `zorla`: kullanıcı portalda kontrol edip
+ * yeniden göndermeyi seçti (eklenti yine de portalda aynı sipariş için belge arar).
+ */
+export function faturaTaslagiGibBaslat(anahtar: string, ozet: string, zorla: boolean, kaydeden?: string): Promise<{ tamam: boolean; neden?: string }> {
+  return sirala(async () => {
+    const f = await finansOku();
+    if (faturasiVar(f, anahtar)) return { tamam: false, neden: 'Bu siparişin faturası zaten kayıtlı; GİB’e yeniden aktarılmaz.' };
+    const t = f.faturaTaslaklari.find((x) => x.anahtar === anahtar);
+    if (!t?.onay || t.onay.ozet !== ozet || !t.onay.icerik) return { tamam: false, neden: 'Taslak onayı geçerli değil ya da onaydan sonra değişti. Sayfayı yenileyip taslağı yeniden onaylayın.' };
+    const g = t.gib;
+    if (g && g.ozet === ozet && !zorla) {
+      if (g.durum === 'gonderiliyor' && Date.now() - Date.parse(g.tarih) < 30 * 60_000) return { tamam: false, neden: `Bu sipariş ${new Date(g.tarih).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit' })}’te başka bir sekme ya da cihazdan GİB’e gönderildi. Portalda “Düzenlenen Belgeler”e bakın; taslak yoksa “yine de gönder” seçeneğini kullanın.` };
+      if (g.durum === 'taslak' || g.durum === 'mevcut') return { tamam: false, neden: `Bu sipariş için GİB’de zaten belge var (${g.belgeNo ?? g.ettn ?? '—'}). Yeniden aktarılmadı.` };
+    }
+    const tarih = simdi();
+    t.gib = { durum: 'gonderiliyor', tarih, ozet, ...(kaydeden ? { kaydeden } : {}) };
+    f.olaylar.push({ tarih, islem: 'fatura-gib-gonderiliyor:' + anahtar + (zorla ? ':zorla' : '') });
+    await kaydet(f);
+    return { tamam: true };
   });
 }
