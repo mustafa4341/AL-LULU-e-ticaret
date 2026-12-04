@@ -18,6 +18,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const CANLI = /^(SUPABASE|TRENDYOL|HEPSIBURADA|PAYTR|SMTP|CRON|ZAMANLAYICI|PAZARYERI|YONETIM|OTURUM|MUHASEBECI|VERCEL|DIS_SERVIS|ILK_KURULUM|GTM|GOOGLE|GA4|SIPARIS_BILDIRIM|EPOSTA)/;
 for (const k of Object.keys(process.env)) if (CANLI.test(k)) delete process.env[k];
 const KOK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+// ÖNEMLİ (04.12.2026): Astro, kök klasördeki .env dosyalarını sunucu tarafında import.meta.env'e yükler. Ana klasörde canlı anahtarlı .env
+// vardır; süreçten silinen değişkenler oradan geri gelir ve "sanal" panel canlı veriye bağlanırdı. Vite'ta önceden tanımlı ortam
+// değişkeni .env dosyasını ezer: .env* dosyalarındaki HER anahtar burada boş değere sabitlenir (yalnız aşağıda bilerek verilenler dolu).
+for (const ad of fs.readdirSync(KOK).filter((x) => /^\.env(\..+)?$/.test(x))) {
+  for (const satir of fs.readFileSync(path.join(KOK, ad), 'utf8').split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(satir);
+    if (m) process.env[m[1]] = '';
+  }
+}
 const VERI = fs.mkdtempSync(path.join(os.tmpdir(), 'qa04-sanal-'));
 process.env.VERI_KLASORU = VERI;
 process.env.TZ = 'Europe/Istanbul';
