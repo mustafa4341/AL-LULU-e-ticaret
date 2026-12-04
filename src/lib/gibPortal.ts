@@ -24,8 +24,10 @@ const yuvarla4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const noktali = (g: string) => g.split('-').reverse().join('.');
 
 /** "Ayşe Nur Yılmaz" → ["Ayşe Nur", "Yılmaz"]; tek kelimede soyadı boş kalır (uydurulmaz) */
+/** Türkçe baş harf büyük: "nebahat kayaoğlu" → "Nebahat Kayaoğlu" (işletme sahibinin isteği, 04.12) */
+export const basHarfBuyuk = (x: string) => x.toLocaleLowerCase('tr').replace(/(^|[\s'-])(\p{L})/gu, (_, a: string, b: string) => a + b.toLocaleUpperCase('tr'));
 export function adSoyad(ad: string): [string, string] {
-  const p = ad.trim().split(/\s+/).filter(Boolean);
+  const p = basHarfBuyuk(ad.trim()).split(/\s+/).filter(Boolean);
   if (p.length < 2) return [p[0] ?? '', ''];
   return [p.slice(0, -1).join(' '), p.at(-1)!];
 }
@@ -34,7 +36,15 @@ export function adSoyad(ad: string): [string, string] {
  * Faturanın "Not" alanı: 509 Sıra No'lu VUK GT'nin internet satışı için istediği bilgiler + iade bölümü.
  * Ödeme/taşıyıcı/gönderim bilgisi eksikse yazılmaz (taslak zaten onaylanamaz).
  */
+/**
+ * Faturanın "Not" alanı — işletme sahibinin isteğiyle (04.12) yalnız kanal ve sipariş numarası: "Trendyol siparişi: 11906292820".
+ * Uzun 509 internet satışı metni faturaNotuUzun'da kod olarak duruyor (muhasebeci isterse geri açılır).
+ */
 export function faturaNotu(i: TaslakIcerik): string {
+  const kanal = i.kanal === 'trendyol' ? 'Trendyol' : i.kanal === 'hepsiburada' ? 'Hepsiburada' : 'alluluhome.com';
+  return `${kanal} siparişi: ${i.siparisNo}`;
+}
+export function faturaNotuUzun(i: TaslakIcerik): string {
   const p = ['Bu satış internet üzerinden yapılmıştır.'];
   const n = i.internet;
   if (n) {

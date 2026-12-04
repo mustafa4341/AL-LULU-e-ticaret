@@ -367,7 +367,9 @@ try {
   await test('İnternet satışı faturası: 509 sayılı tebliğin istediği bilgiler not alanında; GİB verisi toplamları tutar', () => {
     const a = aday(null, [], [py({ kalemler: [kalem({ adet: 2, tutar: 299800, kdvOrani: 20 }), kalem({ urunId: 'u2', ad: 'Zigon', tutar: 270000, kdvOrani: 10 })], fatura: { ad: 'Ayşe Nur Yılmaz', adres: 'Moda Cad. 5', il: 'İstanbul', ilce: 'Kadıköy' } })])[0];
     const ic = ft.taslakIcerigi(a);
-    const not = gp.faturaNotu(ic);
+    const not = gp.faturaNotuUzun(ic);
+    assert.equal(gp.faturaNotu(ic), 'Trendyol siparişi: 11861062951', 'kısa not (04.12 isteği)');
+    assert.deepEqual(gp.adSoyad('nebahat ŞAHİN kaya'), ['Nebahat Şahin', 'Kaya'], 'baş harf büyük');
     for (const x of ['Bu satış internet üzerinden yapılmıştır.', 'www.trendyol.com', 'Ödeme şekli:', 'Ödeme tarihi: 10.11.2026', 'MNG KARGO YURTİÇİ VE YURTDIŞI TAŞIMACILIK ANONİM ŞİRKETİ (VKN 6080712084)', 'gönderildiği tarih: 11.11.2026', 'İADE BÖLÜMÜ', '11861062951']) assert.ok(not.includes(x), 'notta yok: ' + x);
     const v = gp.gibFaturaVerisi(ic);
     assert.equal(v.faturaUuid, '', 'ETTN GİB tarafından verilir');
