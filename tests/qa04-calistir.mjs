@@ -50,6 +50,8 @@ const PAKETLER = [
   { ad: 'qa04-guvenlik', dosya: 'tests/qa04/guvenlik.mjs', gruplar: ['security'], qa: 'QA-04 §8.9/§22' },
   { ad: 'fatura-veritabani', dosya: 'tests/fatura-veritabani.mjs', gruplar: ['integration', 'invoice'], vt: true, qa: 'QA-04 fatura' },
   { ad: 'qa02-veritabani', dosya: 'tests/qa02-veritabani.mjs', gruplar: ['integration', 'stock'], vt: true, qa: 'QA-02' },
+  { ad: 'qa04-zigon-zincir', dosya: 'tests/qa04/zigon-zincir.mjs', gruplar: ['integration', 'invoice', 'finance', 'marketplace'], vt: true, qa: 'QA-04 Senaryo A' },
+  { ad: 'qa04-uc-kanal-son-urun', dosya: 'tests/qa04/uc-kanal-son-urun.mjs', gruplar: ['integration', 'stock', 'marketplace'], vt: true, qa: 'QA-04 Senaryo F' },
 ];
 const GRUPLAR = new Set(['unit', 'finance', 'invoice', 'marketplace', 'stock', 'security', 'integration', 'regression', 'qa04']);
 for (const g of gruplarIstenen) if (!GRUPLAR.has(g)) { console.error(`Bilinmeyen grup: ${g}. Gruplar: ${[...GRUPLAR].join(', ')}`); process.exit(2); }

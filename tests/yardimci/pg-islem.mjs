@@ -25,6 +25,19 @@ const islemler = {
   async faturaKaydet() { const f = await ac('/src/lib/finansDepo.ts'); await hazir(); return (await f.faturaKaydet(veri)).kayit.no; },
   async faturaDuzelt() { const f = await ac('/src/lib/finansDepo.ts'); await hazir(); return (await f.faturaTaslagiDuzelt(veri.anahtar, veri.girdi)).iz.length; },
   async iade() { const d = await ac('/src/lib/depo.ts'); await hazir(); return (await d.webKalemIadesi(veri)).kalemler[veri.kalem].iadeAdet; },
+  /** Pazaryeri sipariş aktarımı (Excel yolu: canlı API gerektirmez, aynı birleştirme + pazaryeri_kaydet işlemini kullanır) */
+  async pyAktar() { const p = await ac('/src/lib/pazaryeriDepo.ts'); await hazir(); const o = await p.pazaryeriAktar(veri.kanal, veri.siparisler, 'excel'); return { yeni: o.yeni, guncellenen: o.guncellenen, fazlaSatis: o.fazlaSatis }; },
+  /** Envanter ayarı: kanalların stok başlangıcı ve ürün ↔ ilan kodu eşleşmesi */
+  async pyAyar() {
+    const p = await ac('/src/lib/pazaryeriDepo.ts');
+    const a = await p.envanterAyarlariGuncelle((x) => {
+      for (const [kanal, e] of Object.entries(veri.kanallar)) {
+        x.kanallar[kanal].stokBaslangic = e.baslangic;
+        for (const [urunId, kod] of Object.entries(e.urunler ?? {})) x.kanallar[kanal].urunler[urunId] = { satista: true, kod };
+      }
+    });
+    return Object.keys(a.kanallar).length;
+  },
 };
 async function hazir() { const t = Number(basla ?? 0) - Date.now(); if (t > 0) await new Promise((r) => setTimeout(r, t)); }
 let sonuc;
