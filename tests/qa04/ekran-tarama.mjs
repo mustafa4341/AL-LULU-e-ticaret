@@ -34,8 +34,9 @@ if (new URL(sayfa.url()).pathname.includes('giris')) throw new Error('Sanal pane
 await sayfa.goto(new URL('/yonetim', kok).href);
 const menu = await sayfa.$$eval('a[href^="/yonetim"]', (a) => a.map((x) => x.getAttribute('href')));
 const urunId = await sayfa.goto(new URL('/yonetim/urunler', kok).href).then(() => sayfa.$$eval('a[href^="/yonetim/urunler/"]', (a) => a.map((x) => x.getAttribute('href')).find((h) => !/\/(yeni|stok|toplu)/.test(h))));
+const SADECE = process.env.QA04_EKRAN_ROTA ? new RegExp(process.env.QA04_EKRAN_ROTA) : undefined;
 const rotalar = [...new Set([...menu, urunId, '/yonetim/siparisler/AL-QA04-1', '/yonetim/urunler/yeni', '/yonetim/finans/trendyol-karlilik']
-  .filter(Boolean).map((h) => h.split('#')[0]).filter((h) => !HARIC.test(h.split('?')[0])))].sort();
+  .filter(Boolean).map((h) => h.split('#')[0]).filter((h) => !HARIC.test(h.split('?')[0])))].filter((h) => !SADECE || SADECE.test(h)).sort();
 console.log(`${rotalar.length} ekran × ${GENISLIKLER.length} genişlik`);
 
 const sonuclar = [];
@@ -68,7 +69,7 @@ for (const rota of rotalar) {
       return { tasma: document.documentElement.scrollWidth - w, tasan: tasan.slice(0, 4), baslik: document.querySelector('h1')?.textContent?.trim().slice(0, 60) ?? '' };
     });
     const son = new URL(sayfa.url()).pathname;
-    if (GORUNTU.has(g)) await sayfa.screenshot({ path: path.join(cikti, 'goruntu', `${rota.replace(/^\/yonetim\/?/, 'is-merkezi').replace(/[/?=&]/g, '_') || 'is-merkezi'}-${g}.jpg`), fullPage: true, type: 'jpeg', quality: 55 });
+    if (GORUNTU.has(g)) await sayfa.screenshot({ path: path.join(cikti, 'goruntu', `${rota === '/yonetim' ? 'is-merkezi' : rota.replace(/^\/yonetim\//, '').replace(/[/?=&]/g, '_')}-${g}.jpg`), fullPage: true, type: 'jpeg', quality: 55 });
     sayfa.off('console', dinle); sayfa.off('pageerror', sayfaHata);
     sonuclar.push({ rota, genislik: g, durum: yanit.status(), son, tasma: olcum.tasma, tasan: olcum.tasan, hatalar, baslik: olcum.baslik });
     const sorun = yanit.status() !== 200 || olcum.tasma > 1 || hatalar.length;
