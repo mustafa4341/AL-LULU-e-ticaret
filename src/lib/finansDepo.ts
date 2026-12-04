@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { cakismaHatasi, magazaOku, siparisleriOku, supabaseIstemci, VERI_KOKU } from './depo';
-import { AlisFaturasiSema, GunKapanisiSema, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, FINANS_SEMA_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, FaturaTaslakKaydiSema, TaslakDuzeltmeSema, TaslakIcerikSema, TasiyiciSema, type Tasiyici, type TaslakDuzeltme, type TaslakIcerik, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, maliyetBul } from './finans';
+import { AlisFaturasiSema, GunKapanisiSema, KampanyaSema, KartIadesiSema, PaytrIslemSema, type Kampanya, type KartIadesi, type PaytrIslem, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, FINANS_SEMA_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, ESKI_MALIYET_BASLANGICI, finansGunu, maliyetBul, FaturaTaslakKaydiSema, TaslakDuzeltmeSema, TaslakIcerikSema, TasiyiciSema, type Tasiyici, type TaslakDuzeltme, type TaslakIcerik } from './finans';
 import { hbKategori } from './hepsiburadaTarife';
 import { logoDataUri, svgdenPdf, svgdenPng } from './finansPdf';
 import { A4, siparisBelgesiSvg, type SaticiBilgisi } from './belgeSablon';
@@ -431,17 +431,16 @@ export function gecmisleriIsle(
   f: Finans,
   eskiMaliyet: Record<string, number | undefined>,
   eskiOran: Record<string, number | undefined>,
-  belgeId?: string,
 ) {
   const an = simdi();
   for (const id of Object.keys(eskiMaliyet)) {
     const once = eskiMaliyet[id];
     const sonra = f.hbUrunler[id]?.maliyet;
-    if (once === sonra) continue;
-    (f.maliyetGecmisi[id] ??= []).push({
-      an, maliyet: sonra ?? null, oncekiMaliyet: once ?? null,
-      kaynak: belgeId ? 'alis' : 'elle', ...(belgeId ? { belgeId } : {}),
-    });
+    // Maliyet değişmediyse kayıt açılmaz. Tek istisna: maliyet sitede yazılı ama ürünün hiç doğrulanmış kaydı yok
+    // (tarihçe özelliğinden önce girilmiş); bu andan sonraki satışların kârı hesaplansın diye ilk kayıt açılır.
+    const dogrulanmis = (f.maliyetGecmisi[id] ?? []).some((x) => x.an !== ESKI_MALIYET_BASLANGICI);
+    if (once === sonra && (sonra === undefined || dogrulanmis)) continue;
+    (f.maliyetGecmisi[id] ??= []).push({ an, maliyet: sonra ?? null, oncekiMaliyet: once ?? null, kaynak: 'elle' });
   }
   for (const id of Object.keys(eskiOran)) {
     const a = f.hbUrunler[id];
@@ -455,9 +454,6 @@ export function gecmisleriIsle(
     });
   }
 }
-const maliyetGecmisiniIsle = (f: Finans, eski: Record<string, number | undefined>, belgeId?: string) =>
-  gecmisleriIsle(f, eski, {}, belgeId);
-
 export function hbUrunKaydet(urunId: string, ayar: HbUrunAyar) {
   if (!/^[a-z0-9-]{1,80}$/.test(urunId)) throw new Error('Ürün bulunamadı.');
   return sirala(async () => {
@@ -500,7 +496,7 @@ export async function maliyetGecerlilikDuzelt(
 ) {
   if (!/^[a-z0-9-]{1,80}$/.test(urunId)) throw new Error('Ürün bulunamadı.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(girdi.gecerlilik) || Number.isNaN(Date.parse(girdi.gecerlilik))) throw new Error('Geçerlilik tarihini seçin.');
-  const bugun = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
+  const bugun = finansGunu();
   if (girdi.gecerlilik > bugun) throw new Error('Geçerlilik tarihi ileri bir gün olamaz.');
   if (!Number.isSafeInteger(girdi.maliyet) || girdi.maliyet <= 0) throw new Error('Geçerli bir maliyet girin.');
   const gerekce = girdi.gerekce.trim();
@@ -516,6 +512,50 @@ export async function maliyetGecerlilikDuzelt(
     });
     f.olaylar.push({ tarih: simdi(), islem: `maliyet-duzeltme:${urunId}:${girdi.gecerlilik}` });
     await kaydet(f);
+  });
+}
+
+export async function topluMaliyetGecerlilikDuzelt(
+  kayitlar: { urunId: string; gecerlilik: string; maliyet: number; kdv?: number; gerekce: string; belgeId?: string; guncelMaliyetiGuncelle?: boolean }[],
+  kaydeden?: string,
+) {
+  if (!kayitlar.length) throw new Error('Uygulanacak maliyet kaydı yok.');
+  if (kayitlar.length > 500) throw new Error('Tek seferde en fazla 500 ürün maliyeti güncellenebilir.');
+  const bugun = finansGunu();
+  for (const g of kayitlar) {
+    if (!/^[a-z0-9-]{1,80}$/.test(g.urunId)) throw new Error(`Geçersiz ürün kodu: ${g.urunId}`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(g.gecerlilik) || Number.isNaN(Date.parse(g.gecerlilik))) throw new Error(`${g.urunId}: geçerlilik tarihi geçersiz.`);
+    if (g.gecerlilik > bugun) throw new Error(`${g.urunId}: geçerlilik tarihi ileri bir gün olamaz (${g.gecerlilik}).`);
+    if (!Number.isSafeInteger(g.maliyet) || g.maliyet <= 0) throw new Error(`${g.urunId}: maliyet sıfırdan büyük olmalı.`);
+    if (g.gerekce.trim().length < 5) throw new Error(`${g.urunId}: en az 5 karakter gerekçe gerekli.`);
+  }
+  return sirala(async () => {
+    const f = await finansOku();
+    const kayitAni = simdi();
+    let guncellenen = 0;
+    for (const g of kayitlar) {
+      const an = gunBasi(g.gecerlilik);
+      const onceki = maliyetBul(f, g.urunId, Date.parse(an)).maliyet;
+      const gecmis = (f.maliyetGecmisi[g.urunId] ??= []);
+      gecmis.push({
+        an, maliyet: g.maliyet, oncekiMaliyet: onceki ?? null, kaynak: 'duzeltme',
+        gerekce: g.gerekce.trim().slice(0, 300), kayitAni,
+        ...(kaydeden ? { kaydeden: kaydeden.slice(0, 60) } : {}),
+        ...(g.belgeId ? { belgeId: g.belgeId } : {}),
+      });
+      // Daha yeni bir maliyet kaydı yoksa ürünün güncel kart maliyetini de bu değerle eşitle (stok adedine kesinlikle dokunulmaz)
+      const dahaYeniVar = gecmis.some((x) => x.an !== ESKI_MALIYET_BASLANGICI && x.an > an);
+      if (g.guncelMaliyetiGuncelle !== false && !dahaYeniVar) {
+        const mevcut = f.hbUrunler[g.urunId];
+        f.hbUrunler[g.urunId] = HbUrunAyarSema.parse(mevcut
+          ? { ...mevcut, maliyet: g.maliyet, ...(g.kdv !== undefined ? { kdv: g.kdv } : {}) }
+          : { kategori: 'elle', kdv: g.kdv ?? 20, maliyet: g.maliyet });
+      }
+      guncellenen++;
+    }
+    f.olaylar.push({ tarih: kayitAni, islem: `toplu-maliyet-duzeltme:${guncellenen}` });
+    await kaydet(f);
+    return { guncellenen };
   });
 }
 
@@ -763,9 +803,10 @@ export function tedarikciKaydet(girdi: { ad: string; vkn?: string; telefon?: str
   });
 }
 
-export type AlisGirdisi = Omit<AlisFaturasi, 'id' | 'olusturma' | 'ek' | 'durum' | 'maliyeteIslendi' | 'onay' | 'matrah' | 'kdv' | 'toplam' | 'kalemler' | 'kaynak'> & {
+export type AlisGirdisi = Omit<AlisFaturasi, 'id' | 'olusturma' | 'ek' | 'durum' | 'maliyeteIslendi' | 'stogaIslendi' | 'onay' | 'matrah' | 'kdv' | 'toplam' | 'kalemler' | 'kaynak' | 'stokPolitikasi'> & {
   kalemler: Omit<AlisKalemi, 'kdv' | 'toplamNet'>[];
   kaynak?: AlisFaturasi['kaynak'];
+  stokPolitikasi?: AlisFaturasi['stokPolitikasi'];
 };
 /** Alış faturasını TASLAK olarak kaydeder: stok maliyetine ve muhasebeye onaydan önce işlenmez. Mükerrer fatura reddedilir. */
 export function alisFaturasiKaydet(girdi: AlisGirdisi, dosya?: File, id?: string) {
@@ -798,24 +839,63 @@ export function alisFaturasiKaydet(girdi: AlisGirdisi, dosya?: File, id?: string
  * ortalamayla güncellenir (maliyet geçmişine yazılır → önceki satışların kârı değişmez). Stok miktarına dokunulmaz.
  * `stoklar`: ürün kimliği → şu anki stok adedi. `stokEklendi`: bu faturadaki adetler stoğa zaten eklendiyse true.
  */
-export function alisFaturasiOnayla(id: string, stoklar: Record<string, number>, stokEklendi: boolean, kategoriBul: (urunId: string) => string) {
+export function alisFaturasiOnayla(
+  id: string,
+  stoklar: Record<string, number>,
+  stokEklendi: boolean,
+  kategoriBul: (urunId: string) => string,
+  secenek: { stokPolitikasi?: 'dokunma' | 'stoga-ekle'; gecmisStokOnay?: boolean } = {},
+) {
   return sirala(async () => {
     const f = await finansOku();
     const x = f.alisFaturalari.find((a) => a.id === id);
     if (!x) throw new Error('Fatura bulunamadı.');
     if (x.durum !== 'taslak') throw new Error('Bu fatura zaten ' + (x.durum === 'onayli' ? 'onaylandı.' : 'iptal edildi.'));
-    const degisen = alisMaliyetleriniIsle(f, x, stoklar, stokEklendi, kategoriBul);
+    const bugun = finansGunu();
+    const politika = secenek.stokPolitikasi ?? x.stokPolitikasi ?? 'dokunma';
+    // Eski tarihli alış faturalarında mevcut fiziksel stoğun ikinci kez artırılmasını engelle!
+    if (politika === 'stoga-ekle' && x.tarih < bugun && !secenek.gecmisStokOnay) {
+      throw new Error(`Bu fatura geçmiş tarihlidir (${x.tarih.split('-').reverse().join('.')}). Mevcut fiziksel stoğun ikinci kez artmaması için “Mevcut stoğa dokunma (eski fatura)” seçeneğini kullanın.`);
+    }
+    x.stokPolitikasi = politika;
+    // Eğer eski faturaysa ve stoğa dokunulmuyorsa, kalemler mevcut stokta/satışta zaten yer aldığı için stokEklendi=true kabul edilir
+    const zatenDepoda = politika === 'dokunma' ? (stokEklendi || x.tarih < bugun) : false;
+    const degisen = alisMaliyetleriniIsle(f, x, stoklar, zatenDepoda, kategoriBul);
     x.durum = 'onayli';
     x.onay = simdi();
-    f.olaylar.push({ tarih: x.onay, islem: 'alis-onaylandi:' + id + ':' + degisen.join(',') });
+    f.olaylar.push({ tarih: x.onay, islem: `alis-onaylandi:${id}:stok=${politika}:${degisen.join(',')}` });
     await kaydet(f);
-    return { fatura: x, degisen };
+    return { fatura: x, degisen, stogaEklenecek: politika === 'stoga-ekle' && !x.stogaIslendi };
   });
 }
-/** Onayın maliyet kısmı (saf; test edilebilir). Fatura bir kez işlenir (`maliyeteIslendi`). */
+/** Mal girişi kilidi: `true` yazılamazsa (zaten eklenmiş) false döner; stok ikinci kez artırılmaz. */
+export function alisStogaIslendiIsaretle(id: string, deger = true) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const x = f.alisFaturalari.find((a) => a.id === id);
+    if (!x) throw new Error('Fatura bulunamadı.');
+    if (x.stogaIslendi === deger) return false;
+    x.stogaIslendi = deger;
+    f.olaylar.push({ tarih: simdi(), islem: `alis-stok-${deger ? 'eklendi' : 'geri'}:${id}` });
+    await kaydet(f);
+    return true;
+  });
+}
+/** Aynı gün başlangıcına birden çok kayıt düşerse sıraları korunsun (aynı gün iki parti) */
+const bosAn = (gecmis: { an: string }[], an: string) => {
+  let ms = Date.parse(an);
+  while (gecmis.some((x) => Date.parse(x.an) === ms)) ms++;
+  return new Date(ms).toISOString();
+};
+/**
+ * Onayın maliyet kısmı (saf; test edilebilir). Fatura bir kez işlenir (`maliyeteIslendi`) ve YALNIZ faturadaki ürünlere dokunur.
+ * Geçmiş tarihli faturanın maliyeti mal giriş (yoksa fatura) gününden itibaren geçerli olur; o günden sonra girilmiş daha yeni bir
+ * maliyet kaydı varsa kart maliyeti ezilmez, yalnız fatura gününe tarihçe yazılır.
+ */
 export function alisMaliyetleriniIsle(f: Finans, x: AlisFaturasi, stoklar: Record<string, number>, stokEklendi: boolean, kategoriBul: (urunId: string) => string) {
   if (x.maliyeteIslendi) return [];
-  const eskiMaliyet = Object.fromEntries(Object.entries(f.hbUrunler).map(([u, a]) => [u, a.maliyet]));
+  const etkinGun = x.malGirisTarihi && x.malGirisTarihi <= x.tarih ? x.malGirisTarihi : x.tarih;
+  const gecmisAn = etkinGun < finansGunu() ? gunBasi(etkinGun) : undefined;
   // Aynı üründen birden çok kalem varsa tek partide birleşir
   const parti = new Map<string, { adet: number; tutar: number }>();
   for (const b of birimMaliyetler(x)) {
@@ -829,13 +909,21 @@ export function alisMaliyetleriniIsle(f: Finans, x: AlisFaturasi, stoklar: Recor
     const birim = Math.round(p.tutar / p.adet);
     const eldeki = Math.max(0, (stoklar[urunId] ?? 0) - (stokEklendi ? p.adet : 0));
     const mevcut = f.hbUrunler[urunId];
-    const yeni = ortalamaMaliyet(eldeki, mevcut?.maliyet, p.adet, birim);
+    const gecmis = (f.maliyetGecmisi[urunId] ??= []);
+    const ayniGunSonu = gecmisAn ? Date.parse(gecmisAn) + 86_400_000 : Infinity;
+    const dahaYeniVar = gecmis.some((m) => m.an !== ESKI_MALIYET_BASLANGICI && Date.parse(m.an) >= ayniGunSonu);
+    const kart = dahaYeniVar && mevcut?.maliyet !== undefined ? mevcut.maliyet : ortalamaMaliyet(eldeki, mevcut?.maliyet, p.adet, birim);
     f.hbUrunler[urunId] = HbUrunAyarSema.parse(mevcut
-      ? { ...mevcut, maliyet: yeni }
-      : { kategori: kategoriBul(urunId), kdv: x.kalemler.find((k) => k.urunId === urunId)?.kdvOrani ?? 20, maliyet: yeni });
+      ? { ...mevcut, maliyet: kart }
+      : { kategori: kategoriBul(urunId), kdv: x.kalemler.find((k) => k.urunId === urunId)?.kdvOrani ?? 20, maliyet: kart });
+    const tarihce = dahaYeniVar ? birim : kart;
+    const dogrulanmis = gecmis.some((m) => m.an !== ESKI_MALIYET_BASLANGICI);
+    if (gecmisAn || mevcut?.maliyet !== kart || !dogrulanmis) {
+      const an = bosAn(gecmis, gecmisAn ?? simdi());
+      gecmis.push({ an, maliyet: tarihce, oncekiMaliyet: (gecmisAn ? maliyetBul(f, urunId, Date.parse(an)).maliyet : mevcut?.maliyet) ?? null, kaynak: 'alis', belgeId: x.id });
+    }
     degisen.push(urunId);
   }
-  maliyetGecmisiniIsle(f, eskiMaliyet, x.id);
   x.maliyeteIslendi = true;
   return degisen;
 }
@@ -985,6 +1073,72 @@ export function siparisPaketlemeKaydet(anahtar: string, tutar: number | undefine
     else f.siparisPaketleme[k] = { tutar, an: simdi(), ...(not ? { not: not.slice(0, 300) } : {}), ...(kaydeden ? { kaydeden: kaydeden.slice(0, 60) } : {}) };
     f.olaylar.push({ tarih: simdi(), islem: 'siparis-paketleme:' + k });
     await kaydet(f);
+  });
+}
+
+export function kampanyaKaydet(girdi: Omit<Kampanya, 'olusturma'>) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const eski = f.kampanyalar.find((x) => x.id === girdi.id);
+    const kayit = KampanyaSema.parse({ ...girdi, olusturma: eski?.olusturma ?? simdi() });
+    if (eski) f.kampanyalar[f.kampanyalar.indexOf(eski)] = kayit;
+    else {
+      if (f.kampanyalar.length >= 1000) throw new Error('En fazla 1.000 kampanya saklanır; bitmiş olanları silin.');
+      f.kampanyalar.push(kayit);
+    }
+    f.olaylar.push({ tarih: simdi(), islem: `kampanya-${eski ? 'degisti' : 'eklendi'}:${kayit.kanal}:${kayit.id}` });
+    await kaydet(f);
+    return kayit;
+  });
+}
+export function kampanyaSil(id: string) {
+  return sirala(async () => {
+    const f = await finansOku();
+    if (!f.kampanyalar.some((x) => x.id === id)) throw new Error('Kampanya bulunamadı.');
+    f.kampanyalar = f.kampanyalar.filter((x) => x.id !== id);
+    f.olaylar.push({ tarih: simdi(), islem: `kampanya-silindi:${id}` });
+    await kaydet(f);
+  });
+}
+
+export function paytrIslemKaydet(siparisNo: string, islem: PaytrIslem) {
+  return sirala(async () => {
+    const f = await finansOku();
+    f.paytrIslemleri[siparisNo] = PaytrIslemSema.parse(islem);
+    await kaydet(f);
+  });
+}
+
+/** Kart iadesini PayTR isteğinden önce kayda açar. Aynı `id` varsa var olanı döner (`yeni: false` → istek gönderilmez). */
+export function kartIadesiAc(g: Omit<KartIadesi, 'durum' | 'tarih'>, odenen: number) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const onceki = f.kartIadeleri.find((x) => x.id === g.id);
+    if (onceki) return { kayit: onceki, yeni: false };
+    const bu = f.kartIadeleri.filter((x) => x.siparisNo === g.siparisNo && x.durum !== 'reddedildi');
+    if (bu.some((x) => x.durum !== 'tamam')) throw new Error('Bu siparişte sonucu belirsiz bir iade var. Önce PayTR’den sorgulayın.');
+    const kalan = odenen - bu.reduce((t, x) => t + x.tutar, 0);
+    if (g.tutar > kalan) throw new Error(`İade edilebilir tutar ${(Math.max(0, kalan) / 100).toFixed(2).replace('.', ',')} TL.`);
+    const kayit = KartIadesiSema.parse({ ...g, durum: 'bekliyor', tarih: simdi() });
+    f.kartIadeleri.push(kayit);
+    f.olaylar.push({ tarih: kayit.tarih, islem: `kart-iade-baslatildi:${g.siparisNo}:${g.tutar}` });
+    await kaydet(f);
+    return { kayit, yeni: true };
+  });
+}
+/** Sonucu yazar; kesinleşmiş (tamam/reddedildi) kayıt değiştirilmez. */
+export function kartIadesiSonuclandir(id: string, durum: KartIadesi['durum'], hata?: string): Promise<KartIadesi> {
+  return sirala(async () => {
+    const f = await finansOku();
+    const x = f.kartIadeleri.find((k) => k.id === id);
+    if (!x) throw new Error('İade kaydı bulunamadı.');
+    if (x.durum === 'tamam' || x.durum === 'reddedildi') return x;
+    x.durum = durum;
+    x.sonuc = simdi();
+    if (hata) x.hata = hata.slice(0, 300); else delete x.hata;
+    f.olaylar.push({ tarih: x.sonuc, islem: `kart-iade-${durum}:${x.siparisNo}:${x.tutar}` });
+    await kaydet(f);
+    return x;
   });
 }
 

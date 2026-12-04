@@ -66,6 +66,73 @@ export async function paytrFormUrl(a: PaytrAyari, siparis: Siparis, ip: string):
   return `${PAYTR_ORIGIN}/odeme/guvenli/${veri.token}`;
 }
 
+/** PayTR tutarı (TL metni) → kuruş. Belgede hem "10,8" hem "9.76" yazımı var; anlaşılmayan tutar undefined döner. */
+export function paytrTutar(v: unknown): number | undefined {
+  let s = String(v ?? '').trim();
+  if (!/^\d[\d.,]*$/.test(s)) return undefined;
+  const son = Math.max(s.lastIndexOf('.'), s.lastIndexOf(','));
+  if (son >= 0 && s.length - son - 1 <= 2) s = s.slice(0, son).replace(/[.,]/g, '') + '.' + s.slice(son + 1);
+  else s = s.replace(/[.,]/g, '');
+  const k = Math.round(Number(s) * 100);
+  return Number.isSafeInteger(k) ? k : undefined;
+}
+
+async function paytrIstek(yol: string, alanlar: Record<string, string>, sure: number): Promise<Record<string, unknown>> {
+  const yanit = await fetch(PAYTR_ORIGIN + yol, { method: 'POST', body: new URLSearchParams(alanlar), redirect: 'error', signal: AbortSignal.timeout(sure) });
+  if (!yanit.ok) throw new Error(`PayTR HTTP ${yanit.status}`);
+  const veri: unknown = await yanit.json();
+  if (!veri || typeof veri !== 'object' || Array.isArray(veri)) throw new Error('PayTR yanıtı okunamadı.');
+  return veri as Record<string, unknown>;
+}
+
+export type PaytrDurum = {
+  tutar: number; tahsilat: number; kesinti: number; net?: number; taksit: number; test: boolean; tur: string; paraBirimi: string;
+  odemeTarihi?: string; kart?: string; iadeler: { tutar: number; referansNo: string; tarih?: string }[];
+};
+/** Mağaza durum sorgusu (dev.paytr.com/durum-sorgu): tahsilat, kesinti, taksit ve yapılmış iadeler. Eksik/bozuk yanıt hata verir. */
+export async function paytrDurumSorgu(a: PaytrAyari, ref: string): Promise<PaytrDurum> {
+  const v = await paytrIstek('/odeme/durum-sorgu', { merchant_id: a.id, merchant_oid: ref, paytr_token: imza(a.key, a.id + ref + a.salt) }, 20_000);
+  if (v.status !== 'success') throw new Error('PayTR: ' + String(v.err_msg ?? 'işlem bulunamadı').slice(0, 200));
+  const tutar = paytrTutar(v.payment_amount);
+  const tahsilat = paytrTutar(v.payment_total);
+  const kesinti = paytrTutar(v.kesinti_tutari);
+  const taksit = Number(v.taksit ?? 0);
+  // Boş iade listesi dizi, boş metin ya da null gelebilir; dolu ama okunamayan liste "iade yok" sayılmaz
+  let ham: unknown = v.returns;
+  if (typeof ham === 'string' && ham.trim()) { try { ham = JSON.parse(ham); } catch { throw new Error('PayTR iade listesi okunamadı.'); } }
+  if (ham && !Array.isArray(ham) && typeof ham === 'object') ham = Object.values(ham);
+  const iadeler = (Array.isArray(ham) ? ham : []).map((x: Record<string, unknown>) => {
+    const t = paytrTutar(x?.return_amount);
+    if (t === undefined) throw new Error('PayTR iade tutarı okunamadı.');
+    return { tutar: t, referansNo: String(x.reference_no ?? ''), ...(x.return_date ? { tarih: String(x.return_date).slice(0, 40) } : {}) };
+  });
+  if (tutar === undefined || tahsilat === undefined || kesinti === undefined || !Number.isInteger(taksit) || taksit < 0 || taksit > 36) {
+    throw new Error('PayTR durum yanıtında tutar bilgisi eksik.');
+  }
+  return {
+    tutar, tahsilat, kesinti, net: paytrTutar(v.net_tutar), taksit, test: String(v.test_mode ?? '0') === '1',
+    tur: String(v.odeme_tipi ?? ''), paraBirimi: String(v.currency ?? ''), iadeler,
+    ...(v.payment_date ? { odemeTarihi: String(v.payment_date).slice(0, 40) } : {}), ...(v.kart_marka ? { kart: String(v.kart_marka).slice(0, 40) } : {}),
+  };
+}
+
+/**
+ * Karta tam/kısmi iade (dev.paytr.com/iade-api). Kesin ret `{ tamam: false }` döner; ağ/zaman aşımı/okunamayan yanıt HATA FIRLATIR:
+ * para gitmiş olabilir, çağıran "belirsiz" sayıp durum sorgusuyla doğrular (tekrar iade isteği göndermez).
+ */
+export async function paytrIade(a: PaytrAyari, ref: string, kurus: number, referansNo: string): Promise<{ tamam: boolean; hata?: string }> {
+  const tutar = (kurus / 100).toFixed(2);
+  const v = await paytrIstek('/odeme/iade', {
+    merchant_id: a.id, merchant_oid: ref, return_amount: tutar, reference_no: referansNo, paytr_token: imza(a.key, a.id + ref + tutar + a.salt),
+  }, 90_000);
+  if (v.status === 'success') {
+    if (String(v.merchant_oid ?? ref) !== ref || paytrTutar(v.return_amount ?? tutar) !== kurus) throw new Error('PayTR iade yanıtı siparişle eşleşmedi.');
+    return { tamam: true };
+  }
+  if (v.status === 'error' || v.status === 'failed') return { tamam: false, hata: [v.err_no, v.err_msg].filter(Boolean).join(' · ').slice(0, 280) || 'PayTR iadeyi reddetti.' };
+  throw new Error('PayTR iade yanıtı okunamadı.');
+}
+
 export function paytrBildirimDogrula(a: PaytrAyari, form: FormData) {
   const alan = (ad: string) => {
     const deger = form.get(ad);

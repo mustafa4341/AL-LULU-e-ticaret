@@ -11,16 +11,29 @@
  *  • Maliyeti veya kesintisi bilinmeyen satırda kâr uydurulmaz: durum "eksik", kâr boş kalır.
  *  • Tutarlar kuruş (tam sayı). Sipariş toplamları satırlara kalan-kuruş yöntemiyle dağıtılır; satırların toplamı siparişe eşittir.
  */
-import { finansGunu, hbKayitGunu, maliyetBul, type Finans, type MaliyetSonucu, type TrendyolSatiri } from './finans';
+import { paylastir } from './paylastir';
+import { finansGunu, gonderiPaketlemesi, hbKayitGunu, maliyetBul, paketlemeBul, posMaliyeti, type Finans, type MaliyetSonucu, type TrendyolSatiri } from './finans';
 import { kdvBulucu } from './faturaMerkezi';
 import { hbGrubu } from './hepsiburadaFinans';
-import { kargoTahmini } from './kargoTarife';
+import { kargoTahmini, tyHizmetBedeli, tyKargoKalemi } from './kargoTarife';
+import { kargoKodu } from './hepsiburadaTarife';
 import { KANALLAR, SATIS_DURUMLARI, satisMi, testKaydiMi, type EnvanterAyarlari, type Kanal, type PazaryeriSiparisi } from './pazaryeri';
 import { pazaryeriApiDurumu } from './pazaryeriApi';
 import type { Magaza, Siparis } from './sema';
 import { IADE_ISLEMI, iadeEdildi } from './siparisAkisi';
-import { pazaryeriKazancHesapla, webKazancHesapla, type SiparisKazancOzeti } from './siparisMerkezi';
+import { pazaryeriKazancHesapla, webKazancHesapla, webPosKesintisi, type SiparisKazancOzeti } from './siparisMerkezi';
 import { parcalardanSatir } from './trendyolFinans';
+
+const kargoTahmini_ = kargoTahmini;
+/** KDV hariç kargo/hizmet tutarına %20 KDV ekler (tahminlerin kesinti görünümü) */
+const dahilYap = (net?: number) => (net === undefined ? undefined : net + Math.round(net / 5));
+/** Gönderinin paketlemesi (sipariş düzeltmesi varsa o), KDV dahil ve hariç; tutar yoksa undefined */
+function paketlemeTutari(f: Finans, kalemler: { urunId?: string; adet: number }[], anMs: number, anahtar?: string) {
+  const elle = anahtar ? f.siparisPaketleme?.[anahtar] : undefined;
+  const t = elle ? { tutar: elle.tutar } : gonderiPaketlemesi(kalemler.map((k) => ({ tutar: paketlemeBul(f, k.urunId, anMs).tutar, adet: k.adet })));
+  if (!t.tutar) return undefined;
+  return { dahil: t.tutar, net: Math.round((t.tutar * 100) / (100 + (f.onMuhasebe.paketlemeKdvOrani ?? 20))) };
+}
 
 export type DefterKanali = 'web' | Kanal;
 export const DEFTER_KANAL_ADLARI: Record<DefterKanali, string> = { web: 'Web sitesi', ...KANALLAR };
@@ -166,19 +179,7 @@ export type DefterGirdisi = {
   kanalDurumuBul?: (k: Kanal) => string;
 };
 
-/** Toplamı ağırlıklara göre kuruş kaybetmeden dağıtır (en büyük kalan yöntemi); işaretli tutarı da destekler. */
-export function paylastir(toplam: number, agirliklar: number[]): number[] {
-  if (!agirliklar.length) return [];
-  const t = agirliklar.reduce((a, b) => a + Math.max(0, b), 0);
-  const w = t > 0 ? agirliklar.map((x) => Math.max(0, x) / t) : agirliklar.map(() => 1 / agirliklar.length);
-  const mutlak = Math.abs(toplam);
-  const ham = w.map((x) => x * mutlak);
-  const taban = ham.map(Math.floor);
-  let kalan = mutlak - taban.reduce((a, b) => a + b, 0);
-  const sira = ham.map((x, i) => [x - taban[i]!, i] as const).sort((a, b) => b[0] - a[0]);
-  for (let j = 0; kalan > 0; j = (j + 1) % sira.length, kalan--) taban[sira[j]![1]]!++;
-  return toplam < 0 ? taban.map((x) => -x) : taban;
-}
+export { paylastir };
 
 const durumBelirle = (k: SiparisKazancOzeti, maliyetEksik: boolean): DefterDurumu =>
   maliyetEksik || k.kesintiKdvHaric === undefined || k.kdvHaricGelir === undefined
@@ -415,6 +416,32 @@ function hasarliKayip(r: DefterSatiri, x: KismiIade, sira: number): DefterSatiri
     durum: 'kesin', not: `Kısmi iadede ${x.adet} adet satılamaz ayrıldı; alış maliyeti zarar yazıldı`,
   };
 }
+/**
+ * Kısmi iadenin dönüş kargosu (03.12.2026): giden kargo, paketleme ve hizmet bedeli satışta kalır; dönüş kargosu ayrı zarar
+ * satırıdır. Trendyol kargo faturası detayında "İade Kargo Bedeli" varsa o (kesin), yoksa iade edilen adetlerin desisiyle
+ * tarifeden tahmin (web ve pazaryeri). Desi yoksa satır yazılmaz (sahte tutar üretilmez).
+ */
+function donusKargoSatiri(
+  r: DefterSatiri, f: Finans, kanal: DefterKanali, siparisNo: string, firma: string | undefined, iadeler: KismiIade[], birimDesi: number | undefined,
+): DefterSatiri | undefined {
+  if (!iadeler.length) return undefined;
+  const ms = Math.max(...iadeler.map((x) => x.ms));
+  const adet = iadeler.reduce((t, x) => t + x.adet, 0);
+  const fatura = kanal === 'trendyol' ? tyKargoKalemi(f, siparisNo, 'iade') : undefined;
+  const net = fatura?.net ?? (birimDesi === undefined ? undefined
+    : kargoTahmini_({ kanal, firma, desi: Math.max(1, birimDesi * adet), gun: r.gun }).net);
+  if (net === undefined) return undefined;
+  const dahil = fatura?.dahil ?? dahilYap(net)!;
+  const { ilkTahminiKar: _ilk, karFarki: _fark, marj: _m, ciroMarji: _c, paketleme: _p, paketlemeKdvHaric: _ph, ...kalan } = r;
+  return {
+    ...kalan, anahtar: `${r.anahtar}:donus-kargo`, tur: 'iade-kaybi', gun: finansGunu(ms), zamanMs: ms, adet: 0, birimSatisFiyati: 0,
+    urunSatisTutari: 0, kargoTahsilati: 0, musteriOdedigi: 0, saticiIndirimi: 0, kanalIndirimi: 0, saticiGeliri: 0, kdvHaricGelir: 0,
+    maliyet: 0, maliyetKaynagi: 'iade', komisyon: 0, kargo: dahil, hizmet: 0, kesintiKdvHaric: net, stopaj: 0, hakedis: kanal === 'web' ? 0 : -dahil,
+    netKar: -net, ...(fatura ? {} : { kargoTahmini: true }), durum: fatura ? 'kesin' : 'tahmini',
+    not: `Kısmi iade (${adet} adet) dönüş kargosu${fatura ? ', Trendyol kargo faturasından' : ', tarifeden tahmini'}`,
+  };
+}
+
 /** Kalemin kısmi iade hareketlerini defter satırına çevirir (aralık süzgeci çağıranda) */
 function kismiIadeSatirlari(r: DefterSatiri, iadeler: KismiIade[]): DefterSatiri[] {
   let onceki = 0;
@@ -525,7 +552,12 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
         const satisGunu = !Number.isNaN(satisZamani) ? finansGunu(satisZamani) : finansGunu(iadeZamani);
         const kargoNet = desiEksik ? undefined : kargoTahmini({ kanal: 'web', firma: kargoFirmasi, desi: Math.max(1, desi), gun: satisGunu }).net;
         if (!kargoNet) continue;
-        const kargoDahil = Math.round(kargoNet * 1.2);
+        // Web iade kargosunu satıcı öder (mesafeli satış sözleşmesi, iade kargosu maddesi): giden + dönüş, ikisi de tahmini.
+        // Kartlı ödemede PayTR kesintisi iadede geri gelmez (kart iadesi tam tutardır): zarar olarak kalır.
+        const ikiYonNet = kargoNet * 2;
+        const kargoDahil = Math.round(ikiYonNet * 1.2);
+        const posBrut = webPosKesintisi(s, f).tutar ?? 0;
+        const posNet = posMaliyeti(posBrut, f.onMuhasebe.posVergi);
         const ilkKalem = s.kalemler[0];
         const ilkUrunId = ilkKalem?.tip === 'urun' ? ilkKalem.id : ilkKalem?.parcalar[0]?.urunId;
         satirlar.push({
@@ -549,15 +581,17 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
           kdvHaricGelir: 0,
           maliyet: 0,
           maliyetKaynagi: 'iade',
-          komisyon: 0,
+          komisyon: posBrut,
           kargo: kargoDahil,
           hizmet: 0,
-          kesintiKdvHaric: kargoNet,
+          kesintiKdvHaric: ikiYonNet + posNet,
           stopaj: 0,
-          hakedis: -kargoDahil,
-          netKar: -kargoNet,
+          hakedis: -kargoDahil - posBrut,
+          netKar: -(ikiYonNet + posNet),
+          kargoTahmini: true,
           durum: 'tahmini',
-          not: 'Kargo sonrası web iadesi/iptali: ürün stoğa döndü, gönderim kargo bedeli zarar olarak yazıldı',
+          not: 'Kargo sonrası web iadesi/iptali: ürün stoğa döndü; giden ve dönüş kargosu (tahmini, web kargo anlaşması yok)'
+            + (posBrut ? ' ve geri alınmayan PayTR kesintisi' : '') + ' zarar olarak yazıldı',
         });
         continue;
       }
@@ -569,7 +603,11 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
       s.kalemler.forEach((k, idx) => {
         if (!satis[idx]) return;
         const iadeKaydi = [...s.gecmis].reverse().find((x) => x.islem === IADE_ISLEMI);
-        satirlar.push(...kismiIadeSatirlari(satis[idx]!, kismiIadeler(k, iadeKaydi?.tarih ?? s.tarih)).filter((x) => aralikta(x.gun)));
+        const iadeler = kismiIadeler(k, iadeKaydi?.tarih ?? s.tarih);
+        satirlar.push(...kismiIadeSatirlari(satis[idx]!, iadeler).filter((x) => aralikta(x.gun)));
+        const urunId = k.tip === 'urun' ? k.id : k.parcalar[0]?.urunId;
+        const donus = donusKargoSatiri(satis[idx]!, f, 'web', s.no, kargoFirmasi, iadeler, urunId ? f.hbUrunler[urunId]?.desi : undefined);
+        if (donus && aralikta(donus.gun)) satirlar.push(donus);
       });
     }
   }
@@ -608,7 +646,11 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
       const aktifKalemler = s.kalemler.filter((k) => SATIS_DURUMLARI.has(k.durum));
       aktifKalemler.forEach((k, idx) => {
         if (!satis[idx]) return;
-        satirlar.push(...kismiIadeSatirlari(satis[idx]!, kismiIadeler(k, s.tarih)).filter((x) => aralikta(x.gun)));
+        const iadeler = kismiIadeler(k, s.tarih);
+        satirlar.push(...kismiIadeSatirlari(satis[idx]!, iadeler).filter((x) => aralikta(x.gun)));
+        const firma = s.kanal === 'trendyol' ? (s.kargoFirma || f.onMuhasebe.tyKargoFirmasi || 'dhl') : (kargoKodu(s.kargoFirma) ?? f.hbAyar.kargoFirmasi);
+        const donus = donusKargoSatiri(satis[idx]!, f, s.kanal, s.siparisNo, firma, iadeler, k.desi ?? (k.urunId ? f.hbUrunler[k.urunId]?.desi : undefined));
+        if (donus && aralikta(donus.gun)) satirlar.push(donus);
       });
       continue;
     }
@@ -660,20 +702,66 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
       }
     }
 
+    // İade/iptal zararı (03.12.2026 tamamlama): ekstre gelmeden de giden + dönüş kargosu, iade edilmeyen hizmet bedeli ve
+    // (satış oluşmadan dönen pakette) kullanılan ambalaj; gerçek kayıt gelince tahminlerin yerine o geçer. Tahminler işaretlidir.
+    const kargoyaCikti = satisOldu || ['kargoda', 'teslim-edildi', 'teslim-edilemedi', 'iade'].includes(s.durum)
+      || s.gecmis.some((x) => ['kargoda', 'teslim-edildi', 'teslim-edilemedi', 'iade'].includes(x.durum));
+    const iadeDesi = (() => {
+      let d = 0;
+      for (const k of s.kalemler) {
+        const birim = k.desi ?? (k.urunId ? f.hbUrunler[k.urunId]?.desi : undefined);
+        if (birim === undefined) return undefined;
+        d += birim * k.adet;
+      }
+      return Math.max(1, d);
+    })();
+    const satisGunuIade = finansGunu(zaman);
+    // Satış hiç oluşmadan (teslim edilemeden) dönen pakette ambalaj kullanıldı ama satış satırı yok: zarar satırına yazılır
+    const ambalaj = !satisOldu && kargoyaCikti ? paketlemeTutari(f, s.kalemler, zaman, s.id) : undefined;
+
     if (s.kanal === 'trendyol') {
       const e = tyE;
-      if ((!e || e.iade <= 0) && hasarliMaliyet === 0) continue;
+      const iadeEkstrede = Boolean(e && e.iade > 0);
+      if (!iadeEkstrede && !kargoyaCikti && hasarliMaliyet === 0) continue;
       islenenPazaryeriIadeleri.add(iadeAnahtari);
       const kdv = s.kalemler[0]?.kdvOrani ?? kdvBul(s.kalemler[0]?.urunId);
-      const saticiKalan = e && e.iade > 0 ? e.brut - e.indirim - e.iade : 0;
+      const saticiKalan = iadeEkstrede ? e!.brut - e!.indirim - e!.iade : 0;
       const gelir = Math.round((saticiKalan * 100) / (100 + kdv));
-      const komisyon = e ? e.komisyon : 0;
-      const kargo = e ? e.kargo : 0;
-      const hizmet = e ? e.hizmet + e.diger : 0;
+      // Komisyon: iade ekstrede görünmeden önce iade edileceği varsayılır (Trendyol iadede komisyonu geri verir)
+      const komisyon = iadeEkstrede ? e!.komisyon : 0;
+      const notlar: string[] = [];
+      let kargo: number;
+      let kargoTahmini = false;
+      // KDV hariç tutarlar ayrı izlenir: ekstre (KDV dahil) grubu bir kez yuvarlanır, fatura/tarife kalemleri kendi net tutarıyla
+      let ekNet = 0;
+      if (e && e.kargo !== 0) {
+        kargo = e.kargo; // ekstrede siparişe bağlı kargo (gidiş/dönüş Trendyol'un kestiği kadar)
+      } else {
+        const tahmin = (tutar?: number) => kargoTahmini_({ kanal: 'trendyol', firma: s.kargoFirma || f.onMuhasebe.tyKargoFirmasi || 'dhl', desi: iadeDesi, gun: satisGunuIade, tutar });
+        const gidenF = tyKargoKalemi(f, s.siparisNo, 'gonderi');
+        const donusF = tyKargoKalemi(f, s.siparisNo, 'iade');
+        const gidenNet = gidenF?.net ?? (kargoyaCikti ? tahmin(s.toplam).net ?? 0 : 0);
+        const donusNet = donusF?.net ?? (kargoyaCikti ? tahmin().net ?? 0 : 0);
+        const giden = gidenF?.dahil ?? dahilYap(gidenNet)!;
+        const donus = donusF?.dahil ?? dahilYap(donusNet)!;
+        kargoTahmini = kargoyaCikti && (gidenF === undefined || donusF === undefined);
+        kargo = giden + donus;
+        ekNet += gidenNet + donusNet;
+        if (kargoTahmini) notlar.push(iadeDesi === undefined ? 'desi girilmediği için kargo zararı hesaplanamadı' : 'giden/dönüş kargosu tarifeden tahmini');
+      }
+      let hizmet = e ? e.hizmet + e.diger : 0;
+      let hizmetTahmini = false;
+      // Ekstrede iade işlenmiş ve hizmet bedeli 0 ise Trendyol kesmemiştir: tahmin yalnız iade ekstreye düşmeden önce
+      if (hizmet === 0 && kargoyaCikti && !iadeEkstrede) {
+        const net = tyHizmetBedeli(satisGunuIade);
+        if (net > 0) { hizmet = dahilYap(net)!; hizmetTahmini = true; ekNet += net; notlar.push('iade edilmeyen hizmet bedeli tahmini'); }
+      }
       const kesintiDahil = komisyon + kargo + hizmet;
-      const kesinti = Math.round(kesintiDahil / 1.2);
+      const ekDahil = (e && e.kargo !== 0 ? 0 : kargo) + (hizmetTahmini ? hizmet : 0);
+      const kesinti = Math.round((kesintiDahil - ekDahil) / 1.2) + ekNet + (ambalaj?.net ?? 0);
       if (gelir === 0 && kesinti === 0 && hasarliMaliyet === 0) continue;
       const netKar = gelir - kesinti - hasarliMaliyet;
+      if (ambalaj) notlar.push('teslim edilemeden dönen pakette kullanılan ambalaj');
       satirlar.push({
         anahtar: `trendyol:${s.siparisNo}:iade`,
         tur: 'iade-kaybi',
@@ -698,19 +786,25 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
         komisyon,
         kargo,
         hizmet,
+        ...(ambalaj ? { paketleme: ambalaj.dahil, paketlemeKdvHaric: ambalaj.net } : {}),
         kesintiKdvHaric: kesinti,
         stopaj: e?.stopaj ?? 0,
         hakedis: saticiKalan - kesintiDahil - (e?.stopaj ?? 0),
         netKar,
+        ...(kargoTahmini ? { kargoTahmini: true } : {}),
+        ...(hizmetTahmini ? { hizmetTahmini: true } : {}),
         durum: e ? 'kesin' : 'tahmini',
-        not: hasarliMaliyet > 0
-          ? 'İade hasarlı/satılamaz ayrıldı; ürün maliyeti ve iade kesintileri zarar olarak yazıldı'
-          : 'İade/iptal: ürün stoğa döndü sayıldı; geri alınmayan kargo ve kesintiler zarar olarak yazıldı',
+        not: [
+          hasarliMaliyet > 0
+            ? 'İade hasarlı/satılamaz ayrıldı; ürün maliyeti ve iade kesintileri zarar olarak yazıldı'
+            : 'İade/iptal: ürün stoğa döndü sayıldı; geri alınmayan kargo ve kesintiler zarar olarak yazıldı',
+          ...notlar,
+        ].join(' · '),
       });
     } else if (s.kanal === 'hepsiburada') {
       const hbK = hbKayitlari;
       const hbIadeVar = hbK.some((x) => hbGrubu(x.tur) === 'iade');
-      if (!hbIadeVar && hasarliMaliyet === 0) continue;
+      if (!hbIadeVar && !kargoyaCikti && hasarliMaliyet === 0) continue;
       islenenPazaryeriIadeleri.add(iadeAnahtari);
       const kdv = s.kalemler[0]?.kdvOrani ?? kdvBul(s.kalemler[0]?.urunId);
       let kalanSatis = 0;
@@ -724,8 +818,22 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
         else if (gr === 'stopaj') stopaj += yon * x.tutar;
         else if (gr !== 'kdv') { hizDahil += yon * x.tutar; hizHaric += yon * x.net; }
       }
+      // HB muhasebe kaydında kargo yoksa giden + dönüş, siparişin firmasının HB tarifesinden tahmin edilir
+      const notlar: string[] = [];
+      let kargoTahmini = false;
+      if (krgDahil === 0 && kargoyaCikti) {
+        const firma = kargoKodu(s.kargoFirma) ?? f.hbAyar.kargoFirmasi;
+        const net = firma ? kargoTahmini_({ kanal: 'hepsiburada', firma, desi: iadeDesi, gun: satisGunuIade }).net : undefined;
+        if (net !== undefined) {
+          krgHaric = net * 2;
+          krgDahil = dahilYap(net)! * 2;
+          kargoTahmini = true;
+          notlar.push('giden/dönüş kargosu tarifeden tahmini');
+        }
+      }
+      if (ambalaj) notlar.push('teslim edilemeden dönen pakette kullanılan ambalaj');
       const gelir = Math.round((kalanSatis * 100) / (100 + kdv));
-      const kesinti = komHaric + krgHaric + hizHaric;
+      const kesinti = komHaric + krgHaric + hizHaric + (ambalaj?.net ?? 0);
       if (gelir === 0 && kesinti === 0 && hasarliMaliyet === 0) continue;
       satirlar.push({
         anahtar: `hepsiburada:${s.siparisNo}:iade`,
@@ -751,14 +859,19 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
         komisyon: komDahil,
         kargo: krgDahil,
         hizmet: hizDahil,
+        ...(ambalaj ? { paketleme: ambalaj.dahil, paketlemeKdvHaric: ambalaj.net } : {}),
         kesintiKdvHaric: kesinti,
         stopaj,
         hakedis: kalanSatis - (komDahil + krgDahil + hizDahil) - stopaj,
         netKar: gelir - kesinti - hasarliMaliyet,
+        ...(kargoTahmini ? { kargoTahmini: true } : {}),
         durum: hbIadeVar ? 'kesin' : 'tahmini',
-        not: hasarliMaliyet > 0
-          ? 'Hepsiburada iadesi satılamaz ayrıldı; ürün maliyeti ve iade kesintileri zarar olarak yazıldı'
-          : 'Hepsiburada iade/iptal: geri alınmayan kargo ve kesintiler zarar olarak yazıldı',
+        not: [
+          hasarliMaliyet > 0
+            ? 'Hepsiburada iadesi satılamaz ayrıldı; ürün maliyeti ve iade kesintileri zarar olarak yazıldı'
+            : 'Hepsiburada iade/iptal: geri alınmayan kargo ve kesintiler zarar olarak yazıldı',
+          ...notlar,
+        ].join(' · '),
       });
     }
   }

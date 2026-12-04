@@ -47,11 +47,18 @@ export async function panelIsleriniOku() {
   const hakedis = bekleyenHakedis(finans, defter, ayBaslangici, bugun, bugun);
   const HAKEDIS_ADLARI: Record<HakedisKanali, string> = { trendyol: 'Trendyol', hepsiburada: 'Hepsiburada', web: 'Web (PayTR)' };
   // Finans görevleri Finans Özeti'ndekiyle aynı fonksiyondan; fatura sayısı aşağıdaki fatura işiyle aynı liste (faturaAdaylari)
-  const finansGorevleri = gorevler(finans, defter, m, bugun, sonTrendyolEkstresi(finans), faturasiz.length)
+  // Kanala bağlı (satışta) ama komisyon oranı olmayan ilanlar: kârları hesaplanamaz
+  const komisyonsuz = m.urunler.filter((u) => u.durum === 'yayinda' && (
+    (envanter.kanallar.trendyol.urunler[u.id]?.kod && envanter.kanallar.trendyol.urunler[u.id]?.satista !== false && envanter.kanallar.trendyol.urunler[u.id]?.komisyonBp === undefined)
+    || (envanter.kanallar.hepsiburada.urunler[u.id]?.kod && envanter.kanallar.hepsiburada.urunler[u.id]?.satista !== false
+      && envanter.kanallar.hepsiburada.urunler[u.id]?.komisyonBp === undefined && finans.hbUrunler[u.id]?.oranBp === undefined && !finans.hbUrunler[u.id]?.kategori)
+  )).map((u) => u.id);
+  const finansGorevleri = gorevler(finans, defter, m, bugun, sonTrendyolEkstresi(finans), faturasiz.length, komisyonsuz)
     .filter((g) => g.kod !== 'fatura'); // İş Merkezi'nde fatura işi zaten 1/3–3/3 adımlarıyla ayrı satırda
   const GOREV_EYLEMI: Record<string, string> = {
     maliyet: 'Maliyet Gir', 'maliyet-gecmisi': 'Maliyet Geçmişini Tamamla', 'eksik-satis': 'Satışları Gör', zarar: 'Kârlılığı Aç', hedef: 'Kârlılığı Aç', 'alis-taslak': 'Faturaları Onayla',
     'vade-gecti': 'Cariyi Aç', vade: 'Cariyi Aç', pos: 'Oranı Gir', gun: 'Günü Kapat', ekstre: 'Hakedişi Aç',
+    paketleme: 'Paketleme Gir', desi: 'Desi Gir', komisyon: 'Oranları Aç', 'kargo-faturasi': 'Hakedişi Aç', 'kargo-kdv': 'Hakedişi Aç',
   };
   const gorevIsi = (g: Gorev) => ({
     ad: g.metin, aciklama: 'Finans', eylem: GOREV_EYLEMI[g.kod.split(':')[0]!],

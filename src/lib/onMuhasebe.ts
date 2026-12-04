@@ -282,12 +282,17 @@ const giderNet = (g: Pick<Gider, 'tutar' | 'kdv'>) => g.tutar - (g.kdv ?? 0);
  * Kargo faturası ve platform hizmet bedeli sipariş kârında olduğundan düşülmez; kargo faturasının detayı çekildiyse
  * iade kargosu ve sistemde satışı olmayan siparişlerin gönderileri (dağıtılamayan kısım) yine gider yazılır.
  */
-export function tyTopluKesintiKarPayi(f: Pick<Finans, 'tyKargoFaturalari'>, x: Pick<TrendyolSatiri, 'id' | 'komisyon' | 'diger' | 'kargo'>, tySiparisleri: ReadonlySet<string>): number {
+export function tyTopluKesintiKarPayi(
+  f: Pick<Finans, 'tyKargoFaturalari'>, x: Pick<TrendyolSatiri, 'id' | 'komisyon' | 'diger' | 'kargo'>, tySiparisleri: ReadonlySet<string>,
+  iadeZarariYazilan: ReadonlySet<string> = new Set(),
+): number {
   let dagitilamayan = 0;
   const detay = f.tyKargoFaturalari?.[x.id.replace(/^TY-K-/, '')];
   if (detay && x.kargo) {
     for (const k of detay.kalemler) {
       if (k.tur === 'gonderi' && tySiparisleri.has(k.siparisNo)) continue;
+      // Siparişin iade zararı satırı (tam/kısmi iade) giden ve dönüş kargosunu içerir: burada tekrar düşülmez
+      if (iadeZarariYazilan.has(k.siparisNo)) continue;
       dagitilamayan += detay.kdvDahil === false ? k.tutar + Math.round(k.tutar / 5) : k.tutar;
     }
   }
@@ -336,9 +341,10 @@ export function ceteleHareketleri(f: Finans, defter: DefterSatiri[], bas: string
   // Siparişe bağlı olmayan Trendyol kesintileri (reklam, ceza…): kâra gider olarak yazılır. Toplu kargo faturası ve platform
   // hizmet bedeli siparişlerin kârında zaten var (tarife tahmini ya da kargo faturası detayı): ikinci kez düşülmez (03.12.2026).
   const tySiparisleri = new Set(defter.filter((r) => r.kanal === 'trendyol' && r.tur === 'satis').map((r) => r.siparisNo));
+  const tyIadeZarari = new Set(defter.filter((r) => r.kanal === 'trendyol' && r.tur === 'iade-kaybi').map((r) => r.siparisNo));
   for (const x of f.trendyol) {
     if (!x.id.startsWith('TY-K-') || !aralikta(x.tarih)) continue;
-    const dahil = tyTopluKesintiKarPayi(f, x, tySiparisleri);
+    const dahil = tyTopluKesintiKarPayi(f, x, tySiparisleri, tyIadeZarari);
     if (!dahil) continue;
     h.push({ anahtar: 'k:' + x.id, gun: x.tarih, zamanMs: gunZamani(x.tarih), tur: 'pazaryeri-kesinti', kanal: 'trendyol', aciklama: 'Trendyol sipariş dışı kesinti', kar: -Math.round(dahil / 1.2), kdv: dahil - Math.round(dahil / 1.2) });
   }
@@ -411,7 +417,7 @@ export function kdvTablosu(f: Finans, defter: DefterSatiri[], aylar: string[]): 
       if (r.kesintiKdvHaric === undefined) continue;
       // Paketleme pazaryeri kesintisi değildir (KDV'si ambalaj alış faturasında indirilir): burada sayılmaz
       const toplamKdv = r.komisyon + r.kargo + r.hizmet - (r.kesintiKdvHaric - (r.paketlemeKdvHaric ?? 0));
-      if (r.durum === 'kesin' && !r.hizmetTahmini) {
+      if (r.durum === 'kesin' && !r.hizmetTahmini && !r.kargoTahmini) {
         indirilecekKesinti += toplamKdv;
       } else if (r.durum === 'kesin' || r.kargoTahmini) {
         // Ekstre var ama kargo ve/veya Trendyol hizmet bedeli tarifeden tahmin: yalnız kesinleşen kısmın KDV'si indirilir
@@ -453,7 +459,7 @@ export const sonTrendyolEkstresi = (f: Finans) =>
  * `kesilecekFatura`: Fatura Merkezi'nin saydığı faturası kesilecek satış sayısı (`faturaAdaylari(...).filter(!fatura)`);
  * fatura sayımı yalnız oradan yapılır, burada ikinci bir yöntemle sayılmaz.
  */
-export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'urunler'>, bugun = finansGunu(), sonEkstre?: string, kesilecekFatura = 0): Gorev[] {
+export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'urunler'>, bugun = finansGunu(), sonEkstre?: string, kesilecekFatura = 0, komisyonsuz?: string[]): Gorev[] {
   const g: Gorev[] = [];
   const satistaMaliyetsiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.maliyet === undefined);
   if (satistaMaliyetsiz.length) g.push({ kod: 'maliyet', seviye: 'kirmizi', metin: `${satistaMaliyetsiz.length} yayındaki ürünün alış maliyeti girilmemiş`, href: '/yonetim/fiyatlar', sayi: satistaMaliyetsiz.length });
@@ -473,6 +479,7 @@ export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'uru
   const paketlemesiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.paketleme === undefined);
   if (paketlemesiz.length) g.push({ kod: 'paketleme', seviye: 'turuncu', metin: `${paketlemesiz.length} yayındaki ürünün paketleme maliyeti girilmemiş (kâr kesin sayılmıyor)`, href: '/yonetim/urunler/' + encodeURIComponent(paketlemesiz[0]!.id) + '#bolum-kargo', sayi: paketlemesiz.length });
   const desisiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.desi === undefined);
+  if (komisyonsuz?.length) g.push({ kod: 'komisyon', seviye: 'turuncu', metin: `${komisyonsuz.length} pazaryeri ilanında komisyon oranı kayıtlı değil (kâr hesaplanamaz)`, href: '/yonetim/fiyatlar', sayi: komisyonsuz.length });
   if (desisiz.length) g.push({ kod: 'desi', seviye: 'turuncu', metin: `${desisiz.length} yayındaki ürünün desisi girilmemiş (kargo tahmin edilemiyor)`, href: '/yonetim/urunler/' + encodeURIComponent(desisiz[0]!.id) + '#bolum-kargo', sayi: desisiz.length });
   const kargoHatali = Object.entries(f.tyKargoFaturalari ?? {}).filter(([, x]) => x.hata);
   if (kargoHatali.length) g.push({ kod: 'kargo-faturasi', seviye: 'bilgi', metin: `${kargoHatali.length} Trendyol kargo faturasının gönderi detayı alınamadı; siparişlerde tahmini kargo kullanılıyor`, href: '/yonetim/finans/hakedis?kanal=trendyol', sayi: kargoHatali.length });
@@ -485,7 +492,9 @@ export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'uru
     if (c.vadesiGecen > 0) g.push({ kod: 'vade-gecti:' + c.tedarikciId, seviye: 'kirmizi', metin: `${c.ad}: vadesi geçmiş borç`, href: '/yonetim/finans/alis?sekme=cari' });
     else if (c.yaklasan && c.yaklasan.tarih <= yedi) g.push({ kod: 'vade:' + c.tedarikciId, seviye: 'turuncu', metin: `${c.ad}: ${c.yaklasan.tarih.split('-').reverse().join('.')} vadeli ödeme`, href: '/yonetim/finans/alis?sekme=cari' });
   }
-  if (f.onMuhasebe.posOranBp === undefined && defter.some((r) => r.kanal === 'web')) g.push({ kod: 'pos', seviye: 'bilgi', metin: 'Kartlı web satışlarında PayTR komisyon oranını doğrulayın; eksik kesintiyle kâr gösterilmez', href: '/yonetim/fiyatlar/kurallar#kesintiler' });
+  const belirsizIade = f.kartIadeleri.filter((x) => x.durum === 'bekliyor' || x.durum === 'belirsiz');
+  if (belirsizIade.length) g.push({ kod: 'kart-iade', seviye: 'kirmizi', metin: `${belirsizIade.length} karta para iadesinin sonucu belirsiz; PayTR’den sorgulayın`, href: '/yonetim/siparisler/' + encodeURIComponent(belirsizIade[0]!.siparisNo) + '#kart-iadesi', sayi: belirsizIade.length });
+  if (f.onMuhasebe.posOranBp === undefined && defter.some((r) => r.kanal === 'web' && r.durum === 'eksik')) g.push({ kod: 'pos', seviye: 'bilgi', metin: 'Kartlı web satışlarında PayTR komisyon oranını doğrulayın; eksik kesintiyle kâr gösterilmez', href: '/yonetim/fiyatlar/kurallar#kesintiler' });
   const dun = finansGunu(Date.now() - GUN_MS);
   if (!f.kapaliGunler.some((k) => k.gun === dun) && defter.some((r) => r.gun === dun)) g.push({ kod: 'gun', seviye: 'bilgi', metin: 'Dünün günü kapatılmadı', href: '/yonetim/finans/cetele?gun=' + dun });
   if (sonEkstre && Date.parse(sonEkstre) < Date.now() - 3 * GUN_MS) g.push({ kod: 'ekstre', seviye: 'turuncu', metin: 'Trendyol finans verisi 3 günden eski; hakedişler güncel olmayabilir', href: '/yonetim/finans/hakedis?kanal=trendyol' });

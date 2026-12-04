@@ -131,11 +131,13 @@ export async function sonKargoFirmalari(): Promise<Partial<Record<Kanal, string>
   if (!sb) return {};
   const sonuc: Partial<Record<Kanal, string>> = {};
   await Promise.all((['trendyol', 'hepsiburada'] as const).map(async (kanal) => {
-    const { data, error } = await sb.from('pazaryeri_siparisleri')
-      .select('firma:veri->>kargoFirma').eq('kanal', kanal).not('veri->>kargoFirma', 'is', null)
-      .order('tarih', { ascending: false }).limit(1);
-    const firma = !error && data?.[0] ? (data[0] as { firma?: unknown }).firma : undefined;
-    if (typeof firma === 'string' && firma.trim()) sonuc[kanal] = firma.trim();
+    // JSON alan seçimi yerine son birkaç kaydın verisi okunur (PostgREST sürümü/taklidinden bağımsız)
+    const { data, error } = await sb.from('pazaryeri_siparisleri').select('veri').eq('kanal', kanal).order('tarih', { ascending: false }).limit(10);
+    if (error || !data) return;
+    for (const satir of data) {
+      const firma = (satir.veri as { kargoFirma?: unknown } | null)?.kargoFirma;
+      if (typeof firma === 'string' && firma.trim()) { sonuc[kanal] = firma.trim(); break; }
+    }
   }));
   return sonuc;
 }

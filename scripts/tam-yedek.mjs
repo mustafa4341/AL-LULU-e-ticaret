@@ -16,7 +16,7 @@
  * - --bildir: yalnız son yedek durumunu (tarih, boyut) panele yazar. Verilmezse canlı veritabanına hiçbir şey yazılmaz.
  * - Parola/anahtar hiçbir çıktıya yazılmaz. Yedek müşteri bilgisi içerir: özel klasörde tutun, Git'e eklemeyin.
  */
-import { createHash } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,7 +44,8 @@ export const TABLOLAR = [
   { ad: 'magaza_yedekler', anahtar: ['id'], sayfa: 5, agir: true },
   { ad: 'istek_sinirlari', anahtar: ['anahtar'], sayfa: 500 },
   { ad: 'pazaryeri_senkron_kilidi', anahtar: ['id'], sayfa: 10 },
-  { ad: 'zamanlayici_ayari', anahtar: ['id'], sayfa: 10, istegeBagli: true },
+  // zamanlayici_ayari 20261202104000 ile anon/public erişimine kapatıldı (REVOKE ALL); REST 401/403 döner ve geri yüklemede zaten sıfırlanır
+  { ad: 'zamanlayici_ayari', anahtar: ['id'], sayfa: 10, istegeBagli: true, restKapaliOlabilir: true },
 ];
 /** Geri yüklenen kopyada taşınmayan, çalışma anına ait tablolar (kilit/hız sınırı sayaçları) yine yedeklenir ama karşılaştırmada sayılmaz */
 const GECICI = new Set(['istek_sinirlari', 'pazaryeri_senkron_kilidi', 'zamanlayici_ayari']);
@@ -104,17 +105,18 @@ export function isToplamlari(veri) {
 }
 
 /* ------------------------------------------------------------------ YEDEKLE */
-async function getir(kaynak, yol, secenek = {}, deneme = 0) {
+async function getir(kaynak, yol, secenek = {}, deneme = 0, izinliDurumlar = [404]) {
   const y = await fetch(kaynak.url + yol, { ...secenek, headers: { ...kaynak.basliklar, ...(secenek.headers ?? {}) }, signal: AbortSignal.timeout(60_000) }).catch((e) => ({ ok: false, status: 0, ag: e }));
-  if (y.ok || y.status === 404) return y;
-  if ((y.status === 0 || y.status === 429 || y.status >= 500) && deneme < 4) { await bekle(500 * 2 ** deneme); return getir(kaynak, yol, secenek, deneme + 1); }
+  if (y.ok || izinliDurumlar.includes(y.status)) return y;
+  if ((y.status === 0 || y.status === 429 || y.status >= 500) && deneme < 4) { await bekle(500 * 2 ** deneme); return getir(kaynak, yol, secenek, deneme + 1, izinliDurumlar); }
   throw new Error(`Okuma başarısız: ${yol.split('?')[0]} (HTTP ${y.status})`);
 }
 async function tabloOku(kaynak, t) {
   const sirala = t.anahtar.map((k) => k + '.asc').join(',');
-  const sayfaOku = (atla, sayim) => getir(kaynak, `/rest/v1/${t.ad}?select=*&order=${sirala}&limit=${t.sayfa}&offset=${atla}`, { headers: sayim ? { Prefer: 'count=exact' } : {} });
+  const izinli = t.restKapaliOlabilir ? [401, 403, 404] : [404];
+  const sayfaOku = (atla, sayim) => getir(kaynak, `/rest/v1/${t.ad}?select=*&order=${sirala}&limit=${t.sayfa}&offset=${atla}`, { headers: sayim ? { Prefer: 'count=exact' } : {} }, 0, izinli);
   const ilk = await sayfaOku(0, true);
-  if (ilk.status === 404) return undefined;
+  if (izinli.includes(ilk.status)) return undefined;
   const sayfalar = [await ilk.json()];
   const beklenen = Number(/\/(\d+)$/.exec(ilk.headers.get('content-range') ?? '')?.[1] ?? NaN);
   if (!Number.isFinite(beklenen)) throw new Error(`${t.ad}: satır sayısı alınamadı.`);
@@ -415,16 +417,107 @@ export async function geriYukle(klasor, b, { onay = false, gunluk = console.log,
   return { onay, uygulanan: [...onceki, ...sonraki], atlanan, tablo: manifest.tablolar.length };
 }
 
+/* --------------------------------------------------- ŞİFRELİ İKİNCİ KOPYA */
+const SIFRE_BASLIK = Buffer.from('ALLULU1\0', 'ascii');
+
+function tumDosyalar(kok, alt = '') {
+  const sonuc = [];
+  for (const g of fs.readdirSync(path.join(kok, alt), { withFileTypes: true })) {
+    const bagil = alt ? `${alt}/${g.name}` : g.name;
+    if (g.isDirectory()) sonuc.push(...tumDosyalar(kok, bagil));
+    else if (g.isFile()) sonuc.push(bagil);
+  }
+  return sonuc.sort();
+}
+
+/** Doğrulanmış tam yedek klasörünü AES-256-GCM (scrypt anahtar türetmeli) tek dosyaya şifreler. */
+export function sifrele(klasor, ciktiDosya, parola) {
+  if (typeof parola !== 'string' || parola.trim().length < 12) {
+    throw new Error('Şifreli yedek parolası en az 12 karakter olmalıdır (YEDEK_SIFRE ortam değişkeni).');
+  }
+  const d = dogrula(klasor);
+  if (d.hatalar.length) throw new Error('Bozuk yedek şifrelenemez: ' + d.hatalar.join('; '));
+  const paket = {
+    bicim: 1,
+    klasorAdi: path.basename(path.resolve(klasor)),
+    dosyalar: tumDosyalar(klasor).map((ad) => ({
+      ad,
+      veriBase64: fs.readFileSync(path.join(klasor, ad)).toString('base64'),
+    })),
+  };
+  const sikistirilmis = zlib.gzipSync(Buffer.from(JSON.stringify(paket), 'utf8'), { level: 6 });
+  const tuz = randomBytes(16);
+  const iv = randomBytes(12);
+  const anahtar = scryptSync(parola, tuz, 32, { N: 16384, r: 8, p: 1 });
+  const cipher = createCipheriv('aes-256-gcm', anahtar, iv);
+  const sifreli = Buffer.concat([cipher.update(sikistirilmis), cipher.final()]);
+  const etiket = cipher.getAuthTag();
+  const tamVeri = Buffer.concat([SIFRE_BASLIK, tuz, iv, etiket, sifreli]);
+  fs.mkdirSync(path.dirname(path.resolve(ciktiDosya)), { recursive: true });
+  fs.writeFileSync(ciktiDosya, tamVeri);
+  const ozet = sha(tamVeri);
+  fs.writeFileSync(ciktiDosya + '.sha256', `${ozet}  ${path.basename(ciktiDosya)}\n`);
+  return { dosya: path.resolve(ciktiDosya), boyut: tamVeri.length, sha256: ozet };
+}
+
+/** AES-256-GCM şifreli yedeği çözer ve SHA-256 manifest bütünlüğünü doğrular. */
+export function sifreCoz(sifreliDosya, hedefKlasor, parola) {
+  if (typeof parola !== 'string' || !parola) throw new Error('Şifre çözmek için parola gerekli (YEDEK_SIFRE).');
+  const ham = fs.readFileSync(sifreliDosya);
+  if (ham.length < 53 || !ham.subarray(0, 8).equals(SIFRE_BASLIK)) throw new Error('Geçerli bir şifreli Al Lulu yedeği değil.');
+  const tuz = ham.subarray(8, 24);
+  const iv = ham.subarray(24, 36);
+  const etiket = ham.subarray(36, 52);
+  const govde = ham.subarray(52);
+  const anahtar = scryptSync(parola, tuz, 32, { N: 16384, r: 8, p: 1 });
+  let acik;
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', anahtar, iv);
+    decipher.setAuthTag(etiket);
+    acik = Buffer.concat([decipher.update(govde), decipher.final()]);
+  } catch {
+    throw new Error('Şifre çözülemedi: parola yanlış veya şifreli dosya değiştirilmiş.');
+  }
+  const paket = JSON.parse(zlib.gunzipSync(acik).toString('utf8'));
+  const kok = path.resolve(hedefKlasor);
+  if (fs.existsSync(kok) && fs.readdirSync(kok).length > 0) throw new Error('Hedef klasör boş olmalı: ' + kok);
+  fs.mkdirSync(kok, { recursive: true });
+  for (const d of paket.dosyalar ?? []) {
+    const tamYol = path.resolve(kok, d.ad);
+    if (!tamYol.startsWith(kok + path.sep)) throw new Error('Geçersiz arşiv dosya yolu: ' + d.ad);
+    fs.mkdirSync(path.dirname(tamYol), { recursive: true });
+    fs.writeFileSync(tamYol, Buffer.from(d.veriBase64, 'base64'));
+  }
+  const dogrulama = dogrula(kok);
+  if (dogrulama.hatalar.length) throw new Error('Çözülen yedek doğrulaması başarısız: ' + dogrulama.hatalar.join('; '));
+  return { klasor: kok, manifest: dogrulama.manifest };
+}
+
 /* --------------------------------------------------------- DURUM ve SAKLAMA */
 const durumOku = (hedef) => { try { return JSON.parse(fs.readFileSync(path.join(hedef, 'durum.json'), 'utf8')); } catch { return {}; } };
 const durumYaz = (hedef, x) => { try { fs.writeFileSync(path.join(hedef, 'durum.json'), JSON.stringify({ ...durumOku(hedef), ...x }, null, 2)); } catch { /* durum dosyası yedeği engellemez */ } };
 /** Son N tam yedek kalır. Son geçerli tam yedek, yeni alınan ve okunamayan/eksik yedekler asla otomatik silinmez. */
 export function eskileriSil(hedef, saklama, yeni) {
   if (!Number.isInteger(saklama) || saklama < 2) throw new Error('--saklama en az 2 olmalı (son geçerli yedek silinmesin).');
+  // 2 saatten eski yarım kalmış denemeleri temizle
+  const eskiSinir = Date.now() - 2 * 3600_000;
+  for (const y of fs.readdirSync(hedef).filter((x) => /^allulu-tam-\d{8}T\d{6}\.yarim$/.test(x))) {
+    try { if (fs.statSync(path.join(hedef, y)).mtimeMs < eskiSinir) fs.rmSync(path.join(hedef, y), { recursive: true, force: true }); } catch { /* yoksay */ }
+  }
   const tamlar = fs.readdirSync(hedef).filter((x) => /^allulu-tam-\d{8}T\d{6}$/.test(x)).sort().reverse()
     .filter((x) => { try { return JSON.parse(fs.readFileSync(path.join(hedef, x, 'manifest.json'), 'utf8')).tam === true; } catch { return false; } });
   const silinecek = tamlar.slice(saklama).filter((x) => path.resolve(hedef, x) !== path.resolve(yeni));
   for (const x of silinecek) fs.rmSync(path.join(hedef, x), { recursive: true });
+  return silinecek;
+}
+export function eskiSifrelileriSil(ikinciHedef, saklama, yeniDosya) {
+  if (!Number.isInteger(saklama) || saklama < 2 || !fs.existsSync(ikinciHedef)) return [];
+  const dosyalar = fs.readdirSync(ikinciHedef).filter((x) => /^allulu-tam-\d{8}T\d{6}\.allulu\.enc$/.test(x)).sort().reverse();
+  const silinecek = dosyalar.slice(saklama).filter((x) => path.resolve(ikinciHedef, x) !== path.resolve(yeniDosya));
+  for (const x of silinecek) {
+    fs.rmSync(path.join(ikinciHedef, x), { force: true });
+    fs.rmSync(path.join(ikinciHedef, x + '.sha256'), { force: true });
+  }
   return silinecek;
 }
 
@@ -448,7 +541,27 @@ async function ana() {
     const boyut = manifest.dosyalar.reduce((t, x) => t + x.boyut, 0);
     const tam = manifest.tam && !d.hatalar.length;
     const silinen = tam && s.saklama ? eskileriSil(hedef, Number(s.saklama), klasor) : [];
-    durumYaz(hedef, { sonDeneme: manifest.tarih, ...(tam ? { sonBasari: manifest.tarih, hata: undefined } : { hata: 'eksik/bozuk yedek' }), boyut, dosya: manifest.dosyalar.length, eksik: manifest.eksikler.length, klasor: path.basename(klasor), saklama: s.saklama ? Number(s.saklama) : 'elle' });
+    let ikinciBilgi;
+    if (tam && typeof s['ikinci-hedef'] === 'string') {
+      const ikinci = path.resolve(s['ikinci-hedef']);
+      if (ikinci === KOK || ikinci.startsWith(KOK + path.sep) || ikinci === hedef) {
+        throw new Error('--ikinci-hedef proje klasörü dışında ve birincil hedeften farklı bir konum olmalıdır.');
+      }
+      const parolaEnv = typeof s['parola-env'] === 'string' ? s['parola-env'] : 'YEDEK_SIFRE';
+      const parola = env[parolaEnv] ?? process.env[parolaEnv];
+      if (!parola) throw new Error(`İkinci konuma şifreli yedek için ${parolaEnv} ortam değişkeni (en az 12 karakter) tanımlanmalıdır.`);
+      const cikti = path.join(ikinci, path.basename(klasor) + '.allulu.enc');
+      ikinciBilgi = sifrele(klasor, cikti, parola);
+      if (s.saklama) eskiSifrelileriSil(ikinci, Number(s.saklama), cikti);
+      console.log(`Şifreli ikinci kopya: ${ikinciBilgi.dosya} (${(ikinciBilgi.boyut / 1048576).toFixed(2)} MB)`);
+    }
+    durumYaz(hedef, {
+      sonDeneme: manifest.tarih,
+      ...(tam ? { sonBasari: manifest.tarih, hata: undefined } : { hata: 'eksik/bozuk yedek' }),
+      boyut, dosya: manifest.dosyalar.length, eksik: manifest.eksikler.length, klasor: path.basename(klasor),
+      saklama: s.saklama ? Number(s.saklama) : 'elle',
+      ...(ikinciBilgi ? { ikinciKopya: { dosya: path.basename(ikinciBilgi.dosya), boyut: ikinciBilgi.boyut, sha256: ikinciBilgi.sha256, tarih: manifest.tarih } } : {}),
+    });
     if (silinen.length) console.log('Saklama süresi dolan eski yedekler silindi: ' + silinen.join(', '));
     // Yalnız açıkça istenirse panele bildirilir (tek küçük durum kaydı yazar; müşteri verisi içermez)
     if (s.bildir === true) {
@@ -471,8 +584,20 @@ async function ana() {
     const r = await karsilastir(s._[0], s);
     console.log(r.farklar.length ? `FARK VAR (${r.farklar.length})\n` + r.farklar.slice(0, 50).join('\n') : `AYNI · ${r.tablo} tablo, ${r.satir} satır`);
     process.exitCode = r.farklar.length ? 2 : 0;
+  } else if (komut === 'sifrele') {
+    const parolaEnv = typeof s['parola-env'] === 'string' ? s['parola-env'] : 'YEDEK_SIFRE';
+    const env = s.env ? envOku(s.env) : process.env;
+    if (typeof s.cikti !== 'string') throw new Error('--cikti <dosya.allulu.enc> gerekli.');
+    const r = sifrele(s._[0], s.cikti, env[parolaEnv] ?? process.env[parolaEnv]);
+    console.log(`Şifrelendi: ${r.dosya} · SHA-256 ${r.sha256}`);
+  } else if (komut === 'sifre-coz') {
+    const parolaEnv = typeof s['parola-env'] === 'string' ? s['parola-env'] : 'YEDEK_SIFRE';
+    const env = s.env ? envOku(s.env) : process.env;
+    if (typeof s.hedef !== 'string') throw new Error('--hedef <boş klasör> gerekli.');
+    const r = sifreCoz(s._[0], s.hedef, env[parolaEnv] ?? process.env[parolaEnv]);
+    console.log(`Çözüldü ve doğrulandı: ${r.klasor} · ${r.manifest.tarih}`);
   } else {
-    console.log('Kullanım: yedekle | dogrula | geri-yukle | karsilastir (ayrıntı dosya başında)');
+    console.log('Kullanım: yedekle | dogrula | geri-yukle | karsilastir | sifrele | sifre-coz (ayrıntı dosya başında)');
     process.exitCode = 1;
   }
 }

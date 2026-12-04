@@ -19,6 +19,7 @@ import { bosIseVarsayilan } from './zodUyum';
 import { gecerliSepetteIndirim, sepetteFiyat } from './fiyat';
 import type { Magaza, Urun } from './sema';
 import { urunGtin } from './urunKimlik';
+import { SET_ON, setKalemleriniAc, setKoduMu } from './setKalem';
 
 export const KANALLAR = { trendyol: 'Trendyol', hepsiburada: 'Hepsiburada' } as const;
 export type Kanal = keyof typeof KANALLAR;
@@ -170,6 +171,8 @@ export interface GelenKalem {
   /** Sipariş anındaki birim desi */
   desi?: number;
   hamDurum?: string;
+  /** Bu satır bir set ilanının parçasıdır (lib/setIlan.ts); ürün doğrudan bellidir, kodla eşlenmez */
+  setParca?: { urunId: string; set: KalemSeti };
 }
 export interface GelenSiparis {
   kanal: Kanal;
@@ -196,6 +199,8 @@ export interface GelenSiparis {
   faturaLink?: string;
   /** Kanal faturanın yüklü olduğunu bildiriyor ama bağlantı vermiyor (Hepsiburada hasInvoice) */
   faturaYuklu?: boolean;
+  /** Pakette uygulanan indirimlerin adları ve tutarları (Trendyol discountDisplays: kupon, sepette indirim, kampanya) */
+  indirimler?: { ad: string; tutar: number }[];
 }
 
 /** Faturadaki alıcı: bireyselde ad + TCKN (yoksa 11111111111), kurumsalda unvan + vergi dairesi/no */
@@ -214,6 +219,12 @@ export const FaturaAlicisiSema = z.object({
 export type FaturaAlicisi = z.infer<typeof FaturaAlicisiSema>;
 
 const kalemStok = z.enum(['yok', 'dusuldu', 'geri-alindi', 'hasarli']);
+/** Set ilanından ayrılmış parça: asıl set satırı (kanala bu kimlik/adetle dönülür) ve satış anındaki parça oranı */
+export const KalemSetiSema = z.object({
+  id: z.string().max(120), ad: z.string().max(200), kod: z.string().max(120), satirId: z.string().max(120),
+  adet: z.number().int().min(1), parcaAdet: z.number().int().min(1),
+});
+export type KalemSeti = z.infer<typeof KalemSetiSema>;
 /** Bir kalemin kısmi iadesi: fiziksel ürün sonucu ve müşteriye dönen para ayrı tutulur. */
 export const KalemIadeSema = z.object({
   id: z.string().min(8).max(80),
@@ -263,6 +274,7 @@ export const PazaryeriKalemSema = z.object({
   durum: z.enum(PY_DURUMLAR),
   hamDurum: z.string().optional(),
   urunId: z.string().optional(),
+  set: KalemSetiSema.optional(),
   /** yok: stoğa dokunulmadı · dusuldu: stoktan düşüldü · geri-alindi: iptal/iade ile geri eklendi · hasarli: iade geldi, stoğa eklenmedi */
   stok: kalemStok.default('yok'),
   /** Şu an stoktan düşülmüş adet (geri eklenirken bu kadar eklenir) */
@@ -313,6 +325,8 @@ export const PazaryeriSiparisSema = z.object({
   kanalFatura: z.object({ link: z.string().max(1000), tarih: z.string() }).optional(),
   /** Kanalın "fatura yüklü" dediği ilk an (Hepsiburada hasInvoice; bağlantı vermez). Fatura merkezi buna göre kayıt açar. */
   kanalFaturaYuklu: z.string().optional(),
+  /** Kanalın bildirdiği indirim adları (Trendyol discountDisplays); kimin karşıladığı kalemlerdeki satıcı/kanal indiriminde */
+  indirimler: z.array(z.object({ ad: z.string().max(120), tutar: z.number().int() })).max(20).optional(),
   /** Veritabanı sürümü (çakışma denetimi); kayıtta saklanmaz, okurken eklenir */
   surum: z.number().int().min(0).default(0),
 });
@@ -451,6 +465,12 @@ const KanalAyarSema = z.object({
     /** Kanalın bu ilan için uyguladığı komisyon oranı (baz puan, 1300 = %13) ve okunduğu an — kâr hesapları kullanır */
     komisyonBp: z.number().int().min(0).max(6000).optional(),
     komisyonTarih: z.string().optional(),
+    /** Oran değiştiyse önceki oran ve değişimin okunduğu an (özel komisyon fırsatı / artışı panelde görünür) */
+    komisyonOncekiBp: z.number().int().min(0).max(6000).optional(),
+    komisyonDegisim: z.string().optional(),
+    /** Kanalda müşterinin gördüğü fiyat (Trendyol priceSeenByCustomer; kampanya/kupon dahil) ve okunduğu an */
+    gorunenFiyat: z.number().nonnegative().optional(),
+    gorunenFiyatTarih: z.string().optional(),
     /** Kanalda en son okunan satış fiyatı (TL) ve zamanı — panelde "kanaldaki fiyat" olarak gösterilir */
     kanalFiyat: z.number().nonnegative().optional(),
     kanalFiyatTarih: z.string().optional(),
@@ -484,6 +504,12 @@ const KanalAyarSema = z.object({
       sonHedef: z.number().int().min(0).optional(),
       tarih: z.string().optional(),
     })).max(10).optional(),
+  })).default({}),
+  /** Sitedeki sanal setlerin bu kanaldaki ilanları (set kimliği → ilan); bkz. lib/setIlan.ts */
+  setIlanlari: z.record(z.string(), z.object({
+    kod: z.string().trim().min(1).max(120), satista: z.boolean().default(true),
+    bildirilen: z.number().int().min(0).optional(), sonHedef: z.number().int().min(0).optional(), tarih: z.string().optional(),
+    kanalFiyat: z.number().nonnegative().optional(),
   })).default({}),
   /**
    * Kanal panelinde görülen stok farkı ne yapılsın (QA02 EK-02):
@@ -835,6 +861,11 @@ export function trendyolPaketi(p: Ham): GelenSiparis | undefined {
     toplam: paraKurus(p.packageTotalPrice, p.totalPrice),
     kalemler,
     faturaLink: guvenliHttps(p.invoiceLink),
+    ...(() => {
+      const liste = (Array.isArray(p.discountDisplays) ? p.discountDisplays.map(nesne) : [])
+        .flatMap((d) => { const ad = yazi(d.displayName); const tutar = paraKurus(d.discountAmount); return ad && tutar ? [{ ad: ad.slice(0, 120), tutar }] : []; });
+      return liste.length ? { indirimler: liste.slice(0, 20) } : {};
+    })(),
     fatura: faturaAlicisi(nesne(p.invoiceAddress), {
       tckn: p.tcIdentityNumber ?? nesne(p.invoiceAddress).identityNumber, eposta: p.customerEmail,
       ad: [p.customerFirstName, p.customerLastName].filter(Boolean).join(' '),
@@ -952,6 +983,8 @@ export function hepsiburadaSatirlari(satirlar: Ham[]): GelenSiparis[] {
 /* ---------------- Ürün eşleştirme ---------------- */
 
 export function urunEsle(k: Pick<GelenKalem, 'barkod' | 'stokKodu'>, m: Pick<Magaza, 'urunler'>, a: EnvanterAyarlari, kanal?: Kanal): Urun | undefined {
+  // Set ilanının kodu tekil ürüne eşlenmez
+  if (kanal && [k.barkod, k.stokKodu].some((x) => x && setKoduMu(a.kanallar[kanal], x))) return undefined;
   const listeKodu = kanal === 'trendyol' ? k.barkod : k.stokKodu;
   if (kanal && listeKodu) {
     const kayitlar = Object.entries(a.kanallar[kanal].urunler).filter(([, v]) => v.kod === listeKodu || v.ekIlanlar?.some((e) => e.kod === listeKodu));
@@ -1071,7 +1104,7 @@ const kargoyaCikti = (k: PazaryeriKalem) => k.donusKontrolu || k.durum === 'karg
 export function birlestir(
   gelenler: GelenSiparis[],
   mevcut: Map<string, PazaryeriSiparisi>,
-  magaza: Pick<Magaza, 'urunler'>,
+  magaza: Pick<Magaza, 'urunler'> & Partial<Pick<Magaza, 'setler'>>,
   ayar: EnvanterAyarlari,
   kaynak: 'api' | 'excel',
   simdi = new Date().toISOString(),
@@ -1136,9 +1169,11 @@ export function birlestir(
     const paketHal = durumCoz(paketHam, g.kanal);
     const gercekPaketDurumu = kaynak === 'api' && g.kanal === 'trendyol';
     const paketKapandi = gercekPaketDurumu && (GERI_EKLE.has(paketHal) || DONUS.has(paketHal));
-    const eskiKalemler = eski?.kalemler ?? [];
+    // Set ilanı satırları parçalarına ayrılır; stok, maliyet ve kâr parça bazında yürür (lib/setIlan.ts)
+    const acilan = setKalemleriniAc(g.kalemler, eski, g.kanal, magaza, ayar);
+    const eskiKalemler = (eski?.kalemler ?? []).filter((e) => !(e.satirId && acilan.kapanan.has(e.satirId)));
     const birlesik = new Map<string, GelenKalem & { durum: PyDurum }>();
-    for (const k of g.kalemler) {
+    for (const k of acilan.kalemler) {
       const kalemHal = durumCoz(k.hamDurum ?? paketHam, g.kanal);
       const paketIleride = gercekPaketDurumu && STOK_AKTIF.has(kalemHal) && SIRA.indexOf(paketHal) > SIRA.indexOf(kalemHal);
       const durum = paketKapandi || paketIleride ? paketHal : kalemHal;
@@ -1182,7 +1217,7 @@ export function birlestir(
       const donusKontrolu = GERI_EKLE.has(k.durum) && e && kargoyaCikti(e) ? true : undefined;
       const degisti = e && (e.barkod && k.barkod && e.barkod !== k.barkod || e.stokKodu && k.stokKodu && e.stokKodu !== k.stokKodu);
       if (degisti && e.dusulen > 0) throw new Error(`${g.siparisNo} numaralı siparişin ürün kodu değişti. Kanal kaydını kontrol edin.`);
-      const eslesenUrunId = (!degisti ? e?.urunId : undefined) ?? urunEsle(k, magaza, ayar, g.kanal)?.id;
+      const eslesenUrunId = (!degisti ? e?.urunId : undefined) ?? k.setParca?.urunId ?? urunEsle(k, magaza, ayar, g.kanal)?.id;
       const kanalIlan = eslesenUrunId ? ayar.kanallar[g.kanal].ilanlar[eslesenUrunId] : undefined;
       // Satış anı komisyonu (QA-01 P0-02): kanalın kalemde bildirdiği oran her zaman önce gelir; o yoksa yalnız
       // sipariş ilk 72 saatte aktarılıyorsa ürünün o anki kanal oranı sabitlenir. Sabitlenen oran sonradan değişmez.
@@ -1204,7 +1239,7 @@ export function birlestir(
         komisyonTutari: e?.komisyonTutari ?? k.komisyonTutari,
         kdvOrani: k.kdvOrani ?? e?.kdvOrani ?? (kanalIlan ? kanalIlan.kdv : undefined),
         desi: k.desi ?? e?.desi ?? kanalIlan?.desi,
-        urunId: eslesenUrunId,
+        urunId: eslesenUrunId, set: k.setParca?.set ?? e?.set,
         iadeAdet: e?.iadeAdet, iadeTarihi: e?.iadeTarihi, iadeler: e?.iadeler,
         stok: e?.stok ?? 'yok', dusulen: e?.dusulen ?? 0, eksik: e?.eksik ?? 0,
         donusKontrolu: donusKontrolu ?? (korunsun ? e?.donusKontrolu : undefined),
@@ -1238,6 +1273,7 @@ export function birlestir(
       sonKargoTarihi: g.sonKargoTarihi ?? eski?.sonKargoTarihi, toplam, kalemler, kaynak, stokDisi,
       ilkAktarim: eski?.ilkAktarim ?? simdi, sonAktarim: simdi, not: eski?.not, kanalGuncelleme: g.guncelleme ?? eski?.kanalGuncelleme,
       gecmis: eski?.gecmis ?? [], surum: eski?.surum ?? 0, fatura: g.fatura ?? eski?.fatura,
+      indirimler: g.indirimler ?? eski?.indirimler,
       kanalFatura: g.faturaLink
         ? { link: g.faturaLink, tarih: eski?.kanalFatura?.link === g.faturaLink ? eski.kanalFatura.tarih : simdi }
         : eski?.kanalFatura,
@@ -1275,7 +1311,11 @@ export function kayitStokPlani(s: PazaryeriSiparisi, magaza: Pick<Magaza, 'urunl
 
 type IlanKaydi = { satista: boolean; kod?: string; bildirilen?: number; sonHedef?: number; tarih?: string };
 /** Ürünün verilen koddaki ilan kaydı: ana ilan ya da aynı ürünün ek ilanı (QA02 EK-01). */
-export function ilanKaydi(a: Pick<KanalAyari, 'urunler'>, urunId: string, kod: string): IlanKaydi | undefined {
+export function ilanKaydi(a: Pick<KanalAyari, 'urunler'> & Partial<Pick<KanalAyari, 'setIlanlari'>>, urunId: string, kod: string): IlanKaydi | undefined {
+  if (urunId.startsWith(SET_ON)) {
+    const s = a.setIlanlari?.[urunId.slice(SET_ON.length)];
+    return s?.kod === kod ? s : undefined;
+  }
   const u = a.urunler[urunId];
   if (!u) return undefined;
   return u.kod === kod ? u : u.ekIlanlar?.find((e) => e.kod === kod);

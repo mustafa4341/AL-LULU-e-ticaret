@@ -2,6 +2,7 @@
  * Satış kanalları ekranlarının ortak işlemleri ve verisi (Kanal durumu, Ürün eşleştirme, Senkronizasyon, Fiyat kuralları).
  * Eskiden tek sayfada (siparisler/kanallar) iç içeydi; her işlem artık tek ekrana aittir ama aynı doğrulamayı kullanır.
  */
+import { setKoduMu } from './setKalem';
 import { bekleyenBildirimler } from './kanalBildirim';
 import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from './depo';
 import { fiyatOzeti, hepsiburadaIlanlariniEsle, pazaryeriFiyatlariEsitle, trendyolIlanlariniEsle } from './kanalFiyat';
@@ -206,6 +207,7 @@ export async function kanalIslemi(f: FormData, ctx: { ayar: EnvanterAyarlari; ma
       if (k.bekleyenStok) throw new DogrulamaHatasi(['Kanalın stok güncellemesi onaylanınca ürün kodunu düzenleyebilirsiniz.']);
       if (!kod && k.urunler[urunId]?.kod) throw new DogrulamaHatasi(['Kayıtlı ilanı sıfıra çekmek için kodunu koruyup “Satışa açık” seçimini kaldırın.']);
       if (!kod) throw new DogrulamaHatasi(['Satıcı panelindeki ilan kodunu girin.']);
+      if (setKoduMu(k, kod)) throw new DogrulamaHatasi(['Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).']);
       if (Object.entries(k.urunler).some(([id, u]) => id !== urunId && u.kod === kod)) throw new DogrulamaHatasi(['Bu ilan kodu kanaldaki başka bir ürüne bağlı.']);
       const onceki = k.urunler[urunId];
       if (onceki?.kod && onceki.kod !== kod && (onceki.bildirilen ?? 0) > 0) {

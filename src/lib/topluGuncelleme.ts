@@ -8,21 +8,36 @@
  *  • Kanal özel fiyatı yalnız o kanaldaki bir ilana bağlı ürüne yazılır (bağlı olmayana yazmak stok eşitlemesini bozar).
  */
 import { z } from 'astro/zod';
+import type { Finans } from './finans';
+import { kampanyaOzeti, kanalGirdisi, type KargoFirmalari } from './kampanya';
 import { kodNormal, normal, type EnvanterAyarlari } from './pazaryeri';
 import type { Magaza } from './sema';
 import { urunGtin } from './urunKimlik';
 
 export const TOPLU_BASLIK = ['Ürün kodu', 'SKU', 'Barkod', 'Ürün adı', 'Durum', 'Satış fiyatı (TL)', 'Depo stoğu', 'Trendyol özel fiyatı (TL)', 'Hepsiburada özel fiyatı (TL)'] as const;
+/** Yalnız bilgi veren sütunlar (yüklenince okunmaz): bugünkü kampanya/kupon sonrası tahmin */
+const BILGI_KANALLARI = [['trendyol', 'Trendyol'], ['hepsiburada', 'Hepsiburada'], ['web', 'Web']] as const;
+export const TOPLU_BILGI_BASLIK = BILGI_KANALLARI.flatMap(([, ad]) => [
+  `Bilgi · ${ad} kampanya/kupon`, `Bilgi · ${ad} kampanyalı müşteri fiyatı (TL)`, `Bilgi · ${ad} satıcı indirimi (TL)`, `Bilgi · ${ad} platform indirimi (TL)`,
+  `Bilgi · ${ad} efektif komisyon (%)`, `Bilgi · ${ad} kampanya sonrası tahmini net kâr (TL)`,
+]);
 const DURUM_ADI = { yayinda: 'Yayında', taslak: 'Taslak', gizli: 'Gizli' } as const;
 
-/** İndirilecek tablo: başlık + her ürün bir satır */
-export function topluSablon(m: Pick<Magaza, 'urunler'>, a: EnvanterAyarlari): (string | number)[][] {
+/** İndirilecek tablo: başlık + her ürün bir satır. Finans verilirse kampanya sonrası fiyat/komisyon/kâr bilgi sütunları eklenir. */
+export function topluSablon(m: Pick<Magaza, 'urunler'>, a: EnvanterAyarlari, f?: Finans, firmalar: KargoFirmalari = {}): (string | number)[][] {
   const urunler = [...m.urunler].sort((x, y) => `${x.marka} ${x.kisaAd}`.localeCompare(`${y.marka} ${y.kisaAd}`, 'tr'));
   return [
-    [...TOPLU_BASLIK],
+    [...TOPLU_BASLIK, ...(f ? TOPLU_BILGI_BASLIK : [])],
     ...urunler.map((u) => [
       u.id, u.sku, urunGtin(u) ?? '', `${u.marka} ${u.kisaAd}`, DURUM_ADI[u.durum], u.fiyat, u.stok,
       a.kanallar.trendyol.urunler[u.id]?.ozelFiyat ?? '', a.kanallar.hepsiburada.urunler[u.id]?.ozelFiyat ?? '',
+      ...(f ? BILGI_KANALLARI.flatMap(([kanal]) => {
+        const o = kanalGirdisi(u, kanal, f, a, firmalar).bagli ? kampanyaOzeti(u, kanal, f, a, undefined, firmalar) : undefined;
+        if (!o) return ['', '', '', '', '', ''];
+        const s = o.sonuc;
+        const ad = [...s.uygulanan.map((x) => x.ad), ...(s.ozelOran && !s.uygulanan.length ? ['Özel komisyon'] : []), ...(o.gorunen ? ['Vitrinde indirimli görünüyor (tanımsız)'] : [])].join(' + ');
+        return [ad, s.musteri / 100, s.saticiIndirimi / 100, s.platformIndirimi / 100, s.efektifBp === undefined ? '' : s.efektifBp / 100, s.netKar === undefined ? '' : s.netKar / 100];
+      }) : []),
     ]),
   ];
 }

@@ -1,0 +1,52 @@
+---
+/** Kartlı web siparişi: PayTR'nin gerçek kesintisi ve karta tam/kısmi para iadesi (sipariş ayrıntısı). */
+import { randomUUID } from 'node:crypto';
+import { finansPara, type Finans } from '../../lib/finans';
+import { kartIadeOzeti } from '../../lib/kartIadesi';
+import { paytrAyari } from '../../lib/paytr';
+import { webPosKesintisi } from '../../lib/siparisMerkezi';
+import { yTarih } from '../../lib/yonetimRapor';
+import type { Siparis } from '../../lib/sema';
+import PIkon from './PIkon.astro';
+
+interface Props { siparis: Siparis; finans: Finans; yonetici: boolean }
+const { siparis: s, finans, yonetici } = Astro.props;
+const o = kartIadeOzeti(s, finans.kartIadeleri);
+const p = finans.paytrIslemleri[s.no];
+const pos = webPosKesintisi(s, finans);
+const bagli = !!paytrAyari();
+const tl = (k: number) => (k / 100).toFixed(2).replace('.', ',');
+const DURUM = { tamam: ['yesil', 'İade yapıldı'], reddedildi: ['kirmizi', 'PayTR reddetti'], belirsiz: ['turuncu', 'Sonucu belirsiz'], bekliyor: ['turuncu', 'Sonucu belirsiz'] } as const;
+---
+<section class="y-kart" id="kart-iadesi">
+  <div class="y-kart__bas"><div><h2><PIkon ad="cuzdan" /> Kart ödemesi ve para iadesi</h2>
+    <p class="y-kart__alt">{p ? `PayTR kesintisi PayTR’den okundu · ${p.taksit > 1 ? p.taksit + ' taksit' : 'tek çekim'}${p.kart ? ' · ' + p.kart : ''}` : pos.kaynak === 'eksik' ? 'PayTR kesintisi henüz okunmadı; kâr eksik görünür.' : 'PayTR kesintisi girilen orandan hesaplanıyor.'}</p></div>
+    {yonetici && bagli && !s.paytr?.test && <form method="post" data-tek-gonder><button class="btn btn--cizgi btn--kucuk" name="eylem" value="paytr-kesinti"><PIkon ad="yenile" boyut={15} />Kesintiyi PayTR’den oku</button></form>}
+  </div>
+  <dl class="y-money-lines y-money-lines--kucuk">
+    <div><dt>Karttan çekilen</dt><dd>{finansPara(p?.tahsilat ?? o.odenen)}</dd></div>
+    <div><dt>PayTR kesintisi</dt><dd>{pos.tutar === undefined ? '—' : '−' + finansPara(pos.tutar)}</dd></div>
+    {o.iadeEdilen > 0 && <div><dt>Karta iade edilen</dt><dd>−{finansPara(o.iadeEdilen)}</dd></div>}
+    <div><dt><strong>İade edilebilir</strong></dt><dd><strong>{finansPara(o.kalan)}</strong></dd></div>
+  </dl>
+  {o.kayitlar.length > 0 && <ul class="y-is-listesi">{o.kayitlar.map((x) => <li>
+    <span><strong>{finansPara(x.tutar)}</strong> · {x.neden}<small class="y-table-note">{yTarih.format(new Date(x.tarih))}{x.hata ? ' · ' + x.hata : ''}</small></span>
+    <span class:list={['y-chip', 'y-chip--' + DURUM[x.durum][0]]}>{DURUM[x.durum][1]}</span>
+  </li>)}</ul>}
+  {o.belirsiz.length > 0 && yonetici && <form method="post" data-tek-gonder class="y-uyari">
+    <input type="hidden" name="iadeId" value={o.belirsiz[0]!.id} />
+    Son iadenin sonucu alınamadı. Yeni iade açılmadan önce PayTR’den kontrol edilir; bu işlem para göndermez.
+    <button class="btn btn--cizgi btn--kucuk" name="eylem" value="kart-iade-dogrula">Sonucu PayTR’den sorgula</button>
+  </form>}
+  {yonetici && o.belirsiz.length === 0 && o.kalan > 0 && (bagli ? <details class="y-order-secondary y-danger">
+    <summary>Karta para iadesi yap</summary>
+    <form method="post" class="y-sonraki" data-tek-gonder>
+      <input type="hidden" name="eylem" value="kart-iade" /><input type="hidden" name="islemId" value={randomUUID()} />
+      <label class="y-alan">İade tutarı (TL, en çok {tl(o.kalan)})<input name="tutar" inputmode="decimal" required value={tl(o.oneri || o.kalan)} /></label>
+      <label class="y-alan">Neden<input name="neden" required minlength="3" maxlength="300" placeholder="Ör. ürün iadesi, sipariş iptali" /></label>
+      <label class="y-secim"><input type="checkbox" name="onay" required />Bu tutarın müşterinin kartına geri gönderileceğini onaylıyorum.</label>
+      <button type="submit" class="btn btn--tehlike" data-onayla="Tutar PayTR üzerinden müşterinin kartına iade edilecek. Bu işlem geri alınamaz. Onaylıyor musunuz?">Karta iade et</button>
+      <p class="y-help">Yalnız para iadesidir; ürünün stoğa dönmesi ve iade kaydı ayrı işlenir.</p>
+    </form>
+  </details> : <p class="y-help">Bu ortamda PayTR bağlantısı kapalı; iade yapılamaz.</p>)}
+</section>
