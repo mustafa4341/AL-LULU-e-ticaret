@@ -3,7 +3,7 @@
  * veritabanı şemasını veya ham kanal durumlarını bozmadan tek bir operasyonel
  * görünüm modelinde (lojistik aşama + 9 bağımsız iş boyutu + tek birincil işlem + kâr/hakediş) birleştirir.
  */
-import { belgeGecerli, finansGunu, finansPara, gonderiPaketlemesi, hakEdis, hbIsaretli, hbKomisyonBul, maliyetBul, paketlemeBul, posBrutKesinti, posKomisyonOraniBul, posMaliyeti, type Belge, type FaturaKaydi, type Finans } from './finans';
+import { belgeGecerli, finansGunu, finansPara, gonderiPaketlemesi, hakEdis, hbIsaretli, hbKomisyonBul, maliyetBul, paketlemeBul, posBrutKesinti, posKomisyonOraniBul, posMaliyeti, type Belge, type FaturaKaydi, type Finans, tyEkstreBul } from './finans';
 import { faturaAdaylari, kdvBulucu, type FaturaAdayi, type FaturaKanali } from './faturaMerkezi';
 import { hbGrubu, odendi as hbOdendi } from './hepsiburadaFinans';
 import { HIZMET_KDV, KARGO_TABLO_TARIHI, kargoKodu } from './hepsiburadaTarife';
@@ -653,6 +653,26 @@ function webKazancHam(
   };
 }
 
+/**
+ * Aynı kanal + sipariş numaralı paketler (bölünmüş sipariş). Liste başına bir kez dizinlenir: her siparişte bütün listeyi taramak
+ * 10.000 siparişte O(n²) idi (QA-04 hız testi). Liste uzunluğu değişirse dizin yeniden kurulur; sıra listedeki sırayla aynıdır.
+ */
+const kardesDizini = new WeakMap<readonly PazaryeriSiparisi[], { boy: number; harita: Map<string, PazaryeriSiparisi[]> }>();
+function ayniSiparisPaketleri(liste: readonly PazaryeriSiparisi[], kanal: string, siparisNo: string): PazaryeriSiparisi[] {
+  let d = kardesDizini.get(liste);
+  if (!d || d.boy !== liste.length) {
+    const harita = new Map<string, PazaryeriSiparisi[]>();
+    for (const x of liste) {
+      const k = x.kanal + ':' + x.siparisNo;
+      const l = harita.get(k);
+      if (l) l.push(x); else harita.set(k, [x]);
+    }
+    d = { boy: liste.length, harita };
+    kardesDizini.set(liste, d);
+  }
+  return d.harita.get(kanal + ':' + siparisNo) ?? [];
+}
+
 function pazaryeriKazancHam(
   s: PazaryeriSiparisi,
   magaza: Magaza,
@@ -727,7 +747,7 @@ function pazaryeriKazancHam(
   // Aynı siparisNo birden fazla pakete bölündüyse (ör. Trendyol çoklu paket), sipariş geneli ekstre paketlere kuruşu kuruşuna dağıtılır (çift sayılmaz)
   const kardesPaketler = (() => {
     if (!tumPazaryeriSiparisleri) return undefined;
-    const grup = tumPazaryeriSiparisleri.filter((x) => x.kanal === s.kanal && x.siparisNo === s.siparisNo && !x.stokDisi && satisMi(x));
+    const grup = ayniSiparisPaketleri(tumPazaryeriSiparisleri, s.kanal, s.siparisNo).filter((x) => x.kanal === s.kanal && x.siparisNo === s.siparisNo && !x.stokDisi && satisMi(x));
     if (grup.length <= 1) return undefined;
     const idx = grup.findIndex((x) => x.id === s.id);
     if (idx < 0) return undefined;
@@ -769,7 +789,7 @@ function pazaryeriKazancHam(
       ? satisKdvHaric - (Math.round((tyTahminiKomisyonDahil * 100) / (100 + HIZMET_KDV)) + tahminiKargoNet) - urunMaliyeti
       : undefined;
 
-    const ekstre = finans.trendyol.find((x) => x.id === 'TY-' + s.siparisNo);
+    const ekstre = tyEkstreBul(finans, s.siparisNo);
     if (ekstre) {
       const komisyon = paketPayi(ekstre.komisyon);
       const ekstreKargo = paketPayi(ekstre.kargo);

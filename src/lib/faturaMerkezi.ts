@@ -239,7 +239,13 @@ function adresFarkliHesapla(a: HamAday): boolean {
   return a.adresFarkli;
 }
 
-const gun = (iso?: string) => (iso ? new Date(Date.parse(iso)).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }) : undefined);
+// Biçimleyici bir kez kurulur (her çağrıda toLocaleDateString yeni Intl nesnesi kurar; 20.000 siparişte saniyeler sürüyordu)
+const trGunBicim = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul' });
+const gun = (iso?: string) => {
+  if (!iso) return undefined;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? trGunBicim.format(t) : 'Invalid Date';
+};
 const WEB_ADRESLERI: Record<FaturaKanali, string> = { web: 'alluluhome.com', trendyol: 'www.trendyol.com', hepsiburada: 'www.hepsiburada.com' };
 
 /** İnternet satışı bilgileri: siparişin gerçek verisinden; taşıyıcı tablodan; eksikse boş kalır (uydurulmaz) */

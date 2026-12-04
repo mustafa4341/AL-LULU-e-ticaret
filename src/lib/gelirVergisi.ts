@@ -5,6 +5,7 @@
  */
 import type { Finans } from './finans';
 import { faaliyetOzeti, type DefterSatiri } from './satisDefteri';
+import { tyBilinenDefterden, tySiparisDisiKesinti } from './onMuhasebe';
 
 type Dilim = { ustSinir: number; oranBp: number };
 /** 2026: Gelir Vergisi Genel Tebliği Seri No 332, Resmî Gazete 31.12.2025 (5. mükerrer) — ücret dışı gelirler */
@@ -52,10 +53,11 @@ export type GelirVergisiTahmini = {
 };
 
 /** Yıl içi kümülatif tahmin; dönem vergisi artan oranlar yüzünden ay ay farklı çıkar. */
-export function gelirVergisiTahmini(f: Pick<Finans, 'giderler'>, defter: DefterSatiri[], bas: string, son: string): GelirVergisiTahmini {
+export function gelirVergisiTahmini(f: Pick<Finans, 'giderler' | 'trendyol' | 'tyKargoFaturalari'>, defter: DefterSatiri[], bas: string, son: string): GelirVergisiTahmini {
   const yil = son.slice(0, 4);
   const yilBasi = yil + '-01-01';
-  const ozet = (b: string, s: string) => faaliyetOzeti(defter.filter((r) => r.gun >= b && r.gun <= s), f.giderler, b, s);
+  const bilinen = tyBilinenDefterden(defter);
+  const ozet = (b: string, s: string) => faaliyetOzeti(defter.filter((r) => r.gun >= b && r.gun <= s), f.giderler, b, s, tySiparisDisiKesinti(f, b, s, bilinen));
   const yilOzeti = ozet(yilBasi, son);
   const onceGun = new Date(Date.parse((bas > yilBasi ? bas : yilBasi) + 'T00:00:00Z') - 86_400_000).toISOString().slice(0, 10);
   const onceKazanc = onceGun < yilBasi ? 0 : ozet(yilBasi, onceGun).faaliyetKari;

@@ -9,6 +9,7 @@ import { A4, donemOzetiSvg, type OzetSatiri } from '../../../lib/belgeSablon';
 import { logoDataUri, svgdenPdf } from '../../../lib/finansPdf';
 import { TRENDYOL_BASLIK } from '../../../lib/trendyolDosya';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
+import { tyBilinenSiparisler, tySiparisDisiKesinti } from '../../../lib/onMuhasebe';
 import { DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, faaliyetOzeti, karGosterilebilir, satisDefteri } from '../../../lib/satisDefteri';
 
 const gun = (s: string) => s.split('-').reverse().join('.');
@@ -33,7 +34,8 @@ export const GET: APIRoute = async ({ url }) => {
   // Tek hesap kaynağı: panel, Excel ve PDF aynı satış defterinden beslenir
   const defter = satisDefteri({ webSiparisleri: siparisler, pazaryeriSiparisleri: pazaryeri, magaza, finans: f, envanter, bas, son, kanal: kanalSec });
   // Genel giderler kanala dağıtılmaz: kanal dosyasında faaliyet kârı hesaplanmaz
-  const kar = faaliyetOzeti(defter, kanalSec ? [] : f.giderler, bas, son);
+  const tyBilinen = tyBilinenSiparisler(pazaryeri);
+  const kar = faaliyetOzeti(defter, kanalSec ? [] : f.giderler, bas, son, kanalSec ? 0 : tySiparisDisiKesinti(f, bas, son, tyBilinen));
   const ad = bas + '_' + son + (kanalSec ? '_' + kanalSec : '');
   if (tur === 'pdf') {
     const karVar = karGosterilebilir(kar);
@@ -74,7 +76,7 @@ export const GET: APIRoute = async ({ url }) => {
       tablo: ayTablosu.length > 1 ? {
         baslik: 'Aylara göre (' + (kanalSec ? DEFTER_KANAL_ADLARI[kanalSec] : '3 kanal') + ', KDV hariç)', kolonlar: ['Ay', 'Satış (KDV dahil)', 'KDV hariç gelir', 'Ürün satış kârı', 'Diğer giderler', 'Faaliyet kârı'],
         satirlar: ayTablosu.map((a) => {
-          const x = faaliyetOzeti(defter.filter((d) => d.gun >= a.bas && d.gun <= a.son), kanalSec ? [] : f.giderler, a.bas, a.son);
+          const x = faaliyetOzeti(defter.filter((d) => d.gun >= a.bas && d.gun <= a.son), kanalSec ? [] : f.giderler, a.bas, a.son, kanalSec ? 0 : tySiparisDisiKesinti(f, a.bas, a.son, tyBilinen));
           const ayKariVar = karGosterilebilir(x);
           return [a.ad, finansPara(x.musteriOdedigi), finansPara(x.kdvHaricGelir), ayKariVar ? finansPara(x.netKar) : '—',
             kanalSec ? '—' : finansPara(x.faaliyetGideri), kanalSec || !ayKariVar ? '—' : finansPara(x.faaliyetKari)];
@@ -94,7 +96,7 @@ export const GET: APIRoute = async ({ url }) => {
     // Vergi payı yıl başından kümülatif hesaplanır; kanal dosyasında ve yıl değişen aralıkta gösterilmez
     const vergi = kanalSec || bas.slice(0, 4) !== son.slice(0, 4) ? undefined
       : gelirVergisiTahmini(f, satisDefteri({ webSiparisleri: siparisler, pazaryeriSiparisleri: pazaryeri, magaza, finans: f, envanter, bas: son.slice(0, 4) + '-01-01', son }), bas, son);
-    return dosyaYaniti(xlsxOlustur(urunNetKarTablolari(f, defter, bas, son, magaza, kanalSec, vergi)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'urun-net-kar-' + ad + '.xlsx');
+    return dosyaYaniti(xlsxOlustur(urunNetKarTablolari(f, defter, bas, son, magaza, kanalSec, vergi, tyBilinen)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'urun-net-kar-' + ad + '.xlsx');
   }
   const tablolar = muhasebeTablolari(f, siparisler, bas, son, pazaryeri, defter, magaza, kanalSec);
   if (tur === 'excel') return dosyaYaniti(xlsxOlustur(tablolar), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'muhasebe-' + ad + '.xlsx');

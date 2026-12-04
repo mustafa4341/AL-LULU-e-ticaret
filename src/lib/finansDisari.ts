@@ -10,7 +10,7 @@ import { iadeEdildi } from './siparisAkisi';
 import { odemeEtiketi } from './yonetimRapor';
 import { TRENDYOL_BASLIK } from './trendyolDosya';
 import { DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, FAALIYET_GIDERLERI, defterToplami, faaliyetOzeti, karGosterilebilir, paylastir, urunKarliligi, type DefterKanali, type DefterSatiri } from './satisDefteri';
-import { CETELE_TUR_ADLARI, cariHesaplar, ceteleHareketleri, kdvTablosu, tyBilinenSiparisler } from './onMuhasebe';
+import { CETELE_TUR_ADLARI, cariHesaplar, ceteleHareketleri, kdvTablosu, tyBilinenDefterden, tyBilinenSiparisler, tySiparisDisiKesinti } from './onMuhasebe';
 import { TAHSILAT_KANALLARI } from './finans';
 import type { Magaza } from './sema';
 
@@ -255,7 +255,7 @@ export const muhasebeTablolari = (
   const durum = (s: Siparis) => iadeEdildi(s) ? 'İade tamamlandı' : SIPARIS_DURUM_ADLARI[s.durum];
   const odemeTarihi = (s: Siparis) => s.gecmis.find((e) => e.durum === 'odendi')?.tarih;
   const aylik = aylar(bas, son).map((a) => {
-    const x = faaliyetOzeti(defter.filter((r) => r.gun >= a.bas && r.gun <= a.son), kanal ? [] : f.giderler, a.bas, a.son);
+    const x = faaliyetOzeti(defter.filter((r) => r.gun >= a.bas && r.gun <= a.son), kanal ? [] : f.giderler, a.bas, a.son, kanal ? 0 : tySiparisDisiKesinti(f, a.bas, a.son, tyBilinenSiparisler(pazaryeri)));
     const karVar = karGosterilebilir(x);
     // Döküm satırda tutsun (denetim F-04): KDV hariç gelir − eksik bilgili satışlar − maliyet − kesinti = ürün satış kârı
     return [a.ad, a.bas, a.son, x.siparis, x.adet, tl(x.musteriOdedigi), tl(x.kdvHaricGelir), tl(x.eksikGelir), tl(x.karliMaliyet), tl(x.karliKesinti), karVar ? tl(x.netKar) : '', yuzde(x.marj),
@@ -340,8 +340,10 @@ export const muhasebeTablolari = (
 export function urunNetKarTablolari(
   f: Finans, defter: DefterSatiri[], bas: string, son: string, magaza: Pick<Magaza, 'urunler'>, kanal?: DefterKanali,
   vergi?: { donemVergisi?: number },
+  /** Sistemdeki Trendyol sipariş numaraları (toplu kargo faturasının dağıtılamayan kısmı için); yoksa defterden */
+  tyBilinen: ReadonlySet<string> = tyBilinenDefterden(defter),
 ): { ad: string; satirlar: Satirlar }[] {
-  const ozet = faaliyetOzeti(defter, kanal ? [] : f.giderler, bas, son);
+  const ozet = faaliyetOzeti(defter, kanal ? [] : f.giderler, bas, son, kanal ? 0 : tySiparisDisiKesinti(f, bas, son, tyBilinen));
   const gruplar = new Map<string, DefterSatiri[]>();
   for (const x of defter) { const k = x.urunId ?? 'ad:' + x.urunAdi; gruplar.set(k, [...(gruplar.get(k) ?? []), x]); }
   const katalog = new Map(magaza.urunler.map((u) => [u.id, u]));

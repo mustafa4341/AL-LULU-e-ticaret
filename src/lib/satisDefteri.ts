@@ -12,7 +12,7 @@
  *  • Tutarlar kuruş (tam sayı). Sipariş toplamları satırlara kalan-kuruş yöntemiyle dağıtılır; satırların toplamı siparişe eşittir.
  */
 import { paylastir } from './paylastir';
-import { finansGunu, gonderiPaketlemesi, hbKayitGunu, maliyetBul, paketlemeBul, posMaliyeti, type Finans, type MaliyetSonucu, type TrendyolSatiri } from './finans';
+import { finansGunu, gonderiPaketlemesi, hbKayitGunu, hbKayitlariBul, maliyetBul, paketlemeBul, posMaliyeti, type Finans, type MaliyetSonucu, type TrendyolSatiri, tyEkstreBul } from './finans';
 import { kdvBulucu } from './faturaMerkezi';
 import { hbGrubu } from './hepsiburadaFinans';
 import { kargoTahmini, tyHizmetBedeli, tyKargoKalemi } from './kargoTarife';
@@ -661,8 +661,8 @@ export function satisDefteri(g: DefterGirdisi): DefterSatiri[] {
 
     // Teslim edilmiş (ekstrede satışı oluşmuş) sipariş iade edildiyse satış kendi gününde kalır, iade gününde ters kaydı
     // yazılır (QA-01 P1-02). Teslimden önceki iptalde satış oluşmadığı için ters kayıt da yoktur.
-    const tyE = s.kanal === 'trendyol' ? f.trendyol.find((x) => x.id === 'TY-' + s.siparisNo) : undefined;
-    const hbKayitlari = s.kanal === 'hepsiburada' ? f.hepsiburada.filter((x) => x.siparisNo === s.siparisNo && hbGrubu(x.tur) !== 'aktarim') : [];
+    const tyE = s.kanal === 'trendyol' ? tyEkstreBul(f, s.siparisNo) : undefined;
+    const hbKayitlari = s.kanal === 'hepsiburada' ? hbKayitlariBul(f, s.siparisNo).filter((x) => hbGrubu(x.tur) !== 'aktarim') : [];
     const satisOldu = (tyE?.brut ?? 0) > 0 || hbKayitlari.some((x) => hbGrubu(x.tur) === 'satis') || s.gecmis.some((x) => x.durum === 'teslim-edildi');
     const hbIadeGunu = hbKayitlari.filter((x) => hbGrubu(x.tur) === 'iade').map(hbKayitGunu).filter(Boolean).sort().at(-1);
     const iadeZamani = iadeAni(s, tyE, hbIadeGunu);
@@ -1046,11 +1046,18 @@ export const FAALIYET_GIDERLERI = ['reklam', 'iade', 'diger'] as const;
 /** Satış satırı var ve hiçbirinin kârı hesaplanamıyorsa toplam, sıfır kâr olarak gösterilmez. */
 export const karGosterilebilir = (ozet: Pick<DefterToplami, 'karliSatir' | 'eksikSatir'>) => ozet.eksikSatir === 0 || ozet.karliSatir > 0;
 
-export function faaliyetOzeti(satirlar: DefterSatiri[], giderler: Finans['giderler'], bas: string, son: string) {
+/**
+ * `siparisDisiKesinti`: Trendyol'un siparişe bağlı olmayan kesintileri (TY-K: reklam, ceza…; KDV hariç, kuruş). Muhasebe kararı
+ * 04.12.2026 (denetim F-05): Günlük çetele'de olduğu gibi faaliyet kârından düşülür. Hesap: onMuhasebe.tySiparisDisiKesinti.
+ * Genel giderler gibi kanala dağıtılmaz; kanal seçiliyken çağıranlar 0 verir.
+ */
+export function faaliyetOzeti(satirlar: DefterSatiri[], giderler: Finans['giderler'], bas: string, son: string, siparisDisiKesinti = 0) {
   const toplam = defterToplami(satirlar);
   const donemGider = giderler.filter((x) => x.tarih >= bas && x.tarih <= son);
   // Gider belgesinde indirilebilir KDV girildiyse KDV hariç tutar; KDV girilmediyse tutarın tamamı (KDV kendiliğinden ayrıştırılmaz)
   const faaliyetGideri = donemGider.filter((x) => (FAALIYET_GIDERLERI as readonly string[]).includes(x.kategori)).reduce((t, x) => t + x.tutar - (x.kdv ?? 0), 0);
   const haricGider = donemGider.filter((x) => !(FAALIYET_GIDERLERI as readonly string[]).includes(x.kategori)).reduce((t, x) => t + x.tutar, 0);
-  return { ...toplam, faaliyetGideri, haricGider, faaliyetKari: toplam.netKar - faaliyetGideri };
+  const elleGider = faaliyetGideri;
+  const toplamGider = elleGider + siparisDisiKesinti;
+  return { ...toplam, faaliyetGideri: toplamGider, elleGider, haricGider, siparisDisiKesinti, faaliyetKari: toplam.netKar - toplamGider };
 }

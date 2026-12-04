@@ -5,6 +5,7 @@
 import { magazaOku, siparisleriOku } from './depo';
 import { finansGunu, type Finans, type Gider } from './finans';
 import { finansOku } from './finansDepo';
+import { tyBilinenDefterden, tySiparisDisiKesinti } from './onMuhasebe';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { FAALIYET_GIDERLERI, faaliyetOzeti, satisDefteri, type DefterKanali, type DefterSatiri } from './satisDefteri';
 
@@ -30,14 +31,14 @@ export const panelDefteri = (v: FinansPanelVerisi, son = v.bugun): DefterSatiri[
   satisDefteri({ webSiparisleri: v.web, pazaryeriSiparisleri: v.py, magaza: v.magaza, finans: v.finans, envanter: v.envanter, son });
 
 /** Dönem kârı ve kırılımı (Finans özeti, Muhasebe raporları) — İş Merkezi, Satış ve kârlılık ve Excel ile aynı hesap */
-export function donemKari(finans: Pick<Finans, 'giderler'>, satirlar: DefterSatiri[], b: string, s: string): KarDokumuVerisi {
+export function donemKari(finans: Pick<Finans, 'giderler' | 'trendyol' | 'tyKargoFaturalari'>, satirlar: DefterSatiri[], b: string, s: string): KarDokumuVerisi {
   const icinde = satirlar.filter((x) => x.gun >= b && x.gun <= s);
   const kanallar: KarDokumuVerisi['kanallar'] = {};
   for (const x of icinde) kanallar[x.kanal] = (kanallar[x.kanal] ?? 0) + x.musteriOdedigi;
   const giderKategori = FAALIYET_GIDERLERI
     .map((k): [Gider['kategori'], number] => [k, finans.giderler.filter((g) => g.kategori === k && g.tarih >= b && g.tarih <= s).reduce((t, g) => t + g.tutar - (g.kdv ?? 0), 0)])
     .filter(([, n]) => n !== 0);
-  return { ...faaliyetOzeti(icinde, finans.giderler, b, s), kanallar, giderKategori };
+  return { ...faaliyetOzeti(icinde, finans.giderler, b, s, tySiparisDisiKesinti(finans, b, s, tyBilinenDefterden(satirlar))), kanallar, giderKategori };
 }
 
 /** ?ay=2026-11 seçimi: gelecek ay ve geçersiz değer bu aya düşer */

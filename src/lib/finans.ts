@@ -647,6 +647,38 @@ export const trendyolSema = trendyol;
 
 const trGun = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' });
 export const finansGunu = (d: number | Date = Date.now()) => trGun.format(d);
+
+/**
+ * Sipariş numarasıyla Trendyol ekstre satırı ('TY-<sipariş no>') ve Hepsiburada finans kayıtları. Liste başına bir kez dizinlenir:
+ * satış defteri ve sipariş merkezi her sipariş için tüm ekstreyi taradığında 10.000 kayıtta O(n²) oluyordu (QA-04 hız testi).
+ * Liste uzunluğu değişirse dizin yeniden kurulur; aynı kimlikte birden çok satır varsa ilk satır döner (Array.find ile aynı).
+ */
+const tyDizin = new WeakMap<readonly TrendyolSatiri[], { boy: number; harita: Map<string, TrendyolSatiri> }>();
+export function tyEkstreBul(f: Pick<Finans, 'trendyol'>, siparisNo: string): TrendyolSatiri | undefined {
+  let d = tyDizin.get(f.trendyol);
+  if (!d || d.boy !== f.trendyol.length) {
+    const harita = new Map<string, TrendyolSatiri>();
+    for (const x of f.trendyol) if (!harita.has(x.id)) harita.set(x.id, x);
+    d = { boy: f.trendyol.length, harita };
+    tyDizin.set(f.trendyol, d);
+  }
+  return d.harita.get('TY-' + siparisNo);
+}
+const hbDizin = new WeakMap<readonly Finans['hepsiburada'][number][], { boy: number; harita: Map<string, Finans['hepsiburada'][number][]> }>();
+export function hbKayitlariBul(f: Pick<Finans, 'hepsiburada'>, siparisNo: string): Finans['hepsiburada'][number][] {
+  let d = hbDizin.get(f.hepsiburada);
+  if (!d || d.boy !== f.hepsiburada.length) {
+    const harita = new Map<string, Finans['hepsiburada'][number][]>();
+    for (const x of f.hepsiburada) {
+      if (x.siparisNo === undefined) continue;
+      const l = harita.get(x.siparisNo);
+      if (l) l.push(x); else harita.set(x.siparisNo, [x]);
+    }
+    d = { boy: f.hepsiburada.length, harita };
+    hbDizin.set(f.hepsiburada, d);
+  }
+  return d.harita.get(siparisNo) ?? [];
+}
 export function gecerliGun(s: string) {
   return ISO_GUN.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 }

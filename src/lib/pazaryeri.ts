@@ -997,23 +997,65 @@ export function hepsiburadaSatirlari(satirlar: Ham[]): GelenSiparis[] {
 
 /* ---------------- Ürün eşleştirme ---------------- */
 
-export function urunEsle(k: Pick<GelenKalem, 'barkod' | 'stokKodu'>, m: Pick<Magaza, 'urunler'>, a: EnvanterAyarlari, kanal?: Kanal): Urun | undefined {
+/**
+ * urunEsle için bir kez kurulan dizin: ürün kimliği, GTIN / stok kodu → ürünler ve kanal ilan kodu → ürün kimlikleri.
+ * Aktarımda her kalem için bütün ürünleri (ve her birinin barkodunu yeniden) taramamak için (QA-04 hız testi:
+ * 10.000 ürünle 5.000 siparişlik aktarım 189 sn sürüyordu). Eşleştirme kuralları aynıdır.
+ */
+export type UrunDizini = { id: Map<string, Urun>; kodla: (kd: string) => Urun[]; ilan: Map<Kanal, Map<string, string[]>> };
+export function urunDizini(m: Pick<Magaza, 'urunler'>, a: EnvanterAyarlari): UrunDizini {
+  const id = new Map<string, Urun>();
+  for (const u of m.urunler) if (!id.has(u.id)) id.set(u.id, u);
+  // GTIN / stok kodu dizini yalnız kanal eşleşmesi bulunamayınca (ilk ihtiyaçta) kurulur: eski davranıştaki gibi barkod yalnız gerekince okunur
+  let kod: Map<string, Urun[]> | undefined;
+  const kodla = (kd: string): Urun[] => {
+    if (!kod) {
+      const harita = new Map<string, Urun[]>();
+      const kodEkle = (k: string | undefined, u: Urun) => {
+        if (!k) return;
+        const l = harita.get(k);
+        if (!l) harita.set(k, [u]); else if (!l.includes(u)) l.push(u);
+      };
+      for (const u of m.urunler) {
+        kodEkle(urunGtin(u), u);
+        if (u.sku) kodEkle(kodNormal(u.sku), u);
+      }
+      kod = harita;
+    }
+    return kod.get(kd) ?? [];
+  };
+  const ilan = new Map<Kanal, Map<string, string[]>>();
+  for (const kanal of Object.keys(a.kanallar) as Kanal[]) {
+    const harita = new Map<string, string[]>();
+    for (const [urunId, v] of Object.entries(a.kanallar[kanal].urunler)) {
+      for (const k of new Set([v.kod, ...(v.ekIlanlar ?? []).map((e) => e.kod)])) {
+        if (!k) continue;
+        const l = harita.get(k);
+        if (!l) harita.set(k, [urunId]); else l.push(urunId);
+      }
+    }
+    ilan.set(kanal, harita);
+  }
+  return { id, kodla, ilan };
+}
+
+export function urunEsle(
+  k: Pick<GelenKalem, 'barkod' | 'stokKodu'>, m: Pick<Magaza, 'urunler'>, a: EnvanterAyarlari, kanal?: Kanal, dizin: UrunDizini = urunDizini(m, a),
+): Urun | undefined {
   // Set ilanının kodu tekil ürüne eşlenmez
   if (kanal && [k.barkod, k.stokKodu].some((x) => x && setKoduMu(a.kanallar[kanal], x))) return undefined;
   const listeKodu = kanal === 'trendyol' ? k.barkod : k.stokKodu;
   if (kanal && listeKodu) {
-    const kayitlar = Object.entries(a.kanallar[kanal].urunler).filter(([, v]) => v.kod === listeKodu || v.ekIlanlar?.some((e) => e.kod === listeKodu));
-    if (kayitlar.length) return kayitlar.length === 1 ? m.urunler.find((u) => u.id === kayitlar[0]![0]) : undefined;
+    const kayitlar = dizin.ilan.get(kanal)?.get(listeKodu) ?? [];
+    if (kayitlar.length) return kayitlar.length === 1 ? dizin.id.get(kayitlar[0]!) : undefined;
   }
   const kodlar = [k.barkod, k.stokKodu].filter(Boolean).map(kodNormal).filter(Boolean);
   const eslesenler = new Set<Urun>();
   for (const kd of kodlar) {
     const id = Object.hasOwn(a.eslesmeler, kd) ? a.eslesmeler[kd] : undefined;
-    const u = id ? m.urunler.find((x) => x.id === id) : undefined;
+    const u = id ? dizin.id.get(id) : undefined;
     if (u) eslesenler.add(u);
-    else for (const aday of m.urunler) {
-      if (urunGtin(aday) === kd || (aday.sku && kodNormal(aday.sku) === kd)) eslesenler.add(aday);
-    }
+    else for (const aday of dizin.kodla(kd)) eslesenler.add(aday);
   }
   return eslesenler.size === 1 ? [...eslesenler][0] : undefined;
 }
@@ -1130,6 +1172,7 @@ export function birlestir(
   kaynakBilgisi: { ortam?: 'canli' | 'test'; hesap?: string } = {},
 ): Birlesim {
   const stok = new Map(magaza.urunler.map((u) => [u.id, u.stok]));
+  const dizin = urunDizini(magaza, ayar);
   const ozet: BirlesimOzeti = { yeni: 0, guncellenen: 0, degismeyen: 0, stokDisi: 0, stok: new Map(), eslesmeyen: new Map(), fazlaSatis: [], durumDegisen: [], yeniIdler: [] };
   const kayitlar: PazaryeriSiparisi[] = [];
   const sonGelenler = new Map<string, GelenSiparis>();
@@ -1232,7 +1275,7 @@ export function birlestir(
       const donusKontrolu = GERI_EKLE.has(k.durum) && e && kargoyaCikti(e) ? true : undefined;
       const degisti = e && (e.barkod && k.barkod && e.barkod !== k.barkod || e.stokKodu && k.stokKodu && e.stokKodu !== k.stokKodu);
       if (degisti && e.dusulen > 0) throw new Error(`${g.siparisNo} numaralı siparişin ürün kodu değişti. Kanal kaydını kontrol edin.`);
-      const eslesenUrunId = (!degisti ? e?.urunId : undefined) ?? k.setParca?.urunId ?? urunEsle(k, magaza, ayar, g.kanal)?.id;
+      const eslesenUrunId = (!degisti ? e?.urunId : undefined) ?? k.setParca?.urunId ?? urunEsle(k, magaza, ayar, g.kanal, dizin)?.id;
       const kanalIlan = eslesenUrunId ? ayar.kanallar[g.kanal].ilanlar[eslesenUrunId] : undefined;
       // Satış anı komisyonu (QA-01 P0-02): kanalın kalemde bildirdiği oran her zaman önce gelir; o yoksa yalnız
       // sipariş ilk 72 saatte aktarılıyorsa ürünün o anki kanal oranı sabitlenir. Sabitlenen oran sonradan değişmez.

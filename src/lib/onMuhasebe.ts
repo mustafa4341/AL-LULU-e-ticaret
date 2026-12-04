@@ -299,6 +299,23 @@ export function tyTopluKesintiKarPayi(
   return x.komisyon + x.diger + dagitilamayan;
 }
 
+/**
+ * Dönemdeki Trendyol sipariş dışı kesintilerinin (TY-K) kâra yazılan kısmı, KDV HARİÇ kuruş — Günlük çetele'deki "Trendyol sipariş dışı
+ * kesinti" satırlarının toplamıyla aynı (denetim F-05, muhasebe kararı 04.12.2026: faaliyet kârından düşülür).
+ */
+export function tySiparisDisiKesinti(f: Pick<Finans, 'trendyol' | 'tyKargoFaturalari'>, bas: string, son: string, tyBilinen: ReadonlySet<string>): number {
+  let t = 0;
+  for (const x of f.trendyol) {
+    if (!x.id.startsWith('TY-K-') || x.tarih < bas || x.tarih > son) continue;
+    const dahil = tyTopluKesintiKarPayi(f, x, tyBilinen, tyBilinen);
+    if (dahil) t += Math.round(dahil / 1.2);
+  }
+  return t;
+}
+/** Satış defterindeki Trendyol sipariş numaraları (pazaryeri listesi elde yokken; defter tüm dönemi kapsamalı) */
+export const tyBilinenDefterden = (defter: readonly Pick<DefterSatiri, 'kanal' | 'siparisNo'>[]) =>
+  new Set(defter.filter((r) => r.kanal === 'trendyol').map((r) => r.siparisNo));
+
 /** Sistemdeki (test olmayan) Trendyol siparişlerinin numaraları: toplu kargo faturasının siparişlere dağıtılan kalemleri bunlardır */
 export const tyBilinenSiparisler = (py: { kanal: string; siparisNo: string; stokDisi?: boolean; ortam?: string }[]) =>
   new Set(py.filter((x) => x.kanal === 'trendyol' && !x.stokDisi && x.ortam !== 'test').map((x) => x.siparisNo));

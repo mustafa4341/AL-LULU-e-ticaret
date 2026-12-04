@@ -41,7 +41,9 @@ export function setKalemleriniAc(
   gelen: readonly GelenKalem[], eski: Pick<PazaryeriSiparisi, 'kalemler'> | undefined, kanal: Kanal, m: Katalog, a: EnvanterAyarlari,
 ): { kalemler: GelenKalem[]; kapanan: Set<string> } {
   const kapanan = new Set<string>();
-  const urunler = new Map(m.urunler.map((u) => [u.id, u]));
+  // Ürün haritası yalnız bir set ilanı açılırken gerekir; her siparişte kurmak 10.000 üründe aktarımı O(sipariş × ürün) yapıyordu (QA-04 hız testi)
+  let urunHaritasi: Map<string, Katalog['urunler'][number]> | undefined;
+  const urunBul = (id: string) => (urunHaritasi ??= new Map(m.urunler.map((u) => [u.id, u]))).get(id);
   const kalemler = gelen.flatMap((k): GelenKalem[] => {
     if (!k.satirId) return [k];
     const kayitli = (eski?.kalemler ?? []).filter((e) => e.set?.satirId === k.satirId);
@@ -64,7 +66,7 @@ export function setKalemleriniAc(
       const adetler = new Map<string, number>();
       for (const p of tanim.kalemler) adetler.set(p.urunId, (adetler.get(p.urunId) ?? 0) + p.adet);
       parcalar = [...adetler].map(([urunId, adet]) => {
-        const u = urunler.get(urunId);
+        const u = urunBul(urunId);
         return {
           urunId, adet, agirlik: (u?.fiyat ?? 1) * adet, ad: `${tanim.ad} · ${u ? `${u.marka} ${u.kisaAd}` : urunId}`,
           ...(u && urunGtin(u) ? { barkod: urunGtin(u) } : {}), ...(u?.sku ? { stokKodu: u.sku } : {}),

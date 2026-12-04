@@ -8,7 +8,7 @@ import { YOL } from '../../../lib/panelNavigasyon';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, finansRaporSecimi } from '../../../lib/finans';
 import { finansOku } from '../../../lib/finansDepo';
-import { tyBilinenSiparisler, tyTopluKesintiKarPayi } from '../../../lib/onMuhasebe';
+import { tyBilinenSiparisler, tySiparisDisiKesinti, tyTopluKesintiKarPayi } from '../../../lib/onMuhasebe';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import {
   DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, faaliyetOzeti, karGosterilebilir, satisDefteri, urunKarliligi,
@@ -32,7 +32,8 @@ const [magaza, finans, web, py, envanter] = await Promise.all([
 ]);
 const defter = finans && aralikGecerli ? satisDefteri({ webSiparisleri: web, pazaryeriSiparisleri: py, magaza, finans, envanter, bas, son, kanal }) : [];
 // Genel giderler kanala dağıtılmaz (QA-01 P1-03): kanal seçiliyken faaliyet kârı hesaplanmaz, yalnız ürün satış kârı gösterilir
-const ozet = faaliyetOzeti(defter, kanal || !aralikGecerli ? [] : finans?.giderler ?? [], bas, son);
+const ozet = faaliyetOzeti(defter, kanal || !aralikGecerli ? [] : finans?.giderler ?? [], bas, son,
+  kanal || !aralikGecerli || !finans ? 0 : tySiparisDisiKesinti(finans, bas, son, tyBilinenSiparisler(py)));
 const urunler = urunKarliligi(defter);
 const karHesaplanabilir = !!finans && karGosterilebilir(ozet);
 const maliyetiEksikSatir = defter.filter((r) => r.tur === 'satis' && r.maliyetKaynagi === 'eksik').length;
@@ -102,7 +103,7 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
       {ozet.eksikSatir > maliyetiEksikSatir && <> Diğer satırlarda komisyon veya kargo kaydını satış defterinden inceleyin.</>}
     </p>
   )}
-  {tySiparisDisi > 0 && <p class="y-help">Bu dönemde siparişe dağıtılamayan Trendyol kesintileri (reklam, ceza, sistemde satışı olmayan gönderilerin kargosu): {finansPara(tySiparisDisi)} (KDV dahil). Bu tutar yukarıdaki ürün kârına katılmadı; <a class="y-link" href="/yonetim/finans/cetele">Günlük çetele</a>’de kesinti günü gider olarak görünür.</p>}
+  {tySiparisDisi > 0 && <p class="y-help">Bu dönemde siparişe dağıtılamayan Trendyol kesintileri (reklam, ceza, sistemde satışı olmayan gönderilerin kargosu): {finansPara(tySiparisDisi)} (KDV dahil). {kanal ? 'Kanal seçiliyken faaliyet kârı hesaplanmaz; tüm kanallar görünümünde' : 'KDV hariç tutarı'} “Giderler” satırında faaliyet kârından düşülür (Günlük çetele ile aynı). Trendyol reklam bedelini ayrıca “Giderler”e elle girmeyin.</p>}
   {ozet.stopaj > 0 && <p class="y-help">Bu dönemde pazaryerlerinin kestiği %1 stopaj: {finansPara(ozet.stopaj)}. Stopaj gider değildir, gelir vergisinden mahsup edilir; kâra değil yalnız bankaya geçen paraya etki eder.</p>}
 
   <nav class="y-sekmeler" aria-label="Görünüm" style="margin:6px 0 12px">

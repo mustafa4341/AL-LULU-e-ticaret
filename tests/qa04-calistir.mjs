@@ -47,6 +47,8 @@ const PAKETLER = [
   { ad: 'qa04-finans-ozellik', dosya: 'tests/qa04/finans-ozellik.mjs', gruplar: ['unit', 'finance'], qa: 'QA-04 §9.3' },
   { ad: 'qa04-pazaryeri-hata', dosya: 'tests/qa04/pazaryeri-hata.mjs', gruplar: ['marketplace'], qa: 'QA-04 §12' },
   { ad: 'qa04-web-kargo-esigi', dosya: 'tests/qa04/web-kargo-esigi.mjs', gruplar: ['unit'], qa: 'QA-04 §15' },
+  { ad: 'qa04-hiz-10bin', dosya: 'tests/qa04/hiz-10bin.mjs', gruplar: ['regression'], qa: 'QA-04 §24 hız', node: ['--max-old-space-size=4096'] },
+  { ad: 'qa04-f05-kesinti', dosya: 'tests/qa04/f05-kesinti.mjs', gruplar: ['unit', 'finance'], qa: 'Denetim F-05' },
   { ad: 'qa04-guvenlik', dosya: 'tests/qa04/guvenlik.mjs', gruplar: ['security'], qa: 'QA-04 §8.9/§22' },
   { ad: 'fatura-veritabani', dosya: 'tests/fatura-veritabani.mjs', gruplar: ['integration', 'invoice'], vt: true, qa: 'QA-04 fatura' },
   { ad: 'qa02-veritabani', dosya: 'tests/qa02-veritabani.mjs', gruplar: ['integration', 'stock'], vt: true, qa: 'QA-02' },
@@ -123,7 +125,7 @@ try {
   }
   for (const p of secili) {
     process.stdout.write(`▸ ${p.ad.padEnd(28)} `);
-    const r = await calistir(process.execPath, [p.dosya]);
+    const r = await calistir(process.execPath, [...(p.node ?? []), p.dosya]);
     const gecen = (r.cikti.match(/^\s*PASS\b/gm) ?? []).length;
     const kalan = (r.cikti.match(/^\s*FAIL\b/gm) ?? []).length;
     const atlandi = /ATLANDI/.test(r.cikti);
