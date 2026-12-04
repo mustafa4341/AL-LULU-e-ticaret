@@ -35,6 +35,7 @@ function portal(o = {}) {
     switch (p.get('cmd')) {
       case 'EARSIV_PORTAL_TASLAKLARI_GETIR': return yanit(belgeler);
       case 'EARSIV_PORTAL_FATURA_GETIR': return yanit(ayrintilar.get(jp.ettn) ?? {});
+      case 'EARSIV_PORTAL_FATURA_GOSTER': return yanit(o.gosterHtml ? o.gosterHtml(jp) : null);
       case 'EARSIV_PORTAL_FATURA_OLUSTUR': {
         if (o.olusturHata) return { text: async () => JSON.stringify({ error: '1', messages: [{ type: '4', text: o.olusturHata }] }) };
         if (o.agKoptu) throw new TypeError('Failed to fetch');
@@ -74,7 +75,7 @@ await test('Taslak oluşur: önce liste, sonra oluştur, sonra yeni ETTN tek anl
   assert.match(r.ettn, /^aaaaaaaa-/);
   assert.equal(r.belgeNo, 'GIB2026000000000');
   // QA-04: son adımda oluşan taslak portaldan geri okunur (EARSIV_PORTAL_FATURA_GETIR)
-  assert.deepEqual(p.istekler.map((x) => x.cmd), ['EARSIV_PORTAL_TASLAKLARI_GETIR', 'EARSIV_PORTAL_FATURA_OLUSTUR', 'EARSIV_PORTAL_TASLAKLARI_GETIR', 'EARSIV_PORTAL_FATURA_GETIR']);
+  assert.deepEqual(p.istekler.map((x) => x.cmd), ['EARSIV_PORTAL_TASLAKLARI_GETIR', 'EARSIV_PORTAL_FATURA_OLUSTUR', 'EARSIV_PORTAL_TASLAKLARI_GETIR', 'EARSIV_PORTAL_FATURA_GOSTER', 'EARSIV_PORTAL_FATURA_GETIR']);
   const olustur = p.istekler[1];
   assert.equal(olustur.pageName, 'RG_BASITFATURA');
   assert.equal(olustur.token, 'tkn');
@@ -186,6 +187,18 @@ await test('QA04-GIB-02 Portal tutarı/KDV/alıcıyı farklı kaydederse başar�
   const r = await G.aktar(pk, baglam(portal({ ayrintiBoz: (d) => ({ ...d, hesaplanankdv: '270.00' }) })));
   assert.equal(r.durum, 'belirsiz');
   assert.match(r.mesaj, /KDV 270\.00 ≠ 245\.45/);
+});
+
+await test('QA05-GIB-GOSTER Gerçek portal biçimi: FATURA_GOSTER HTML yanıtı (QR verisi, Sipariş No, satırlar) okunur ve doğrulanır', async () => {
+  const html = (no, tutar) => '<html><div id="qrvalue"> {"vkntckn":"1111111111", "avkntckn":"11111111111 ", "no":"GIB1",\n "hesaplanankdv(20)":"2383.17", "kdvmatrah(20)":"11915.83", "odenecek":"' + tutar + '"}</div>'
+    + '<td align="left"><span style="font-weight:bold; ">Sipariş No:</span></td><td align="left">' + no + '</td></tr>'
+    + '<tr class="lineTableTr"><td class="lineTableTd">&nbsp;1</td><td class="lineTableTd">&nbsp;Ürün</td></tr><tr class="lineTableTr"><td class="lineTableTd">&nbsp;</td></tr></html>';
+  const p = portal({ ayrintiYok: true, gosterHtml: () => html('11861062951', '14299') });
+  const r = await G.aktar(paket({ fatura: { ...paket().fatura, hesaplanankdv: 2383.17, matrah: 11915.83 } }), baglam(p));
+  assert.equal(r.durum, 'taslak', JSON.stringify(r.dogrulama));
+  for (const a of ['alıcı kimlik no', 'sipariş no', 'toplam', 'satır sayısı', 'KDV', 'matrah']) assert.ok(r.dogrulama.tutan.includes(a), a);
+  const yanlis = portal({ ayrintiYok: true, gosterHtml: () => html('11861062951', '142.99') });
+  assert.equal((await G.aktar(paket(), baglam(yanlis))).durum, 'belirsiz');
 });
 
 await test('QA04-GIB-03 Portal ayrıntısı okunamazsa (alan yok / DOM-API değişti / bağlantı koptu) başarı denmez', async () => {

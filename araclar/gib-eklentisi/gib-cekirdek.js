@@ -57,7 +57,32 @@
     });
     return Array.isArray(data) ? data : [];
   }
-  const ayrinti = (c, ettn) => gonder(c, 'EARSIV_PORTAL_FATURA_GETIR', 'RG_TASLAKLAR', { ettn });
+  /**
+   * Gerçek portal (04.12.2026'da görüldü): "Göster" düğmesi EARSIV_PORTAL_FATURA_GOSTER (sayfa RG_BASITTASLAKLAR, jp {ettn, onayDurumu})
+   * çağırır ve faturanın HTML'ini döner. Değerler HTML'deki QR verisinden (avkntckn, odenecek, hesaplanankdv(..), kdvmatrah(..)),
+   * "Sipariş No" hücresinden ve satır tablosundan okunur. Yanıt HTML değilse eski EARSIV_PORTAL_FATURA_GETIR denenir.
+   */
+  function gosterOku(html) {
+    const al = (re) => { const m = re.exec(html); return m ? m[1].replace(/&nbsp;/g, ' ').trim() : undefined; };
+    const qrHam = al(/id="qrvalue"[^>]*>([\s\S]*?)<\/div>/);
+    let qr = {};
+    if (qrHam) { try { qr = JSON.parse(qrHam); } catch (e) { qr = {}; } }
+    const topla = (on) => { let t; for (const [k, v] of Object.entries(qr)) if (k.startsWith(on)) t = (t || 0) + Number(v); return t; };
+    const satirlar = [...html.matchAll(/<td class="lineTableTd">&nbsp;(\d+)<\/td>/g)];
+    return {
+      vknTckn: qr.avkntckn != null ? String(qr.avkntckn).trim() : undefined,
+      siparisNumarasi: al(/Sipari\S* No:<\/span><\/td><td[^>]*>([^<]+)</),
+      odenecekTutar: qr.odenecek != null ? qr.odenecek : qr.vergidahil,
+      hesaplanankdv: topla('hesaplanankdv('), matrah: topla('kdvmatrah('),
+      malHizmetTable: satirlar.length ? satirlar.map(() => ({})) : undefined,
+    };
+  }
+  async function ayrinti(c, ettn) {
+    let g;
+    try { g = await gonder(c, 'EARSIV_PORTAL_FATURA_GOSTER', 'RG_BASITTASLAKLAR', { ettn, onayDurumu: 'Onaylanmadı' }); } catch (e) { g = undefined; }
+    if (typeof g === 'string' && /lineTable|qrvalue/.test(g)) return gosterOku(g);
+    return gonder(c, 'EARSIV_PORTAL_FATURA_GETIR', 'RG_TASLAKLAR', { ettn });
+  }
 
   const silinmis = (b) => /silin/i.test(String(b.onayDurumu || ''));
   const ayniAlici = (b, vkn) => String(b.aliciVknTckn || '') === String(vkn);
