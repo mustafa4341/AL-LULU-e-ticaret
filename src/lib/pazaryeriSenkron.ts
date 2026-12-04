@@ -156,6 +156,11 @@ async function stokSonuclandir(kanal: Kanal, bekleyen: BekleyenStok, sinyal: Abo
     sonuc = { bekliyor: false, basarili: new Set(bekleyen.kalemler.filter((k) => ilanlar.get(k.kod)?.stok === k.stok).map((k) => k.kod)) };
   }
   if (sonuc.bekliyor) return undefined;
+  const eksik = bekleyen.kalemler.length - sonuc.basarili.size;
+  // Kanalın satır hatası varsa (ör. HB "MismatchingSkusSpecified") sebep de yazılır: aynı hata her turda tekrarlanır,
+  // genel "doğrulanamadı" yazısı mağaza sahibine neyin düzeltileceğini söylemiyordu.
+  const kanalSebebi = sonuc.hatalar?.length ? ` ${KANALLAR[kanal]}: ${sonuc.hatalar.slice(0, 3).join(' · ')}` : '';
+  const eksikMesaji = `${eksik} ilan için stok güncellemesi doğrulanamadı; bir sonraki eşitlemede güncel adede göre yeniden gönderilecek.${kanalSebebi}`.slice(0, 900);
   await kanalAyariYaz(kanal, (a) => {
     if (a.bekleyenStok?.id !== bekleyen.id) throw new PazaryeriApiHatasi('Stok gönderim kaydı eşzamanlı değişti.');
     const tarih = new Date().toISOString();
@@ -176,13 +181,9 @@ async function stokSonuclandir(kanal: Kanal, bekleyen: BekleyenStok, sinyal: Abo
       }
     }
     delete a.bekleyenStok;
-    a.sonStokHata = sonuc.basarili.size < bekleyen.kalemler.length
-      ? `${bekleyen.kalemler.length - sonuc.basarili.size} ilan için stok güncellemesi doğrulanamadı; bir sonraki eşitlemede güncel adede göre yeniden gönderilecek.`
-      : undefined;
+    a.sonStokHata = sonuc.basarili.size < bekleyen.kalemler.length ? eksikMesaji : undefined;
   });
-  if (sonuc.basarili.size < bekleyen.kalemler.length) {
-    throw new PazaryeriApiHatasi(`${bekleyen.kalemler.length - sonuc.basarili.size} ilan için stok güncellemesi doğrulanamadı; bir sonraki eşitlemede güncel adede göre yeniden gönderilecek.`);
-  }
+  if (sonuc.basarili.size < bekleyen.kalemler.length) throw new PazaryeriApiHatasi(eksikMesaji);
   return sonuc.basarili.size;
 }
 

@@ -9,7 +9,7 @@
  */
 import { setKoduMu } from './setKalem';
 import { ilanKodlari, kodNormal } from './pazaryeri';
-import { PazaryeriApiHatasi, hbTumIlanlar, hepsiburadaCagir, type HbIlani } from './pazaryeriApi';
+import { PazaryeriApiHatasi, hbTumIlanlar, hbYazmaKodu, hepsiburadaCagir, type HbIlani } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
 import { magazaOku } from './depo';
 import { ekIlanEkle } from './ekIlan';
@@ -170,10 +170,10 @@ export async function hbTalepleriTakipEt(): Promise<{ yeni: HbTalep[]; bekleyen:
 /* ---------------- Çift ilan çözümü ---------------- */
 
 /** Verilen HB ilanlarının stoğunu 0 yapar (listing stock-uploads). */
-async function hbIlanStokSifirla(ilanlar: Pick<HbIlani, 'merchantSku' | 'hbSku'>[]) {
+async function hbIlanStokSifirla(ilanlar: Pick<HbIlani, 'merchantSku' | 'merchantSkuHam' | 'hbSku'>[]) {
   if (!ilanlar.length) return;
   await hepsiburadaCagir('listing', '/listings/merchantid/{M}/stock-uploads', 'Hepsiburada stok sıfırlama', AbortSignal.timeout(20_000),
-    { json: ilanlar.map((i) => ({ merchantSku: i.merchantSku, hepsiburadaSku: i.hbSku, availableStock: 0 })) });
+    { json: ilanlar.map((i) => ({ merchantSku: hbYazmaKodu(i, i.merchantSku), hepsiburadaSku: i.hbSku, availableStock: 0 })) });
 }
 
 /**

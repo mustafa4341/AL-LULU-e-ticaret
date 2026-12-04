@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import { KANALLAR, hepsiburadaSatirlari, tarihOku, trendyolPaketi, type GelenSiparis, type Kanal } from './pazaryeri';
+import { KANALLAR, hepsiburadaSatirlari, tarihOku, trendyolPaketi, trendyolPaketiHenuzYok, type GelenSiparis, type Kanal } from './pazaryeri';
 
 export const pazaryeriOrtam = (ad: string) =>
   (process.env[ad] ?? (import.meta.env as Record<string, string | undefined> | undefined)?.[ad])?.trim() || undefined;
@@ -233,6 +233,8 @@ async function trendyolSiparisleri(a: Baglanti, baslangic: number, bitis: number
   while (true) {
     const yanit = nesne(await istek(a, url, islem, sinyal));
     for (const ham of liste(yanit, islem, 'content')) {
+      // Paketi henüz oluşmamış sipariş (shipmentPackageId = 0): sipariş sayılmaz, gerçek paket sonraki çekimde gelir
+      if (trendyolPaketiHenuzYok(ham)) continue;
       const paket = trendyolPaketi(ham);
       if (!paket) throw new PazaryeriApiHatasi('Trendyol sipariş paketinde kimlik, tarih veya adet geçersiz.');
       // Akış sabit şekilde güncelden eskiye sıralıdır; aynı paket iki sayfada görünürse ilki geçerlidir.
@@ -376,7 +378,19 @@ export function kanalSiparisAl(kanal: Kanal, baslangic: number, bitis: number, s
 
 export type StokKalemi = { urunId: string; kod: string; stok: number };
 /** Kanaldaki ilanın anlık hali. fiyat = satış fiyatı, listeFiyati = üstü çizili fiyat (TL, KDV dahil). */
-export type KanalIlani = { stok: number; hbSku?: string; merchantSku?: string; fiyat?: number; listeFiyati?: number };
+/**
+ * `merchantSkuHam`: satıcı stok kodunun Hepsiburada'da kayıtlı HAM hali (kırpılmamış). Eşleştirme kırpılmış kodla yapılır,
+ * ama yazma isteklerinde (stok/fiyat) HB kodu birebir ister: sonunda boşluk olan bir kodu ("602-410-06-000/0 ") kırpıp
+ * göndermek "MismatchingSkusSpecified" ile reddedilir ve stok hiç güncellenmez (04.12.2026 canlıda görüldü).
+ */
+export type KanalIlani = { stok: number; hbSku?: string; merchantSku?: string; merchantSkuHam?: string; fiyat?: number; listeFiyati?: number };
+
+/** HB'ye yazarken kullanılacak satıcı stok kodu: HB'deki ham kod, yoksa kırpılmış kod, o da yoksa sitedeki kod. */
+export const hbYazmaKodu = (ilan: { merchantSku?: string; merchantSkuHam?: string } | undefined, yedek: string) =>
+  ilan?.merchantSkuHam ?? ilan?.merchantSku ?? yedek;
+
+/** HB yanıtındaki satıcı kodunun ham hali; kırpılmış haliyle aynıysa ayrıca saklanmaz. */
+const hamKod = (v: unknown) => (typeof v === 'string' && v.trim() && v !== v.trim() ? v : undefined);
 const tutar = (v: unknown) => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v.replace(',', '.')) : NaN;
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : undefined;
@@ -420,14 +434,22 @@ export async function kanalStokOku(kanal: Kanal, kodlar: string[], sinyal: Abort
     url.searchParams.set('merchantSkuList', parca.join(','));
     url.searchParams.set('limit', '50');
     url.searchParams.set('offset', '0');
-    const kayitlar = liste(await istek(a, url, islem, sinyal), islem, 'listings', 'items');
+    let kayitlar: Ham[] = [];
+    try {
+      kayitlar = liste(await istek(a, url, islem, sinyal), islem, 'listings', 'items');
+    } catch (e) {
+      // Filtredeki kodların hiçbiri bulunamazsa HB 404 (ListingNotFoundException) döndürür (04.12.2026 canlıda; ör. kod
+      // HB'de sonunda boşlukla kayıtlı). Bu hata bütün stok eşitlemesini durdurmamalı: kodlar tam ilan listesinden tamamlanır.
+      if (!(e instanceof PazaryeriApiHatasi && e.status === 404)) throw e;
+    }
     for (const kod of parca) {
       const kayit = kayitlar.filter((u) => metin(alan(u, 'merchantSku'))?.toLocaleUpperCase('en-US') === kod.toLocaleUpperCase('en-US'));
       if (kayit.length !== 1) continue;
       const stok = tamsayi(alan(kayit[0]!, 'availableStock'));
       const hbSku = metin(alan(kayit[0]!, 'hepsiburadaSku'));
       const merchantSku = metin(alan(kayit[0]!, 'merchantSku'));
-      if (stok !== undefined && hbSku) sonuc.set(kod, { stok, hbSku, merchantSku, fiyat: tutar(alan(kayit[0]!, 'price')) });
+      const merchantSkuHam = hamKod(alan(kayit[0]!, 'merchantSku'));
+      if (stok !== undefined && hbSku) sonuc.set(kod, { stok, hbSku, merchantSku, ...(merchantSkuHam ? { merchantSkuHam } : {}), fiyat: tutar(alan(kayit[0]!, 'price')) });
     }
   }
   const kalanKodlar = sorgulanabilir.filter((k) => !sonuc.has(k));
@@ -438,14 +460,14 @@ export async function kanalStokOku(kanal: Kanal, kodlar: string[], sinyal: Abort
       const eslesen = tumu.filter((x) => x.hbSku.toLocaleUpperCase('en-US') === ust || x.merchantSku.toLocaleUpperCase('en-US') === ust);
       if (eslesen.length === 1 && eslesen[0]!.stok !== undefined) {
         const b = eslesen[0]!;
-        sonuc.set(kod, { stok: b.stok!, hbSku: b.hbSku, merchantSku: b.merchantSku, fiyat: b.fiyat });
+        sonuc.set(kod, { stok: b.stok!, hbSku: b.hbSku, merchantSku: b.merchantSku, ...(b.merchantSkuHam ? { merchantSkuHam: b.merchantSkuHam } : {}), fiyat: b.fiyat });
       }
     }
   }
   return sonuc;
 }
 
-export type HbIlani = { hbSku: string; merchantSku: string; fiyat?: number; stok?: number; satista: boolean };
+export type HbIlani = { hbSku: string; merchantSku: string; merchantSkuHam?: string; fiyat?: number; stok?: number; satista: boolean };
 
 /** Hepsiburada'daki tüm ilanlar (listing API, sayfa başına 100, en fazla 5.000). */
 export async function hbTumIlanlar(sinyal: AbortSignal): Promise<HbIlani[]> {
@@ -462,7 +484,8 @@ export async function hbTumIlanlar(sinyal: AbortSignal): Promise<HbIlani[]> {
       const hbSku = metin(alan(x, 'hepsiburadaSku'));
       const merchantSku = metin(alan(x, 'merchantSku'));
       if (!hbSku || !merchantSku) continue;
-      sonuc.push({ hbSku, merchantSku, fiyat: tutar(alan(x, 'price')), stok: tamsayi(alan(x, 'availableStock')), satista: alan(x, 'isSalable') !== false });
+      const merchantSkuHam = hamKod(alan(x, 'merchantSku'));
+      sonuc.push({ hbSku, merchantSku, ...(merchantSkuHam ? { merchantSkuHam } : {}), fiyat: tutar(alan(x, 'price')), stok: tamsayi(alan(x, 'availableStock')), satista: alan(x, 'isSalable') !== false });
     }
     const toplam = tamsayi(alan(nesne(yanit), 'totalCount'));
     if (sayfa.length < 100 || (toplam !== undefined && offset + 100 >= toplam)) return sonuc;
@@ -511,7 +534,7 @@ export async function kanalStokGonder(
     const url = new URL(hbYol(a, 'listings', '/stock-uploads'), hbAdres(a, 'listing'));
     const govde = kalemler.map((k) => {
       const ilan = ilanlar.get(k.kod);
-      return { merchantSku: ilan?.merchantSku ?? k.kod, hepsiburadaSku: ilan?.hbSku, availableStock: k.stok };
+      return { merchantSku: hbYazmaKodu(ilan, k.kod), hepsiburadaSku: ilan?.hbSku, availableStock: k.stok };
     });
     id = metin(alan(nesne(await istek(a, url, islem, sinyal, govde)), 'id'));
   }
@@ -543,7 +566,7 @@ export async function kanalFiyatGonder(
     const url = new URL(hbYol(a, 'listings', '/price-uploads'), hbAdres(a, 'listing'));
     const govde = kalemler.map((k) => {
       const ilan = ilanlar.get(k.kod);
-      return { merchantSku: ilan?.merchantSku ?? k.kod, hepsiburadaSku: ilan?.hbSku, price: k.fiyat };
+      return { merchantSku: hbYazmaKodu(ilan, k.kod), hepsiburadaSku: ilan?.hbSku, price: k.fiyat };
     });
     id = metin(alan(nesne(await istek(a, url, islem, sinyal, govde)), 'id'));
   }
@@ -636,7 +659,7 @@ export async function trendyolTumIlanlar(sinyal: AbortSignal): Promise<TrendyolI
 
 export async function kanalStokSonucu(
   kanal: Kanal, id: string, kalemler: StokKalemi[], sinyal: AbortSignal,
-): Promise<{ bekliyor: boolean; basarili: Set<string> }> {
+): Promise<{ bekliyor: boolean; basarili: Set<string>; hatalar?: string[] }> {
   const a = baglanti(kanal);
   const islem = `${KANALLAR[kanal]} stok gönderim sonucu`;
   if (kanal === 'trendyol') {
@@ -661,16 +684,32 @@ export async function kanalStokSonucu(
     if (durum && ['failed', 'error', 'cancelled'].includes(durum)) return { bekliyor: false, basarili: new Set() };
     return { bekliyor: true, basarili: new Set() };
   }
-  const hatalar = alan(yanit, 'errors');
-  // Kuyruğun tamamlanması tek başına satırların uygulandığını doğrulamaz.
-  if (Object.keys(nesne(hatalar)).length || (Array.isArray(hatalar) && hatalar.length)) {
-    return { bekliyor: false, basarili: new Set() };
-  }
+  // HB yüklemeyi "Done" yapıp satır hatalarını errors[] içinde döndürür (ör. MismatchingSkusSpecified, 04.12.2026 canlıda).
+  // Hatalı satırın sebebi panelde gösterilir; hatasız satırlar ilan adedi okunarak doğrulanır (kuyruğun tamamlanması
+  // tek başına satırların uygulandığını göstermez). Eskiden tek bir satır hatası bütün satırları başarısız sayıyordu.
+  const hatalar = hbYuklemeHatalari(alan(yanit, 'errors'));
   const ilanlar = await kanalStokOku(kanal, kalemler.map((k) => k.kod), sinyal);
   return {
     bekliyor: false,
     basarili: new Set(kalemler.filter((k) => ilanlar.get(k.kod)?.stok === k.stok).map((k) => k.kod)),
+    ...(hatalar.length ? { hatalar } : {}),
   };
+}
+
+/**
+ * HB yükleme sonucundaki satır hataları → "602-410-06-000/0: MismatchingSkusSpecified – …" biçiminde kısa metinler.
+ * Biçim (canlı, 04.12.2026): errors: [{ elementNo, hepsiburadaSku, merchantSku, errors: ["Kod - açıklama"] }].
+ */
+export function hbYuklemeHatalari(v: unknown): string[] {
+  const satirlar = Array.isArray(v) ? v : Object.keys(nesne(v)).length ? [v] : [];
+  return satirlar.slice(0, 20).map((x) => {
+    const h = nesne(x);
+    const kod = metin(alan(h, 'merchantSku')) ?? metin(alan(h, 'hepsiburadaSku')) ?? `satır ${metin(String(alan(h, 'elementNo') ?? '')) ?? '?'}`;
+    const ic = alan(h, 'errors');
+    const sebep = (Array.isArray(ic) ? ic.map((e) => metin(e) ?? metin(alan(nesne(e), 'message')) ?? metin(alan(nesne(e), 'description'))).filter(Boolean).join('; ') : '')
+      || metin(alan(h, 'message')) || metin(x) || 'Hepsiburada satırı kabul etmedi';
+    return `${kod}: ${sebep}`.slice(0, 300);
+  });
 }
 
 /**
