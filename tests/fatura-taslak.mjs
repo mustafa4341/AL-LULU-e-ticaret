@@ -162,7 +162,7 @@ try {
     assert.equal(a.taslak.durum, 'eksik');
   });
 
-  await test('7) Satıcı kuponu ve 8) platform kuponu: tutar indirimli; Trendyol bilgi, Hepsiburada uyarı', () => {
+  await test('7) Satıcı kuponu ve 8) platform kuponu: tutar indirimli; Trendyol ve Hepsiburada bilgi (muhasebe kararı 04.12)', () => {
     const tyK = aday(null, [], [py({ kalemler: [kalem({ tutar: 1300000, saticiIndirimi: 50000, kanalIndirimi: 79900 })] })])[0];
     assert.equal(tyK.toplam.genel, 1300000, 'Trendyol faturalanacak tutar = kanalın paket tutarı (iki indirim de düşülmüş)');
     assert.ok(kodlar(tyK, 'bilgi').includes('satici-indirimi'));
@@ -172,11 +172,13 @@ try {
     assert.equal(s0.brut - s0.saticiIndirimi - s0.kanalIndirimi, s0.dahil, 'indirimsiz − satıcı − platform indirimi = fatura satırı');
     const hbP = py({ kanal: 'hepsiburada', id: 'hepsiburada-2', kargoFirma: 'MNG Kargo', kalemler: [kalem({ tutar: 199900, kanalIndirimi: 20000 })] });
     const hbK = aday(null, [], [hbP])[0];
-    assert.ok(kodlar(hbK, 'engel').includes('kanal-indirimi-teyit'), 'HB indirimi doğrulanmadan onay ENGELLENİR');
+    // Muhasebe kararı 04.12.2026: HB indirimi Trendyol'la aynı kuralla (indirim düşülmüş tutar) faturalanır; engel değil bilgi
+    assert.equal(hbK.toplam.genel, 199900, 'HB faturalanacak tutar = indirim düşülmüş satır tutarı');
+    assert.ok(!kodlar(hbK, 'engel').includes('kanal-indirimi-teyit'), 'HB indirimi artık onayı engellemez');
+    assert.ok(kodlar(hbK, 'bilgi').includes('kanal-indirimi'));
+    assert.match(hbK.taslak.kontroller.find((x) => x.kod === 'kanal-indirimi').mesaj, /hakedişte öder/);
     const teyitli = aday(finansYap({ faturaTaslaklari: [{ anahtar: hbK.anahtar, duzeltme: { kanalTutarTeyidi: 199900 } }] }), [], [hbP])[0];
-    assert.ok(!kodlar(teyitli, 'engel').includes('kanal-indirimi-teyit'), 'HB panelindeki tutar teyit edilince engel kalkar');
-    const eskiTeyit = aday(finansYap({ faturaTaslaklari: [{ anahtar: hbK.anahtar, duzeltme: { kanalTutarTeyidi: 180000 } }] }), [], [hbP])[0];
-    assert.ok(kodlar(eskiTeyit, 'engel').includes('kanal-indirimi-teyit'), 'tutar değişince eski teyit geçmez');
+    assert.match(teyitli.taslak.kontroller.find((x) => x.kod === 'kanal-indirimi').mesaj, /karşılaştırdınız/, 'isteğe bağlı panel teyidi bilgiye eklenir');
   });
 
   await test('9) Farklı KDV oranları: her kalemin vergisi ayrı, oran bazında toplanır; sipariş anındaki oran önceliklidir', () => {

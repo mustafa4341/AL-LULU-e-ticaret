@@ -211,8 +211,10 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
     if (satInd > 0) ekle('bilgi', 'satici-indirimi', `Sizin indiriminiz (${tl(satInd)}) satır tutarlarından düşüldü.`);
     if (kanalInd > 0) {
       if (a.kanal === 'trendyol') ekle('bilgi', 'kanal-indirimi', `Trendyol’un karşıladığı ${tl(kanalInd)} indirim düşülmüş tutar faturalanır (Trendyol: paket tutarı = faturalanacak tutar). Bu indirimi Trendyol size hakedişte öder.`);
-      else if (b.kanalTutarTeyidi === a.toplam.genel) ekle('bilgi', 'kanal-indirimi', `Hepsiburada’nın karşıladığı ${tl(kanalInd)} indirim var; faturalanacak tutarın (${tl(a.toplam.genel)}) Hepsiburada panelindekiyle aynı olduğunu teyit ettiniz.`);
-      else ekle('engel', 'kanal-indirimi-teyit', `Hepsiburada’nın karşıladığı ${tl(kanalInd)} indirim var. Bu indirimin faturaya nasıl yansıyacağı Hepsiburada belgelerinde doğrulanamadı: Hepsiburada satıcı panelindeki “faturalanacak tutar”ı ${tl(a.toplam.genel)} ile karşılaştırıp “Bilgileri düzelt” bölümünden teyit edin.`);
+      // Muhasebe kararı 04.12.2026 (işletme sahibi "muhasebeci gibi sen karar ver" dedi): Hepsiburada'nın karşıladığı indirimde de
+      // Trendyol'la aynı kural uygulanır — müşteriye, indirim düşülmüş satır tutarı (müşterinin ödediği) faturalanır; indirimin
+      // karşılığını Hepsiburada hakedişte öder ve kâr hesabında gelir sayılır (tutar + kanalIndirimi). Panel teyidi artık isteğe bağlıdır.
+      else ekle('bilgi', 'kanal-indirimi', `Hepsiburada’nın karşıladığı ${tl(kanalInd)} indirim düşülmüş tutar (${tl(a.toplam.genel)}) faturalanır; Trendyol’la aynı kural. Bu indirimi Hepsiburada size hakedişte öder.${b.kanalTutarTeyidi === a.toplam.genel ? ' Tutarı Hepsiburada panelindekiyle karşılaştırdınız.' : ''}`);
     }
     if ((b.paketSayisi ?? 1) > 1) ekle('bilgi', 'bolunmus-paket', `Bu sipariş ${b.paketSayisi} pakete bölünmüş. Bu taslak yalnız bu paketin kalemlerini içerir; her paket ayrı faturalanır.`);
   }
@@ -235,7 +237,7 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
     const t = b.efatura;
     if (!t) ekle('engel', 'efatura-teyit', 'Kurumsal alıcı: alıcının e-Fatura kayıtlı kullanıcı olup olmadığını GİB’in “Kayıtlı Kullanıcılar” sorgusunda (ebelge.gib.gov.tr) VKN ile kontrol edip “Bilgileri düzelt” bölümünden işaretleyin. Belge türü varsayılmaz.');
     else if (t === 'kayitli' && b.isletmeEfatura !== false) ekle('engel', 'efatura-gerekli', `Alıcı e-Fatura kayıtlı kullanıcı${b.isletmeEfatura ? ' ve işletmeniz de e-Fatura kullanıcısı' : '; işletmenizin e-Fatura durumu Fatura ayarlarında girilmedi'}: bu durumda e-Arşiv değil e-Fatura düzenlenir. Faturayı e-Fatura olarak kesip “zaten kestiyseniz kaydedin” ile kaydedin; muhasebecinize danışın.`);
-    else if (t === 'kayitli') ekle('bilgi', 'efatura-isletme', 'Alıcı e-Fatura kayıtlı kullanıcı, ancak işletmeniz e-Fatura kullanıcısı değil: e-Arşiv düzenlenir (muhasebeci teyidi listesinde).');
+    else if (t === 'kayitli') ekle('bilgi', 'efatura-isletme', 'Alıcı e-Fatura kayıtlı kullanıcı, ancak işletmeniz e-Fatura kullanıcısı değil: e-Arşiv düzenlenir.');
     else ekle('bilgi', 'efatura-degil', 'Alıcının e-Fatura kayıtlı kullanıcı olmadığını teyit ettiniz: e-Arşiv düzenlenir.');
   }
 
