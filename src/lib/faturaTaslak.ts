@@ -36,6 +36,18 @@ export const TASLAK_DURUMLARI: Record<TaslakDurumu, { ad: string; ton: 'kirmizi'
 };
 
 /**
+ * Ekranda gösterilecek durum: "gib" aşamasında aktarımın gerçek sonucu da hesaba katılır. QA-04: sonucu belirsiz (yanıt kopmuş ya da
+ * portaldaki değerler paketle uyuşmamış) aktarım listede "GİB'de imza bekliyor" diye BAŞARILI gibi görünüyordu.
+ */
+export function taslakDurumBilgisi(t: { durum: TaslakDurumu; kayit?: Pick<FaturaTaslakKaydi, 'gib'> }): { ad: string; ton: 'kirmizi' | 'turuncu' | 'mavi' | 'yesil' | 'gri'; is: string } {
+  if (t.durum === 'gib' && t.kayit?.gib?.durum === 'belirsiz') {
+    return { ad: 'GİB aktarımı belirsiz — imzalamayın', ton: 'kirmizi', is: 'Portalda “Düzenlenen Belgeler”i kontrol edin; taslak yoksa “taslak yok / sildim” kaydedin' };
+  }
+  if (t.durum === 'gib' && t.kayit?.gib?.durum === 'mevcut') return { ...TASLAK_DURUMLARI.gib, ad: 'Portalda belge var — kontrol edip imzalayın' };
+  return TASLAK_DURUMLARI[t.durum];
+}
+
+/**
  * Onay: makinenin doğrulayabildiği her şey (mükerrer fatura, tutar, KDV kaynağı, alıcı alanları, taşıyıcı, tarihler) otomatik
  * kontrol edilir ve ekranda ✓ olarak gösterilir. Kullanıcıdan yalnız tek bir açık son onay istenir; turuncu uyarı varsa
  * onları okuduğunu ayrıca işaretler. (Eskiden her siparişte dört kutu vardı; çoğu makinenin zaten bildiği şeylerdi.)

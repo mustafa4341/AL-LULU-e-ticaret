@@ -35,7 +35,7 @@ const web = (no, gun, kalemler, ek = {}) => ({
   kalemler: kalemler.map((k) => ({ tip: 'urun', parcalar: [], indirim: 0, ...k })),
   urunlerToplami: kalemler.reduce((t, k) => t + k.toplam, 0), setIndirimi: 0, sepetIndirimi: 0, kampanyaIndirimi: 0, kargo: 0,
   toplam: kalemler.reduce((t, k) => t + k.toplam, 0), stokDusuldu: true, kargoFirma: 'MNG / DHL',
-  paytr: { ref: 'AL' + crypto.randomBytes(16).toString('hex'), test: true, beklemeBitis: 0, sonuc: 'odendi' },
+  paytr: { ref: 'AL' + crypto.randomBytes(16).toString('hex'), test: false, beklemeBitis: 0, sonuc: 'odendi' }, // test:true faturaya girmez (doğru davranış); veri zaten sentetik
   gecmis: [{ tarih: `${gun}T09:05:00.000Z`, durum: 'odendi' }, { tarih: `${gun}T15:00:00.000Z`, durum: 'kargoda' }],
   ...ek,
 });
@@ -78,7 +78,7 @@ else {
 }
 await vite.close();
 
-const port = process.env.QA04_SANAL_PORT ?? '4329';
+const port = process.env.QA04_SANAL_PORT ?? process.env.PORT ?? '4329';
 console.log(`[qa04-sanal] YALITILMIŞ TEST KOPYASI · veri: ${VERI} · kök: ${KOK} · http://127.0.0.1:${port}/`);
 const c = spawn(process.execPath, [path.join(KOK, 'node_modules/astro/bin/astro.mjs'), 'dev', '--port', port, '--host', '127.0.0.1'], { cwd: KOK, env: process.env, stdio: 'inherit' });
 const kapat = () => { c.kill(); process.exit(0); };

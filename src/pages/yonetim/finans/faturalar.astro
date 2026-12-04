@@ -9,7 +9,7 @@ import { finansGunu, finansPara, gecerliGun, type FaturaKaydi } from '../../../l
 import { faturaAyarKaydet, faturaBelgesiKaydet, faturaIadeKaydet, faturaTaslagiGibBaslat, faturaTaslagiGibSilindi, faturaDosyaKaydet, faturaEki, faturaGuncelle, faturaKaydet, faturaTaslagiDuzelt, faturaTaslagiGibSonucu, faturaTaslagiOnayla, faturaTaslakOnayiniKaldir, finansOku, tasiyiciKaydet } from '../../../lib/finansDepo';
 import { belgeDogrula, belgeEslestir, belgeXmlleri, satisBelgesiOku } from '../../../lib/faturaBelge';
 import { FATURA_KANAL_ADLARI, GENEL_TCKN, GIB_PORTAL, faturaAdaylari, sayiYaz, tlYaz, type FaturaAdayi, type FaturaKanali } from '../../../lib/faturaMerkezi';
-import { IZ_ALAN_ADLARI, ONAY_KUTULARI, TASLAK_DURUMLARI, duzeltmeOku, faturaBilgisiOku, gerekliKutular, onayDenetimi, otomatikKontroller, taslakIcerigi, type KontrolSeviyesi, type TaslakDurumu } from '../../../lib/faturaTaslak';
+import { IZ_ALAN_ADLARI, ONAY_KUTULARI, taslakDurumBilgisi, duzeltmeOku, faturaBilgisiOku, gerekliKutular, onayDenetimi, otomatikKontroller, taslakIcerigi, type KontrolSeviyesi, type TaslakDurumu } from '../../../lib/faturaTaslak';
 import { GIB_ADRESLERI, ettnGecerli, gibBelgeNoGecerli, gibPaketi } from '../../../lib/gibPortal';
 import { TASIYICI_DURUM_ADLARI, kargoAdiSade, tasiyiciDurumu, tasiyiciListesi } from '../../../lib/tasiyici';
 import { SATIS_DURUMLARI } from '../../../lib/pazaryeri';
@@ -101,8 +101,12 @@ if (Astro.request.method === 'POST') {
     if (eylem === 'gib-silindi') {
       if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
       if (!evet(f, 'onay')) throw new Error('Taslağı GİB portalında sildiğinizi işaretleyin.');
-      await faturaTaslagiGibSilindi(metin(f, 'anahtar'), Astro.locals.rol);
-      return don('ok', 'GİB taslağının portaldan silindiği kaydedildi.', yol);
+      const silinen = metin(f, 'anahtar');
+      await faturaTaslagiGibSilindi(silinen, Astro.locals.rol);
+      // Taslak listede hâlâ duruyorsa (belirsiz aktarımın düzeltmesi) aynı taslak açık kalsın: sıradaki iş "GİB'e Aktar"
+      const acik = adaylar.some((x) => x.anahtar === silinen);
+      return don('ok', acik ? 'Kaydedildi: portalda taslak yok. Onaylı taslak yeniden GİB’e aktarılabilir.' : 'GİB taslağının portaldan silindiği kaydedildi.',
+        acik ? `${yol}?sec=${encodeURIComponent(silinen)}` : yol, acik ? '#secili' : '');
     }
     if (eylem === 'fatura-ayar') {
       if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
@@ -320,7 +324,7 @@ const iptaller = finans.faturalar.filter((x) => x.iptal && (!kanal || x.kanal ==
 const iletilecek = kanaldaki.filter((a) => filtreyeUyar(a, 'iletilecek'));
 const liste = kanaldaki.filter((a) => filtreyeUyar(a, durum)).slice(0, 300);
 const secili = adaylar.find((a) => a.anahtar === q.get('sec'));
-const seciliDurum = secili ? TASLAK_DURUMLARI[secili.taslak.durum] : undefined;
+const seciliDurum = secili ? taslakDurumBilgisi(secili.taslak) : undefined;
 const KONTROL_GORUNUM: Record<KontrolSeviyesi, { ikon: 'carpi-daire' | 'uyari' | 'bilgi'; sinif: string }> = {
   engel: { ikon: 'carpi-daire', sinif: 'ft-kontrol--engel' }, uyari: { ikon: 'uyari', sinif: 'ft-kontrol--uyari' }, bilgi: { ikon: 'bilgi', sinif: 'ft-kontrol--bilgi' },
 };
@@ -897,11 +901,15 @@ const bugun = finansGunu();
                       </form>
                     </details>
                   )}
-                  <ol class="ft-gib-adim">
-                    <li>GİB portalında <a class="y-link" href={GIB_ADRESLERI.canli} target="_blank" rel="noopener noreferrer">Düzenlenen Belgeler ↗</a> ekranında taslağı açıp kontrol edin.</li>
-                    <li>Portalda imzalayın (SMS onayı sizde).</li>
-                    <li>Aşağıda fatura numarasını ({seciliGib.belgeNo ?? 'portaldaki'}) ve PDF’i kaydedin; Trendyol / Hepsiburada / müşteri iletimi kendiliğinden başlar.</li>
-                  </ol>
+                  {seciliGib.durum === 'belirsiz' ? (
+                    <p class="muted">Belirsiz aktarımda imza adımı gösterilmez: önce portaldaki taslağı panelle karşılaştırın. Değerler panelle birebir aynıysa imzalayıp numarayı aşağıya kaydedebilirsiniz; farklıysa taslağı portalda silin.</p>
+                  ) : (
+                    <ol class="ft-gib-adim">
+                      <li>GİB portalında <a class="y-link" href={GIB_ADRESLERI.canli} target="_blank" rel="noopener noreferrer">Düzenlenen Belgeler ↗</a> ekranında taslağı açıp kontrol edin.</li>
+                      <li>Portalda imzalayın (SMS onayı sizde).</li>
+                      <li>Aşağıda fatura numarasını ({seciliGib.belgeNo ?? 'portaldaki'}) ve PDF’i kaydedin; Trendyol / Hepsiburada / müşteri iletimi kendiliğinden başlar.</li>
+                    </ol>
+                  )}
                 </div>
               ) : (
                 <p class="ft-sonraki"><PIkon ad="ok-sag" boyut={16} /> Sıradaki iş: <strong>{seciliDurum.is}</strong></p>
@@ -1106,7 +1114,7 @@ const bugun = finansGunu();
                       </div>
                     ) : (
                       <div>
-                        <span class:list={['y-chip', 'y-chip--' + TASLAK_DURUMLARI[a.taslak.durum].ton]}>{TASLAK_DURUMLARI[a.taslak.durum].ad}</span>
+                        <span class:list={['y-chip', 'y-chip--' + taslakDurumBilgisi(a.taslak).ton]}>{taslakDurumBilgisi(a.taslak).ad}</span>
                         {ilkMesaj(a) && <small class:list={['y-table-note fm-durum-notu', { 'ft-not-kirmizi': ilkMesaj(a)!.seviye === 'engel' }]}>{ilkMesaj(a)!.mesaj}</small>}
                         {yonetici && topluUygun(a) && (
                           <label class="ft-sec"><input type="checkbox" name="sec" value={a.anahtar} form="toplu-onay" /> Toplu onaya ekle<input type="hidden" name={'ozet:' + a.anahtar} value={a.taslak.ozet} form="toplu-onay" /></label>
