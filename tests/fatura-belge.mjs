@@ -106,6 +106,7 @@ try {
     const dene = (o, beklenen, ek = {}) => assert.match(fb.belgeDogrula(fb.satisBelgesiOku(xml(o)), a, { bugun: '2026-11-12', ...ek }).engeller.join(' '), beklenen);
     dene({ imza: false }, /imza yok/);
     dene({ alici: '22222222222' }, /alıcı kimliği/);
+    assert.doesNotMatch(fb.belgeDogrula(fb.satisBelgesiOku(xml({ alici: '12345678950' })), a, { bugun: '2026-11-12' }).engeller.join(' '), /12345678950/, 'kimlik no mesajda açık yazılmaz');
     dene({ toplam: '14300.00' }, /toplamı/);
     dene({ kdv: '2000.00' }, /KDV/);
     dene({ tip: 'IADE' }, /satış faturası/);

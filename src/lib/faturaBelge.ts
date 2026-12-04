@@ -89,6 +89,8 @@ export function satisBelgesiOku(xml: string): SatisBelgesi {
   };
 }
 
+/** Kimlik numarasını son 4 hane dışında gizler (11111111111 genel numara olduğu için açık kalır) */
+export const maskele = (k?: string) => (!k || k === GENEL_TCKN || k.length <= 4 ? k : '•'.repeat(k.length - 4) + k.slice(-4));
 const aliciKimligi = (a: FaturaAdayi) => (a.alici.tip === 'kurumsal' ? (a.alici.vergiNo ?? '') : (a.alici.tckn || GENEL_TCKN));
 
 /**
@@ -124,7 +126,8 @@ export function belgeDogrula(b: SatisBelgesi, a: FaturaAdayi, o: { saticiVkn?: s
   if (b.profil === 'EARSIVFATURA') bilgiler.push('Belge türü: e-Arşiv fatura.');
   else if (b.profil) bilgiler.push(`Belge türü: e-Fatura (${b.profil}).`);
   const beklenen = aliciKimligi(a);
-  if ((b.aliciKimlik ?? '') !== beklenen) engeller.push(`Belgedeki alıcı kimliği (${b.aliciKimlik ?? 'yok'}) bu siparişin alıcısıyla (${beklenen}) aynı değil.`);
+  // Mesajlar panelde adres çubuğuna (ve sunucu günlüğüne) gidebilir: kimlik numarası yalnız son 4 hanesiyle yazılır
+  if ((b.aliciKimlik ?? '') !== beklenen) engeller.push(`Belgedeki alıcı kimliği (${maskele(b.aliciKimlik) ?? 'yok'}) bu siparişin alıcısıyla (${maskele(beklenen)}) aynı değil.`);
   if (b.toplam === undefined || Math.abs(b.toplam - a.toplam.genel) > 1) engeller.push(`Belge toplamı (${b.toplam === undefined ? 'okunamadı' : tl(b.toplam)}) taslak toplamından (${tl(a.toplam.genel)}) farklı.`);
   if (b.kdv === undefined || Math.abs(b.kdv - a.toplam.kdv) > 1) engeller.push(`Belgedeki KDV (${b.kdv === undefined ? 'okunamadı' : tl(b.kdv)}) taslaktaki KDV’den (${tl(a.toplam.kdv)}) farklı.`);
   const bugun = o.bugun ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
