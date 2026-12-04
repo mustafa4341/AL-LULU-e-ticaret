@@ -42,7 +42,13 @@ function portal(o = {}) {
         for (let i = 0; i < adet; i++) {
           const ettn = `aaaaaaaa-0000-4000-8000-00000000000${belgeler.length}`;
           belgeler.push({ ettn, belgeNumarasi: `GIB202600000000${belgeler.length}`, aliciVknTckn: o.farkliAlici ? '99999999999' : jp.vknTckn, onayDurumu: 'Onaylanmadı' });
-          ayrintilar.set(ettn, { siparisNumarasi: jp.siparisNumarasi, not: jp.not });
+          // Portal oluşturduğu taslağı, gönderilen veriyle (gerçekçi: string tutarlar) geri verir; ayrintiBoz ile portal değişikliği taklit edilir
+          let d = { vknTckn: jp.vknTckn, siparisNumarasi: jp.siparisNumarasi, not: jp.not, malHizmetTable: jp.malHizmetTable,
+            aliciAdi: jp.aliciAdi, aliciSoyadi: jp.aliciSoyadi, aliciUnvan: jp.aliciUnvan,
+            odenecekTutar: jp.odenecekTutar === undefined ? undefined : Number(jp.odenecekTutar).toFixed(2),
+            hesaplanankdv: jp.hesaplanankdv, matrah: jp.matrah };
+          if (o.ayrintiBoz) d = o.ayrintiBoz(d);
+          if (!o.ayrintiYok) ayrintilar.set(ettn, d);
         }
         return yanit('Faturanız başarıyla oluşturulmuştur. Düzenlenen Belgeler menüsünden faturanıza ulaşabilirsiniz.');
       }
@@ -67,7 +73,8 @@ await test('Taslak oluşur: önce liste, sonra oluştur, sonra yeni ETTN tek anl
   assert.equal(r.durum, 'taslak');
   assert.match(r.ettn, /^aaaaaaaa-/);
   assert.equal(r.belgeNo, 'GIB2026000000000');
-  assert.deepEqual(p.istekler.map((x) => x.cmd), ['EARSIV_PORTAL_TASLAKLARI_GETIR', 'EARSIV_PORTAL_FATURA_OLUSTUR', 'EARSIV_PORTAL_TASLAKLARI_GETIR']);
+  // QA-04: son adımda oluşan taslak portaldan geri okunur (EARSIV_PORTAL_FATURA_GETIR)
+  assert.deepEqual(p.istekler.map((x) => x.cmd), ['EARSIV_PORTAL_TASLAKLARI_GETIR', 'EARSIV_PORTAL_FATURA_OLUSTUR', 'EARSIV_PORTAL_TASLAKLARI_GETIR', 'EARSIV_PORTAL_FATURA_GETIR']);
   const olustur = p.istekler[1];
   assert.equal(olustur.pageName, 'RG_BASITFATURA');
   assert.equal(olustur.token, 'tkn');
@@ -141,6 +148,65 @@ await test('Eklenti izinleri: yalnız GİB portalı ve panelin Faturalar sayfas�
   assert.ok(m.host_permissions.every((h) => /^https:\/\/earsivportal(test)?\.efatura\.gov\.tr\/\*$/.test(h)));
   const tum = JSON.stringify(m) + fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/gib.js'), 'utf8') + fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/gib-cekirdek.js'), 'utf8');
   for (const yasak of ['cookies', 'webRequest', 'sifre', 'password', 'SMSSIFRE', 'assos-login', '0lhozfib5410mp']) assert.ok(!tum.includes(yasak), 'eklentide olmamalı: ' + yasak);
+});
+
+/* ---------------- QA-04: oluşan taslak portaldan geri okunur ---------------- */
+
+await test('QA04-GIB-01 Geri okuma: portal aynı değerleri verirse "taslak" + doğrulanan alanlar; ayrıntı isteği oluşan ETTN ile yapılır', async () => {
+  const p = portal();
+  const r = await G.aktar(paket(), baglam(p));
+  assert.equal(r.durum, 'taslak');
+  assert.deepEqual([...r.dogrulama.farklar], []);
+  assert.deepEqual([...r.dogrulama.okunamayan], []);
+  for (const a of ['alıcı kimlik no', 'sipariş no', 'toplam', 'satır sayısı']) assert.ok(r.dogrulama.tutan.includes(a), a);
+  assert.match(r.mesaj, /geri okunarak doğrulandı/);
+  const son = p.istekler.at(-1);
+  assert.equal(son.cmd, 'EARSIV_PORTAL_FATURA_GETIR');
+  assert.equal(son.jp.ettn, r.ettn);
+});
+
+await test('QA04-GIB-02 Portal tutarı/KDV/alıcıyı farklı kaydederse başarı DENMEZ: "belirsiz", İMZALAMAYIN, ETTN ve belge no saklanır, ikinci oluşturma yok', async () => {
+  const durumlar = [
+    [(d) => ({ ...d, odenecekTutar: '142.99' }), /toplam 142\.99 TL ≠ 14299\.00 TL/],
+    [(d) => ({ ...d, vknTckn: '22222222222' }), /alıcı kimlik no farklı/],
+    [(d) => ({ ...d, malHizmetTable: [] }), /satır sayısı 0 ≠ 1/],
+    [(d) => ({ ...d, siparisNumarasi: '1', not: 'başka sipariş' }), /sipariş no farklı/],
+  ];
+  for (const [boz, desen] of durumlar) {
+    const p = portal({ ayrintiBoz: boz });
+    const r = await G.aktar(paket(), baglam(p));
+    assert.equal(r.durum, 'belirsiz');
+    assert.match(r.mesaj, desen);
+    assert.match(r.mesaj, /İMZALAMAYIN/);
+    assert.ok(r.ettn && r.belgeNo, 'portaldaki taslak izlenebilsin');
+    assert.equal(p.istekler.filter((x) => x.cmd === 'EARSIV_PORTAL_FATURA_OLUSTUR').length, 1);
+  }
+  // KDV ve matrah paket içinde varsa onlar da karşılaştırılır
+  const pk = paket({ fatura: { ...paket().fatura, hesaplanankdv: 245.45, matrah: 2454.55 } });
+  const r = await G.aktar(pk, baglam(portal({ ayrintiBoz: (d) => ({ ...d, hesaplanankdv: '270.00' }) })));
+  assert.equal(r.durum, 'belirsiz');
+  assert.match(r.mesaj, /KDV 270\.00 ≠ 245\.45/);
+});
+
+await test('QA04-GIB-03 Portal ayrıntısı okunamazsa (alan yok / DOM-API değişti / bağlantı koptu) başarı denmez', async () => {
+  const r1 = await G.aktar(paket(), baglam(portal({ ayrintiYok: true })));
+  assert.equal(r1.durum, 'belirsiz');
+  assert.match(r1.mesaj, /okunamadı/);
+  const r2 = await G.aktar(paket(), baglam(portal({ ayrintiBoz: (d) => ({ ...d, odenecekTutar: undefined, vergilerDahilToplamTutar: undefined }) })));
+  assert.equal(r2.durum, 'belirsiz');
+  assert.match(r2.mesaj, /ödenecek tutar/);
+});
+
+await test('QA04-GIB-04 Tutar biçimleri: 2700 / "2700.00" / "2.700,00" / "2700,00 TL" aynı okunur; çöp değer okunamaz', async () => {
+  for (const v of [2700, '2700.00', '2.700,00', '2700,00 TL', ' 2700 ']) assert.equal(G.tutarOku(v), 2700, String(v));
+  for (const v of [undefined, null, '', 'abc', NaN]) assert.equal(G.tutarOku(v), undefined, String(v));
+});
+
+await test('QA04-GIB-05 Alıcı adı büyük/küçük harf ve boşluk farkı uyumsuzluk sayılmaz (Türkçe İ/ı dahil)', async () => {
+  const pk = paket({ fatura: { ...paket().fatura, aliciAdi: 'Ayşe İnci', aliciSoyadi: 'Yılmaz' } });
+  const r = await G.aktar(pk, baglam(portal({ ayrintiBoz: (d) => ({ ...d, aliciAdi: 'AYŞE  İNCİ', aliciSoyadi: 'YILMAZ' }) })));
+  assert.equal(r.durum, 'taslak');
+  assert.ok(r.dogrulama.tutan.includes('alıcı adı'));
 });
 
 console.log(`\n${gecen} geçti, ${kalan} kaldı`);

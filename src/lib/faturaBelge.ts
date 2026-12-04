@@ -17,6 +17,10 @@ export type SatisBelgesi = {
   saticiVkn?: string; aliciKimlik?: string; aliciAd?: string;
   siparisNo?: string; notlar: string[];
   matrah?: number; kdv?: number; toplam?: number;
+  /**
+   * Belgede dolu bir imza alanı (SignatureValue) VAR mı. Bu, elektronik imzanın kriptografik doğrulaması DEĞİLDİR (sertifika zinciri,
+   * özet ve XAdES kontrolü yapılmaz); yalnız imzalanmamış portal taslağının "kesilmiş fatura" diye kaydedilmesini engeller.
+   */
   imzali: boolean;
 };
 
@@ -55,25 +59,49 @@ export function belgeXmlleri(ad: string, veri: Buffer): string[] {
 }
 
 /* ───── UBL-TR satış faturası okuyucu (ad alanı önekleri isteğe bağlı) ───── */
-const etiket = (ad: string) => new RegExp(`<(?:[\\w-]+:)?${ad}\\b[^>]*>([\\s\\S]*?)</(?:[\\w-]+:)?${ad}>`, 'i');
-const ilk = (xml: string | undefined, ad: string) => (xml ? etiket(ad).exec(xml)?.[1] : undefined);
-const tumu = (xml: string, ad: string) => [...xml.matchAll(new RegExp(`<(?:[\\w-]+:)?${ad}\\b[^>]*>([\\s\\S]*?)</(?:[\\w-]+:)?${ad}>`, 'gi'))].map((m) => m[1]!);
+/*
+ * Düzenli ifadeler doğrusal kalsın diye (QA-04 GUV-REDOS-01: kapanmayan etiketlerle şişirilmiş 2 MB belge 20 sn kilitliyordu):
+ *  - öznitelik taraması `[^<>]*` ile bir sonraki "<"de durur (XML'de öznitelik değeri çıplak "<" içeremez);
+ *  - etiket araması, o etiketin SON kapanışına kadar olan parçada yapılır: kapanışı olmayan açılışlar baştan elenir.
+ */
+const kapanis = (ad: string, bayrak: string) => new RegExp(`</(?:[\\w-]+:)?${ad}\\s*>`, bayrak);
+const etiket = (ad: string, bayrak = 'i') => new RegExp(`<(?:[\\w-]+:)?${ad}\\b[^<>]*>([\\s\\S]*?)</(?:[\\w-]+:)?${ad}\\s*>`, bayrak);
+/** `ad` etiketinin son kapanışının bittiği konum (yoksa -1) */
+function sonKapanis(xml: string, ad: string): number {
+  let son = -1;
+  for (const m of xml.matchAll(kapanis(ad, 'gi'))) son = m.index! + m[0].length;
+  return son;
+}
+const ilk = (xml: string | undefined, ad: string) => {
+  if (!xml) return undefined;
+  const son = sonKapanis(xml, ad);
+  return son < 0 ? undefined : etiket(ad).exec(xml.slice(0, son))?.[1];
+};
+const tumu = (xml: string, ad: string) => {
+  const son = sonKapanis(xml, ad);
+  return son < 0 ? [] : [...xml.slice(0, son).matchAll(etiket(ad, 'gi'))].map((m) => m[1]!);
+};
+/** `ad` bloklarını (içerikleriyle) siler — doğrusal */
+const blokSil = (xml: string, ad: string) => {
+  const son = sonKapanis(xml, ad);
+  return son < 0 ? xml : xml.slice(0, son).replace(new RegExp(`<(?:[\\w-]+:)?${ad}\\b[^<>]*>[\\s\\S]*?</(?:[\\w-]+:)?${ad}\\s*>`, 'gi'), '') + xml.slice(son);
+};
 const metin = (s?: string) => s?.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<')
   .replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").trim() || undefined;
 const kurus = (s?: string) => { const n = Number(metin(s)); return Number.isFinite(n) ? Math.round(n * 100) : undefined; };
-const kimlik = (parti?: string) => (parti ? [...parti.matchAll(/<(?:[\w-]+:)?ID\b[^>]*schemeID="(VKN|TCKN)"[^>]*>([^<]+)</gi)].map((m) => m[2]!.trim())[0] : undefined);
+const kimlik = (parti?: string) => (parti ? [...parti.matchAll(/<(?:[\w-]+:)?ID\b[^<>]*?schemeID="(VKN|TCKN)"[^<>]*>([^<]+)</gi)].map((m) => m[2]!.trim())[0] : undefined);
 
 export function satisBelgesiOku(xml: string): SatisBelgesi {
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('Belge güvenli değil (DOCTYPE/ENTITY içeriyor).');
   if (!/<(?:[\w-]+:)?Invoice\b/i.test(xml)) throw new Error('Dosya bir e-Fatura/e-Arşiv (UBL-TR) faturası değil.');
-  const imzali = /<(?:[\w-]+:)?SignatureValue\b[^>]*>\s*[A-Za-z0-9+/=\s]{40,}</i.test(xml);
-  const govde = xml.replace(/<(?:[\w-]+:)?(UBLExtensions|Signature|AdditionalDocumentReference)\b[\s\S]*?<\/(?:[\w-]+:)?\1>/gi, '');
+  const imzali = /<(?:[\w-]+:)?SignatureValue\b[^<>]*>[A-Za-z0-9+/=\s]{40,}</i.test(xml);
+  const govde = ['UBLExtensions', 'Signature', 'AdditionalDocumentReference'].reduce(blokSil, xml);
   const satici = ilk(govde, 'AccountingSupplierParty');
   const alici = ilk(govde, 'AccountingCustomerParty');
   const aliciAd = metin(ilk(ilk(alici, 'PartyName'), 'Name'))
     ?? ([metin(ilk(alici, 'FirstName')), metin(ilk(alici, 'FamilyName'))].filter(Boolean).join(' ') || undefined);
   const toplamlar = ilk(govde, 'LegalMonetaryTotal');
-  const satirsiz = govde.replace(/<(?:[\w-]+:)?InvoiceLine\b[\s\S]*?<\/(?:[\w-]+:)?InvoiceLine>/gi, '');
+  const satirsiz = blokSil(govde, 'InvoiceLine');
   const tarih = metin(ilk(govde, 'IssueDate'));
   return {
     no: metin(ilk(govde, 'ID'))?.toUpperCase().slice(0, 40), ettn: metin(ilk(govde, 'UUID'))?.toLowerCase().slice(0, 40),

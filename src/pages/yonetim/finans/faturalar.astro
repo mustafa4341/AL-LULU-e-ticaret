@@ -84,7 +84,9 @@ if (Astro.request.method === 'POST') {
           } catch (e) { hatalar.push(`${d.name}: ${e instanceof Error ? e.message : 'okunamadı'}`); }
         }
       }
-      const mesaj = (tamam.length ? `${tamam.length} GİB belgesi doğrulanıp eşleştirildi: ${tamam.join(', ')}. İletim için fatura PDF’ini ekleyin.` : 'Hiçbir belge kaydedilmedi.') + (hatalar.length ? ' Sorunlu: ' + hatalar.slice(0, 4).join(' · ') : '');
+      // QA-04: belge içeriği (alıcı, tutar, KDV, no, ETTN) taslakla karşılaştırılır; imza ALANININ varlığı aranır ama elektronik imzanın
+      // kriptografik geçerliliği burada doğrulanmaz — bunu "doğrulandı" diye göstermeyiz.
+      const mesaj = (tamam.length ? `${tamam.length} GİB belgesi taslakla karşılaştırılıp siparişe bağlandı: ${tamam.join(', ')}. (Belgede imza alanı var; imzanın geçerliliğini portalda “Onaylandı” durumundan kontrol edin.) İletim için fatura PDF’ini ekleyin.` : 'Hiçbir belge kaydedilmedi.') + (hatalar.length ? ' Sorunlu: ' + hatalar.slice(0, 4).join(' · ') : '');
       return don(tamam.length && !hatalar.length ? 'ok' : 'hata', mesaj.slice(0, 1500), hedef ? `${yol}?sec=${encodeURIComponent(hedef.anahtar)}` : yol, hedef ? '#secili' : '');
     }
     if (eylem === 'gib-baslat') {
@@ -882,8 +884,19 @@ const bugun = finansGunu();
               ) : secili.taslak.durum === 'gib' && seciliGib ? (
                 <div class:list={['ft-gib', seciliGib.durum === 'taslak' ? 'ft-gib--tamam' : 'ft-gib--belirsiz']}>
                   {seciliGib.durum === 'belirsiz'
-                    ? <p><strong>Aktarım sonucu belirsiz.</strong> {seciliGib.mesaj} GİB portalında “Düzenlenen Belgeler”e bakın; taslak yoksa “Onayı geri al” deyip yeniden onaylayarak tekrar gönderebilirsiniz.</p>
+                    ? <p><strong>Aktarım sonucu belirsiz — imzalamayın.</strong> {seciliGib.mesaj}{seciliGib.belgeNo && <> (portaldaki belge no <strong>{seciliGib.belgeNo}</strong>)</>} GİB portalında “Düzenlenen Belgeler”e bakın. Taslak yoksa ya da hatalı taslağı sildiyseniz aşağıdan kaydedin; aktarım yeniden açılır.</p>
                     : <p><strong>{seciliGib.durum === 'mevcut' ? 'Portalda bu sipariş için belge zaten var' : 'GİB’de taslak oluştu'}</strong>: belge no <strong>{seciliGib.belgeNo ?? '—'}</strong>{seciliGib.ettn && <> · ETTN <code>{seciliGib.ettn}</code></>} · {anYaz(seciliGib.tarih)}</p>}
+                  {yonetici && seciliGib.durum !== 'mevcut' && (
+                    <details class="ft-gib-sil" open={seciliGib.durum === 'belirsiz'}>
+                      <summary>{seciliGib.durum === 'belirsiz' ? 'Portalda taslak yok / hatalı taslağı sildim' : 'Portaldaki taslak hatalı, sildim — yeniden aktar'}</summary>
+                      <form method="post">
+                        <input type="hidden" name="eylem" value="gib-silindi" />
+                        <input type="hidden" name="anahtar" value={secili.anahtar} />
+                        <label class="y-secim"><input type="checkbox" name="onay" required /> GİB portalında “Düzenlenen Belgeler”e baktım: bu sipariş için imzasız taslak yok (ya da sildim). İmzalanmış belge varsa bunu işaretlemeyin.</label>
+                        <button class="btn btn--cizgi btn--kucuk" type="submit">Kaydet ve aktarımı yeniden aç</button>
+                      </form>
+                    </details>
+                  )}
                   <ol class="ft-gib-adim">
                     <li>GİB portalında <a class="y-link" href={GIB_ADRESLERI.canli} target="_blank" rel="noopener noreferrer">Düzenlenen Belgeler ↗</a> ekranında taslağı açıp kontrol edin.</li>
                     <li>Portalda imzalayın (SMS onayı sizde).</li>

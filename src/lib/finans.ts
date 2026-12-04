@@ -229,6 +229,8 @@ export type Tasiyici = z.infer<typeof TasiyiciSema>;
 const taslakSatiri = z.object({
   ad: z.string().max(220), adet: z.number().int().min(1), kdvOrani: z.number().int().min(0).max(20),
   dahil: z.number().int(), haric: z.number().int(), kdv: z.number().int(),
+  /** İndirimsiz satır tutarı (KDV dahil, kuruş). Yalnız indirim varsa yazılır: GİB'e "iskonto" olarak aktarılır (QA-04 referans zigon faturası). */
+  brut: z.number().int().positive().optional(),
 });
 /** Onay anında sabitlenen içerik (GİB'e aktarılacak olan budur). Fatura kaydedilince yer kaplamasın diye silinir, özeti kalır. */
 export const TaslakIcerikSema = z.object({

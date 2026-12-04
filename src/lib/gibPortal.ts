@@ -48,16 +48,44 @@ export function faturaNotu(i: TaslakIcerik): string {
   return p.join(' ');
 }
 
+/**
+ * İndirimli satırın GİB "iskonto" gösterimi (kuruş). Referans: imzasız zigon faturası — 4.000 TL liste, 2.700 TL satış, %10 KDV →
+ * birim fiyat 3.636,37 · iskonto %32,50 = 1.181,82 · matrah 2.454,55 · KDV 245,45 · toplam 2.700,00.
+ * Yöntem: matrah (KDV hariç satış) sabittir; oran = indirim / indirimsiz tutar (iki hane); fiyat ≈ matrah / (1 − oran), öyle seçilir ki
+ * portalın kendi hesabı (fiyat × oran, kuruşa yuvarlı) tam olarak fiyat − matrah etsin ve birim fiyat × miktar = fiyat olsun.
+ * Böyle bir fiyat yoksa (bölünemeyen çok adetli tutar) undefined döner: satır net fiyatla, iskontosuz yazılır (toplamlar aynıdır).
+ */
+export function satirIskontosu(haric: number, dahil: number, brut: number | undefined, adet: number):
+  { fiyat: number; oran: number; iskonto: number; birimFiyat: number } | undefined {
+  if (!brut || !Number.isFinite(brut) || brut <= dahil || dahil <= 0 || haric <= 0 || adet < 1) return undefined;
+  const oran = Math.round(((brut - dahil) * 10_000) / brut) / 100;
+  if (!(oran > 0 && oran < 100)) return undefined;
+  const f0 = Math.round(haric / (1 - oran / 100));
+  for (const fiyat of [f0, f0 + 1, f0 - 1, f0 + 2, f0 - 2]) {
+    const iskonto = fiyat - haric;
+    if (iskonto <= 0 || Math.round((fiyat * oran) / 100) !== iskonto) continue;
+    const birimFiyat = yuvarla4(fiyat / 100 / adet);
+    if (Math.round(birimFiyat * adet * 100) !== fiyat) continue;
+    return { fiyat, oran, iskonto, birimFiyat };
+  }
+  return undefined;
+}
+
 /** Portalın taslak oluşturma verisi (tarih ve saat eklenti tarafından aktarım anında yazılır) */
 export function gibFaturaVerisi(i: TaslakIcerik): Record<string, unknown> {
   const al = i.alici;
   const kurumsal = al.tip === 'kurumsal';
   const [adi, soyadi] = adSoyad(al.ad);
+  let brutToplam = 0; let iskontoToplam = 0;
   const malHizmetTable = i.satirlar.map((s) => {
-    const fiyat = tl(s.haric);
+    const isk = satirIskontosu(s.haric, s.dahil, s.brut, s.adet);
+    brutToplam += isk ? isk.fiyat : s.haric;
+    iskontoToplam += isk ? isk.iskonto : 0;
     return {
-      malHizmet: s.ad, miktar: s.adet, birim: 'C62', birimFiyat: yuvarla4(s.haric / 100 / s.adet), fiyat,
-      iskontoArttm: 'İskonto', iskontoOrani: 0, iskontoTutari: 0, iskontoNedeni: '', malHizmetTutari: fiyat,
+      malHizmet: s.ad, miktar: s.adet, birim: 'C62',
+      birimFiyat: isk ? isk.birimFiyat : yuvarla4(s.haric / 100 / s.adet), fiyat: tl(isk ? isk.fiyat : s.haric),
+      iskontoArttm: 'İskonto', iskontoOrani: isk ? isk.oran : 0, iskontoTutari: isk ? tl(isk.iskonto) : 0, iskontoNedeni: isk ? 'Satış indirimi' : '',
+      malHizmetTutari: tl(s.haric),
       kdvOrani: s.kdvOrani, kdvTutari: tl(s.kdv), vergininKdvTutari: 0, ozelMatrahTutari: 0, hesaplananotvtevkifatakatkisi: 0,
     };
   });
@@ -72,7 +100,7 @@ export function gibFaturaVerisi(i: TaslakIcerik): Record<string, unknown> {
     irsaliyeNumarasi: '', irsaliyeTarihi: '', siparisNumarasi: i.siparisNo, siparisTarihi: '',
     fisNo: '', fisTarihi: '', fisSaati: '', fisTipi: '', zRaporNo: '', okcSeriNo: '',
     iadeTable: [], malHizmetTable, tip: 'İskonto',
-    matrah: tl(i.toplam.matrah), malhizmetToplamTutari: tl(i.toplam.matrah), toplamIskonto: 0,
+    matrah: tl(i.toplam.matrah), malhizmetToplamTutari: tl(brutToplam), toplamIskonto: tl(iskontoToplam),
     hesaplanankdv: tl(i.toplam.kdv), vergilerToplami: tl(i.toplam.kdv), vergilerDahilToplamTutar: tl(i.toplam.genel),
     toplamMasraflar: 0, odenecekTutar: tl(i.toplam.genel),
     not: faturaNotu(i),

@@ -1262,12 +1262,16 @@ export function faturaIadeKaydet(id: string, girdi: { tur: 'tam' | 'kismi'; yont
   });
 }
 
-/** Sipariş iptal edildiği için GİB'de imzasız kalan taslağın portaldan silindiğini kaydeder */
+/**
+ * GİB'de imzasız kalan taslağın portaldan silindiğini (ya da hiç oluşmadığını) kaydeder: iptal edilen sipariş, sonucu belirsiz aktarım,
+ * değerleri tutmayan taslak. Durum "silindi" olunca onaylı taslak yeniden aktarılabilir (QA-04: belirsiz aktarımın çıkmaz yolu kapatıldı).
+ */
 export function faturaTaslagiGibSilindi(anahtar: string, kaydeden?: string) {
   return sirala(async () => {
     const f = await finansOku();
     const t = f.faturaTaslaklari.find((x) => x.anahtar === anahtar);
     if (!t?.gib) throw new Error('GİB taslağı kaydı bulunamadı.');
+    if (faturasiVar(f, anahtar)) throw new Error('Bu siparişin faturası kayıtlı (imzalanmış belge); GİB taslağı silinmiş sayılamaz. Gerekiyorsa iade/iptal belgesi düzenleyin.');
     t.gib = { ...t.gib, durum: 'silindi', tarih: simdi(), ...(kaydeden ? { kaydeden } : {}) };
     f.olaylar.push({ tarih: t.gib.tarih, islem: 'fatura-gib-taslagi-silindi:' + anahtar });
     await kaydet(f);
@@ -1290,6 +1294,8 @@ export function faturaTaslagiGibBaslat(anahtar: string, ozet: string, zorla: boo
     if (g && g.ozet === ozet && !zorla) {
       if (g.durum === 'gonderiliyor' && Date.now() - Date.parse(g.tarih) < 30 * 60_000) return { tamam: false, neden: `Bu sipariş ${new Date(g.tarih).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit' })}’te başka bir sekme ya da cihazdan GİB’e gönderildi. Portalda “Düzenlenen Belgeler”e bakın; taslak yoksa “yine de gönder” seçeneğini kullanın.` };
       if (g.durum === 'taslak' || g.durum === 'mevcut') return { tamam: false, neden: `Bu sipariş için GİB’de zaten belge var (${g.belgeNo ?? g.ettn ?? '—'}). Yeniden aktarılmadı.` };
+      // QA-04: sonucu belirsiz aktarım (yanıt kopmuş ya da portaldaki değerler paketle uyuşmamış) portalda bakılmadan yeniden gönderilmez
+      if (g.durum === 'belirsiz') return { tamam: false, neden: `Önceki aktarımın sonucu belirsiz${g.belgeNo ? ` (portalda ${g.belgeNo})` : ''}. GİB portalında “Düzenlenen Belgeler”e bakın; taslak yoksa ya da hatalı taslağı sildiyseniz Faturalar ekranında “Portalda taslak yok / sildim”i kaydedin.` };
     }
     const tarih = simdi();
     t.gib = { durum: 'gonderiliyor', tarih, ozet, ...(kaydeden ? { kaydeden } : {}) };

@@ -105,7 +105,11 @@ export function taslakIcerigi(a: Pick<FaturaAdayi, 'kanal' | 'siparisNo' | 'pake
   if (al.ilce) alici.ilce = al.ilce.trim();
   const icerik: TaslakIcerik = {
     kanal: a.kanal, siparisNo: a.siparisNo, belgeTuru: 'e-arsiv', alici,
-    satirlar: a.satirlar.map((s) => ({ ad: s.ad, adet: s.adet, kdvOrani: s.kdvOrani, dahil: s.dahil, haric: s.haric, kdv: s.kdv })),
+    // İndirimsiz tutar yalnız gerçek indirim varsa sabitlenir (indirimsiz satırların özeti eskisiyle aynı kalır)
+    satirlar: a.satirlar.map((s) => ({
+      ad: s.ad, adet: s.adet, kdvOrani: s.kdvOrani, dahil: s.dahil, haric: s.haric, kdv: s.kdv,
+      ...(s.brut !== undefined && Number.isInteger(s.brut) && s.brut > s.dahil ? { brut: s.brut } : {}),
+    })),
     toplam: { matrah: a.toplam.matrah, kdv: a.toplam.kdv, genel: a.toplam.genel },
     aciklama: a.aciklama,
   };

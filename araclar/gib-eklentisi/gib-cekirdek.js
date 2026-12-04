@@ -102,11 +102,83 @@
     const onceEttn = new Set(onceki.map((b) => b.ettn));
     const sonraki = await belgeler(c, simdi, simdi);
     const yeni = sonraki.filter((b) => !onceEttn.has(b.ettn) && !silinmis(b) && ayniAlici(b, paket.vknTckn));
-    if (yeni.length === 1) return { durum: 'taslak', ettn: yeni[0].ettn, belgeNo: yeni[0].belgeNumarasi, mesaj: 'Taslak oluşturuldu. Portalda "Düzenlenen Belgeler"den kontrol edip imzalayın.' };
-    return { durum: 'belirsiz', mesaj: `GİB "oluşturuldu" dedi ama yeni taslak tek anlamlı bulunamadı (${yeni.length} aday). Portalda "Düzenlenen Belgeler"e bakın; tekrar aktarmayın.` };
+    if (yeni.length !== 1) return { durum: 'belirsiz', mesaj: `GİB "oluşturuldu" dedi ama yeni taslak tek anlamlı bulunamadı (${yeni.length} aday). Portalda "Düzenlenen Belgeler"e bakın; tekrar aktarmayın.` };
+
+    // QA-04: oluşan taslak portaldan GERİ OKUNUR ve paketle karşılaştırılır; eksik/farklı alan varsa başarı denmez (imzalanmamalı)
+    const t = yeni[0];
+    let d;
+    try { d = await ayrinti(c, t.ettn); } catch (e) { d = undefined; }
+    const k = dogrula(paket, d);
+    if (k.okunamayan.length) {
+      return { durum: 'belirsiz', ettn: t.ettn, belgeNo: t.belgeNumarasi, dogrulama: k,
+        mesaj: `Taslak oluştu (${t.belgeNumarasi || t.ettn}) ama portaldan şu alanlar okunamadı: ${k.okunamayan.join(', ')}. İmzalamadan önce portalda taslağı açıp panelle karşılaştırın.` };
+    }
+    if (k.farklar.length) {
+      return { durum: 'belirsiz', ettn: t.ettn, belgeNo: t.belgeNumarasi, dogrulama: k,
+        mesaj: `Taslak oluştu (${t.belgeNumarasi || t.ettn}) ama portaldaki değerler panelle AYNI DEĞİL: ${k.farklar.join('; ')}. İMZALAMAYIN; portalda bu taslağı silin ve panelde "taslak yok / sildim" kaydedip yeniden aktarın.` };
+    }
+    return { durum: 'taslak', ettn: t.ettn, belgeNo: t.belgeNumarasi, dogrulama: k,
+      mesaj: `Taslak oluşturuldu ve portaldan geri okunarak doğrulandı (${k.tutan.join(', ')}). Portalda "Düzenlenen Belgeler"den kontrol edip imzalayın.` };
   }
 
-  const api = { GibHatasi, trTarih, trSaat, govde, gonder, belgeler, mevcutBelge, aktar };
+  /** Portal tutarı: sayı, "2700.00" ya da "2.700,00" */
+  function tutarOku(v) {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+    let s = String(v == null ? '' : v).trim().replace(/\s|TL/gi, '');
+    if (!s) return undefined;
+    if (s.includes(',') && s.includes('.')) s = s.replace(/\./g, '').replace(',', '.');
+    else if (s.includes(',')) s = s.replace(',', '.');
+    const n = Number(s);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  const harf = (s) => String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toLocaleUpperCase('tr-TR');
+
+  /**
+   * Portaldan okunan taslak (EARSIV_PORTAL_FATURA_GETIR) ile aktarılan paketin karşılaştırması.
+   * Zorunlu: alıcı VKN/TCKN, sipariş no, ödenecek tutar, satır sayısı. Varsa: KDV toplamı, matrah, alıcı adı/unvanı.
+   */
+  function dogrula(paket, d) {
+    const f = paket.fatura || {};
+    const sonuc = { tutan: [], farklar: [], okunamayan: [] };
+    if (!d || typeof d !== 'object') { sonuc.okunamayan.push('taslak ayrıntısı'); return sonuc; }
+    const vkn = d.vknTckn != null ? String(d.vknTckn) : d.aliciVknTckn != null ? String(d.aliciVknTckn) : '';
+    if (!vkn) sonuc.okunamayan.push('alıcı VKN/TCKN');
+    else if (vkn !== String(paket.vknTckn)) sonuc.farklar.push(`alıcı kimlik no farklı (${vkn.slice(0, 2)}… ≠ ${String(paket.vknTckn).slice(0, 2)}…)`);
+    else sonuc.tutan.push('alıcı kimlik no');
+
+    const sip = String(d.siparisNumarasi || '');
+    if (!sip && !d.not) sonuc.okunamayan.push('sipariş no');
+    else if (sip !== paket.siparisNo && !String(d.not || '').includes(paket.siparisNo)) sonuc.farklar.push('sipariş no farklı');
+    else sonuc.tutan.push('sipariş no');
+
+    const odenecek = tutarOku(d.odenecekTutar != null ? d.odenecekTutar : d.vergilerDahilToplamTutar);
+    const beklenen = Math.round(Number(paket.toplam)) / 100;
+    if (odenecek === undefined) sonuc.okunamayan.push('ödenecek tutar');
+    else if (Math.abs(odenecek - beklenen) > 0.005) sonuc.farklar.push(`toplam ${odenecek.toFixed(2)} TL ≠ ${beklenen.toFixed(2)} TL`);
+    else sonuc.tutan.push('toplam');
+
+    const satir = Array.isArray(d.malHizmetTable) ? d.malHizmetTable.length : undefined;
+    const beklenenSatir = Array.isArray(f.malHizmetTable) ? f.malHizmetTable.length : undefined;
+    if (satir === undefined) sonuc.okunamayan.push('satırlar');
+    else if (satir !== beklenenSatir) sonuc.farklar.push(`satır sayısı ${satir} ≠ ${beklenenSatir}`);
+    else sonuc.tutan.push('satır sayısı');
+
+    for (const [alan, ad] of [['hesaplanankdv', 'KDV'], ['matrah', 'matrah']]) {
+      const p = tutarOku(d[alan]); const b = tutarOku(f[alan]);
+      if (p === undefined || b === undefined) continue;
+      if (Math.abs(p - b) > 0.005) sonuc.farklar.push(`${ad} ${p.toFixed(2)} ≠ ${b.toFixed(2)}`);
+      else sonuc.tutan.push(ad);
+    }
+    const adPortal = harf(d.aliciUnvan || `${d.aliciAdi || ''} ${d.aliciSoyadi || ''}`);
+    const adPaket = harf(f.aliciUnvan || `${f.aliciAdi || ''} ${f.aliciSoyadi || ''}`);
+    if (adPortal && adPaket) {
+      if (adPortal !== adPaket) sonuc.farklar.push('alıcı adı farklı');
+      else sonuc.tutan.push('alıcı adı');
+    }
+    return sonuc;
+  }
+
+  const api = { GibHatasi, trTarih, trSaat, govde, gonder, belgeler, mevcutBelge, aktar, dogrula, tutarOku };
   kok.AlluluGib = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
