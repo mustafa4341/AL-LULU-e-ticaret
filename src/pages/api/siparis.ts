@@ -28,6 +28,10 @@ const Girdi = z.object({
     // 10 haneli VKN ya da şahıs şirketinde 11 haneli TC kimlik no (vergi no yerine geçer — denetim AUD-027)
     vno: z.string().regex(/^\d{10,11}$/).optional().or(z.literal('')),
     adres: z.string().trim().max(400).optional(),
+    // Ayrı fatura adresi: alıcı adı soyadı, il ve ilçe ayrı alınır (fatura teslimat adresiyle karışmaz)
+    ad: z.string().trim().max(120).optional(),
+    il: z.string().trim().max(40).optional(),
+    ilce: z.string().trim().max(60).optional(),
   }),
   onay: z.literal(true),
 });
@@ -61,6 +65,14 @@ export const POST: APIRoute = async ({ request, locals, clientAddress: baglananA
   }
   if (d.fatura.tip === 'kurumsal' && (!d.fatura.firma || !d.fatura.vd || !d.fatura.vno)) {
     return json({ hata: 'Kurumsal fatura bilgilerini tamamlayın.' }, 400);
+  }
+  // Ayrı fatura adresi seçildiyse adres, il ve ilçe (bireyselde alıcı adı soyadı da) zorunlu; seçilmediyse bu alanlar yok sayılır
+  if (d.fatura.adres) {
+    if (d.fatura.adres.length < 10 || !d.fatura.il || (d.fatura.ilce ?? '').length < 2 || (d.fatura.tip === 'bireysel' && (d.fatura.ad ?? '').length < 3)) {
+      return json({ hata: 'Fatura adresi için ad soyad, il, ilçe ve açık adresi girin.' }, 400);
+    }
+  } else {
+    delete d.fatura.ad; delete d.fatura.il; delete d.fatura.ilce;
   }
 
   const k = paytr ? new Katalog(await magazaOku(), new Map(), false) : locals.katalog;

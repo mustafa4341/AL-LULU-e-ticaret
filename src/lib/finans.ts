@@ -149,6 +149,16 @@ const faturaKaydi = z.object({
   kanalLink: z.string().max(1000).optional(),
   /** Kanaldan dosya indirmenin son denendiği an (tekrar denemeyi seyreltmek için) */
   kanalDeneme: z.string().optional(),
+  /** GİB'in verdiği evrensel belge kimliği (ETTN) — mükerrer kaydı yakalar */
+  ettn: z.string().max(40).optional(),
+  /**
+   * GİB belgesi (UBL-TR XML) yüklendi ve taslakla doğrulandı: imza var, alıcı/tutar/KDV tuttu. XML ayrı saklanır (_finans/fatura-xml).
+   * Bu alan yoksa fatura numarası elle girilmiştir (kullanıcı portalda imzalı olduğunu teyit ederek).
+   */
+  belge: z.object({
+    profil: z.string().max(40).optional(), imzali: z.boolean(), dogrulama: z.string(), xmlBoyut: z.number().int().min(1),
+    kaydeden: z.string().max(60).optional(),
+  }).optional(),
   /** Numara düzeltme / iptal izi (QA-01 P2-03): eski ve yeni değer, neden, kim, ne zaman. Kayıt silinmez, üstüne yazılmaz. */
   duzeltmeler: z.array(z.object({
     tarih: z.string(), alan: z.enum(['no', 'iptal']), eski: z.string().max(60), yeni: z.string().max(60),
@@ -178,6 +188,14 @@ export const TaslakDuzeltmeSema = z.object({
   tasiyiciKod: z.string().max(40).optional(),
   /** Hepsiburada indirimli siparişte kullanıcının HB panelinden teyit ettiği faturalanacak tutar (kuruş) */
   kanalTutarTeyidi: z.number().int().min(0).optional(),
+  /** Kurumsal alıcının e-Fatura kayıtlı kullanıcı olup olmadığı (kullanıcı GİB'de sorgulayıp işaretler; otomatik sorgu yok) */
+  efatura: z.enum(['kayitli-degil', 'kayitli']).optional(),
+});
+/** Fatura ayarları: işletmenin e-Fatura durumu ve GİB belgesi doğrulamasında karşılaştırılacak satıcı VKN'si */
+export const FaturaAyarSema = z.object({
+  /** İşletme e-Fatura kayıtlı kullanıcısı mı (bilinmiyorsa undefined: kurumsal alıcıda temkinli davranılır) */
+  efaturaKullanicisi: z.boolean().optional(),
+  saticiVkn: z.string().trim().regex(/^(\d{10,11})?$/).optional(),
 });
 export type TaslakDuzeltme = z.infer<typeof TaslakDuzeltmeSema>;
 
@@ -393,6 +411,7 @@ export const FinansSema = z.looseObject({
   faturaTaslaklari: z.array(FaturaTaslakKaydiSema).default([]),
   /** Kargo firmalarının fatura bilgileri (varsayılan listenin üstüne yazılır; bkz. lib/tasiyici.ts) */
   tasiyicilar: z.array(TasiyiciSema).default([]),
+  faturaAyar: FaturaAyarSema.default({}),
   ayarlar: bosIseVarsayilan(BelgeAyarSema),
   /** Belge türü ve yıla göre son verilen sıra numarası, ör. { "ozet-2026": 12 } */
   sayaclar: z.record(z.string(), z.number().int().nonnegative()).default({}),

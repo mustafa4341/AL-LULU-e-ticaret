@@ -68,8 +68,9 @@ function baslat(): void {
   track('begin_checkout', { currency: 'TRY', value: ilkOzet.toplam, items: satirlardanUrunler(ilkOzet.satirlar) });
 
   /* ---------- Alanlar ---------- */
-  const il = $<HTMLSelectElement>('[data-il]')!;
-  ILLER.forEach((ad) => il.add(new Option(ad, ad)));
+  const il = $<HTMLSelectElement>('#il')!;
+  // Teslimat ve (ayrı) fatura adresinin il listesi
+  $$<HTMLSelectElement>('select[data-il]').forEach((s) => ILLER.forEach((ad) => s.add(new Option(ad, ad))));
   const tel = $<HTMLInputElement>('[data-telefon]')!;
   const rakam = (v: string) => { let d = v.replace(/\D/g, ''); if (d.startsWith('90') && d.length > 11) d = d.slice(2); if (d.length && d[0] !== '0') d = '0' + d; return d.slice(0, 11); };
   tel.addEventListener('input', () => { const d = rakam(tel.value); tel.value = [d.slice(0, 4), d.slice(4, 7), d.slice(7, 9), d.slice(9, 11)].filter(Boolean).join(' '); });
@@ -80,7 +81,17 @@ function baslat(): void {
     $$<HTMLInputElement>('input', kurumsal).forEach((i) => (i.required = acik));
   }));
   const ayni = $<HTMLInputElement>('[data-ayni-adres]')!, fAdres = $('[data-fatura-adres]')!;
-  ayni.addEventListener('change', () => { fAdres.hidden = ayni.checked; $<HTMLTextAreaElement>('textarea', fAdres)!.required = !ayni.checked; });
+  // Ayrı fatura adresi: ad soyad (bireyselde zorunlu), il, ilçe ve açık adres ayrı alanlar
+  const faturaAlanlari = () => {
+    const ayri = !ayni.checked;
+    const kurumsalMi = (form.elements.namedItem('fatura_tipi') as RadioNodeList).value === 'kurumsal';
+    fAdres.hidden = !ayri;
+    for (const ad of ['fil', 'filce', 'fadres']) (form.elements.namedItem(ad) as HTMLInputElement).required = ayri;
+    (form.elements.namedItem('fad') as HTMLInputElement).required = ayri && !kurumsalMi;
+    $('[data-fad-ops]')!.hidden = !kurumsalMi;
+  };
+  ayni.addEventListener('change', faturaAlanlari);
+  $$<HTMLInputElement>('[data-fatura-tipi]').forEach((r) => r.addEventListener('change', faturaAlanlari));
 
   type Alan = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
   const gecerli = (el: Alan): boolean => {
@@ -113,7 +124,7 @@ function baslat(): void {
   /* ---------- Taslak: sepete/ürüne bakıp geri dönünce yazılanlar kaybolmaz ----------
      Yalnız bu sekmede (sessionStorage) tutulur, sekme kapanınca silinir; sözleşme onayı her seferinde yeniden istenir. */
   const TASLAK = 'allulu_odeme_taslak';
-  const TASLAK_ALANLARI = ['tel', 'eposta', 'ad', 'soyad', 'il', 'ilce', 'adres', 'not', 'firma', 'vd', 'vno', 'fadres'];
+  const TASLAK_ALANLARI = ['tel', 'eposta', 'ad', 'soyad', 'il', 'ilce', 'adres', 'not', 'firma', 'vd', 'vno', 'fad', 'fil', 'filce', 'fadres'];
   try {
     const t = JSON.parse(sessionStorage.getItem(TASLAK) || '{}') as Record<string, unknown>;
     for (const ad of TASLAK_ALANLARI) {
@@ -147,7 +158,8 @@ function baslat(): void {
       alici: { adSoyad: `${v('ad')} ${deger('soyad')}`.trim(), tel: v('tel'), eposta: deger('eposta') || undefined, adres: `${v('adres')}, ${v('ilce')} / ${v('il')}` },
       fatura: {
         tip: kurumsal ? 'kurumsal' : 'bireysel', firma: kurumsal ? v('firma') : undefined, vd: kurumsal ? v('vd') : undefined, vno: kurumsal ? v('vno') : undefined,
-        adres: (form.elements.namedItem('ayni_adres') as HTMLInputElement).checked ? undefined : deger('fadres') || undefined,
+        adres: (form.elements.namedItem('ayni_adres') as HTMLInputElement).checked ? undefined
+          : [deger('fad'), deger('fadres'), [deger('filce'), deger('fil')].filter(Boolean).join(' / ')].filter(Boolean).join(', ') || undefined,
       },
       satirlar: o.satirlar.map((r) => ({ ad: r.tip === 'set' ? `Set: ${r.ad}` : r.ad, sku: r.sku, icerik: r.icerik, adet: r.adet, birimFiyat: r.birimFiyat, indirim: r.indirim, toplam: r.toplam })),
       urunlerToplami: o.urunlerToplami, setIndirimi: o.setIndirimi, sepetIndirimi: o.sepetIndirimi, kargo: o.kargo, toplam: o.toplam,
@@ -202,7 +214,9 @@ function baslat(): void {
           fatura: {
             tip: kurumsal ? 'kurumsal' : 'bireysel',
             firma: kurumsal ? deger('firma') : undefined, vd: kurumsal ? deger('vd') : undefined, vno: kurumsal ? deger('vno') : undefined,
-            adres: (form.elements.namedItem('ayni_adres') as HTMLInputElement).checked ? undefined : deger('fadres'),
+            ...((form.elements.namedItem('ayni_adres') as HTMLInputElement).checked ? {} : {
+              adres: deger('fadres'), ad: deger('fad') || undefined, il: deger('fil'), ilce: deger('filce'),
+            }),
           },
           onay: true,
         }),

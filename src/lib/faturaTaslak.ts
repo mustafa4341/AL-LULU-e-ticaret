@@ -49,7 +49,7 @@ export const gerekliKutular = (k: TaslakKontrol[]) => ONAY_KUTULARI.filter(([kod
 /** Otomatik doğrulama grupları (ekranda ✓ / ✗): hangi kontrol kodları hangi gruba girer */
 const GRUP_KODLARI: [string, string[]][] = [
   ['Mükerrer fatura yok', ['mukerrer']],
-  ['Alıcı ve fatura adresi tam', ['alici-ad', 'fatura-adresi', 'vkn-yok', 'vkn-bicim', 'vd-yok', 'tckn-gecersiz']],
+  ['Alıcı, fatura adresi ve belge türü tam', ['alici-ad', 'fatura-adresi', 'vkn-yok', 'vkn-bicim', 'vd-yok', 'tckn-gecersiz', 'efatura-teyit', 'efatura-gerekli']],
   ['Tutar siparişle tutarlı', ['tutar-farki', 'satir-yok', 'kanal-indirimi-teyit']],
   ['KDV oranları doğrulandı', ['kdv-yok', 'kdv-celiski']],
   ['Ödeme, taşıyıcı ve gönderim bilgisi tam', ['odeme-tarihi', 'tasiyici-yok', 'tasiyici-taninmadi', 'tasiyici-eksik', 'tasiyici-dogrulanmadi', 'gonderim-yok']],
@@ -139,6 +139,9 @@ export type KontrolBaglami = {
   simdi?: number;
   /** Kullanıcının kanal panelinden teyit ettiği faturalanacak tutar (kuruş) */
   kanalTutarTeyidi?: number;
+  /** Kurumsal alıcının e-Fatura durumu (kullanıcı teyidi) ve işletmenin e-Fatura kullanıcılığı (Fatura ayarları) */
+  efatura?: 'kayitli-degil' | 'kayitli';
+  isletmeEfatura?: boolean;
 };
 
 /**
@@ -209,8 +212,15 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
   const elle = a.satirlar.filter((s) => s.kdvKaynak === 'elle');
   if (elle.length) ekle('bilgi', 'kdv-elle', `${elle.map((s) => `${s.ad} %${s.kdvOrani}`).join(', ')}: KDV oranı taslakta elle doğrulandı.`);
 
-  // Kurumsal alıcı: e-Fatura / e-Arşiv ayrımı (iki taraf da e-Fatura kayıtlı kullanıcıysa e-Fatura zorunludur)
-  if (al.tip === 'kurumsal' && !a.fatura) ekle('uyari', 'efatura', 'Kurumsal alıcı: işletmeniz ve alıcı e-Fatura kayıtlı kullanıcıysa e-Arşiv değil e-Fatura düzenlenmelidir. Alıcının durumu buradan otomatik doğrulanamıyor; GİB portalı VKN girildiğinde bildirir.');
+  // Kurumsal alıcı: e-Fatura / e-Arşiv ayrımı. İki taraf da e-Fatura kayıtlı kullanıcıysa e-Fatura zorunludur.
+  // Alıcının kaydı otomatik sorgulanamıyor (GİB'in sorgu ekranı kullanıcı içindir): kullanıcı teyit etmeden belge türü varsayılmaz.
+  if (al.tip === 'kurumsal' && !a.fatura) {
+    const t = b.efatura;
+    if (!t) ekle('engel', 'efatura-teyit', 'Kurumsal alıcı: alıcının e-Fatura kayıtlı kullanıcı olup olmadığını GİB’in “Kayıtlı Kullanıcılar” sorgusunda (ebelge.gib.gov.tr) VKN ile kontrol edip “Bilgileri düzelt” bölümünden işaretleyin. Belge türü varsayılmaz.');
+    else if (t === 'kayitli' && b.isletmeEfatura !== false) ekle('engel', 'efatura-gerekli', `Alıcı e-Fatura kayıtlı kullanıcı${b.isletmeEfatura ? ' ve işletmeniz de e-Fatura kullanıcısı' : '; işletmenizin e-Fatura durumu Fatura ayarlarında girilmedi'}: bu durumda e-Arşiv değil e-Fatura düzenlenir. Faturayı e-Fatura olarak kesip “zaten kestiyseniz kaydedin” ile kaydedin; muhasebecinize danışın.`);
+    else if (t === 'kayitli') ekle('bilgi', 'efatura-isletme', 'Alıcı e-Fatura kayıtlı kullanıcı, ancak işletmeniz e-Fatura kullanıcısı değil: e-Arşiv düzenlenir (muhasebeci teyidi listesinde).');
+    else ekle('bilgi', 'efatura-degil', 'Alıcının e-Fatura kayıtlı kullanıcı olmadığını teyit ettiniz: e-Arşiv düzenlenir.');
+  }
 
   // İnternet satışı bilgileri (509 Sıra No'lu VUK GT): ödeme tarihi, taşıyıcı unvan/VKN, gönderim tarihi
   const i = a.internet;
@@ -235,11 +245,19 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
     }
   }
 
-  // Süre: genel kural teslimden itibaren en geç 7 gün. Teslim tarihi her kanalda bilinmediği için sipariş tarihinden uyarılır.
+  // Süre (VUK 231/5): fatura malın teslimi tarihinden itibaren en geç 7 gün içinde düzenlenir. Kargoya verildiyse süre o günden
+  // sayılır; henüz verilmediyse sipariş tarihinden yalnız işletme uyarısı verilir (yasal sürenin başlangıcı muhasebeci teyidinde).
   if (!a.fatura) {
-    const gun = Math.floor(((b.simdi ?? Date.now()) - Date.parse(a.tarih)) / 86_400_000);
-    if (gun >= 7) ekle('uyari', 'sure', `Sipariş ${gun} gün önce verildi. Fatura teslimden itibaren en geç 7 gün içinde düzenlenmeli; geciktirmeyin.`);
-    else if (gun >= 4) ekle('uyari', 'sure', `Sipariş ${gun} gün önce verildi; faturayı kargoya vermeden önce kesmeye çalışın (yasal süre teslimden itibaren 7 gün).`);
+    const simdi = b.simdi ?? Date.now();
+    const gonderim = a.internet?.gonderimGercek;
+    if (gonderim) {
+      const gun = Math.floor((simdi - Date.parse(gonderim + 'T00:00:00+03:00')) / 86_400_000);
+      if (gun >= 7) ekle('uyari', 'sure', `Ürün ${gun} gün önce kargoya verildi: 7 günlük fatura düzenleme süresi dolmuş olabilir. Hemen kesin ve muhasebecinize bildirin.`);
+      else if (gun >= 4) ekle('uyari', 'sure', `Ürün ${gun} gün önce kargoya verildi; fatura teslimden itibaren en geç 7 gün içinde düzenlenmeli (kalan ${7 - gun} gün).`);
+    } else {
+      const gun = Math.floor((simdi - Date.parse(a.tarih)) / 86_400_000);
+      if (gun >= 4) ekle('uyari', 'sure', `Sipariş ${gun} gün önce verildi ve henüz kargoya verilmedi; faturayı kargoya vermeden önce kesmeye çalışın (yasal süre teslimden itibaren 7 gün).`);
+    }
   }
   return k;
 }
@@ -343,6 +361,12 @@ export function faturaBilgisiOku(form: (ad: string) => string | undefined, a: Pi
     duzeltme.tasiyiciKod = tk;
     degisenler.push({ alan: 'tasiyiciKod', eski: d.tasiyiciKod ?? '', yeni: tk });
   }
+  const ef = form('efatura');
+  if (ef !== undefined && ef !== '' && ef !== (d.efatura ?? '')) {
+    if (ef !== 'kayitli' && ef !== 'kayitli-degil') throw new Error('e-Fatura durumunu seçin.');
+    duzeltme.efatura = ef;
+    degisenler.push({ alan: 'efatura', eski: d.efatura ?? '', yeni: ef === 'kayitli' ? 'e-Fatura kayıtlı' : 'e-Fatura kayıtlı değil' });
+  }
   const teyit = form('kanalTutarTeyidi');
   if (teyit !== undefined && teyit !== '') {
     if (Number(teyit) !== a.toplam.genel) throw new Error('Teyit edilen tutar taslak toplamıyla aynı değil; sayfayı yenileyin.');
@@ -356,5 +380,5 @@ export function faturaBilgisiOku(form: (ad: string) => string | undefined, a: Pi
 
 /** İzde gösterilen alan adları */
 export const IZ_ALAN_ADLARI: Record<string, string> = {
-  ...DUZELTME_ALANLARI, kdv: 'KDV oranı', planliGonderim: 'Planlanan sevk günü', tasiyiciKod: 'Taşıyıcı (elle)', kanalTutarTeyidi: 'Kanal tutarı teyidi',
+  ...DUZELTME_ALANLARI, kdv: 'KDV oranı', planliGonderim: 'Planlanan sevk günü', tasiyiciKod: 'Taşıyıcı (elle)', kanalTutarTeyidi: 'Kanal tutarı teyidi', efatura: 'Alıcının e-Fatura durumu',
 };

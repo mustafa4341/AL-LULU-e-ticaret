@@ -114,7 +114,9 @@ try {
     assert.equal(eksik.taslak.durum, 'eksik');
     assert.ok(kodlar(eksik, 'engel').includes('vd-yok'));
     assert.match(ft.onayDenetimi(eksik, eksik.taslak.ozet, TUM_KUTULAR), /eksik\/hatalı/);
-    const tam = aday(null, [], [py({ fatura: { ad: 'Örnek Ltd', firma: 'Örnek Ltd', vergiNo: vkn, vergiDairesi: 'İzmit', adres: 'Sanayi 1', il: 'Kocaeli', ilce: 'İzmit' } })])[0];
+    const kurP = py({ fatura: { ad: 'Örnek Ltd', firma: 'Örnek Ltd', vergiNo: vkn, vergiDairesi: 'İzmit', adres: 'Sanayi 1', il: 'Kocaeli', ilce: 'İzmit' } });
+    assert.deepEqual(kodlar(aday(null, [], [kurP])[0], 'engel'), ['efatura-teyit'], 'kurumsalda e-Fatura durumu teyit edilmeden onay yok');
+    const tam = aday(finansYap({ faturaTaslaklari: [{ anahtar: 'trendyol:trendyol-900', duzeltme: { efatura: 'kayitli-degil' } }] }), [], [kurP])[0];
     assert.deepEqual(kodlar(tam, 'engel'), []);
     assert.equal(tam.alici.tckn, undefined, 'kurumsalda TCKN yazılmaz');
     const bozuk = aday(null, [], [py({ fatura: { firma: 'X', vergiNo: vkn.slice(0, 9) + ((Number(vkn[9]) + 1) % 10), vergiDairesi: 'İzmit', adres: 'A' } })])[0];
@@ -252,9 +254,12 @@ try {
   });
 
   await test('Süre: 4+ gün uyarı, 7+ gün güçlü uyarı; kesilmiş faturada süre uyarısı yok', () => {
-    const p = py({ tarih: '2026-11-01T09:00:00Z' });
-    const a = aday(null, [], [p])[0];
-    assert.ok(a.taslak.kontroller.some((k) => k.kod === 'sure' && /7 gün içinde/.test(k.mesaj)));
+    const kargosuz = aday(null, [], [py({ tarih: '2026-11-01T09:00:00Z', gecmis: [] })])[0];
+    assert.ok(kargosuz.taslak.kontroller.some((k) => k.kod === 'sure' && /henüz kargoya verilmedi/.test(k.mesaj)), 'kargolanmadıysa sipariş tarihinden işletme uyarısı');
+    const kargolu = aday(null, [], [py({ tarih: '2026-11-01T09:00:00Z', gecmis: [{ tarih: '2026-11-03T08:00:00Z', durum: 'kargoda' }] })])[0];
+    assert.ok(kargolu.taslak.kontroller.some((k) => k.kod === 'sure' && /dolmuş olabilir/.test(k.mesaj)), 'kargoya verilişten 7+ gün');
+    const yeniKargo = aday(null, [], [py({ tarih: '2026-11-01T09:00:00Z' })])[0];
+    assert.ok(!yeniKargo.taslak.kontroller.some((k) => k.kod === 'sure'), 'dün kargoya verildi: süre kargodan sayılır, uyarı yok');
     const yeni = aday(null, [], [py({ tarih: '2026-11-12T08:00:00Z' })])[0];
     assert.ok(!kodlar(yeni).includes('sure'));
   });

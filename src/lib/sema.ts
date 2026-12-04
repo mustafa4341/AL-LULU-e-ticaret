@@ -275,6 +275,8 @@ export const SiparisSema = z.object({
   fatura: z.object({
     tip: z.enum(['bireysel', 'kurumsal']),
     firma: metin.optional(), vd: metin.optional(), vno: metin.optional(), adres: metin.optional(),
+    /** Ayrı fatura adresi seçildiyse (04.12.2026): fatura alıcısının adı soyadı, il ve ilçe ayrı tutulur */
+    ad: metin.optional(), il: metin.optional(), ilce: metin.optional(),
   }),
   kalemler: z.array(SiparisKalemSema).min(1),
   urunlerToplami: tl,
@@ -305,3 +307,10 @@ export const SiparisSema = z.object({
   })).default([]),
 });
 export type Siparis = z.infer<typeof SiparisSema>;
+
+/** Web siparişinin ayrı fatura adresi tek satır (yoksa undefined): "Adres, İlçe / İl" */
+export function faturaAdresMetni(f: Siparis['fatura']): string | undefined {
+  if (!f.adres) return undefined;
+  const yer = [f.ilce, f.il].filter(Boolean).join(' / ');
+  return yer && !f.adres.includes(yer) ? `${f.adres}, ${yer}` : f.adres;
+}

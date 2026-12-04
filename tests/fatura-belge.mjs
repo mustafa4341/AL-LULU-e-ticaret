@@ -1,0 +1,172 @@
+/**
+ * AL LULU HOME — GİB belgesi (UBL-TR XML / ZIP) okuma, siparişle eşleştirme ve doğrulama; web ödemede ayrı fatura adresi.
+ * Sentetik belgelerle; GİB'e ve canlı veriye dokunmaz. Çalıştırma: node tests/fatura-belge.mjs
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+for (const k of Object.keys(process.env)) if (/^(SUPABASE|TRENDYOL|HEPSIBURADA|PAYTR|SMTP|CRON|ZAMANLAYICI|PAZARYERI|VERCEL)/.test(k)) delete process.env[k];
+process.env.VERI_KLASORU = fs.mkdtempSync(path.join(os.tmpdir(), 'fatura-belge-'));
+process.env.TZ = 'Europe/Istanbul';
+const kok = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(pathToFileURL(path.join(kok, 'package.json')).href);
+const { createServer } = await import(pathToFileURL(require.resolve('vite')).href);
+const vite = await createServer({ root: kok, logLevel: 'error', server: { middlewareMode: true }, appType: 'custom' });
+let gecen = 0; let kalan = 0;
+async function test(ad, fn) { try { await fn(); gecen++; console.log(`  PASS  ${ad}`); } catch (e) { kalan++; console.error(`  FAIL  ${ad}\n        → ${e.stack}`); } }
+
+try {
+  const fb = await vite.ssrLoadModule('/src/lib/faturaBelge.ts');
+  const fm = await vite.ssrLoadModule('/src/lib/faturaMerkezi.ts');
+  const fd = await vite.ssrLoadModule('/src/lib/finansDepo.ts');
+  const ts = await vite.ssrLoadModule('/src/lib/tasiyici.ts');
+  const finansMod = await vite.ssrLoadModule('/src/lib/finans.ts');
+  const sema = await vite.ssrLoadModule('/src/lib/sema.ts');
+  const finansYap = (ek = {}) => finansMod.FinansSema.parse({ belgeler: [], giderler: [], trendyol: [], olaylar: [], tasiyicilar: [{ ...ts.VARSAYILAN_TASIYICILAR[0], dogrulama: { tarih: '2026-11-01T00:00:00Z', belge: 'T' } }], ...ek });
+  const py = (o = {}) => ({
+    id: 'trendyol-' + (o.paketNo ?? '900'), kanal: 'trendyol', siparisNo: '11861062951', paketNo: '900', tarih: '2026-11-10T09:00:00Z', durum: 'kargoda', hamDurum: '',
+    musteri: 'Ayşe Yılmaz', il: 'İstanbul', ilce: 'Kadıköy', toplam: 1429900, kaynak: 'api', stokDisi: false, ilkAktarim: '2026-11-10', sonAktarim: '2026-11-10', surum: 0,
+    kargoFirma: 'DHL eCommerce Marketplace', gecmis: [{ tarih: '2026-11-11T08:00:00Z', durum: 'kargoda' }],
+    fatura: { ad: 'Ayşe Yılmaz', adres: 'Moda Cad. 5', il: 'İstanbul', ilce: 'Kadıköy' },
+    kalemler: [{ anahtar: 'k1', stok: 'dusuldu', dusulen: 1, eksik: 0, durum: 'kargoda', urunId: 'u1', ad: 'Düdüklü Tencere', adet: 1, tutar: 1429900, kdvOrani: 20 }],
+    ...o,
+  });
+  const adaylar = (f, p) => fm.faturaAdaylari(f ?? finansYap(), [], p ?? [py()], undefined, Date.parse('2026-11-12T12:00:00Z'));
+  const IMZA = '<ds:Signature><ds:SignedInfo/><ds:SignatureValue>' + 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo'.repeat(3) + '</ds:SignatureValue></ds:Signature>';
+  const xml = (o = {}) => `<?xml version="1.0" encoding="UTF-8"?>
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="x" xmlns:cbc="y" xmlns:ext="z" xmlns:ds="w">
+  <ext:UBLExtensions><ext:UBLExtension><ext:ExtensionContent>${o.imza === false ? '' : IMZA}</ext:ExtensionContent></ext:UBLExtension></ext:UBLExtensions>
+  <cbc:UBLVersionID>2.1</cbc:UBLVersionID><cbc:CustomizationID>TR1.2</cbc:CustomizationID>
+  <cbc:ProfileID>${o.profil ?? 'EARSIVFATURA'}</cbc:ProfileID>
+  <cbc:ID>${o.no ?? 'GIB2026000000123'}</cbc:ID>
+  <cbc:UUID>${o.ettn ?? '5f0c3e2a-1b2c-4d3e-8f90-123456789abc'}</cbc:UUID>
+  <cbc:IssueDate>${o.tarih ?? '2026-11-11'}</cbc:IssueDate>
+  <cbc:InvoiceTypeCode>${o.tip ?? 'SATIS'}</cbc:InvoiceTypeCode>
+  <cbc:Note>${o.not ?? 'Bu satış internet üzerinden yapılmıştır. Trendyol sipariş no: 11861062951 · paket no: 900.'}</cbc:Note>
+  ${o.siparis === false ? '' : `<cac:OrderReference><cbc:ID>${o.siparisNo ?? '11861062951'}</cbc:ID><cbc:IssueDate>2026-11-10</cbc:IssueDate></cac:OrderReference>`}
+  <cac:AccountingSupplierParty><cac:Party><cac:PartyIdentification><cbc:ID schemeID="VKN">${o.saticiVkn ?? '1234567890'}</cbc:ID></cac:PartyIdentification></cac:Party></cac:AccountingSupplierParty>
+  <cac:AccountingCustomerParty><cac:Party><cac:PartyIdentification><cbc:ID schemeID="TCKN">${o.alici ?? '11111111111'}</cbc:ID></cac:PartyIdentification><cac:Person><cbc:FirstName>Ayşe</cbc:FirstName><cbc:FamilyName>Yılmaz</cbc:FamilyName></cac:Person></cac:Party></cac:AccountingCustomerParty>
+  <cac:TaxTotal><cbc:TaxAmount currencyID="TRY">${o.kdv ?? '2383.17'}</cbc:TaxAmount></cac:TaxTotal>
+  <cac:LegalMonetaryTotal><cbc:TaxExclusiveAmount currencyID="TRY">11915.83</cbc:TaxExclusiveAmount><cbc:PayableAmount currencyID="TRY">${o.toplam ?? '14299.00'}</cbc:PayableAmount></cac:LegalMonetaryTotal>
+  <cac:InvoiceLine><cbc:ID>1</cbc:ID><cac:TaxTotal><cbc:TaxAmount currencyID="TRY">9.99</cbc:TaxAmount></cac:TaxTotal></cac:InvoiceLine>
+</Invoice>`;
+  /** Küçük ZIP yazıcı (test için): bir kaydı deflate, birini depolanmış yazar */
+  const zip = (kayitlar) => {
+    const yerel = []; const merkez = []; let ofset = 0;
+    for (const [ad, veri, sikistir] of kayitlar) {
+      const v = Buffer.from(veri); const s = sikistir ? zlib.deflateRawSync(v) : v; const a = Buffer.from(ad);
+      const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(sikistir ? 8 : 0, 8); h.writeUInt32LE(s.length, 18); h.writeUInt32LE(v.length, 22); h.writeUInt16LE(a.length, 26);
+      const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(sikistir ? 8 : 0, 10); c.writeUInt32LE(s.length, 20); c.writeUInt32LE(v.length, 24); c.writeUInt16LE(a.length, 28); c.writeUInt32LE(ofset, 42);
+      yerel.push(h, a, s); merkez.push(c, a); ofset += 30 + a.length + s.length;
+    }
+    const m = Buffer.concat(merkez); const e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(kayitlar.length, 8); e.writeUInt16LE(kayitlar.length, 10); e.writeUInt32LE(m.length, 12); e.writeUInt32LE(ofset, 16);
+    return Buffer.concat([...yerel, m, e]);
+  };
+
+  await test('XML okunur: numara, ETTN, tarih, profil, alıcı kimliği, sipariş no, toplam ve KDV (satır KDV’si karışmaz), imza', () => {
+    const b = fb.satisBelgesiOku(xml());
+    assert.equal(b.no, 'GIB2026000000123'); assert.equal(b.ettn, '5f0c3e2a-1b2c-4d3e-8f90-123456789abc');
+    assert.equal(b.tarih, '2026-11-11'); assert.equal(b.profil, 'EARSIVFATURA'); assert.equal(b.aliciKimlik, '11111111111');
+    assert.equal(b.siparisNo, '11861062951'); assert.equal(b.toplam, 1429900); assert.equal(b.kdv, 238317);
+    assert.equal(b.imzali, true); assert.equal(fb.satisBelgesiOku(xml({ imza: false })).imzali, false);
+    assert.throws(() => fb.satisBelgesiOku('<!DOCTYPE x [<!ENTITY a "b">]><Invoice/>'), /güvenli değil/);
+    assert.throws(() => fb.satisBelgesiOku('<Liste/>'), /UBL-TR/);
+  });
+
+  await test('ZIP: portal çıktısındaki XML (depolanmış ya da sıkıştırılmış) okunur; HTML atlanır; PDF/başka dosya reddedilir', () => {
+    const z = zip([['fatura.html', '<html></html>', true], ['5f0c.xml', xml(), true], ['ikinci.xml', xml({ no: 'GIB2026000000124' }), false]]);
+    const l = fb.belgeXmlleri('indir.zip', z);
+    assert.equal(l.length, 2);
+    assert.equal(fb.satisBelgesiOku(l[1]).no, 'GIB2026000000124');
+    assert.throws(() => fb.belgeXmlleri('fatura.pdf', Buffer.from('%PDF-1.4')), /XML ya da ZIP değil/);
+  });
+
+  await test('Eşleştirme: sipariş numarasıyla; birden fazla pakette paket no ile; belirsizse eşleştirilmez', () => {
+    const l = adaylar();
+    assert.equal(fb.belgeEslestir(fb.satisBelgesiOku(xml()), l).aday.anahtar, 'trendyol:trendyol-900');
+    const iki = adaylar(undefined, [py({ paketNo: '901', id: 'trendyol-901' }), py({ paketNo: '902', id: 'trendyol-902' })]);
+    const b = fb.satisBelgesiOku(xml({ not: 'Trendyol sipariş no: 11861062951 · paket no: 902.' }));
+    assert.equal(fb.belgeEslestir(b, iki).aday.kayit, 'trendyol-902');
+    const belirsiz = fb.belgeEslestir(fb.satisBelgesiOku(xml({ not: 'Trendyol sipariş no: 11861062951.' })), iki);
+    assert.equal(belirsiz.aday, undefined, 'iki paket aynı tutarda: hangisi olduğu belirsiz');
+    const yok = fb.belgeEslestir(fb.satisBelgesiOku(xml({ siparis: false, not: 'x', alici: '22222222222' })), l);
+    assert.equal(yok.aday, undefined);
+    const yakin = fb.belgeEslestir(fb.satisBelgesiOku(xml({ siparis: false, not: 'x' })), l);
+    assert.equal(yakin.aday.anahtar, 'trendyol:trendyol-900', 'sipariş no yoksa alıcı + tutar + tarihle tek aday');
+  });
+
+  await test('Doğrulama: imzasız, başka alıcı, farklı tutar/KDV, iade belgesi, ileri tarih, başka satıcı engellenir; doğru belge geçer', () => {
+    const a = adaylar()[0];
+    assert.deepEqual(fb.belgeDogrula(fb.satisBelgesiOku(xml()), a, { bugun: '2026-11-12' }).engeller, []);
+    const dene = (o, beklenen, ek = {}) => assert.match(fb.belgeDogrula(fb.satisBelgesiOku(xml(o)), a, { bugun: '2026-11-12', ...ek }).engeller.join(' '), beklenen);
+    dene({ imza: false }, /imza yok/);
+    dene({ alici: '22222222222' }, /alıcı kimliği/);
+    dene({ toplam: '14300.00' }, /toplamı/);
+    dene({ kdv: '2000.00' }, /KDV/);
+    dene({ tip: 'IADE' }, /satış faturası/);
+    dene({ tarih: '2026-11-20' }, /ileri/);
+    dene({ tarih: '2026-11-01' }, /sipariş tarihinden önce/);
+    dene({ no: 'TASLAK-1' }, /GİB biçiminde değil/);
+    dene({}, /satıcı VKN/, { saticiVkn: '9999999999' });
+    assert.ok(fb.belgeDogrula(fb.satisBelgesiOku(xml()), a, { bugun: '2026-11-12', saticiVkn: '1234567890' }).engeller.length === 0);
+  });
+
+  await test('Kayıt: belge faturayı oluşturur, XML arşivlenir; aynı belge başka siparişe yazılamaz; geçici TY- numarası gerçek numarayla değişir (izli)', async () => {
+    const a = adaylar()[0];
+    const g = { kanal: a.kanal, kayit: a.kayit, siparisNo: a.siparisNo, alici: 'Ayşe', matrah: a.toplam.matrah, kdv: a.toplam.kdv, toplam: a.toplam.genel, no: 'GIB2026000000123', ettn: '5f0c3e2a-1b2c-4d3e-8f90-123456789abc', tarih: '2026-11-11', profil: 'EARSIVFATURA', xml: xml() };
+    const k = await fd.faturaBelgesiKaydet(g);
+    assert.equal(k.belge.imzali, true); assert.equal(k.ettn, g.ettn);
+    assert.equal(k.iletim.durum, 'bekliyor', 'PDF eklenmeden iletim başlamaz');
+    assert.match((await fd.faturaXmlOku(k.id)).toString(), /GIB2026000000123/);
+    await assert.rejects(() => fd.faturaBelgesiKaydet({ ...g, kayit: 'trendyol-999', siparisNo: '999' }), /başka bir siparişin/);
+    await assert.rejects(() => fd.faturaKaydet({ kanal: 'web', kayit: 'AL-1', siparisNo: 'AL-1', no: 'GIB2026000000777', tarih: '2026-11-11', alici: 'x', matrah: 1, kdv: 0, toplam: 1, ettn: g.ettn }), /ETTN/);
+    // Trendyol'dan gelen geçici numaralı kayıt: gerçek belge yüklenince numarası düzelir
+    const t = await fd.faturaKaydet({ kanal: 'trendyol', kayit: 'trendyol-950', siparisNo: '950', no: 'TY-950', tarih: '2026-11-11', alici: 'x', matrah: 1, kdv: 0, toplam: 1 });
+    const t2 = await fd.faturaBelgesiKaydet({ ...g, kayit: 'trendyol-950', siparisNo: '950', no: 'GIB2026000000950', ettn: '6f0c3e2a-1b2c-4d3e-8f90-123456789abc' });
+    assert.equal(t2.id, t.kayit.id); assert.equal(t2.no, 'GIB2026000000950');
+    assert.equal(t2.duzeltmeler.at(-1).eski, 'TY-950');
+  });
+
+  await test('Web ödeme: ayrı fatura adresinde alıcı adı, il ve ilçe faturaya ayrı alanlardan gelir; eski siparişler bozulmaz', () => {
+    const web = (fatura) => ({ no: 'AL-9', token: 't', tarih: '2026-11-10T09:00:00Z', durum: 'odendi', musteri: { ad: 'Mehmet', soyad: 'Kaya', tel: '05550000000' }, teslimat: { il: 'Ankara', ilce: 'Çankaya', adres: 'Atatürk Blv. 1' },
+      fatura: { tip: 'bireysel', ...fatura }, kalemler: [{ tip: 'urun', id: 'u1', ad: 'Tava', adet: 1, birimFiyat: 1000, indirim: 0, toplam: 1000, parcalar: [] }], urunlerToplami: 1000, setIndirimi: 0, sepetIndirimi: 0, kargo: 0, toplam: 1000,
+      stokDusuldu: true, paytr: { ref: 'AL' + '0'.repeat(32), test: false, beklemeBitis: 0, sonuc: 'odendi' }, gecmis: [] });
+    const a = fm.faturaAdaylari(finansYap(), [web({ ad: 'Zeynep Kaya', adres: 'Bağdat Cad. 9', il: 'İstanbul', ilce: 'Kadıköy' })], [], undefined)[0];
+    assert.deepEqual([a.alici.ad, a.alici.adres, a.alici.il, a.alici.ilce, a.adresFarkli], ['Zeynep Kaya', 'Bağdat Cad. 9', 'İstanbul', 'Kadıköy', true]);
+    const eski = fm.faturaAdaylari(finansYap(), [web({ adres: 'Fatura Mah. 5 Nilüfer/Bursa' })], [], undefined)[0];
+    assert.deepEqual([eski.alici.ad, eski.alici.il], ['Mehmet Kaya', undefined], 'eski siparişte il adres metninin içinde kalır, teslimat ili yazılmaz');
+    const ayni = fm.faturaAdaylari(finansYap(), [web({})], [], undefined)[0];
+    assert.deepEqual([ayni.alici.il, ayni.adresFarkli], ['Ankara', false]);
+    assert.equal(sema.faturaAdresMetni({ tip: 'bireysel', adres: 'Bağdat Cad. 9', il: 'İstanbul', ilce: 'Kadıköy' }), 'Bağdat Cad. 9, Kadıköy / İstanbul');
+    assert.equal(sema.faturaAdresMetni({ tip: 'bireysel' }), undefined);
+    const s = sema.SiparisSema.shape.fatura.parse({ tip: 'bireysel', adres: 'A', ad: 'B', il: 'C', ilce: 'D' });
+    assert.deepEqual([s.ad, s.il, s.ilce], ['B', 'C', 'D'], 'sipariş kaydı yeni alanları saklar');
+  });
+
+  await test('e-Fatura: kurumsal alıcıda teyit yoksa ya da alıcı kayıtlı ve işletme e-Fatura kullanıcısıysa onay engellenir', () => {
+    const kur = py({ fatura: { firma: 'Ö Ltd', ad: 'Ö Ltd', vergiNo: '6080712084', vergiDairesi: 'X', adres: 'A', il: 'İstanbul', ilce: 'Kadıköy' } });
+    const kod = (f) => adaylar(f, [kur])[0].taslak.kontroller.filter((x) => x.seviye === 'engel').map((x) => x.kod);
+    assert.ok(kod().includes('efatura-teyit'));
+    const t = (ef, isl) => finansYap({ faturaAyar: isl === undefined ? {} : { efaturaKullanicisi: isl }, faturaTaslaklari: [{ anahtar: 'trendyol:trendyol-900', duzeltme: { efatura: ef } }] });
+    assert.ok(!kod(t('kayitli-degil')).some((k) => k.startsWith('efatura')));
+    assert.ok(kod(t('kayitli')).includes('efatura-gerekli'), 'işletme durumu bilinmiyorsa temkinli');
+    assert.ok(kod(t('kayitli', true)).includes('efatura-gerekli'));
+    assert.ok(!kod(t('kayitli', false)).includes('efatura-gerekli'), 'işletme e-Fatura kullanıcısı değilse e-Arşiv');
+  });
+
+  await test('Ödeme şekli varsayılmaz: pazaryerinde yalnız aracı yazılır; süre kargoya verilişten sayılır', () => {
+    const a = adaylar()[0];
+    assert.equal(a.internet.odemeSekli, 'Ödeme aracısı: Trendyol');
+    const gec = fm.faturaAdaylari(finansYap(), [], [py({ gecmis: [{ tarih: '2026-11-03T08:00:00Z', durum: 'kargoda' }] })], undefined, Date.parse('2026-11-12T12:00:00Z'))[0];
+    assert.ok(gec.taslak.kontroller.some((k) => k.kod === 'sure' && /kargoya verildi/.test(k.mesaj) && /dolmuş/.test(k.mesaj)));
+  });
+} finally {
+  await vite.close();
+}
+console.log(`\n${gecen} geçti, ${kalan} kaldı`);
+process.exit(kalan ? 1 : 0);

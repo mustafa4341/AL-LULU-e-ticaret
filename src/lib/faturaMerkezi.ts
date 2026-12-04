@@ -148,19 +148,21 @@ type HamAday = Omit<FaturaAdayi, 'fatura' | 'taslak' | 'internet'> & { webFarki?
 function webAdayi(s: Siparis, kdv: KdvBul): HamAday {
   const { satirlar, fark } = webFaturaSatirlari(s, kdv);
   const kurumsal = s.fatura.tip === 'kurumsal';
+  // Ayrı fatura adresi: açık adres, il ve ilçe ayrı alanlardan (04.12.2026 öncesi siparişlerde il/ilçe adres metninin içindedir)
+  const ayri = !!s.fatura.adres;
   const adres = s.fatura.adres || `${s.teslimat.adres} ${s.teslimat.ilce}/${s.teslimat.il}`;
   return {
     anahtar: 'web:' + s.no, kanal: 'web', kayit: s.no, siparisNo: s.no, tarih: s.tarih,
     durumAdi: SIPARIS_DURUM_ADLARI[s.durum],
     alici: {
-      tip: kurumsal ? 'kurumsal' : 'bireysel', ad: `${s.musteri.ad} ${s.musteri.soyad}`.trim(),
+      tip: kurumsal ? 'kurumsal' : 'bireysel', ad: (ayri && s.fatura.ad) || `${s.musteri.ad} ${s.musteri.soyad}`.trim(),
       tckn: kurumsal ? undefined : GENEL_TCKN, tcknBilinmiyor: !kurumsal,
       firma: s.fatura.firma, vergiDairesi: s.fatura.vd, vergiNo: s.fatura.vno,
       // Ayrı fatura adresi yazıldıysa il/ilçe teslimattan alınmaz (adres metninin içindedir)
-      adres, ...(s.fatura.adres ? {} : { il: s.teslimat.il, ilce: s.teslimat.ilce }), eposta: s.musteri.eposta,
+      adres, ...(ayri ? { ...(s.fatura.il ? { il: s.fatura.il } : {}), ...(s.fatura.ilce ? { ilce: s.fatura.ilce } : {}) } : { il: s.teslimat.il, ilce: s.teslimat.ilce }), eposta: s.musteri.eposta,
     },
     teslimat: { ad: `${s.musteri.ad} ${s.musteri.soyad}`.trim(), yer: `${s.teslimat.adres} · ${s.teslimat.ilce}/${s.teslimat.il}` },
-    adresFarkli: !!s.fatura.adres && !sade(s.fatura.adres).startsWith(sade(s.teslimat.adres)),
+    adresFarkli: ayri && (!sade(s.fatura.adres).startsWith(sade(s.teslimat.adres)) || (!!s.fatura.il && s.fatura.il !== s.teslimat.il) || (!!s.fatura.ad && sade(s.fatura.ad) !== sade(`${s.musteri.ad} ${s.musteri.soyad}`))),
     satirlar, toplam: toplamlar(satirlar), eksikler: [], webFarki: fark,
     aciklama: `alluluhome.com sipariş no: ${s.no}`,
     web: s,
@@ -226,7 +228,8 @@ function internetBilgisi(h: HamAday, kayit: FaturaTaslakKaydi | undefined, tasiy
     gonderimGercek = gun(s.gecmis.find((g) => g.durum === 'kargoda')?.tarih);
   } else {
     const p = h.py!;
-    odemeSekli = `Ödeme aracısı: ${KANALLAR[p.kanal]} (kredi/banka kartı)`;
+    // Müşterinin kanala hangi araçla ödediği (kart, cüzdan, kredi…) sipariş verisinde yok: varsayılmaz, yalnız aracı yazılır
+    odemeSekli = `Ödeme aracısı: ${KANALLAR[p.kanal]}`;
     odemeTarihi = gun(p.tarih);
     kargoAdi = p.kargoFirma;
     gonderimGercek = gun(p.gecmis.find((g) => g.durum === 'kargoda')?.tarih);
@@ -251,7 +254,7 @@ function kdvDuzelt(satirlar: FaturaSatiri[], kdv?: Record<string, number>): Fatu
 }
 
 /** Ham adaya elle düzeltmeyi uygular, taslak kontrollerini, özetini ve durumunu ekler. */
-function taslakla(h: HamAday, fatura: FaturaKaydi | undefined, kayit: FaturaTaslakKaydi | undefined, paketSayisi: number, simdi: number, tasiyicilar: Tasiyici[]): FaturaAdayi {
+function taslakla(h: HamAday, fatura: FaturaKaydi | undefined, kayit: FaturaTaslakKaydi | undefined, paketSayisi: number, simdi: number, tasiyicilar: Tasiyici[], isletmeEfatura?: boolean): FaturaAdayi {
   const { webFarki, ...ham } = h;
   const duzeltildi = !!kayit && Object.keys(kayit.duzeltme).length > 0;
   const a = { ...ham, fatura, internet: internetBilgisi(h, kayit, tasiyicilar) } as FaturaAdayi;
@@ -262,7 +265,7 @@ function taslakla(h: HamAday, fatura: FaturaKaydi | undefined, kayit: FaturaTasl
   // Düzeltme yoksa da uygulanır: maskeli/bozuk TCKN "bilinmiyor" sayılır (genel numara), uydurulmaz
   a.alici = duzeltmeUygula(ham.alici, kayit?.duzeltme ?? {});
   if (duzeltildi) a.adresFarkli = adresFarkliHesapla({ ...h, alici: a.alici });
-  const kontroller = taslakKontrolleri(a, { paketSayisi, webFarki, simdi, kanalTutarTeyidi: kayit?.duzeltme.kanalTutarTeyidi });
+  const kontroller = taslakKontrolleri(a, { paketSayisi, webFarki, simdi, kanalTutarTeyidi: kayit?.duzeltme.kanalTutarTeyidi, efatura: kayit?.duzeltme.efatura, isletmeEfatura });
   const ozet = icerikOzeti(taslakIcerigi(a));
   a.taslak = { kontroller, ozet, durum: taslakDurumu(a, kontroller, kayit, ozet), kayit, duzeltildi };
   a.eksikler = kontroller.filter((x) => x.seviye === 'engel').map((x) => x.mesaj);
@@ -293,7 +296,7 @@ export function faturaAdaylari(f: Finans, web: Siparis[], pazaryeri: PazaryeriSi
   const paketler = new Map<string, number>();
   for (const { h } of hamlar) if (h.py) paketler.set(h.kanal + ':' + h.siparisNo, (paketler.get(h.kanal + ':' + h.siparisNo) ?? 0) + 1);
   return hamlar
-    .map(({ h, fatura }) => taslakla(h, fatura, taslaklar.get(h.anahtar), h.py ? paketler.get(h.kanal + ':' + h.siparisNo) ?? 1 : 1, simdi, tasiyicilar))
+    .map(({ h, fatura }) => taslakla(h, fatura, taslaklar.get(h.anahtar), h.py ? paketler.get(h.kanal + ':' + h.siparisNo) ?? 1 : 1, simdi, tasiyicilar, f.faturaAyar?.efaturaKullanicisi))
     .sort((a, b) => Number(!!a.fatura) - Number(!!b.fatura) || Date.parse(a.tarih) - Date.parse(b.tarih));
 }
 

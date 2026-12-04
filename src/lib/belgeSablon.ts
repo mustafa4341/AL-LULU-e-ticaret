@@ -157,7 +157,7 @@ export function siparisBelgesiSvg(g: BelgeGirdisi): string[] {
     baslik: 'Teslimat adresi',
     satirlar: [s.musteri.ad + ' ' + s.musteri.soyad, s.teslimat.adres, s.teslimat.ilce + ' / ' + s.teslimat.il, s.teslimat.not ? 'Not: ' + s.teslimat.not : ''],
   }];
-  if (tur === 'ozet' && s.fatura.adres) adresBloklari.push({ baslik: 'Fatura adresi', satirlar: [s.fatura.adres] });
+  if (tur === 'ozet' && s.fatura.adres) adresBloklari.push({ baslik: 'Fatura adresi', satirlar: [s.fatura.ad ?? '', s.fatura.adres, [s.fatura.ilce, s.fatura.il].filter(Boolean).join(' / ')].filter(Boolean) });
   const b2 = bilgiBloklari(adresBloklari, y + 4);
   icerik += b2.svg;
   y = b2.y + 6;

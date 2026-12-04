@@ -6,7 +6,7 @@
  * Tasarım: koyu antrasit başlık + altın logo, beyaz kart, serif başlıklar, sipariş adım çubuğu,
  * fotoğraflı ürün satırları ve sakin bir alt bilgi. Reklam/indirim içeriği yok (İYS kapsamına girmesin).
  */
-import type { Siparis, SiteAyarlari } from './sema';
+import { faturaAdresMetni, type Siparis, type SiteAyarlari } from './sema';
 import { formatTL } from './fiyat';
 import { siparisKargoBaglantisi } from './kargoTakip';
 
@@ -370,7 +370,7 @@ export function yeniSiparisEpostasi(s: Siparis, site: SiteAyarlari, gorsel?: Gor
   const odendi = s.paytr?.sonuc === 'odendi';
   const odeme = s.paytr ? (odendi ? 'Kartla ödendi' : 'Kart ödemesi bekleniyor') : 'Ödeme bekleniyor (manuel onay)';
   const fatura = s.fatura.tip === 'kurumsal'
-    ? `Kurumsal: ${kacis(s.fatura.firma)} · VD ${kacis(s.fatura.vd)} · VKN ${kacis(s.fatura.vno)}${s.fatura.adres ? `<br>${kacis(s.fatura.adres)}` : ''}` : 'Bireysel';
+    ? `Kurumsal: ${kacis(s.fatura.firma)} · VD ${kacis(s.fatura.vd)} · VKN ${kacis(s.fatura.vno)}${faturaAdresMetni(s.fatura) ? `<br>${kacis(faturaAdresMetni(s.fatura)!)}` : ''}` : `Bireysel${faturaAdresMetni(s.fatura) ? `<br>${kacis([s.fatura.ad, faturaAdresMetni(s.fatura)].filter(Boolean).join(', '))}` : ''}`;
   const rozet = `<span style="display:inline-block;padding:5px 12px;border-radius:999px;background:${odendi ? R.yesilAcik : '#FFF4E0'};color:${odendi ? R.yesil : '#9A5B00'};font-weight:bold;font-size:12px">${kacis(odeme)}</span>
 <div style="margin-top:8px;${SERIF};font-size:22px;font-weight:bold;color:${R.yazi}">${kacis(formatTL(s.toplam))}</div>`;
   const icerik = `${siparisKarti(s, rozet)}

@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { faturaEki, finansOku } from '../../../lib/finansDepo';
+import { faturaEki, faturaXmlOku, finansOku } from '../../../lib/finansDepo';
 import { dosyaYaniti } from '../../../lib/finansDisari';
 import { faturaKanalLinki, kanalFaturaDosyasiniTamamla } from '../../../lib/faturaKanaldan';
 
@@ -22,6 +22,13 @@ const bilgiSayfasi = (baslik: string, aciklama: string, faturaUrl = '/yonetim/fi
 
 export const GET: APIRoute = async ({ url }) => {
   const id = url.searchParams.get('id') ?? '';
+  if (url.searchParams.get('xml') === '1') {
+    // GİB belgesinin XML'i: yalnız panel oturumuyla (middleware) ve kayıtta doğrulanmış belge varsa
+    const kayit = (await finansOku()).faturalar.find((x) => x.id === id);
+    const xml = kayit?.belge ? await faturaXmlOku(id) : undefined;
+    if (!kayit || !xml) return bilgiSayfasi('GİB belgesi (XML) yok', 'Bu fatura için yüklenmiş ve doğrulanmış bir GİB XML belgesi bulunmuyor.', '/yonetim/finans/faturalar', 404);
+    return dosyaYaniti(xml, 'application/xml', `Fatura-${kayit.no}.xml`.replace(/[^A-Za-z0-9._-]/g, '_'), false);
+  }
   let ek = await faturaEki(id);
   if (!ek?.kayit.ek) {
     const kayit = (await finansOku()).faturalar.find((x) => x.id === id);

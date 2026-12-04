@@ -20,6 +20,8 @@ const BULUT_KAYIT = '_finans/kayitlar.json';
 const bulutBelge = (id: string) => `_finans/belgeler/${id}`;
 const bulutGiderEki = (id: string) => `_finans/gider-ekleri/${id}`;
 const bulutFatura = (id: string) => `_finans/faturalar/${id}`;
+/** GİB'den yüklenen resmî fatura XML'i (müşteri kişisel verisi içerir: yalnız panelden, yetkili kullanıcıya açılır) */
+const bulutFaturaXml = (id: string) => `_finans/fatura-xml/${id}`;
 const bulutAlis = (id: string) => `_finans/alis-faturalari/${id}`;
 const faturaDosyalari = path.join(kok, 'faturalar');
 const alisDosyalari = path.join(kok, 'alis-faturalari');
@@ -553,6 +555,7 @@ export function faturaKaydet(
     const f = await finansOku();
     if (f.faturalar.some((x) => !x.iptal && x.kanal === girdi.kanal && x.kayit === girdi.kayit)) throw new Error('Bu siparişin faturası zaten kayıtlı. Yenisini kesecekseniz önce eskisini iptal edin.');
     if (f.faturalar.some((x) => !x.iptal && x.no.toUpperCase() === girdi.no.toUpperCase())) throw new Error('Bu fatura numarası başka bir siparişte kayıtlı.');
+    if (girdi.ettn && f.faturalar.some((x) => !x.iptal && x.ettn?.toLowerCase() === girdi.ettn!.toLowerCase())) throw new Error('Bu ETTN başka bir siparişin faturasında kayıtlı.');
     const id = randomUUID();
     const kayit = faturaKaydiSema.parse({ ...girdi, id, olusturma: simdi(), iletim: { durum: 'bekliyor' } });
     let ek: { veri: Buffer; tur: 'application/pdf' | 'image/jpeg' | 'image/png' } | undefined;
@@ -1028,5 +1031,63 @@ export function tasiyiciKaydet(girdi: Omit<Tasiyici, 'dogrulama' | 'guncelleme'>
     f.olaylar.push({ tarih, islem: `tasiyici-kaydedildi:${kayit.kod}${dogrulama ? ':dogrulandi' : ''}` });
     await kaydet(f);
     return kayit;
+  });
+}
+
+/**
+ * GİB belgesini (doğrulanmış UBL-TR XML) fatura kaydına ekler. Kayıt yoksa oluşturur (numara/tarih/ETTN belgeden).
+ * Kayıt varsa numara belgeyle aynı olmalı; yalnız "TY-…/HB-…" geçici numarası belgedeki gerçek numarayla değiştirilir (izli).
+ * Doğrulama çağıran tarafta yapılır (lib/faturaBelge.ts belgeDogrula) — burada yalnız mükerrer ve tutarlılık kontrolü.
+ */
+export function faturaBelgesiKaydet(girdi: {
+  kanal: FaturaKaydi['kanal']; kayit: string; siparisNo: string; alici: string; matrah: number; kdv: number; toplam: number;
+  no: string; ettn: string; tarih: string; profil?: string; xml: string; kaydeden?: string;
+}) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const no = girdi.no.toUpperCase();
+    const ettn = girdi.ettn.toLowerCase();
+    const baska = f.faturalar.find((x) => !x.iptal && (x.no.toUpperCase() === no || x.ettn?.toLowerCase() === ettn) && !(x.kanal === girdi.kanal && x.kayit === girdi.kayit));
+    if (baska) throw new Error(`Bu belge (${no}) başka bir siparişin (${baska.siparisNo}) faturası olarak kayıtlı.`);
+    let k = f.faturalar.find((x) => !x.iptal && x.kanal === girdi.kanal && x.kayit === girdi.kayit);
+    const tarihIso = simdi();
+    if (k && k.no.toUpperCase() !== no) {
+      if (!/^(TY|HB)-/.test(k.no)) throw new Error(`Bu siparişte başka numaralı fatura (${k.no}) kayıtlı.`);
+      k.duzeltmeler.push({ tarih: tarihIso, alan: 'no', eski: k.no, yeni: no, neden: 'GİB belgesi (XML) yüklendi', ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) });
+      k.no = no;
+    }
+    if (!k) {
+      k = faturaKaydiSema.parse({
+        id: randomUUID(), kanal: girdi.kanal, kayit: girdi.kayit, siparisNo: girdi.siparisNo, no, tarih: girdi.tarih, alici: girdi.alici.slice(0, 200),
+        matrah: girdi.matrah, kdv: girdi.kdv, toplam: girdi.toplam, olusturma: tarihIso, iletim: { durum: 'bekliyor', mesaj: 'GİB belgesi doğrulandı; iletim için fatura PDF’ini ekleyin.' },
+      });
+      f.faturalar.unshift(k);
+      const taslak = f.faturaTaslaklari.find((x) => x.anahtar === girdi.kanal + ':' + girdi.kayit);
+      if (taslak?.onay?.icerik) delete taslak.onay.icerik;
+    }
+    const veri = Buffer.from(girdi.xml, 'utf8');
+    await bulutYaz(bulutFaturaXml(k.id), veri, 'application/xml');
+    if (!supabaseIstemci() || !process.env.VERCEL) await yaz(yol(path.join(kok, 'fatura-xml'), k.id), veri).catch(() => undefined);
+    k.ettn = ettn;
+    k.belge = { ...(girdi.profil ? { profil: girdi.profil.slice(0, 40) } : {}), imzali: true, dogrulama: tarihIso, xmlBoyut: veri.length, ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) };
+    f.olaylar.push({ tarih: tarihIso, islem: 'fatura-gib-belgesi:' + k.kanal + ':' + k.siparisNo + ':' + no });
+    await kaydet(f);
+    return k;
+  });
+}
+
+/** Kayıtlı GİB XML'i (yalnız panelden, oturum açmış kullanıcıya) */
+export async function faturaXmlOku(id: string): Promise<Buffer | undefined> {
+  if (!idGecerli(id)) return undefined;
+  return (await fs.readFile(yol(path.join(kok, 'fatura-xml'), id)).catch(() => undefined)) ?? bulutOku(bulutFaturaXml(id));
+}
+
+export function faturaAyarKaydet(ayar: { efaturaKullanicisi?: boolean; saticiVkn?: string }) {
+  return sirala(async () => {
+    const f = await finansOku();
+    f.faturaAyar = { ...(ayar.efaturaKullanicisi === undefined ? {} : { efaturaKullanicisi: ayar.efaturaKullanicisi }), ...(ayar.saticiVkn ? { saticiVkn: ayar.saticiVkn } : {}) };
+    f.olaylar.push({ tarih: simdi(), islem: 'fatura-ayar-guncellendi' });
+    await kaydet(f);
+    return f.faturaAyar;
   });
 }
