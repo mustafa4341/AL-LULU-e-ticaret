@@ -308,6 +308,30 @@ export function onayDenetimi(a: FaturaAdayi, formOzet: string, isaretler: string
   return undefined;
 }
 
+/**
+ * Fatura adresi metninin SONUNA eklenmiş il / ilçe adlarını çıkarır (QA-05): il ve ilçe faturaya ayrı alanlardan yazılır; Trendyol
+ * "fullAddress"i ve web siparişindeki "adres İlçe/İl" biçimi bunları metnin sonunda da taşıdığı için faturada iki-üç kez görünüyordu
+ * (ör. "… Daire 3 merkez sinop Merkez Sinop"). Yalnız sondaki tekrarlar silinir; metnin ortasındaki sözcüklere dokunulmaz,
+ * geriye boş adres kalacaksa hiçbir şey silinmez.
+ */
+export function adresTemizle(adres: string, il?: string, ilce?: string): string {
+  const sade = (x: string) => x.toLocaleLowerCase('tr').replace(/[.,;:()]/g, '').trim();
+  const parcalar = (x?: string) => (x ?? '').split(/[\s/,-]+/).map(sade).filter(Boolean);
+  const hedefler = [parcalar(il), parcalar(ilce)].filter((p) => p.length > 0);
+  if (!adres || !hedefler.length) return adres;
+  const sozcukler = [...adres.matchAll(/[^\s/,-]+/g)].map((m) => ({ s: sade(m[0]), bas: m.index! }));
+  let son = sozcukler.length;
+  for (let degisti = true; degisti && son > 0;) {
+    degisti = false;
+    for (const h of hedefler) {
+      if (son - h.length < 1) continue; // en az bir sözcük kalsın
+      if (h.every((p, i) => sozcukler[son - h.length + i]!.s === p)) { son -= h.length; degisti = true; }
+    }
+  }
+  if (son === sozcukler.length) return adres;
+  return adres.slice(0, sozcukler[son]!.bas).replace(/[\s,/-]+$/, '').trim() || adres;
+}
+
 export const DUZELTME_ALANLARI = {
   tip: 'Fatura türü', ad: 'Alıcı ad soyad', tckn: 'TC kimlik no', firma: 'Firma unvanı', vergiDairesi: 'Vergi dairesi',
   vergiNo: 'Vergi no', adres: 'Fatura adresi', il: 'İl', ilce: 'İlçe',
@@ -337,7 +361,13 @@ export function duzeltmeOku(form: (ad: string) => string | undefined, mevcut: Al
     firma: mevcut.firma ?? '', vergiDairesi: mevcut.vergiDairesi ?? '', vergiNo: mevcut.vergiNo ?? '',
     adres: mevcut.adres, il: mevcut.il ?? '', ilce: mevcut.ilce ?? '',
   };
+  // Adres, sonundaki il/ilçe tekrarı ayıklanmış hâliyle karşılaştırılır (form temiz adresle dolar; dokunulmadıysa değişiklik sayılmaz)
+  yeni.adres = adresTemizle(yeni.adres, yeni.il, yeni.ilce);
+  if (adresTemizle(eski.adres, eski.il, eski.ilce) === yeni.adres) yeni.adres = eski.adres;
   if (tip === 'kurumsal') yeni.tckn = eski.tckn; // kurumsalda TCKN alanı kullanılmaz; izde boş değişiklik oluşmasın
+  // Bireysel faturada firma / vergi dairesi / vergi no ALICIYA ait değildir ve faturaya yazılmaz: bu alanlara yazılan (ör. yanlışlıkla
+  // satıcının kendi unvanı ve vergi dairesi) kaydedilmez (QA-05). Satıcı bilgisi GİB portalındaki kayıttan gelir.
+  if (tip === 'bireysel') { yeni.firma = eski.firma; yeni.vergiDairesi = eski.vergiDairesi; yeni.vergiNo = eski.vergiNo; }
   const duzeltme: TaslakDuzeltme = {};
   const degisenler: { alan: AliciAlani; eski: string; yeni: string }[] = [];
   for (const alan of Object.keys(DUZELTME_ALANLARI) as AliciAlani[]) {

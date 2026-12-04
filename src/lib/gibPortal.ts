@@ -11,7 +11,7 @@
  * Portal değişirse eklenti hata verir ya da sonucu "belirsiz" sayar; hiçbir durumda kendiliğinden ikinci taslak oluşturmaz.
  */
 import type { TaslakIcerik } from './finans';
-import { GENEL_TCKN } from './faturaTaslak';
+import { GENEL_TCKN, adresTemizle } from './faturaTaslak';
 
 export const GIB_PAKET_SURUMU = 1;
 export const GIB_ADRESLERI = {
@@ -95,7 +95,7 @@ export function gibFaturaVerisi(i: TaslakIcerik): Record<string, unknown> {
     vknTckn: kurumsal ? (al.vergiNo ?? '') : (al.tckn || GENEL_TCKN),
     aliciUnvan: kurumsal ? (al.firma || al.ad) : '', aliciAdi: kurumsal ? '' : adi, aliciSoyadi: kurumsal ? '' : soyadi,
     binaAdi: '', binaNo: '', kapiNo: '', kasabaKoy: '', vergiDairesi: kurumsal ? (al.vergiDairesi ?? '') : '',
-    ulke: 'Türkiye', bulvarcaddesokak: al.adres, mahalleSemtIlce: al.ilce ?? '', sehir: al.il ?? '', postaKodu: '',
+    ulke: 'Türkiye', bulvarcaddesokak: adresTemizle(al.adres, al.il, al.ilce), mahalleSemtIlce: al.ilce ?? '', sehir: al.il ?? '', postaKodu: '',
     tel: '', fax: '', eposta: '', websitesi: '',
     irsaliyeNumarasi: '', irsaliyeTarihi: '', siparisNumarasi: i.siparisNo, siparisTarihi: '',
     fisNo: '', fisTarihi: '', fisSaati: '', fisTipi: '', zRaporNo: '', okcSeriNo: '',

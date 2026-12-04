@@ -51,6 +51,11 @@ const bugun = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbu
 fs.writeFileSync(path.join(VERI, 'siparisler.json'), JSON.stringify([
   web('AL-QA04-1', bugun, [{ id: 'fissler-vitaquick-premium-6l', ad: 'Fissler Vitaquick Premium 6 L', adet: 1, birimFiyat: 12999, toplam: 12999 }]),
   web('AL-QA04-2', bugun, [{ id: 'fissler-buhar-aparati-22', ad: 'Fissler Buhar Aparatı 22 cm', adet: 2, birimFiyat: 1049, toplam: 2098 }]),
+  // QA-05: kurumsal alıcı (sentetik firma; VKN 1234567890 test numarasıdır) ve ayrı fatura adresi (il/ilçe adres metninde de yazılı)
+  web('AL-QA05-K', bugun, [{ id: 'fissler-buhar-aparati-22', ad: 'Fissler Buhar Aparatı 22 cm', adet: 1, birimFiyat: 1049, toplam: 1049 }],
+    { fatura: { tip: 'kurumsal', firma: 'Örnek Ticaret Ltd. Şti.', vd: 'İzmit', vno: '1234567890' } }),
+  web('AL-QA05-F', bugun, [{ id: 'fissler-buhar-aparati-22', ad: 'Fissler Buhar Aparatı 22 cm', adet: 1, birimFiyat: 1049, toplam: 1049 }],
+    { fatura: { tip: 'bireysel', ad: 'Deneme Faturalı', adres: 'Fatura Mah. Örnek Sk. No:4 İzmit Kocaeli', il: 'Kocaeli', ilce: 'İzmit' } }),
 ], null, 2));
 
 // Fatura durumu: uygulamanın kendi işlevleriyle (gerçek akış) hazırlanır

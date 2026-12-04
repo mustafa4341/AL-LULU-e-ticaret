@@ -9,7 +9,7 @@ import { finansGunu, finansPara, gecerliGun, type FaturaKaydi } from '../../../l
 import { faturaAyarKaydet, faturaBelgesiKaydet, faturaIadeKaydet, faturaTaslagiGibBaslat, faturaTaslagiGibSilindi, faturaDosyaKaydet, faturaEki, faturaGuncelle, faturaKaydet, faturaTaslagiDuzelt, faturaTaslagiGibSonucu, faturaTaslagiOnayla, faturaTaslakOnayiniKaldir, finansOku, tasiyiciKaydet } from '../../../lib/finansDepo';
 import { belgeDogrula, belgeEslestir, belgeXmlleri, satisBelgesiOku } from '../../../lib/faturaBelge';
 import { FATURA_KANAL_ADLARI, GENEL_TCKN, GIB_PORTAL, faturaAdaylari, sayiYaz, tlYaz, type FaturaAdayi, type FaturaKanali } from '../../../lib/faturaMerkezi';
-import { IZ_ALAN_ADLARI, ONAY_KUTULARI, taslakDurumBilgisi, duzeltmeOku, faturaBilgisiOku, gerekliKutular, onayDenetimi, otomatikKontroller, taslakIcerigi, type KontrolSeviyesi, type TaslakDurumu } from '../../../lib/faturaTaslak';
+import { IZ_ALAN_ADLARI, ONAY_KUTULARI, adresTemizle, taslakDurumBilgisi, duzeltmeOku, faturaBilgisiOku, gerekliKutular, onayDenetimi, otomatikKontroller, taslakIcerigi, type KontrolSeviyesi, type TaslakDurumu } from '../../../lib/faturaTaslak';
 import { GIB_ADRESLERI, ettnGecerli, gibBelgeNoGecerli, gibPaketi } from '../../../lib/gibPortal';
 import { TASIYICI_DURUM_ADLARI, kargoAdiSade, tasiyiciDurumu, tasiyiciListesi } from '../../../lib/tasiyici';
 import { SATIS_DURUMLARI } from '../../../lib/pazaryeri';
@@ -113,7 +113,10 @@ if (Astro.request.method === 'POST') {
       const ef = metin(f, 'efaturaKullanicisi');
       const vkn = metin(f, 'saticiVkn').replace(/\s+/g, '');
       if (vkn && !/^\d{10,11}$/.test(vkn)) throw new Error('VKN 10 haneli (şahıs işletmesinde 11 haneli TCKN) olmalı.');
-      await faturaAyarKaydet({ efaturaKullanicisi: ef === 'evet' ? true : ef === 'hayir' ? false : undefined, saticiVkn: vkn || undefined });
+      await faturaAyarKaydet({
+        efaturaKullanicisi: ef === 'evet' ? true : ef === 'hayir' ? false : undefined, saticiVkn: vkn || undefined,
+        saticiUnvan: metin(f, 'saticiUnvan') || undefined, saticiVergiDairesi: metin(f, 'saticiVergiDairesi') || undefined,
+      });
       return don('ok', 'Fatura ayarları kaydedildi.', `${yol}?ayar=1`, '#fatura-ayar');
     }
     if (eylem === 'taslak-onayla-toplu') {
@@ -182,7 +185,9 @@ if (Astro.request.method === 'POST') {
       const alici = duzeltmeOku(oku, a.alici);
       const diger = faturaBilgisiOku(oku, a);
       const degisenler = [...alici.degisenler, ...diger.degisenler];
-      await faturaTaslagiDuzelt(a.anahtar, { duzeltme: { ...alici.duzeltme, ...diger.duzeltme }, degisenler, neden: metin(f, 'neden'), kaydeden: Astro.locals.rol });
+      // QA-05: hiçbir bilgi değişmediyse kayıt/iz oluşmaz ve neden sorulmaz; neden yazılmadıysa iz "panelden düzeltildi" olarak tutulur
+      if (!degisenler.length) return don('ok', 'Değişiklik yok; taslak olduğu gibi kaldı.', secDon, '#secili');
+      await faturaTaslagiDuzelt(a.anahtar, { duzeltme: { ...alici.duzeltme, ...diger.duzeltme }, degisenler, neden: metin(f, 'neden') || 'Panelden düzeltildi', kaydeden: Astro.locals.rol });
       return don('ok', `Düzeltildi: ${[...new Set(degisenler.map((d) => IZ_ALAN_ADLARI[d.alan] ?? d.alan))].join(', ')}.${a.taslak.kayit?.onay ? ' Önceki onay geçersiz oldu; taslağı yeniden onaylayın.' : ''}`, secDon, '#secili');
     }
     if (eylem === 'kaydet') {
@@ -452,6 +457,9 @@ const bugun = finansGunu();
               <option value="evet" selected={finans.faturaAyar.efaturaKullanicisi === true}>Evet — e-Fatura kullanıcısıyım</option>
             </select>
           </label>
+          <p class="y-help">Satıcı (sizin) bilgileriniz bir kez yazılır; her faturada GİB portalı kendi kaydınızdan ekler. Burada yalnız kontrol ve görüntü için tutulur, sitede gösterilmez.</p>
+          <label class="y-alan">Ticari unvanınız <small>(vergi levhasındaki gibi)</small><input name="saticiUnvan" maxlength="200" value={finans.faturaAyar.saticiUnvan ?? ''} autocomplete="off" /></label>
+          <label class="y-alan">Vergi daireniz<input name="saticiVergiDairesi" maxlength="120" value={finans.faturaAyar.saticiVergiDairesi ?? ''} autocomplete="off" /></label>
           <label class="y-alan">Vergi kimlik numaranız <small>(GİB belgesindeki satıcıyla karşılaştırmak için; sitede gösterilmez)</small><input name="saticiVkn" inputmode="numeric" maxlength="11" value={finans.faturaAyar.saticiVkn ?? ''} autocomplete="off" /></label>
           <button class="btn btn--cizgi btn--kucuk" type="submit">Kaydet</button>
         </form>
@@ -540,7 +548,7 @@ const bugun = finansGunu();
               {secili.alici.tip === 'kurumsal'
                 ? <small>VKN {secili.alici.vergiNo || '—'} · {secili.alici.vergiDairesi || 'vergi dairesi yok'}</small>
                 : <small>TCKN {secili.alici.tcknBilinmiyor ? `bilinmiyor (${GENEL_TCKN})` : secili.alici.tckn}</small>}
-              <span>{secili.alici.adres || 'Fatura adresi yok'}</span>
+              <span>{adresTemizle(secili.alici.adres, secili.alici.il, secili.alici.ilce) || 'Fatura adresi yok'}</span>
               {(secili.alici.ilce || secili.alici.il) && <span>{[secili.alici.ilce, secili.alici.il].filter(Boolean).join(' / ')}</span>}
             </div>
             <div class="ft-adres">
@@ -657,6 +665,12 @@ const bugun = finansGunu();
               <form method="post" class="ft-duzelt-form">
                 <input type="hidden" name="eylem" value="taslak-duzelt" />
                 <input type="hidden" name="anahtar" value={secili.anahtar} />
+                <div class="ft-satici">
+                  <span class="fm-etiket">Satıcı (siz) · otomatik</span>
+                  <strong>{finans.faturaAyar.saticiUnvan || 'GİB portalındaki kayıtlı bilgileriniz'}</strong>
+                  {(finans.faturaAyar.saticiVergiDairesi || finans.faturaAyar.saticiVkn) && <span>{[finans.faturaAyar.saticiVergiDairesi && `${finans.faturaAyar.saticiVergiDairesi} Vergi Dairesi`, finans.faturaAyar.saticiVkn && `VKN/TCKN ••••${finans.faturaAyar.saticiVkn.slice(-4)}`].filter(Boolean).join(' · ')}</span>}
+                  <small>Unvan, vergi dairesi, vergi no ve adresiniz faturaya GİB portalındaki kaydınızdan kendiliğinden yazılır. Aşağıda yalnız <strong>alıcının (müşterinin)</strong> bilgisi düzeltilir; kendi bilgilerinizi buraya yazmayın.{!finans.faturaAyar.saticiUnvan && <> <a class="y-link" href="?ayar=1#fatura-ayar">Fatura ayarlarına bir kez girin</a>.</>}</small>
+                </div>
                 <fieldset class="ft-tip">
                   <legend class="fm-etiket">Fatura türü</legend>
                   <label class="y-secim"><input type="radio" name="tip" value="bireysel" checked={secili.alici.tip === 'bireysel'} /> Bireysel</label>
@@ -664,14 +678,14 @@ const bugun = finansGunu();
                 </fieldset>
                 <div class="y-izgara y-izgara--2">
                   <label class="y-alan">Alıcı ad soyad<input name="ad" maxlength="200" value={secili.alici.ad} autocomplete="off" /></label>
-                  <label class="y-alan">TC kimlik no <small>(bilinmiyorsa boş)</small><input name="tckn" inputmode="numeric" maxlength="11" value={secili.alici.tcknBilinmiyor ? '' : (secili.alici.tckn ?? '')} autocomplete="off" /></label>
-                  <label class="y-alan">Firma unvanı <small>(kurumsal)</small><input name="firma" maxlength="200" value={secili.alici.firma ?? ''} autocomplete="off" /></label>
-                  <label class="y-alan">Vergi dairesi <small>(kurumsal)</small><input name="vergiDairesi" maxlength="120" value={secili.alici.vergiDairesi ?? ''} autocomplete="off" /></label>
-                  <label class="y-alan">Vergi no <small>(kurumsal)</small><input name="vergiNo" inputmode="numeric" maxlength="11" value={secili.alici.vergiNo ?? ''} autocomplete="off" /></label>
+                  <label class="y-alan ft-bireysel">TC kimlik no <small>(bilinmiyorsa boş bırakın: faturaya 11111111111 yazılır)</small><input name="tckn" inputmode="numeric" maxlength="11" value={secili.alici.tcknBilinmiyor ? '' : (secili.alici.tckn ?? '')} placeholder="11111111111 (bilinmiyor)" autocomplete="off" /></label>
+                  <label class="y-alan ft-kurumsal">Alıcı firma unvanı<input name="firma" maxlength="200" value={secili.alici.firma ?? ''} autocomplete="off" /></label>
+                  <label class="y-alan ft-kurumsal">Alıcının vergi dairesi<input name="vergiDairesi" maxlength="120" value={secili.alici.vergiDairesi ?? ''} autocomplete="off" /></label>
+                  <label class="y-alan ft-kurumsal">Alıcının vergi no<input name="vergiNo" inputmode="numeric" maxlength="11" value={secili.alici.vergiNo ?? ''} autocomplete="off" /></label>
                   <label class="y-alan">İl<input name="il" maxlength="60" value={secili.alici.il ?? ''} autocomplete="off" /></label>
                   <label class="y-alan">İlçe<input name="ilce" maxlength="60" value={secili.alici.ilce ?? ''} autocomplete="off" /></label>
                 </div>
-                <label class="y-alan">Fatura adresi<textarea name="adres" rows="2" maxlength="500">{secili.alici.adres}</textarea></label>
+                <label class="y-alan">Fatura adresi <small>(il ve ilçe ayrı yazılır; buraya eklemeyin)</small><textarea name="adres" rows="2" maxlength="500">{adresTemizle(secili.alici.adres, secili.alici.il, secili.alici.ilce)}</textarea></label>
                 {secili.satirlar.some((x) => x.anahtar && x.kdvKaynak !== 'siparis' && x.kdvKaynak !== 'sabit') && (
                   <fieldset class="ft-kdv">
                     <legend class="fm-etiket">KDV oranı (yalnız kayıtta yoksa ya da yanlışsa seçin)</legend>
@@ -706,7 +720,7 @@ const bugun = finansGunu();
                 {secili.kanal === 'hepsiburada' && (seciliDokum?.kanal ?? 0) > 0 && (
                   <label class="y-secim"><input type="checkbox" name="kanalTutarTeyidi" value={String(secili.toplam.genel)} checked={secili.taslak.kayit?.duzeltme.kanalTutarTeyidi === secili.toplam.genel} /> Hepsiburada satıcı panelindeki faturalanacak tutar {finansPara(secili.toplam.genel)} ile aynı (kontrol ettim — isteğe bağlı)</label>
                 )}
-                <label class="y-alan">Düzeltmenin nedeni<input name="neden" maxlength="300" required minlength="3" placeholder="Ör. Trendyol satıcı panelindeki fatura adresi" autocomplete="off" /></label>
+                <label class="y-alan">Düzeltmenin nedeni <small>(isteğe bağlı)</small><input name="neden" maxlength="300" placeholder="Ör. Trendyol satıcı panelindeki fatura adresi" autocomplete="off" /></label>
                 <button class="btn btn--cizgi btn--kucuk" type="submit">Düzeltmeyi Kaydet</button>
                 <small class="muted">Eski ve yeni değer, neden ve tarih saklanır. Onaylı taslakta düzeltme onayı düşürür.</small>
               </form>
@@ -881,7 +895,16 @@ const bugun = finansGunu();
                   <button type="button" class="btn btn--cizgi btn--kucuk" data-gib-aktar="gib-paketi" data-gib-adres={GIB_ADRESLERI.test}>GİB test portalında dene</button>
                   {seciliGib?.durum === 'gonderiliyor' && <p class="y-uyari">Bu taslak {anYaz(seciliGib.tarih)} tarihinde GİB’e gönderilmeye başlandı (başka bir sekme ya da cihaz olabilir). Önce portalda “Düzenlenen Belgeler”e bakın; taslak yoksa yeniden gönderebilirsiniz.</p>}
                   {seciliGib?.durum === 'gonderiliyor' && <label class="y-secim"><input type="checkbox" data-gib-zorla /> Portalda kontrol ettim, taslak yok — yine de gönder</label>}
-                  <p class="y-uyari" data-gib-eklenti-yok hidden>Bu tarayıcıda “Al Lulu Home · GİB Fatura Aktarımı” eklentisi kurulu değil. Kurulana kadar aşağıdaki “Elle kopyalayın” bölümünü kullanın.</p>
+                  <div class="y-uyari ft-eklenti-kur" data-gib-eklenti-yok hidden>
+                    <p><strong>“GİB’e Aktar” için bu tarayıcıya eklentinin bir kez kurulması gerekiyor</strong> (kurulu değil). Kurulana kadar aşağıdaki “Elle kopyalayın” bölümünü kullanabilirsiniz.</p>
+                    <ol>
+                      <li><a class="y-link" href="/yonetim/finans/gib-eklentisi.zip" download>Eklentiyi indirin (ZIP)</a> ve dosyaya sağ tıklayıp <strong>Tümünü ayıkla</strong> deyin (bir klasör çıkar).</li>
+                      <li>Brave’de adres çubuğuna <code>brave://extensions</code> yazın (Chrome’da <code>chrome://extensions</code>, Edge’de <code>edge://extensions</code>).</li>
+                      <li>Sağ üstteki <strong>Geliştirici modu</strong>nu açın.</li>
+                      <li><strong>Paketlenmemiş öğe yükle</strong>’ye basın ve ayıkladığınız klasörü seçin.</li>
+                      <li>Bu sayfayı yenileyin: bu uyarı kaybolur, “GİB’e Aktar” çalışır.</li>
+                    </ol>
+                  </div>
                   <p class="ft-gib-kuyruk" data-gib-kuyruk hidden>Taslak eklentiye verildi. Açılan GİB sekmesinde kendi kullanıcı adınızla giriş yapın ve sağ alttaki “Portalda taslak oluştur”a basın. Sonuç bu sayfaya döndüğünüzde işlenir.</p>
                   <small class="muted">GİB şifreniz ve SMS kodunuz bu siteye gelmez; eklenti yalnız sizin açtığınız portal oturumunda, sizin tıklamanızla çalışır.</small>
                 </div>
@@ -945,9 +968,9 @@ const bugun = finansGunu();
             <div class="fm-kopya-satir">
               <div>
                 <span class="fm-etiket">Adres ({[secili.alici.ilce, secili.alici.il].filter(Boolean).join(' / ') || 'Türkiye'})</span>
-                <span>{secili.alici.adres || '—'}</span>
+                <span>{adresTemizle(secili.alici.adres, secili.alici.il, secili.alici.ilce) || '—'}</span>
               </div>
-              {secili.alici.adres && <button type="button" class="y-kopya" data-kopyala={secili.alici.adres}>Kopyala</button>}
+              {secili.alici.adres && <button type="button" class="y-kopya" data-kopyala={adresTemizle(secili.alici.adres, secili.alici.il, secili.alici.ilce)}>Kopyala</button>}
             </div>
             <div class:list={['fm-kopya-satir', { 'fm-adres-farkli': secili.adresFarkli }]}>
               <div>
@@ -1356,6 +1379,14 @@ const bugun = finansGunu();
   /* Dar ekranda (≤375 px) uzun filtre adı ile "Filtreyi kaldır" yan yana sığmıyordu (QA-04 8 genişlik taraması): sarılır */
   .ft-filtre-notu { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: -6px 0 14px; font-size: 13.5px; min-width: 0; }
   .ft-filtre-notu > .y-chip { white-space: normal; max-width: 100%; }
+  /* QA-05: satıcı kutusu salt okunur; bireyselde kurumsal alanlar, kurumsalda TCKN gizli (seçim değişince sayfa yenilenmeden) */
+  .ft-satici { display: grid; gap: 2px; padding: 10px 12px; margin-bottom: 10px; border-radius: 10px; background: #f3f7f2; border: 1px solid #d6e4d3; font-size: 13.5px; }
+  .ft-satici small { color: var(--y-muted, #6b6258); }
+  .ft-duzelt-form:has(input[name="tip"][value="bireysel"]:checked) .ft-kurumsal { display: none; }
+  .ft-duzelt-form:has(input[name="tip"][value="kurumsal"]:checked) .ft-bireysel { display: none; }
+  .ft-eklenti-kur ol { margin: 6px 0 0 20px; padding: 0; display: grid; gap: 3px; list-style: decimal; }
+  .ft-eklenti-kur li { display: list-item; }
+  .ft-eklenti-kur p { margin: 0; }
   .ft-taslak { background: #fff; display: grid; gap: 14px; }
   .ft-taslak-bas { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
   .ft-baslik { display: block; font-size: 17px; color: #22180f; }

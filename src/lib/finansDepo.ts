@@ -1236,10 +1236,14 @@ export async function faturaXmlOku(id: string): Promise<Buffer | undefined> {
   return (await fs.readFile(yol(path.join(kok, 'fatura-xml'), id)).catch(() => undefined)) ?? bulutOku(bulutFaturaXml(id));
 }
 
-export function faturaAyarKaydet(ayar: { efaturaKullanicisi?: boolean; saticiVkn?: string }) {
+export function faturaAyarKaydet(ayar: { efaturaKullanicisi?: boolean; saticiVkn?: string; saticiUnvan?: string; saticiVergiDairesi?: string }) {
   return sirala(async () => {
     const f = await finansOku();
-    f.faturaAyar = { ...(ayar.efaturaKullanicisi === undefined ? {} : { efaturaKullanicisi: ayar.efaturaKullanicisi }), ...(ayar.saticiVkn ? { saticiVkn: ayar.saticiVkn } : {}) };
+    f.faturaAyar = {
+      ...(ayar.efaturaKullanicisi === undefined ? {} : { efaturaKullanicisi: ayar.efaturaKullanicisi }), ...(ayar.saticiVkn ? { saticiVkn: ayar.saticiVkn } : {}),
+      ...(ayar.saticiUnvan?.trim() ? { saticiUnvan: ayar.saticiUnvan.trim().slice(0, 200) } : {}),
+      ...(ayar.saticiVergiDairesi?.trim() ? { saticiVergiDairesi: ayar.saticiVergiDairesi.trim().slice(0, 120) } : {}),
+    };
     f.olaylar.push({ tarih: simdi(), islem: 'fatura-ayar-guncellendi' });
     await kaydet(f);
     return f.faturaAyar;

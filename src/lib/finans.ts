@@ -204,6 +204,12 @@ export const FaturaAyarSema = z.object({
   /** İşletme e-Fatura kayıtlı kullanıcısı mı (bilinmiyorsa undefined: kurumsal alıcıda temkinli davranılır) */
   efaturaKullanicisi: z.boolean().optional(),
   saticiVkn: z.string().trim().regex(/^(\d{10,11})?$/).optional(),
+  /**
+   * Satıcının (işletmenin) unvanı ve vergi dairesi — YALNIZ panelde gösterim ve kontrol için (QA-05). Faturaya portal kendi
+   * kaydından yazar; bu alanlar GİB'e gönderilmez ve alıcı alanlarına karışmaz. Herkese açık sitede gösterilmez.
+   */
+  saticiUnvan: z.string().trim().max(200).optional(),
+  saticiVergiDairesi: z.string().trim().max(120).optional(),
 });
 export type TaslakDuzeltme = z.infer<typeof TaslakDuzeltmeSema>;
 

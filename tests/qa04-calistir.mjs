@@ -49,6 +49,7 @@ const PAKETLER = [
   { ad: 'qa04-web-kargo-esigi', dosya: 'tests/qa04/web-kargo-esigi.mjs', gruplar: ['unit'], qa: 'QA-04 §15' },
   { ad: 'qa04-hiz-10bin', dosya: 'tests/qa04/hiz-10bin.mjs', gruplar: ['regression'], qa: 'QA-04 §24 hız', node: ['--max-old-space-size=4096'] },
   { ad: 'qa04-f05-kesinti', dosya: 'tests/qa04/f05-kesinti.mjs', gruplar: ['unit', 'finance'], qa: 'Denetim F-05' },
+  { ad: 'qa05-fatura-duzelt', dosya: 'tests/qa05/fatura-duzelt.mjs', gruplar: ['unit', 'invoice'], qa: 'QA-05 fatura ekranı' },
   { ad: 'qa04-guvenlik', dosya: 'tests/qa04/guvenlik.mjs', gruplar: ['security'], qa: 'QA-04 §8.9/§22' },
   { ad: 'fatura-veritabani', dosya: 'tests/fatura-veritabani.mjs', gruplar: ['integration', 'invoice'], vt: true, qa: 'QA-04 fatura' },
   { ad: 'qa02-veritabani', dosya: 'tests/qa02-veritabani.mjs', gruplar: ['integration', 'stock'], vt: true, qa: 'QA-02' },
