@@ -804,8 +804,23 @@ const paraKurus = (...v: unknown[]) => { for (const x of v) { const n = sayi(nes
  * Trendyol getShipmentPackages (v2) paketi → ortak biçim.
  * Not: Trendyol orderDate değerini Türkiye saatini UTC gibi kodlayarak verir (belgede "GMT+3"); 3 saat düşülür.
  */
+/** Trendyol paket numarası; "0" (paket henüz oluşmamış) numara sayılmaz. */
+const tyPaketNo = (v: unknown) => { const s = yazi(v); return s && !/^0+$/.test(s) ? s : undefined; };
+
+/**
+ * Trendyol siparişi akışta paketi oluşmadan görünebilir: shipmentPackageId = 0, durum "Approved" (03.12.2026 canlıda,
+ * sipariş 11903286623). Böyle bir satır sipariş sayılırsa "trendyol-0" kimlikli hayalet kayıt açılıyor, stok bir kez o
+ * kayıtla, 44 sn sonra gerçek paket gelince bir kez daha düşüyor ve kayıt faturasız "yeni" sipariş olarak kalıyordu.
+ * Bu satırlar atlanır; gerçek paket kendi numarasıyla sonraki çekimde/bildirimde gelir.
+ */
+export function trendyolPaketiHenuzYok(p: Ham): boolean {
+  const sp = p.shipmentPackageId;
+  return sp !== undefined && sp !== null ? !tyPaketNo(sp) : !tyPaketNo(p.id);
+}
+
 export function trendyolPaketi(p: Ham): GelenSiparis | undefined {
-  const paketNo = yazi(p.shipmentPackageId, p.id);
+  if (trendyolPaketiHenuzYok(p)) return undefined;
+  const paketNo = tyPaketNo(p.shipmentPackageId) ?? tyPaketNo(p.id);
   const siparisNo = yazi(p.orderNumber);
   const tarihMs = sayi(p.orderDate);
   const tarih = tarihMs === undefined ? undefined : tarihOku(tarihMs - 3 * 3600e3);
