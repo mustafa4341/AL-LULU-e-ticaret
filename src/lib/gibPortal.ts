@@ -99,9 +99,9 @@ export function gibFaturaVerisi(i: TaslakIcerik): Record<string, unknown> {
       iskontoArttm: 'İskonto', iskontoOrani: isk ? isk.oran : 0, iskontoTutari: isk ? tl(isk.iskonto) : 0, iskontoNedeni: isk ? 'Satış indirimi' : '',
       malHizmetTutari: tl(s.haric),
       kdvOrani: s.kdvOrani, kdvTutari: tl(s.kdv), vergininKdvTutari: 0, ozelMatrahTutari: 0, hesaplananotvtevkifatakatkisi: 0,
-      // 06.12.2026: portalın kendi formunun gönderdiği satır alanları (mlevent/fatura satır modeli). Eksikken taslak oluşuyor
-      // ama portalın "Düzenle" ekranı "bilgiler getirilemedi" diyordu.
-      tevkifatKodu: 0, ozelMatrahNedeni: 0, gtip: '',
+      // tevkifatKodu / ozelMatrahNedeni / gtip GÖNDERİLMEZ. 06.12'de (b150cc4) eklenmişlerdi; aynı akşam portalda oluşan taslaklarda
+      // KDV 0,00 çıktı (GIB2026000000061: 2.173,54 beklenirken). Satırda "özel matrah nedeni" bulunca portal KDV'yi özel matrah
+      // tutarından (0) hesaplıyor olmalı. Bu alanlar olmadan 04.12'deki taslak (GIB2026000000051) %20 KDV ile doğru oluşmuştu.
     };
   });
   // Sipariş numarası yazılıyorsa tarihi de yazılır (UBL'de sipariş referansı tarihsiz olamaz; boş tarih "Düzenle"yi bozuyordu).

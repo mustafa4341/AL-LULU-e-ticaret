@@ -375,7 +375,9 @@ try {
     assert.ok(!('faturaUuid' in v), 'ETTN GİB tarafından verilir; boş anahtar da gönderilmez');
     // 06.12: sipariş no yazılınca sipariş tarihi de yazılır (boşken portalın Düzenle ekranı "bilgiler getirilemedi" diyordu)
     assert.deepEqual([v.siparisNumarasi, v.siparisTarihi], ['11861062951', '10/11/2026']);
-    assert.ok(v.malHizmetTable.every((x) => x.tevkifatKodu === 0 && x.ozelMatrahNedeni === 0 && x.gtip === ''), 'portal formunun satır alanları');
+    // 06.12 akşamı: satırda tevkifat/özel matrah alanı varken portal taslağı KDV 0,00 ile oluşturdu → bu alanlar gönderilmez
+    assert.ok(v.malHizmetTable.every((x) => !('tevkifatKodu' in x) && !('ozelMatrahNedeni' in x) && !('gtip' in x)), 'tevkifat/özel matrah alanı yok');
+    assert.ok(v.malHizmetTable.every((x) => x.kdvTutari > 0 && x.kdvOrani > 0), 'satırda KDV oranı ve tutarı dolu');
     assert.equal(v.hangiTip, '5000/30000');
     assert.deepEqual([v.aliciAdi, v.aliciSoyadi, v.vknTckn], ['Ayşe Nur', 'Yılmaz', ft.GENEL_TCKN]);
     assert.equal(v.malHizmetTable.length, 2);
