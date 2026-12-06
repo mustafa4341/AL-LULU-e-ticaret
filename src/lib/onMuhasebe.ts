@@ -193,7 +193,9 @@ export function hakedisler(f: Finans, defter: DefterSatiri[], bas: string, son: 
   // Trendyol. Siparişin ekstre satırında kargo yoksa (Trendyol kargoyu ayrı kargo faturasıyla keser, henüz gelmedi) ekstre tutarı
   // kargo kadar fazladır: o siparişin defter hakedişi (kargo faturası ya da tarife tahmini düşülmüş) esas alınır (06.12.2026).
   const tyDefter = new Map<string, number>();
-  for (const r of defter) if (r.kanal === 'trendyol' && (r.tur === 'satis' || r.tur === 'iade') && r.hakedis !== undefined) tyDefter.set(r.siparisNo, (tyDefter.get(r.siparisNo) ?? 0) + r.hakedis);
+  // iade-kaybi: iade/teslim edilemeyen gönderinin giden + dönüş kargosu da hakedişten kesilir (06.12.2026)
+  const hakedisSatiri = (r: DefterSatiri) => r.tur === 'satis' || r.tur === 'iade' || r.tur === 'iade-kaybi';
+  for (const r of defter) if (r.kanal === 'trendyol' && hakedisSatiri(r) && r.hakedis !== undefined) tyDefter.set(r.siparisNo, (tyDefter.get(r.siparisNo) ?? 0) + r.hakedis);
   let tyOdenen = 0, tyBekleyen = 0;
   for (const x of f.trendyol) {
     if (x.banka !== undefined) { if (aralikta(x.tarih)) tyOdenen += x.banka; continue; }
@@ -205,7 +207,7 @@ export function hakedisler(f: Finans, defter: DefterSatiri[], bas: string, son: 
   // siparişte kayıt toplamı komisyon + kargo kadar fazladır. Böyle siparişte defter hakedişi (komisyon siparişten, kargo
   // tarifeden tahmin edilmiş) esas alınır; tutar siparişin satış kaydının vadesine yazılır (06.12.2026).
   const hbDefter = new Map<string, number>();
-  for (const r of defter) if (r.kanal === 'hepsiburada' && (r.tur === 'satis' || r.tur === 'iade') && r.hakedis !== undefined) hbDefter.set(r.siparisNo, (hbDefter.get(r.siparisNo) ?? 0) + r.hakedis);
+  for (const r of defter) if (r.kanal === 'hepsiburada' && hakedisSatiri(r) && r.hakedis !== undefined) hbDefter.set(r.siparisNo, (hbDefter.get(r.siparisNo) ?? 0) + r.hakedis);
   const hbEksikKesinti = new Set<string>();
   const hbSiparisKayitlari = new Map<string, typeof f.hepsiburada>();
   for (const x of f.hepsiburada) if (x.siparisNo) { const l = hbSiparisKayitlari.get(x.siparisNo); if (l) l.push(x); else hbSiparisKayitlari.set(x.siparisNo, [x]); }

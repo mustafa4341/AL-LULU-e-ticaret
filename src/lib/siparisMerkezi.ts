@@ -794,7 +794,10 @@ function pazaryeriKazancHam(
       const komisyon = paketPayi(ekstre.komisyon);
       const ekstreKargo = paketPayi(ekstre.kargo);
       const hizmet = paketPayi(ekstre.hizmet + ekstre.diger);
-      const stopaj = paketPayi(ekstre.stopaj ?? 0);
+      // 06.12.2026: Trendyol %1 e-ticaret stopajını ekstreye sonradan yazıyor; o güne kadar (stopaj alanı yok) KDV hariç net satışın
+      // %1'i tahmin olarak hakedişten düşülür (ekstresi gelmemiş siparişle aynı kural). Ekstrede varsa o tutar kullanılır.
+      const stopajTahmini = ekstre.stopaj == null ? Math.round((kalemlerdenKdvHaricGelir(paketPayi(ekstre.brut) - paketPayi(ekstre.indirim) - paketPayi(ekstre.iade), kalemAgirliklari) * 100) / 10_000) : 0;
+      const stopaj = ekstre.stopaj == null ? stopajTahmini : paketPayi(ekstre.stopaj);
       const indirim = paketPayi(ekstre.indirim);
       const iade = paketPayi(ekstre.iade);
       const brut = paketPayi(ekstre.brut);
@@ -808,7 +811,7 @@ function pazaryeriKazancHam(
       const tahminiKargoDahil = tahminiKargoNet !== undefined ? Math.round(tahminiKargoNet * 1.2) : undefined;
       const kargo = ekstreKargoVar ? ekstreKargo : faturaKargoDahil ?? tahminiKargoDahil;
       const kargoEksik = !kargoKesinlesti && tahminiKargoDahil === undefined;
-      const beklenenEkstre = paketPayi(hakEdis(ekstre));
+      const beklenenEkstre = paketPayi(hakEdis(ekstre)) - stopajTahmini;
       const beklenen = ekstreKargoVar ? beklenenEkstre : (kargo !== undefined ? beklenenEkstre - kargo : undefined);
       // Kargo ayrı kargo faturasıyla kesildiyse siparişin kesinleşen hakedişi ekstre − o fatura kalemidir (beklenenle aynı tabandan)
       const kesinlesen = ekstre.banka !== undefined ? paketPayi(ekstre.banka) : (kargoKesinlesti ? beklenen : undefined);

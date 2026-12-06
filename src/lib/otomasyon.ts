@@ -16,7 +16,7 @@ import { faturaEki, finansOku, trendyolKaydet } from './finansDepo';
 import { faturaAdaylari } from './faturaMerkezi';
 import { faturaIlet } from './faturaIlet';
 import { BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, pazaryeriApiDurumu } from './pazaryeriApi';
-import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriGecmiseEkle, pazaryeriSiparisiOku, pazaryeriSiparisleriOku } from './pazaryeriDepo';
+import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriGecmiseEkle, pazaryeriKanalIadesiIsle, pazaryeriSiparisiOku, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { trendyolEkstreCek, tyBuybox, tyIadeler, tyPaketDurumu, tySorular, tyWebhookAktif, tyWebhooklar } from './trendyolApi';
 import { PY_DURUM_ADLARI, testKaydiMi } from './pazaryeri';
 import { trendyolEkstreSatirlari } from './trendyolFinans';
@@ -191,6 +191,18 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
           if (s && kaldi() > 4000) await pazaryeriGecmiseEkle(s.id, not).catch(() => undefined);
           ozet.push(`Trendyol ${c.siparisNo}: ${not}`);
           yeni.push(anahtar);
+        }
+        // 06.12.2026: kabul edilmiş iade siparişe de işlenir (satış/kâr/tahsilattan düşer, ürün gelince stok kontrolü istenir).
+        // Her çalışmada denenir ama aynı talep bir kez işlenir (kanalIadeId); önceden yalnız not yazılmış talepler de böylece düzelir.
+        if (s && kaldi() > 4000) {
+          const kabul = new Map<string, number>();
+          for (const k of c.kalemler) if (k.durum === 'Accepted') kabul.set(k.barkod ?? '', (kabul.get(k.barkod ?? '') ?? 0) + 1);
+          for (const [barkod, adet] of kabul) {
+            const onayNotu = [...s.gecmis].reverse().find((x) => /iade onaylandı/.test(x.not ?? ''));
+            const r = await pazaryeriKanalIadesiIsle(s.id, { iadeId: `${c.id}-${barkod || 'kalem'}`.slice(0, 80).replace(/[^A-Za-z0-9-]/g, '-'), barkod: barkod || undefined, adet, urun: c.kalemler[0]?.urun ?? '', tarih: onayNotu?.tarih })
+              .catch(() => 'bulunamadi' as const);
+            if (r === 'islendi') ozet.push(`Trendyol ${c.siparisNo}: kabul edilen iade siparişe işlendi (satıştan düşüldü; ürün gelince stok kontrolü yapın)`);
+          }
         }
       }
       await envanterAyarlariGuncelle((a) => {

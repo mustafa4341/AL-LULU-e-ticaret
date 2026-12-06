@@ -274,6 +274,32 @@ try {
     assert.equal(f.faturalar.filter((x) => !x.iptal && x.siparisNo === SNO).length, 1);
     assert.deepEqual(disIstekler, []);
   });
+
+  // QA-05 (06.12.2026 canlı hata): Trendyol iadeyi KABUL etti ama paket "Delivered" kaldı; panel satışı saymaya devam ediyordu.
+  await test('QA05-IADE-01', 'Kabul edilen kanal iadesi: kalem iade olur, stok değişmez (kontrol bekler); aynı talep ikinci kez işlenmez', async () => {
+    await pd.pazaryeriAktar('trendyol', [tyPaket('Delivered', { kargoTakip: '7260001234', guncelleme: new Date().toISOString() })], 'excel');
+    const id = (await pd.pazaryeriSiparisleriOku()).find((x) => x.siparisNo === SNO).id;
+    assert.equal(await pd.pazaryeriKanalIadesiIsle(id, { iadeId: 'claim-qa-1-' + BARKOD, barkod: BARKOD, adet: 1, urun: 'Zigon' }), 'islendi');
+    assert.equal(await pd.pazaryeriKanalIadesiIsle(id, { iadeId: 'claim-qa-1-' + BARKOD, barkod: BARKOD, adet: 1, urun: 'Zigon' }), 'zaten');
+    const s = (await pd.pazaryeriSiparisleriOku()).find((x) => x.siparisNo === SNO);
+    assert.equal(s.durum, 'iade');
+    assert.equal(s.kalemler[0].durum, 'iade');
+    assert.equal(s.kalemler[0].stok, 'dusuldu', 'stok ürün gelip kontrol edilene kadar değişmez');
+    assert.equal(await stok(), 2);
+  });
+
+  await test('QA05-IADE-02', 'Sonraki eşitleme paket "Delivered" dese de iade geri alınmaz, çelişki uyarısı yazılmaz; satış defterinde satış + ters kayıt (net 0)', async () => {
+    await pd.pazaryeriAktar('trendyol', [tyPaket('Delivered', { kargoTakip: '7260001234', guncelleme: new Date(Date.now() + 60_000).toISOString() })], 'api');
+    const s = (await pd.pazaryeriSiparisleriOku()).find((x) => x.siparisNo === SNO);
+    assert.equal(s.durum, 'iade', 'kanalın kabul ettiği iade korunur');
+    assert.equal(s.durumCakismasi, undefined);
+    const d = sd.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: [s], magaza: (await depo.magazaOku(true)), finans: await fd.finansOku(), kanalDurumuBul: () => 'canli' })
+      .filter((r) => r.siparisNo === SNO);
+    assert.equal(d.reduce((t, r) => t + r.musteriOdedigi, 0), 0, 'satış ve iade ters kaydı birbirini götürür');
+    assert.ok(d.some((r) => r.tur === 'iade'), 'iade satırı var');
+    const a = (await adayBul()).a;
+    assert.equal(a?.iade?.belgeGerekli, true, 'kesilmiş faturaya iade belgesi gerekir');
+  });
 } finally {
   await sunucu.kapat();
   await psql('postgres', `drop database if exists ${DB} with (force);`).catch(() => undefined);

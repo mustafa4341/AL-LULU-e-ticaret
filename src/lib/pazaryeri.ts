@@ -282,6 +282,11 @@ export const PazaryeriKalemSema = z.object({
   /** Stok yetmediği için düşülemeyen adet — aşırı satış uyarısı */
   eksik: z.number().int().min(0).default(0),
   donusKontrolu: z.boolean().optional(),
+  /**
+   * Kanaldaki iade talebinin (Trendyol claim) "kabul edildi" kaydı (06.12.2026). Trendyol iadeyi kabul edince paket durumu
+   * "Delivered" kalabiliyor; kalem bu talep kimliğiyle "iade" sayılır ve sonraki sipariş eşitlemesi onu satışa geri çevirmez.
+   */
+  kanalIadeId: z.string().max(80).optional(),
 });
 export type PazaryeriKalem = z.infer<typeof PazaryeriKalemSema>;
 
@@ -1269,8 +1274,10 @@ export function birlestir(
     for (const [anahtar, gelenKalem] of birlesik) {
       const e = eslesen.get(anahtar);
       // Doğrulanmış durum, damgasız/eski cevapla geri alınmaz; çelişki mutabakat için kayda yazılır
-      const korunsun = Boolean(e && kaynak === 'api' && durumKorunsunMu(e.durum, gelenKalem.durum, dahaYeniDamga));
-      if (korunsun) cakisma ??= `${gelenKalem.hamDurum ?? paketHam} (${PY_DURUM_ADLARI[gelenKalem.durum]})`;
+      // Kanalın kabul ettiği iade (kanalIadeId) paket durumu "teslim edildi" kalsa da iade kalır; bu bir çelişki sayılmaz
+      const kanalIadesi = Boolean(e?.kanalIadeId && DONUS.has(e.durum) && STOK_AKTIF.has(gelenKalem.durum));
+      const korunsun = kanalIadesi || Boolean(e && kaynak === 'api' && durumKorunsunMu(e.durum, gelenKalem.durum, dahaYeniDamga));
+      if (korunsun && !kanalIadesi) cakisma ??= `${gelenKalem.hamDurum ?? paketHam} (${PY_DURUM_ADLARI[gelenKalem.durum]})`;
       const k = korunsun ? { ...gelenKalem, durum: e!.durum, hamDurum: e!.hamDurum ?? gelenKalem.hamDurum } : gelenKalem;
       const donusKontrolu = GERI_EKLE.has(k.durum) && e && kargoyaCikti(e) ? true : undefined;
       const degisti = e && (e.barkod && k.barkod && e.barkod !== k.barkod || e.stokKodu && k.stokKodu && e.stokKodu !== k.stokKodu);
@@ -1301,6 +1308,7 @@ export function birlestir(
         iadeAdet: e?.iadeAdet, iadeTarihi: e?.iadeTarihi, iadeler: e?.iadeler,
         stok: e?.stok ?? 'yok', dusulen: e?.dusulen ?? 0, eksik: e?.eksik ?? 0,
         donusKontrolu: donusKontrolu ?? (korunsun ? e?.donusKontrolu : undefined),
+        kanalIadeId: e?.kanalIadeId,
       });
       plan.push({ kalem, onceki: e });
     }

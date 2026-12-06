@@ -391,6 +391,11 @@ try {
     assert.equal(tyB.bekleyenKesin, r88.hakedis, 'ekstrede kargo yok: siparişin kargo tahmini düşülmüş hakedişi');
     assert.ok(r88.hakedis < 1350000 - 48600 - 11250, 'kargo tahmini düşülmüş olmalı');
     assert.equal(tyB.bekleyenTahmini, r89.hakedis, 'ekstresi olan 88 tahminde ikinci kez sayılmaz; yalnız ekstresiz 89');
+    // Ekstrede stopaj yoksa (Trendyol sonradan yazar) KDV hariç net satışın %1'i tahmini düşülür; varsa ekstredeki tutar
+    const fS = finansYap({ trendyol: [{ id: 'TY-88', tarih: '2026-11-10', brut: 1350000, indirim: 0, iade: 0, komisyon: 48600, hizmet: 0, kargo: 0, diger: 0 }] });
+    const rS = defter(fS, { pazaryeriSiparisleri: [s] }).find((r) => r.siparisNo === '88' && r.tur === 'satis');
+    assert.equal(rS.stopaj, Math.round(rS.kdvHaricGelir / 100), 'stopaj tahmini = KDV hariç satışın %1i');
+    assert.equal(rS.hakedis, r88.hakedis, 'ekstredeki 112,50 TL stopajla aynı hakediş (1.125.000 × %1)');
   });
 
   // 06.12.2026 canlı hata: HB satış (Payment) + stopaj kaydı geldi, komisyon kaydı henüz yok → komisyon 0 sayılıyordu (889 TL'lik

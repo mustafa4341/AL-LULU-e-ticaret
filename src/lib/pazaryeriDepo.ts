@@ -4,7 +4,7 @@ import {
   siparisleriOku, stokSonrasi, supabaseIstemci, webAyrilanAdetleri, YEREL_STOK_DEFTERI, type StokHareketi,
 } from './depo';
 import {
-  birlestir, bosAyarlar, EnvanterAyarSema, KANALLAR, PY_DURUM_ADLARI, iadeBekliyor, kalemIadeBekliyor, kodNormal, testKaydiMi, kayitStokPlani, pazaryeriKimligi, PazaryeriSiparisSema, STOK_AKTIF,
+  birlestir, bosAyarlar, EnvanterAyarSema, KANALLAR, PY_DURUM_ADLARI, SATIS_DURUMLARI, iadeBekliyor, kalemIadeBekliyor, kodNormal, paketDurumu, testKaydiMi, kayitStokPlani, pazaryeriKimligi, PazaryeriSiparisSema, STOK_AKTIF,
   type BirlesimOzeti, type EnvanterAyarlari, type GelenSiparis, type KalemIadesi, type Kanal, type KanalAyari, type PazaryeriSiparisi,
 } from './pazaryeri';
 import { MagazaSema, type Magaza } from './sema';
@@ -414,6 +414,42 @@ export function pazaryeriGecmiseEkle(id: string, not: string): Promise<void> {
     if (!s) return;
     s.gecmis.push({ tarih: new Date().toISOString(), durum: s.durum, not: not.slice(0, 300) });
     await pazaryeriKaydet(sb, surum, magaza, [s], new Map(), `${KANALLAR[s.kanal]} ${s.siparisNo} · ${not}`.slice(0, 200));
+  }));
+}
+
+/**
+ * Kanalda KABUL EDİLMİŞ iadeyi siparişe işler (06.12.2026 canlı hata: Trendyol iadeyi kabul etti, panel siparişi "teslim edildi"
+ * sayıp satış, kâr ve tahsilata katmaya devam etti). Kalem "iade" olur, stok DEĞİŞMEZ: ürün depoya ulaşınca panel "satılabilir /
+ * satılamaz" kontrolü ister (kalemIadeBekliyor). Satış defteri satışı kendi gününde bırakır, iade gününde ters kaydını yazar.
+ * Aynı talep ikinci kez işlenmez (kanalIadeId). Kalemin bütün adetleri iade edilmediyse yalnız not düşülür (kısmi iade elle).
+ * Dönen: 'islendi' | 'zaten' | 'kismi' | 'bulunamadi'.
+ */
+export function pazaryeriKanalIadesiIsle(id: string, g: { iadeId: string; barkod?: string; adet: number; urun: string; tarih?: string }): Promise<'islendi' | 'zaten' | 'kismi' | 'bulunamadi'> {
+  const sb = yazmaDeposu();
+  if (!gecerliId(id) || !/^[A-Za-z0-9-]{1,80}$/.test(g.iadeId)) throw new DogrulamaHatasi(['İade kaydı geçersiz.']);
+  return depoSirasi(() => tekrarDene(async () => {
+    const [{ surum }, s, magaza] = await Promise.all([ayarKaydiOku(sb), siparisOku(sb, id), magazaOku(true)]);
+    if (!s || s.stokDisi || testKaydiMi(s)) return 'bulunamadi';
+    if (s.kalemler.some((k) => k.kanalIadeId === g.iadeId)) return 'zaten';
+    const adaylar = s.kalemler.filter((k) => SATIS_DURUMLARI.has(k.durum) && !k.kanalIadeId);
+    const kalem = (g.barkod ? adaylar.find((k) => k.barkod === g.barkod) : undefined) ?? (adaylar.length === 1 ? adaylar[0] : undefined);
+    if (!kalem) return 'bulunamadi';
+    const tarih = g.tarih && Number.isFinite(Date.parse(g.tarih)) ? new Date(Date.parse(g.tarih)).toISOString() : new Date().toISOString();
+    if (g.adet < kalem.adet - (kalem.iadeAdet ?? 0)) {
+      const not = `Kanal iadesi kabul edildi: ${kalem.ad.slice(0, 60)} · ${g.adet}/${kalem.adet} adet — kısmi iade, ürün gelince "Kısmi iade" ile işleyin`;
+      if (s.gecmis.some((x) => x.not === not)) return 'kismi';
+      s.gecmis.push({ tarih, durum: s.durum, not });
+      await pazaryeriKaydet(sb, surum, magaza, [s], new Map(), `${KANALLAR[s.kanal]} ${s.siparisNo} · kısmi kanal iadesi`.slice(0, 200));
+      return 'kismi';
+    }
+    const onceki = s.durum;
+    kalem.durum = 'iade';
+    kalem.hamDurum = 'Returned (iade talebi kabul edildi)';
+    kalem.kanalIadeId = g.iadeId;
+    s.durum = paketDurumu(s.kalemler);
+    s.gecmis.push({ tarih, durum: s.durum, not: `${PY_DURUM_ADLARI[onceki]} → ${PY_DURUM_ADLARI[s.durum]} (${KANALLAR[s.kanal]} iade talebini kabul etti: ${kalem.ad.slice(0, 60)}). Ürün gelince satılabilir/satılamaz işaretleyin.` });
+    await pazaryeriKaydet(sb, surum, magaza, [s], new Map(), `${KANALLAR[s.kanal]} ${s.siparisNo} · kanal iadesi kabul edildi`.slice(0, 200));
+    return 'islendi';
   }));
 }
 
