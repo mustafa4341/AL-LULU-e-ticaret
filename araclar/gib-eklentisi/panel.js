@@ -1,6 +1,8 @@
 /*
  * Al Lulu Home panelinde (Finans → Faturalar) çalışan köprü:
- *  - "GİB'e Aktar" düğmesine basılınca sayfadaki onaylı taslak paketini eklenti deposuna koyar ve GİB portalını yeni sekmede açar;
+ *  - "GİB'e Aktar" (tek) ya da "Toplu GİB'e aktar" düğmesine basılınca sayfadaki onaylı taslak paket(ler)ini, her biri için sunucuya
+ *    sorduktan sonra eklenti deposuna koyar. Giriş yapılmış bir GİB sekmesi zaten açıksa YENİ SEKME AÇILMAZ (yeniden giriş gerekmez);
+ *    açık değilse portal bir kez açılır;
  *  - portalda oluşan sonucu (ETTN, belge no) sayfaya iletir; sayfa kaydettiğini bildirince sonucu siler.
  * Sayfa ile yalnız metin (JSON) alışverişi yapar; panelin oturum çerezine ve başka verisine dokunmaz.
  */
@@ -10,35 +12,69 @@
   if (location.origin !== 'https://alluluhome.com' || !location.pathname.startsWith('/yonetim/finans/faturalar')) return;
   const depo = chrome.storage.local;
   document.documentElement.dataset.alluluGibEklenti = chrome.runtime.getManifest().version;
+  const PORTAL = /^https:\/\/earsivportal(test)?\.efatura\.gov\.tr\//;
+  const SINYAL_MS = 40000;
 
-  document.addEventListener('click', async (e) => {
-    const b = e.target instanceof Element ? e.target.closest('[data-gib-aktar]') : null;
-    if (!b) return;
-    e.preventDefault();
-    const kaynak = document.getElementById(b.getAttribute('data-gib-aktar') || '');
-    let paket;
-    try { paket = JSON.parse((kaynak && kaynak.textContent) || ''); } catch { paket = undefined; }
-    if (!paket || paket.surum !== 1 || paket.kaynak !== 'alluluhome' || !paket.anahtar || !paket.fatura) {
-      alert('Aktarım paketi okunamadı. Sayfayı yenileyip tekrar deneyin.');
-      return;
-    }
-    // Aktarımdan hemen önce sunucuya sor: onay hâlâ geçerli mi, başka sekme/cihazdan gönderildi mi (kayıt sunucuda tutulur)
+  const paketGecerli = (p) => p && p.surum === 1 && p.kaynak === 'alluluhome' && p.anahtar && p.fatura;
+
+  /** Sunucuya sor: onay hâlâ geçerli mi, başka sekme/cihazdan gönderildi mi (kayıt sunucuda tutulur) */
+  async function baslat(paket, zorla) {
     const govde = new URLSearchParams({ eylem: 'gib-baslat', anahtar: paket.anahtar, ozet: paket.ozet });
-    const zorla = document.querySelector('[data-gib-zorla]');
-    if (zorla && zorla.checked) govde.set('zorla', 'on');
-    let kontrol;
+    if (zorla) govde.set('zorla', 'on');
     try {
       const y = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: govde.toString() });
-      kontrol = await y.json();
-    } catch { kontrol = { tamam: false, neden: 'Panel sunucusuna ulaşılamadı; sayfayı yenileyip tekrar deneyin.' }; }
-    if (!kontrol || !kontrol.tamam) { alert((kontrol && kontrol.neden) || 'Aktarım başlatılamadı.'); return; }
+      return await y.json();
+    } catch { return { tamam: false, neden: 'Panel sunucusuna ulaşılamadı; sayfayı yenileyip tekrar deneyin.' }; }
+  }
+
+  /** Giriş yapılmış portal sekmesi yakın zamanda "buradayım" dediyse yeni sekme açılmaz */
+  async function portaliAc(adres) {
+    if (!PORTAL.test(adres)) return 'yok';
+    const test = /earsivportaltest/.test(adres);
+    const { portalSekmesi } = await depo.get('portalSekmesi');
+    if (portalSekmesi && !!portalSekmesi.test === test && Date.now() - Number(portalSekmesi.zaman || 0) < SINYAL_MS) return 'acik';
+    window.open(adres, '_blank', 'noopener');
+    return 'acildi';
+  }
+
+  async function kuyruga(paketler) {
     const { bekleyen = {} } = await depo.get('bekleyen');
-    paket.kuyrukTarihi = new Date().toISOString();
-    bekleyen[paket.anahtar] = paket;
+    const simdi = new Date().toISOString();
+    for (const p of paketler) bekleyen[p.anahtar] = { ...p, kuyrukTarihi: simdi };
     await depo.set({ bekleyen });
-    const adres = b.getAttribute('data-gib-adres') || 'https://earsivportal.efatura.gov.tr/intragiris.html';
-    if (/^https:\/\/earsivportal(test)?\.efatura\.gov\.tr\//.test(adres)) window.open(adres, '_blank', 'noopener');
-    document.dispatchEvent(new CustomEvent('allulu-gib-kuyrukta', { detail: String(paket.anahtar) }));
+  }
+
+  document.addEventListener('click', async (e) => {
+    const hedef = e.target instanceof Element ? e.target : null;
+    const tek = hedef && hedef.closest('[data-gib-aktar]');
+    const toplu = hedef && hedef.closest('[data-gib-toplu]');
+    if (!tek && !toplu) return;
+    e.preventDefault();
+    const b = tek || toplu;
+    const kaynak = document.getElementById(b.getAttribute(tek ? 'data-gib-aktar' : 'data-gib-toplu') || '');
+    let veri;
+    try { veri = JSON.parse((kaynak && kaynak.textContent) || ''); } catch { veri = undefined; }
+    const paketler = tek ? [veri] : Array.isArray(veri) ? veri : [];
+    if (!paketler.length || !paketler.every(paketGecerli)) { alert('Aktarım paketi okunamadı. Sayfayı yenileyip tekrar deneyin.'); return; }
+    if (b.disabled) return;
+    b.disabled = true;
+    try {
+      const zorla = !!(tek && document.querySelector('[data-gib-zorla]:checked'));
+      const kabul = []; const red = [];
+      for (const p of paketler) {
+        const k = await baslat(p, zorla);
+        if (k && k.tamam) kabul.push(p); else red.push({ siparisNo: p.siparisNo, neden: (k && k.neden) || 'Aktarım başlatılamadı.' });
+      }
+      if (!kabul.length) {
+        alert(red.map((r) => (paketler.length > 1 ? `Sipariş ${r.siparisNo}: ` : '') + r.neden).join('\n'));
+        return;
+      }
+      await kuyruga(kabul);
+      const portal = await portaliAc(b.getAttribute('data-gib-adres') || 'https://earsivportal.efatura.gov.tr/intragiris.html');
+      document.dispatchEvent(new CustomEvent('allulu-gib-kuyrukta', { detail: JSON.stringify({ anahtarlar: kabul.map((p) => String(p.anahtar)), red, portal }) }));
+    } finally {
+      b.disabled = false;
+    }
   });
 
   async function ilet() {
@@ -46,9 +82,11 @@
     if (Object.keys(sonuclar).length) document.dispatchEvent(new CustomEvent('allulu-gib-sonuclar', { detail: JSON.stringify(sonuclar) }));
   }
   document.addEventListener('allulu-gib-islendi', async (e) => {
-    const anahtar = String(e.detail || '');
+    const anahtarlar = String(e.detail || '').split('|').filter(Boolean);
     const { sonuclar = {} } = await depo.get('sonuclar');
-    if (sonuclar[anahtar]) { delete sonuclar[anahtar]; await depo.set({ sonuclar }); }
+    let degisti = false;
+    for (const a of anahtarlar) if (sonuclar[a]) { delete sonuclar[a]; degisti = true; }
+    if (degisti) await depo.set({ sonuclar });
   });
   document.addEventListener('allulu-gib-sonuc-iste', ilet);
   chrome.storage.onChanged.addListener((d) => { if (d.sonuclar) ilet(); });

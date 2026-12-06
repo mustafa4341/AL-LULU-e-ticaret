@@ -38,8 +38,16 @@ Böylece portalda alıcıyı, adresi, ürünleri, KDV'yi ve notu tek tek yazman�
 6. Panele dönün. Üstte çıkan **Sonucu panele işle** düğmesine basın.
 7. Fatura numarası kutuya hazır gelir. PDF'i ekleyip kaydedin. Trendyol / Hepsiburada / müşteri iletimi kendiliğinden başlar.
 
+## Toplu aktarım (0.5.0)
+
+1. Panelde **Finans → Faturalar** sayfasının üstündeki **Toplu GİB aktarımı** kutusunda **Hepsini GİB'e aktar**'a basın.
+2. GİB sekmeniz açık ve girişliyse yeni sekme açılmaz (yeniden giriş istemez). Açık değilse portal bir kez açılır, bir kez giriş yaparsınız.
+3. GİB sekmesinde sağ alttaki kutuda **Hepsini sırayla oluştur**'a basın. Taslaklar tek tek oluşturulur ve her biri portaldan geri okunup panelle karşılaştırılır. Bir taslakta fark çıkarsa (ör. KDV) aktarım **durur**, kalanlar bekler.
+4. Panele dönüp **Tüm sonuçları panele işle**'ye basın, sonra portalda imzalayın.
+
 ## Sürüm
 
+0.5.0 (07.12.2026): toplu aktarım; giriş yapılmış GİB sekmesi açıkken panel yeni sekme açmaz; bireysel alıcılarda (11111111111) mükerrer araması ad-soyadla daraltılır.
 0.2.0 (04.12.2026): panelde sunucu tarafı aktarım kilidi, paket ömrü, yalnız gerçek panel adresi.
 Yerel test kopyasında (127.0.0.1) eklenti çalışmaz; bu bilerek böyle (sahte sayfadan veri alınmasın).
 

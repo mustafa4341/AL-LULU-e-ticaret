@@ -98,6 +98,48 @@ if (Astro.request.method === 'POST') {
       if (a.taslak.durum !== 'onayli' && a.taslak.durum !== 'gib') return yanit({ tamam: false, neden: 'Taslak onaylı değil ya da onaydan sonra değişti; sayfayı yenileyip yeniden onaylayın.' }, 409);
       return yanit(await faturaTaslagiGibBaslat(a.anahtar, metin(f, 'ozet'), evet(f, 'zorla'), Astro.locals.rol));
     }
+    if (eylem === 'gib-sonuc-toplu') {
+      // Eklentinin sakladığı tüm portal sonuçları tek tıkla işlenir (her biri tekli "gib-sonuc" ile aynı denetimden geçer)
+      if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
+      let veri: unknown;
+      try { veri = JSON.parse(metin(f, 'sonuclar')); } catch { throw new Error('GİB sonuçları okunamadı; sayfayı yenileyin.'); }
+      const girdiler = (veri && typeof veri === 'object' ? Object.values(veri as Record<string, Record<string, unknown>>) : []).slice(0, 100);
+      const islendi: string[] = []; const ozetler: string[] = []; const sorunlar: string[] = [];
+      for (const r of girdiler) {
+        const s = (k: string) => (typeof r?.[k] === 'string' ? (r[k] as string).trim() : '');
+        const anahtar = s('anahtar');
+        const a = adaylar.find((x) => x.anahtar === anahtar);
+        if (!a) { sorunlar.push(`${s('siparisNo') || anahtar}: sipariş bulunamadı`); continue; }
+        if (r.test === true) { islendi.push(anahtar); continue; }
+        const durumG = s('durum');
+        const ettn = s('ettn'); const belgeNo = s('belgeNo').toUpperCase();
+        if ((durumG !== 'taslak' && durumG !== 'belirsiz' && durumG !== 'mevcut') || (ettn && !ettnGecerli(ettn)) || (belgeNo && !gibBelgeNoGecerli(belgeNo))) { sorunlar.push(`${a.siparisNo}: sonuç tanınmadı`); continue; }
+        if (a.fatura) { islendi.push(anahtar); continue; }
+        if (a.taslak.kayit?.gib?.durum === 'silindi') { islendi.push(anahtar); ozetler.push(`${a.siparisNo}: eski sonuç yok sayıldı`); continue; }
+        try {
+          await faturaTaslagiGibSonucu(a.anahtar, { durum: durumG, ettn: ettn || undefined, belgeNo: belgeNo || undefined, ozet: s('ozet').slice(0, 64), mesaj: s('mesaj'), kaydeden: Astro.locals.rol });
+          islendi.push(anahtar);
+          ozetler.push(`${a.siparisNo}: ${durumG === 'taslak' ? 'taslak oluştu' : durumG === 'mevcut' ? 'portalda zaten var' : 'BELİRSİZ — imzalamayın'}${belgeNo ? ` (${belgeNo})` : ''}`);
+        } catch (e) { sorunlar.push(`${a.siparisNo}: ${e instanceof Error ? e.message : 'kaydedilemedi'}`); }
+      }
+      const belirsiz = ozetler.filter((x) => x.includes('BELİRSİZ')).length;
+      const mesaj = `${islendi.length} GİB sonucu panele işlendi.${belirsiz ? ` ${belirsiz} tanesi belirsiz: portalda kontrol edin, imzalamayın.` : ''} ${ozetler.join(' · ')}${sorunlar.length ? ' Sorunlu: ' + sorunlar.join(' · ') : ''}`;
+      return don(belirsiz || sorunlar.length ? 'hata' : 'ok', mesaj.slice(0, 1500), `${yol}?durum=onayli&gibIslendi=${encodeURIComponent(islendi.join('|'))}`);
+    }
+    if (eylem === 'gib-silindi-toplu') {
+      if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
+      if (!evet(f, 'onay')) throw new Error('Seçtiğiniz taslakları GİB portalında sildiğinizi işaretleyin.');
+      const secilen = formListe(f, 'sec').slice(0, 100);
+      if (!secilen.length) throw new Error('Portalda sildiğiniz taslakları seçin.');
+      const tamam: string[] = []; const atlanan: string[] = [];
+      for (const anahtar of secilen) {
+        const a = adaylar.find((x) => x.anahtar === anahtar);
+        const g = a?.taslak.kayit?.gib;
+        if (!a || a.fatura || !g || (g.durum !== 'gonderiliyor' && g.durum !== 'belirsiz')) { atlanan.push(a?.siparisNo ?? anahtar); continue; }
+        try { await faturaTaslagiGibSilindi(anahtar, Astro.locals.rol); tamam.push(a.siparisNo); } catch (e) { atlanan.push(`${a.siparisNo} (${e instanceof Error ? e.message : 'kaydedilemedi'})`); }
+      }
+      return don(tamam.length ? 'ok' : 'hata', `${tamam.length} taslak “portalda silindi” olarak kaydedildi; bunlar yeniden GİB’e aktarılabilir.${atlanan.length ? ` Atlanan: ${atlanan.join(', ')}.` : ''}`, `${yol}?durum=onayli`);
+    }
     if (eylem === 'gib-silindi') {
       if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
       if (!evet(f, 'onay')) throw new Error('Taslağı GİB portalında sildiğinizi işaretleyin.');
@@ -144,8 +186,10 @@ if (Astro.request.method === 'POST') {
       const ettn = metin(f, 'ettn'); const belgeNo = metin(f, 'belgeNo').toUpperCase();
       if (ettn && !ettnGecerli(ettn)) throw new Error('GİB’den gelen ETTN geçersiz.');
       if (belgeNo && !gibBelgeNoGecerli(belgeNo)) throw new Error('GİB’den gelen belge numarası geçersiz.');
-      await faturaTaslagiGibSonucu(a.anahtar, { durum: durumG, ettn: ettn || undefined, belgeNo: belgeNo || undefined, ozet: metin(f, 'ozet').slice(0, 64), mesaj: metin(f, 'mesaj'), kaydeden: Astro.locals.rol });
       const ileri = `${yol}?sec=${encodeURIComponent(a.anahtar)}&gibIslendi=${encodeURIComponent(a.anahtar)}`;
+      // 07.12: portalda silindi olarak kaydedilmiş taslağın eklentide kalmış eski sonucu yeni durumu ezmez
+      if (a.taslak.kayit?.gib?.durum === 'silindi') return don('ok', 'Bu sonuç portalda sildiğiniz eski taslağa ait; yok sayıldı.', ileri, '#secili');
+      await faturaTaslagiGibSonucu(a.anahtar, { durum: durumG, ettn: ettn || undefined, belgeNo: belgeNo || undefined, ozet: metin(f, 'ozet').slice(0, 64), mesaj: metin(f, 'mesaj'), kaydeden: Astro.locals.rol });
       return don(durumG === 'taslak' ? 'ok' : 'hata', durumG === 'taslak' ? `GİB’de taslak oluştu (${belgeNo || ettn}). Portalda imzaladıktan sonra fatura numarasını kaydedin.` : durumG === 'mevcut' ? `GİB’de bu sipariş için zaten belge var (${belgeNo || ettn}); yeni taslak açılmadı.` : 'GİB aktarımının sonucu belirsiz: portalda “Düzenlenen Belgeler”e bakın, tekrar aktarmayın.', ileri, '#secili');
     }
     if (eylem === 'tasiyici-kaydet') {
@@ -370,6 +414,15 @@ const kdvEtiketi = (x: { kdvOrani: number; kdvKaynak?: string; kdvCeliski?: stri
 const gibIslendi = q.get('gibIslendi') ?? '';
 const topluUygun = (a: FaturaAdayi) => a.taslak.durum === 'inceleme' && !a.taslak.kontroller.some((k) => k.seviye !== 'bilgi');
 const topluSayisi = liste.filter(topluUygun).length;
+/** Toplu GİB aktarımı (07.12): onaylı, faturasız, GİB'e hiç gönderilmemiş ya da "portalda silindi" kaydedilmiş taslaklar. Paket yalnız sabitlenmiş onay içeriğinden. */
+const GIB_TOPLU_SINIR = 60;
+const gibTopluListe = adaylar.filter((a) => !a.fatura && a.taslak.durum === 'onayli' && a.taslak.kayit?.onay?.icerik
+  && (!a.taslak.kayit.gib || a.taslak.kayit.gib.durum === 'silindi')).slice(0, GIB_TOPLU_SINIR);
+const gibTopluJson = yonetici && gibTopluListe.length
+  ? JSON.stringify(gibTopluListe.map((a) => gibPaketi(a.anahtar, a.taslak.kayit!.onay!.ozet, a.taslak.kayit!.onay!.icerik!))).replace(/</g, '\\u003c')
+  : undefined;
+/** Sonucu panele dönmemiş ya da belirsiz aktarımlar: portalda bakılır; hatalı taslak silinip burada toplu "silindi" kaydedilir */
+const gibAcikListe = adaylar.filter((a) => !a.fatura && (a.taslak.kayit?.gib?.durum === 'gonderiliyor' || a.taslak.kayit?.gib?.durum === 'belirsiz'));
 /** Sipariş iptal edildiği için artık faturalanmayacak ama GİB'de imzasız taslağı kalmış kayıtlar */
 const sahipsizGib = finans.faturaTaslaklari.filter((t) => t.gib && t.gib.durum !== 'silindi' && t.gib.durum !== 'mevcut' && !adaylar.some((a) => a.anahtar === t.anahtar));
 const iadeSayisi = say('iade');
@@ -429,6 +482,42 @@ const bugun = finansGunu();
   </details>
 
   <div id="gib-sonuclar" class="ft-gib-sonuclar" data-islendi={gibIslendi} hidden></div>
+
+  {yonetici && (gibTopluJson || gibAcikListe.length > 0) && (
+    <section class="y-kart ft-gib-toplu" id="gib-toplu">
+      <div class="y-kart__bas"><h2><PIkon ad="gonder" /> Toplu GİB aktarımı</h2></div>
+      {gibTopluJson && (
+        <div class="ft-gib-toplu-kutu">
+          <script type="application/json" id="gib-toplu-paketler" is:inline set:html={gibTopluJson}></script>
+          <p><strong>{gibTopluListe.length} onaylı taslak</strong> GİB’e aktarılmayı bekliyor{gibTopluListe.length >= GIB_TOPLU_SINIR ? ` (bir seferde en fazla ${GIB_TOPLU_SINIR})` : ''}:</p>
+          <p class="ft-gib-toplu-adlar">{gibTopluListe.map((a) => `${a.siparisNo} · ${a.alici.firma || a.alici.ad} · ${finansPara(a.toplam.genel)}`).join('  |  ')}</p>
+          <button type="button" class="btn btn--sepet ft-gib-dugme" data-gib-toplu="gib-toplu-paketler" data-gib-adres={GIB_ADRESLERI.canli}><PIkon ad="gonder" boyut={17} />Hepsini GİB’e aktar ({gibTopluListe.length})</button>
+          <ol class="ft-gib-adim">
+            <li>Düğmeye basın: taslaklar eklentiye verilir. GİB sekmeniz açık ve girişliyse <strong>yeni sekme açılmaz</strong>; değilse bir kez açılır, bir kez giriş yaparsınız.</li>
+            <li>GİB sekmesinde sağ alttaki kutuda <strong>“Hepsini sırayla oluştur”</strong>a basın. Her taslak oluşturulur, portaldan geri okunup panelle karşılaştırılır; bir sorun çıkarsa durur.</li>
+            <li>Bu sayfaya dönüp üstteki <strong>“Tüm sonuçları panele işle”</strong>ye basın. Sonra portalda imzalayın.</li>
+          </ol>
+          <p class="ft-gib-kuyruk" data-gib-toplu-sonuc hidden></p>
+          <div class="y-uyari ft-eklenti-kur" data-gib-toplu-eski hidden>
+            <p><strong>Toplu aktarım için eklentinin 0.5.0 sürümü gerekiyor.</strong> <a class="y-link" href="/yonetim/finans/gib-eklentisi.zip" download>Yeni eklentiyi indirin (ZIP)</a>, sağ tıklayıp <strong>Tümünü ayıkla</strong> deyin; <code>brave://extensions</code> sayfasında eskisini <strong>Kaldır</strong>ıp <strong>Paketlenmemiş öğe yükle</strong> ile yeni klasörü seçin, bu sayfayı ve GİB sekmesini yenileyin.</p>
+          </div>
+        </div>
+      )}
+      {gibAcikListe.length > 0 && (
+        <form method="post" class="ft-gib-toplu-sil">
+          <input type="hidden" name="eylem" value="gib-silindi-toplu" />
+          <p><strong>Sonucu panele dönmemiş ya da belirsiz {gibAcikListe.length} aktarım — bunları imzalamayın.</strong> GİB portalında “Düzenlenen Belgeler”de bakın; hatalı (ör. KDV 0,00) taslakları portalda <strong>silin</strong>, sonra burada işaretleyip kaydedin: aktarım yeniden açılır ve “Hepsini GİB’e aktar” listesine girer.</p>
+          <ul class="ft-gib-toplu-liste">
+            {gibAcikListe.map((a) => { const g = a.taslak.kayit!.gib!; return (
+              <li><label class="y-secim"><input type="checkbox" name="sec" value={a.anahtar} /> {a.siparisNo} · {a.alici.firma || a.alici.ad} · {finansPara(a.toplam.genel)}{g.belgeNo ? ` · portalda ${g.belgeNo}` : ''} · {g.durum === 'belirsiz' ? 'belirsiz' : `gönderildi ${anYaz(g.tarih)}`}</label></li>
+            ); })}
+          </ul>
+          <label class="y-secim"><input type="checkbox" name="onay" required /> İşaretlediğim siparişlerin taslaklarını GİB portalında sildim; bunlar için imzalanmış belge yok.</label>
+          <button class="btn btn--cizgi btn--kucuk" type="submit">Seçilenleri “portalda silindi” kaydet</button>
+        </form>
+      )}
+    </section>
+  )}
 
   <div class="y-metrics y-metrics--finans ft-metrikler">
     <a class:list={['y-metric y-metric--turuncu', { 'ft-metrik-aktif': durum === 'inceleme' }]} href={filtre({ durum: 'inceleme' })}><PIkon ad="kalem" /><span>Onay bekleyen taslaklar</span><strong>{say('inceleme')}</strong><small>İnceleyip onaylayın</small></a>
@@ -906,7 +995,7 @@ const bugun = finansGunu();
                     </ol>
                   </div>
                   <div class="y-uyari ft-eklenti-kur" data-gib-eklenti-eski hidden>
-                    <p><strong>Eklentinizin yeni sürümü var (0.4.0) — lütfen güncelleyin.</strong> Eski sürümün oluşturduğu taslaklar GİB portalında “Düzenle” ile açılamıyordu (“bilgiler getirilemedi”).</p>
+                    <p><strong>Eklentinizin yeni sürümü var (0.5.0) — lütfen güncelleyin.</strong> Yeni sürümle toplu aktarım yapılır ve GİB sekmeniz açıkken her aktarımda yeniden giriş istenmez.</p>
                     <ol>
                       <li><a class="y-link" href="/yonetim/finans/gib-eklentisi.zip" download>Yeni eklentiyi indirin (ZIP)</a>, sağ tıklayıp <strong>Tümünü ayıkla</strong> deyin.</li>
                       <li><code>brave://extensions</code> sayfasında eski “Al Lulu Home · GİB Fatura Aktarımı”nı <strong>Kaldır</strong>ın.</li>
@@ -1250,6 +1339,7 @@ const bugun = finansGunu();
   // GİB tarayıcı eklentisiyle köprü: eklentinin portalda oluşturduğu taslak sonucunu kullanıcıya gösterir; kaydetmek kullanıcının tıklamasıyla
   const kutu = document.getElementById('gib-sonuclar');
   const islendi = kutu?.dataset.islendi ?? '';
+  const islenenler = islendi.split('|').filter(Boolean);
   if (islendi) document.dispatchEvent(new CustomEvent('allulu-gib-islendi', { detail: islendi }));
   type Sonuc = { anahtar: string; durum: string; ettn?: string; belgeNo?: string; ozet?: string; mesaj?: string; siparisNo?: string; test?: boolean };
   const gizli = (f: HTMLFormElement, ad: string, deger: string) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = ad; i.value = deger; f.append(i); };
@@ -1258,8 +1348,20 @@ const bugun = finansGunu();
     let veri: Record<string, Sonuc> = {};
     try { veri = JSON.parse(String((e as CustomEvent).detail ?? '{}')); } catch { return; }
     kutu.replaceChildren();
-    for (const [anahtar, r] of Object.entries(veri)) {
-      if (anahtar === islendi) continue;
+    const bekleyenler = Object.entries(veri).filter(([anahtar]) => !islenenler.includes(anahtar));
+    if (bekleyenler.length > 1) {
+      // 07.12: toplu aktarımda her sonucu tek tek işlemek yerine hepsi bir kerede (sunucu her birini tek tek denetler)
+      const f = document.createElement('form');
+      f.method = 'post'; f.className = 'ft-gib-sonuc';
+      gizli(f, 'eylem', 'gib-sonuc-toplu'); gizli(f, 'sonuclar', JSON.stringify(Object.fromEntries(bekleyenler)));
+      const yazi = document.createElement('p');
+      yazi.innerHTML = `<strong>${bekleyenler.length} GİB aktarım sonucu</strong> panele işlenmeyi bekliyor.`;
+      const b = document.createElement('button');
+      b.type = 'submit'; b.className = 'btn btn--sepet btn--kucuk'; b.textContent = 'Tüm sonuçları panele işle';
+      f.append(yazi, b);
+      kutu.append(f);
+    }
+    for (const [anahtar, r] of bekleyenler) {
       const satir = document.createElement('div');
       satir.className = 'ft-gib-sonuc';
       const yazi = document.createElement('p');
@@ -1284,14 +1386,30 @@ const bugun = finansGunu();
     }
     kutu.hidden = !kutu.childElementCount;
   });
-  document.addEventListener('allulu-gib-kuyrukta', () => document.querySelectorAll<HTMLElement>('[data-gib-kuyruk]').forEach((x) => { x.hidden = false; }));
+  document.addEventListener('allulu-gib-kuyrukta', (e) => {
+    // 0.5.0: ayrıntı JSON ({anahtarlar, red, portal}); eski eklenti yalnız anahtar gönderir
+    let d: { anahtarlar?: string[]; red?: { siparisNo: string; neden: string }[]; portal?: string } = {};
+    try { d = JSON.parse(String((e as CustomEvent).detail ?? '')); } catch { d = {}; }
+    const sekme = d.portal === 'acik' ? 'Açık GİB sekmenize geçin' : 'Açılan GİB sekmesinde kendi kullanıcı adınızla giriş yapın';
+    document.querySelectorAll<HTMLElement>('[data-gib-kuyruk]').forEach((x) => {
+      x.hidden = false;
+      if (d.portal) x.textContent = `Taslak eklentiye verildi. ${sekme} ve sağ alttaki “Portalda taslak oluştur”a basın. Sonuç bu sayfaya döndüğünüzde işlenir.`;
+    });
+    const t = document.querySelector<HTMLElement>('[data-gib-toplu-sonuc]');
+    if (t && d.anahtarlar) {
+      t.hidden = false;
+      t.textContent = `${d.anahtarlar.length} taslak eklentiye verildi. ${sekme} ve sağ alttaki “Hepsini sırayla oluştur”a basın.`
+        + (d.red?.length ? ` Verilmeyen ${d.red.length}: ${d.red.map((r) => `${r.siparisNo} (${r.neden})`).join(' · ')}` : '');
+    }
+  });
   document.dispatchEvent(new CustomEvent('allulu-gib-sonuc-iste'));
   setTimeout(() => {
     const surum = document.documentElement.dataset.alluluGibEklenti;
     if (!surum) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-yok]').forEach((x) => { x.hidden = false; });
-    // 0.4.0 öncesi eklenti taslağı boş ETTN ile gönderiyordu (portalda "Düzenle" açılmıyordu): güncelleme istenir
+    // 0.5.0: toplu aktarım + açık GİB sekmesinde yeniden giriş istemeyen sürüm. Daha eskisi güncelleme ister.
     const [a = 0, b = 0] = (surum ?? '').split('.').map(Number);
-    if (surum && (a < 1 && b < 4)) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-eski]').forEach((x) => { x.hidden = false; });
+    if (surum && a < 1 && b < 5) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-eski], [data-gib-toplu-eski]').forEach((x) => { x.hidden = false; });
+    if (!surum) document.querySelectorAll<HTMLElement>('[data-gib-toplu-eski]').forEach((x) => { x.hidden = false; });
   }, 800);
 </script>
 <style>
@@ -1455,6 +1573,11 @@ const bugun = finansGunu();
   .ft-gib-adim { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; }
   .ft-gib-adim code { font-size: 12px; overflow-wrap: anywhere; }
   .ft-gib-sonuclar { display: grid; gap: 8px; margin-bottom: 14px; }
+  .ft-gib-toplu { margin-bottom: 14px; }
+  .ft-gib-toplu-kutu, .ft-gib-toplu-sil { display: grid; gap: 8px; }
+  .ft-gib-toplu-sil { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #e0d4c4; }
+  .ft-gib-toplu-adlar { margin: 0; font-size: 13px; color: #5c4a39; line-height: 1.6; }
+  .ft-gib-toplu-liste { margin: 0; padding-left: 4px; list-style: none; display: grid; gap: 4px; font-size: 14px; }
   .ft-gib-sonuclar :global(.ft-gib-sonuc) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1.5px solid #cde0f5; background: #f2f7fd; }
   .ft-gib-sonuclar :global(.ft-gib-sonuc p) { margin: 0; flex: 1 1 260px; }
   .ft-elle { margin: 4px 0 12px; }

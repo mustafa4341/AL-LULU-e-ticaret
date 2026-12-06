@@ -1,6 +1,8 @@
 /*
  * GİB e-Arşiv Portalı sayfasında çalışan küçük panel: panelden gönderilen ONAYLI taslakları listeler, kullanıcı "Taslak oluştur"a
- * basınca çekirdeğin aktar() işlevini çalıştırır, sonucu saklar (panel sonra işler). Kendiliğinden hiçbir istek yapmaz.
+ * (ya da "Hepsini sırayla oluştur"a) basınca çekirdeğin aktar() işlevini çalıştırır, sonucu saklar (panel sonra işler).
+ * Kendiliğinden GİB'e hiçbir istek yapmaz. Giriş yapılmış portal sekmesi açıkken bunu depoya yazar ("portalSekmesi"):
+ * panel o zaman yeni sekme açmaz, böylece her aktarımda yeniden giriş yapılmaz.
  */
 (function () {
   'use strict';
@@ -13,6 +15,14 @@
   const token = new URLSearchParams(location.search).get('token') || '';
   const test = /earsivportaltest/.test(location.hostname);
   const KILIT_MS = 120000;
+  let calisiyor = false;
+
+  // Giriş yapılmış sekme "buradayım" der (10 sn'de bir). Panel son 40 sn içinde sinyal görürse yeni GİB sekmesi açmaz.
+  if (token) {
+    const sinyal = () => Promise.resolve(depo.set({ portalSekmesi: { zaman: Date.now(), test } })).catch(() => {});
+    sinyal();
+    setInterval(sinyal, 10000);
+  }
 
   const kutu = document.createElement('div');
   kutu.id = 'allulu-gib-kutu';
@@ -33,24 +43,33 @@
     const b = el('button', { type: 'button', textContent: yazi });
     b.style.cssText = `margin-top:6px;padding:7px 12px;border-radius:9px;border:1px solid #9c6b30;cursor:pointer;font-weight:700;${ikincil ? 'background:#fff;color:#4d3b2a' : 'background:#3b281b;color:#fff'}`;
     b.addEventListener('click', fn);
+    if (calisiyor) b.disabled = true;
     return b;
   };
 
   async function oku() { return depo.get(['bekleyen', 'sonuclar', 'kilit']); }
+  const sirali = (bekleyen) => Object.values(bekleyen).sort((a, b) => String(a.kuyrukTarihi || '').localeCompare(String(b.kuyrukTarihi || '')) || String(a.siparisNo).localeCompare(String(b.siparisNo)));
 
   async function ciz(mesaj, hata) {
     const { bekleyen = {}, sonuclar = {} } = await oku();
-    const liste = Object.values(bekleyen);
+    const liste = sirali(bekleyen);
     kutu.replaceChildren(el('strong', { textContent: 'Al Lulu Home · fatura aktarımı' + (test ? ' (TEST portalı)' : '') }));
     if (mesaj) {
-      const m = el('p', { textContent: mesaj });
-      m.style.cssText = `margin:8px 0;padding:8px 10px;border-radius:9px;background:${hata ? '#fdf1ef;color:#8f1f17' : '#f0f8f2;color:#1f5b35'}`;
+      const m = el('div');
+      m.setAttribute('role', hata ? 'alert' : 'status');
+      m.style.cssText = `margin:8px 0;padding:10px 12px;border-radius:9px;white-space:pre-line;${hata ? 'background:#fdf1ef;color:#8f1f17;border:2px solid #c0392b' : 'background:#f0f8f2;color:#1f5b35;border:1px solid #9cc9a8'}`;
+      if (hata) m.append(el('strong', { textContent: '⛔ SORUN VAR — bu taslak(lar)ı imzalamayın\n' }));
+      m.append(document.createTextNode(mesaj));
       kutu.append(m);
     }
     if (!token) kutu.append(el('p', { textContent: 'Önce GİB portalına kendi kullanıcı adınızla giriş yapın. Giriş sonrası bu kutu aktarılmayı bekleyen taslakları gösterir.' }));
     if (!liste.length) {
       kutu.append(el('p', { textContent: Object.keys(sonuclar).length ? 'Sonuçlar panele dönünce işlenecek. Bekleyen taslak yok.' : 'Aktarılmayı bekleyen taslak yok. Panelde onaylı taslakta “GİB’e Aktar”a basın.' }));
       return;
+    }
+    if (token && liste.length > 1) {
+      kutu.append(el('p', { textContent: `${liste.length} taslak bekliyor.` }), dugme(`Hepsini sırayla oluştur (${liste.length})`, () => hepsini()));
+      kutu.append(el('p', { textContent: 'Sırayla tek tek oluşturulur; bir taslakta sorun çıkarsa durur ve size gösterir.' }));
     }
     for (const p of liste) {
       const k = el('div');
@@ -61,41 +80,92 @@
         el('div', { textContent: `${p.kanal} · Sipariş ${p.siparisNo}` }),
         el('div', { textContent: `${alici} · ${tl(p.toplam)} · ${(f.malHizmetTable || []).length} satır` }),
       );
-      if (token) k.append(dugme('Portalda taslak oluştur', () => aktar(p.anahtar)));
+      if (token) k.append(dugme('Portalda taslak oluştur', () => tekAktarDugme(p.anahtar)));
       k.append(dugme('Listeden çıkar', async () => { const { bekleyen: b = {} } = await oku(); delete b[p.anahtar]; await depo.set({ bekleyen: b }); ciz('Listeden çıkarıldı; portala bir şey gönderilmedi.'); }, true));
       kutu.append(k);
     }
     kutu.append(el('p', { textContent: 'İmzalama (SMS onayı) portalda sizde kalır. Taslak oluştuktan sonra “Düzenlenen Belgeler”den kontrol edip imzalayın.' }));
   }
 
-  async function aktar(anahtar) {
-    const { bekleyen = {}, sonuclar = {}, kilit = {} } = await oku();
+  /** Paket geçerli mi (süresi, kilidi)? Geçerliyse kilitler ve paketi döner; değilse hata metni fırlatır. */
+  async function hazirla(anahtar) {
+    const { bekleyen = {}, kilit = {} } = await oku();
     const paket = bekleyen[anahtar];
-    if (!paket) return ciz('Bu taslak artık listede değil.', true);
+    if (!paket) throw new Error('Bu taslak artık listede değil.');
     if (!paket.kuyrukTarihi || Date.now() - Date.parse(paket.kuyrukTarihi) > PAKET_OMRU_MS) {
       delete bekleyen[anahtar];
       await depo.set({ bekleyen });
-      return ciz('Bu aktarım paketi 2 saatten eski; onay arada değişmiş olabilir. Panelde taslağı açıp “GİB’e Aktar”a yeniden basın.', true);
+      throw new Error(`Sipariş ${paket.siparisNo}: aktarım paketi 2 saatten eski; onay arada değişmiş olabilir. Panelde yeniden “GİB’e Aktar”a basın.`);
     }
-    if (kilit[anahtar] && Date.now() - kilit[anahtar] < KILIT_MS) return ciz('Bu sipariş başka bir sekmede aktarılıyor; bekleyin.', true);
+    if (kilit[anahtar] && Date.now() - kilit[anahtar] < KILIT_MS) throw new Error(`Sipariş ${paket.siparisNo} başka bir sekmede aktarılıyor; bekleyin.`);
     kilit[anahtar] = Date.now();
     await depo.set({ kilit });
-    ciz('Aktarılıyor… Sayfayı kapatmayın.');
+    return paket;
+  }
+  async function kilidiAc(anahtar) {
+    const { kilit: k = {} } = await oku();
+    delete k[anahtar];
+    await depo.set({ kilit: k });
+  }
+  async function sonucuSakla(paket, sonuc) {
+    const { bekleyen = {}, sonuclar = {} } = await oku();
+    if (sonuc.durum !== 'hata') {
+      sonuclar[paket.anahtar] = { ...sonuc, anahtar: paket.anahtar, ozet: paket.ozet, siparisNo: paket.siparisNo, tarih: new Date().toISOString(), test };
+      delete bekleyen[paket.anahtar];
+    }
+    await depo.set({ sonuclar, bekleyen });
+  }
+  const baglam = () => ({ fetch: globalThis.fetch.bind(globalThis), kok: location.origin, token, test });
+
+  async function tekAktarDugme(anahtar) {
+    if (calisiyor) return;
+    calisiyor = true;
+    let paket;
     try {
-      const sonuc = await C.aktar(paket, { fetch: globalThis.fetch.bind(globalThis), kok: location.origin, token, test });
-      sonuclar[anahtar] = { ...sonuc, anahtar, ozet: paket.ozet, siparisNo: paket.siparisNo, tarih: new Date().toISOString(), test };
-      delete bekleyen[anahtar];
-      await depo.set({ sonuclar, bekleyen });
+      paket = await hazirla(anahtar);
+      await ciz('Aktarılıyor… Sayfayı kapatmayın.');
+      const sonuc = await C.aktar(paket, baglam());
+      await sonucuSakla(paket, sonuc);
+      calisiyor = false;
       ciz(sonuc.mesaj, sonuc.durum === 'belirsiz');
     } catch (e) {
+      calisiyor = false;
       ciz((e && e.message) || 'Aktarım başarısız.', true);
     } finally {
-      const { kilit: k = {} } = await oku();
-      delete k[anahtar];
-      await depo.set({ kilit: k });
+      calisiyor = false;
+      if (paket) await kilidiAc(anahtar);
     }
   }
 
+  async function hepsini() {
+    if (calisiyor) return;
+    calisiyor = true;
+    const { bekleyen = {} } = await oku();
+    const paketler = [];
+    const atlanan = [];
+    for (const p of sirali(bekleyen)) {
+      try { paketler.push(await hazirla(p.anahtar)); } catch (e) { atlanan.push((e && e.message) || String(p.siparisNo)); }
+    }
+    let sonuc;
+    try {
+      sonuc = await C.aktarToplu(paketler, baglam(), {
+        ilerleme: (i, n, p) => ciz(`Aktarılıyor ${i + 1}/${n} · Sipariş ${p.siparisNo}… Sayfayı kapatmayın.`),
+        kaydet: async (p, r) => { await sonucuSakla(p, r); await kilidiAc(p.anahtar); },
+      });
+    } finally {
+      for (const p of paketler) await kilidiAc(p.anahtar);
+      calisiyor = false;
+    }
+    const tamam = sonuc.sonuclar.filter((r) => r.durum === 'taslak');
+    const mevcut = sonuc.sonuclar.filter((r) => r.durum === 'mevcut');
+    const son = sonuc.sonuclar[sonuc.sonuclar.length - 1];
+    const satirlar = [`${tamam.length} taslak oluştu ve doğrulandı${tamam.length ? ': ' + tamam.map((r) => r.belgeNo || r.siparisNo).join(', ') : ''}.`];
+    if (mevcut.length) satirlar.push(`${mevcut.length} siparişte portalda zaten belge vardı (yenisi açılmadı): ${mevcut.map((r) => r.siparisNo).join(', ')}.`);
+    if (sonuc.durdu && son) satirlar.push(`DURDU — Sipariş ${son.siparisNo}: ${son.mesaj}`, `${sonuc.kalan} taslak listede bekliyor; sorunu çözüp yeniden başlatın.`);
+    if (atlanan.length) satirlar.push('Atlanan: ' + atlanan.join(' · '));
+    ciz(satirlar.join('\n'), sonuc.durdu || atlanan.length > 0);
+  }
+
   ciz();
-  if (globalThis.chrome && chrome.storage && chrome.storage.onChanged) chrome.storage.onChanged.addListener((d) => { if (d.bekleyen) ciz(); });
+  if (globalThis.chrome && chrome.storage && chrome.storage.onChanged) chrome.storage.onChanged.addListener((d) => { if (d.bekleyen && !calisiyor) ciz(); });
 })();

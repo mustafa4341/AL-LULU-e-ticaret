@@ -86,10 +86,20 @@
 
   const silinmis = (b) => /silin/i.test(String(b.onayDurumu || ''));
   const ayniAlici = (b, vkn) => String(b.aliciVknTckn || '') === String(vkn);
+  const paketAdi = (p) => { const f = p.fatura || {}; return harf(f.aliciUnvan || `${f.aliciAdi || ''} ${f.aliciSoyadi || ''}`); };
 
-  /** Aynı sipariş için portalda (silinmemiş) belge var mı? Yalnız aynı alıcının belgelerine bakılır; en fazla 25 ayrıntı okunur. */
+  /**
+   * Aynı sipariş için portalda (silinmemiş) belge var mı? Yalnız aynı alıcının belgelerine bakılır.
+   * Bireysel alıcıların hepsi 11111111111 olduğundan liste ad-soyad veriyorsa yalnız adı aynı (ya da adsız) belgeler açılır;
+   * böylece toplu aktarımda her sipariş için onlarca belge okunmaz ve 40 sınırı yüzünden eski bir belge gözden kaçmaz.
+   */
   async function mevcutBelge(c, paket, liste) {
-    const adaylar = liste.filter((b) => !silinmis(b) && ayniAlici(b, paket.vknTckn)).slice(0, 25);
+    let adaylar = liste.filter((b) => !silinmis(b) && ayniAlici(b, paket.vknTckn));
+    if (adaylar.some((b) => typeof b.aliciUnvanAdSoyad === 'string' && b.aliciUnvanAdSoyad.trim())) {
+      const ad = paketAdi(paket);
+      adaylar = adaylar.filter((b) => { const x = harf(b.aliciUnvanAdSoyad); return !x || x === ad; });
+    }
+    adaylar = adaylar.slice(0, 40);
     for (const b of adaylar) {
       const d = await ayrinti(c, b.ettn);
       const not = String((d && d.not) || '');
@@ -205,7 +215,27 @@
     return sonuc;
   }
 
-  const api = { GibHatasi, trTarih, trSaat, govde, gonder, belgeler, mevcutBelge, aktar, dogrula, tutarOku };
+  /**
+   * Toplu aktarım: paketler SIRAYLA aktarılır (aynı anda değil). Her sonuç `kaydet` ile hemen saklanır.
+   * "taslak" ve "mevcut" sonrası devam edilir; "belirsiz" ya da hata çıkınca DURULUR (kullanıcı portalda bakmadan devam edilmez).
+   */
+  async function aktarToplu(paketler, c, s = {}) {
+    const bekle = s.bekle || ((ms) => new Promise((ok) => setTimeout(ok, ms)));
+    const sonuclar = [];
+    for (let i = 0; i < paketler.length; i++) {
+      const p = paketler[i];
+      if (s.ilerleme) await s.ilerleme(i, paketler.length, p);
+      let r;
+      try { r = await aktar(p, c); } catch (e) { r = { durum: 'hata', mesaj: (e && e.message) || 'Aktarım başarısız.' }; }
+      sonuclar.push({ anahtar: p.anahtar, siparisNo: p.siparisNo, ...r });
+      if (s.kaydet) await s.kaydet(p, r);
+      if (r.durum !== 'taslak' && r.durum !== 'mevcut') return { sonuclar, durdu: true, kalan: paketler.length - i - 1 };
+      if (i < paketler.length - 1) await bekle(s.araMs ?? 1200);
+    }
+    return { sonuclar, durdu: false, kalan: 0 };
+  }
+
+  const api = { GibHatasi, trTarih, trSaat, govde, gonder, belgeler, mevcutBelge, aktar, aktarToplu, dogrula, tutarOku };
   kok.AlluluGib = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -222,5 +222,46 @@ await test('QA04-GIB-05 Alıcı adı büyük/küçük harf ve boşluk farkı uyu
   assert.ok(r.dogrulama.tutan.includes('alıcı adı'));
 });
 
+await test('GIB-TOPLU-01 Toplu aktarım sırayla çalışır; "taslak" ve "mevcut"ta devam eder, "belirsiz"de DURUR', async () => {
+  const pk = (no, ad) => paket({ anahtar: 'trendyol:t-' + no, siparisNo: no, fatura: { ...paket().fatura, siparisNumarasi: no, aliciAdi: ad, aliciSoyadi: 'Yılmaz', not: 'Trendyol siparişi: ' + no } });
+  const kayitlar = [];
+  const p = portal();
+  const r = await G.aktarToplu([pk('1001', 'Ayşe'), pk('1002', 'Fatma'), pk('1003', 'Zehra')], baglam(p), { bekle: async () => {}, kaydet: (x, s) => kayitlar.push([x.siparisNo, s.durum]) });
+  assert.equal(r.durdu, false);
+  assert.deepEqual(Array.from(r.sonuclar, (x) => x.durum), ['taslak', 'taslak', 'taslak']);
+  assert.deepEqual(kayitlar, [['1001', 'taslak'], ['1002', 'taslak'], ['1003', 'taslak']], 'her sonuç hemen saklanır');
+  assert.equal(p.istekler.filter((x) => x.cmd === 'EARSIV_PORTAL_FATURA_OLUSTUR').length, 3);
+  // İkincisinde portal KDV'yi farklı gösterirse durur; üçüncüsü GÖNDERİLMEZ
+  let n = 0;
+  const p2 = portal({ ayrintiBoz: (d) => (++n === 2 ? { ...d, hesaplanankdv: '0.00' } : d) });
+  const kdvli = (no, ad) => { const x = pk(no, ad); x.fatura.hesaplanankdv = 2173.54; return x; };
+  const r2 = await G.aktarToplu([kdvli('2001', 'Ayşe'), kdvli('2002', 'Fatma'), kdvli('2003', 'Zehra')], baglam(p2), { bekle: async () => {} });
+  assert.equal(r2.durdu, true);
+  assert.equal(r2.kalan, 1);
+  assert.deepEqual(Array.from(r2.sonuclar, (x) => x.durum), ['taslak', 'belirsiz']);
+  assert.match(r2.sonuclar[1].mesaj, /KDV 0\.00 ≠ 2173\.54/);
+  assert.equal(p2.istekler.filter((x) => x.cmd === 'EARSIV_PORTAL_FATURA_OLUSTUR').length, 2);
+  // Portal oturumu düşerse hata ile durur
+  const r3 = await G.aktarToplu([pk('3001', 'Ayşe'), pk('3002', 'Fatma')], baglam(portal({ oturumDustu: true })), { bekle: async () => {} });
+  assert.equal(r3.durdu, true);
+  assert.equal(r3.sonuclar[0].durum, 'hata');
+});
+
+await test('GIB-TOPLU-02 Mükerrer araması: 11111111111 alıcılı çok belge varken liste ad-soyad veriyorsa yalnız aynı adlı belgeler açılır; 40’tan sonraki eski belge de bulunur', async () => {
+  const belgeler = []; const ayrintilar = {};
+  for (let i = 0; i < 60; i++) {
+    const ettn = `dddddddd-0000-4000-8000-${String(i).padStart(12, '0')}`;
+    belgeler.push({ ettn, belgeNumarasi: `GIB20260000001${String(i).padStart(2, '0')}`, aliciVknTckn: '11111111111', aliciUnvanAdSoyad: i === 55 ? 'HAKAN AYDENİZ' : `Müşteri ${i}`, onayDurumu: 'Onaylanmadı' });
+    ayrintilar[ettn] = { siparisNumarasi: i === 55 ? '11909958698' : String(9000 + i) };
+  }
+  const p = portal({ belgeler, ayrintilar });
+  const pk = paket({ siparisNo: '11909958698', fatura: { ...paket().fatura, siparisNumarasi: '11909958698', aliciAdi: 'Hakan', aliciSoyadi: 'Aydeniz' } });
+  const r = await G.aktar(pk, baglam(p));
+  assert.equal(r.durum, 'mevcut', 'aynı sipariş ikinci kez gönderilmez');
+  assert.equal(r.belgeNo, 'GIB2026000000155');
+  assert.ok(!p.istekler.some((x) => x.cmd === 'EARSIV_PORTAL_FATURA_OLUSTUR'));
+  assert.ok(p.istekler.filter((x) => x.cmd === 'EARSIV_PORTAL_FATURA_GOSTER').length <= 2, 'yalnız aynı adlı belge açıldı');
+});
+
 console.log(`\n${gecen} geçti, ${kalan} kaldı`);
 process.exit(kalan ? 1 : 0);
