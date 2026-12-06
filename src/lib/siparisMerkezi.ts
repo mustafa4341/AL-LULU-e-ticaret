@@ -911,7 +911,9 @@ function pazaryeriKazancHam(
   if (finans) {
     for (const k of aktifKalemler) {
       if (k.komisyonTutari !== undefined) {
-        hbTahminiKomisyonNet += Math.round((k.komisyonTutari * 100) / (100 + HIZMET_KDV));
+        // HB'nin sipariş satırındaki komisyon = oran × KDV dahil satış fiyatı (ör. %9 × 889 = 80,01); KDV bunun ÜSTÜNE eklenir.
+        // Yani tutar zaten KDV hariçtir (06.12.2026: 1,2'ye bölünüyordu, komisyon 1/6 eksik çıkıyordu; fiyat ekranı ve oran yolu böyle).
+        hbTahminiKomisyonNet += k.komisyonTutari;
         continue;
       }
       // Satış anındaki oran: kalemde sabitlenen oran, yoksa satış anına kadar kayda geçmiş oran.
@@ -959,8 +961,15 @@ function pazaryeriKazancHam(
       }
     }
     const pNetSatisBrut = paketPayi(netSatisBrut);
-    const pKomDahil = paketPayi(komisyonDahil);
-    const pKomHaric = paketPayi(komisyonHaric);
+    // 06.12.2026: HB muhasebe servisi satış ve stopaj kaydını hemen, komisyon kaydını sonra gönderebiliyor. Komisyon kaydı yokken
+    // komisyon 0 sayılıyordu (889 TL'lik satışta kâr 80 TL fazla görünüyordu). Kayıt gelene kadar siparişin kendi komisyonu
+    // (HB'nin sipariş satırında bildirdiği tutar ya da satış anı oranı) tahmin olarak düşülür; kâr "tahmini" kalır.
+    const hbKomisyonKaydiVar = hbKayitlari.some((x) => hbGrubu(x.tur) === 'komisyon');
+    const komisyonTahmini = !hbKomisyonKaydiVar && hbTahminiKomisyonNet !== undefined && hbTahminiKomisyonNet > 0;
+    const tahminiKomNet = komisyonTahmini ? hbTahminiKomisyonNet! : 0;
+    const tahminiKomDahil = komisyonTahmini ? tahminiKomNet + Math.round((tahminiKomNet * HIZMET_KDV) / 100) : 0;
+    const pKomDahil = paketPayi(komisyonDahil) + tahminiKomDahil;
+    const pKomHaric = paketPayi(komisyonHaric) + tahminiKomNet;
     const pHizDahil = paketPayi(hizmetDahil);
     const pHizHaric = paketPayi(hizmetHaric);
     const pStopaj = paketPayi(stopaj);
@@ -974,12 +983,12 @@ function pazaryeriKazancHam(
     const kesintiKdvHaric = pKargoHaric !== undefined ? pKomHaric + pKargoHaric + pHizHaric : undefined;
     const tamEksik = maliyetEksik || kargoEksik;
     const tahminiNetKar = !tamEksik && kesintiKdvHaric !== undefined ? netSatisKdvHaric - kesintiKdvHaric - urunMaliyeti : undefined;
-    const kayitToplami = paketPayi(hbKayitlari.reduce((t, x) => t + hbIsaretli(x), 0));
+    const kayitToplami = paketPayi(hbKayitlari.reduce((t, x) => t + hbIsaretli(x), 0)) - tahminiKomDahil;
     const beklenen = kargoTahmini
       ? (pKargoDahil !== undefined ? kayitToplami - pKargoDahil : undefined)
       : kayitToplami;
-    const kesinlesen = !kargoTahmini && hbKayitlari.every(hbOdendi) ? kayitToplami : undefined;
-    const karFarki = !kargoTahmini && tahminiNetKar !== undefined && hbIlkTahminiNetKar !== undefined ? tahminiNetKar - hbIlkTahminiNetKar : undefined;
+    const kesinlesen = !kargoTahmini && !komisyonTahmini && hbKayitlari.every(hbOdendi) ? kayitToplami : undefined;
+    const karFarki = !kargoTahmini && !komisyonTahmini && tahminiNetKar !== undefined && hbIlkTahminiNetKar !== undefined ? tahminiNetKar - hbIlkTahminiNetKar : undefined;
     return {
       musteriOdedigi,
       indirim: saticiIndirimi,
@@ -1002,11 +1011,12 @@ function pazaryeriKazancHam(
       ...(kanalIndirimi ? { kanalIndirimi } : {}),
       ...(saticiIndirimi ? { saticiIndirimi, ...(indirimKarEtkisi !== undefined ? { indirimKarEtkisi } : {}) } : {}),
       ...(indirimAdlari?.length ? { indirimAdlari } : {}),
-      kaynak: kargoTahmini ? 'tahmini-tarife' : 'kesinlesen-ekstre',
+      kaynak: kargoTahmini || komisyonTahmini ? 'tahmini-tarife' : 'kesinlesen-ekstre',
       not: [
         indirimNotu,
+        komisyonTahmini ? 'Hepsiburada komisyon kaydı henüz gelmedi; siparişte bildirilen komisyon düşüldü.' : undefined,
         kargoTahmini
-          ? 'Hepsiburada komisyon/satış kaydı alındı; kargo faturası gelene kadar kargo tarifeden tahmin edildi.'
+          ? 'Hepsiburada satış kaydı alındı; kargo faturası gelene kadar kargo tarifeden tahmin edildi.'
           : 'Hepsiburada muhasebe servisinden gelen gerçek kayıtlarla hesaplandı.',
       ].filter(Boolean).join(' '),
     };
@@ -1369,6 +1379,9 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
       : s.kalemler.filter((k) => STOK_AKTIF.has(k.durum) && (!k.urunId || (k.stok === 'yok' && !urunHaritasi.has(k.urunId)))).length;
     const eksikAdet = s.stokDisi ? 0 : s.kalemler.reduce((t, k) => t + (k.eksik ?? 0), 0);
     const iadeBekleyenSayi = s.stokDisi ? 0 : s.kalemler.filter(kalemIadeBekliyor).length;
+    // 06.12.2026: müşteri kargoyu teslim almadı (Trendyol/HB "UnDelivered") — iade değil; paket satıcıya geri dönüyor.
+    // Kendi etiketiyle görünür; geri gelince yapılacak iş aynı (satılabilir/satılamaz işaretle, stok geri eklenir).
+    const teslimAlinmadi = s.durum === 'teslim-edilemedi';
 
     const odeme: SiparisMerkeziKaydi['odeme'] = testSiparisi
       ? { durum: 'test', etiket: testKaydi ? 'SIT Test Kaydı' : 'Başlangıç öncesi (izole)', renk: 'gri' }
@@ -1385,7 +1398,7 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
         : eksikAdet > 0 || fazlaSatisVar(s)
           ? { durum: 'eksik', etiket: `${Math.max(1, eksikAdet)} adet stok açığı`, renk: 'kirmizi', eksikAdet: Math.max(1, eksikAdet), eslesmeyenAdet: 0 }
           : iadeBekleyenSayi > 0
-            ? { durum: 'iade-bekliyor', etiket: 'İade depo kontrolü bekliyor', renk: 'turuncu', eksikAdet: 0, eslesmeyenAdet: 0 }
+            ? { durum: 'iade-bekliyor', etiket: teslimAlinmadi ? 'Geri dönen kargo bekleniyor' : 'İade depo kontrolü bekliyor', renk: 'turuncu', eksikAdet: 0, eslesmeyenAdet: 0 }
             : s.kalemler.some((k) => k.stok === 'geri-alindi')
               ? { durum: 'iade-eklendi', etiket: 'İade stoğa eklendi', renk: 'yesil', eksikAdet: 0, eslesmeyenAdet: 0 }
               : s.kalemler.some((k) => k.stok === 'hasarli')
@@ -1417,7 +1430,7 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
                 : { durum: 'hazirlanacak', etiket: kalanSaat !== undefined && kalanSaat <= 24 ? `Bugün kargola (${Math.max(0, kalanSaat)} sa)` : 'Hazırlanacak', renk: 'turuncu', firma: s.kargoFirma, takipNo: s.kargoTakip, sonKargoTarihi: s.sonKargoTarihi, kalanSaat };
 
     const iade: SiparisMerkeziKaydi['iade'] = iadeBekleyenSayi > 0
-      ? { durum: 'kontrol-bekliyor', etiket: `${iadeBekleyenSayi} kalem iade kontrolü bekliyor`, renk: 'turuncu', bekleyenKalemler: iadeBekleyenSayi }
+      ? { durum: 'kontrol-bekliyor', etiket: teslimAlinmadi ? 'Teslim alınmadı · kargo size geri dönüyor' : `${iadeBekleyenSayi} kalem iade kontrolü bekliyor`, renk: 'turuncu', bekleyenKalemler: iadeBekleyenSayi }
       : s.kalemler.some((k) => k.stok === 'geri-alindi' && (k.durum === 'iade' || k.durum === 'teslim-edilemedi'))
         ? { durum: 'stoga-eklendi', etiket: 'İade stoğa eklendi', renk: 'yesil', bekleyenKalemler: 0 }
         : s.kalemler.some((k) => k.stok === 'hasarli')
@@ -1449,7 +1462,10 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
         eksikIsler.push({ etiket: 'Stok açığı', renk: 'kirmizi' });
         uyarilar.push('Depo stoğu yetersiz kaldığı için sipariş kaleminde açık oluştu.');
       }
-      if (iadeBekleyenSayi > 0) {
+      if (iadeBekleyenSayi > 0 && teslimAlinmadi) {
+        eksikIsler.push({ etiket: 'Kargo geri dönüyor', renk: 'turuncu' });
+        uyarilar.push('Müşteri kargoyu teslim almadı; paket size geri gönderiliyor. Paket elinize ulaşınca açıp kontrol edin ve “satılabilir” ya da “satılamaz” işaretleyin: satılabilirse stok geri eklenir.');
+      } else if (iadeBekleyenSayi > 0) {
         eksikIsler.push({ etiket: 'İade kontrolü', renk: 'turuncu' });
         uyarilar.push('İade gelen paketi kontrol edip stoğa eklenip eklenmeyeceğini onaylayın.');
       }
@@ -1477,6 +1493,13 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
       } else if (fatura.asama === 'kaydedildi') {
         eksikIsler.push({ etiket: fatura.hataMesaji ? 'Fatura iletim hatası' : 'Kanala iletilecek (2/3)', renk: fatura.hataMesaji ? 'kirmizi' : 'turuncu' });
       }
+      // Faturası kesilmiş ama satış gerçekleşmedi (teslim alınmadı / iptal / iade): resmî iptal ya da iade belgesi bekleniyor
+      if (adayHaritasi.get(faturaAnahtari)?.iade?.belgeGerekli) {
+        eksikIsler.push({ etiket: teslimAlinmadi ? 'Faturayı GİB’de iptal et' : 'İade/iptal belgesi gerekli', renk: 'kirmizi' });
+        uyarilar.push(teslimAlinmadi
+          ? 'Bu siparişe fatura kesilmiş ama müşteri kargoyu almadı. Faturayı GİB portalında iptal edin (süre kısadır) ve Faturalar ekranında iptal/belge kaydını yapın.'
+          : 'Fatura kesildikten sonra sipariş iptal/iade oldu; Faturalar ekranında resmî belgeyi kaydedin.');
+      }
     }
 
     let birincilIslem: BirincilIslem;
@@ -1491,7 +1514,9 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
       birincilIslem = { kod: 'stok-coz', etiket: 'Stok Açığını Tamamla', aciklama: 'Depo stoğunu düzeltip siparişin eksik stoğunu tamamlayın.', tur: 'uyari', sekme: 'islemler', odak: 'stok' };
     } else if (iadeBekleyenSayi > 0) {
       islemBekliyorMu = true;
-      birincilIslem = { kod: 'iade-kontrol', etiket: 'İade Kontrolü Yap', aciklama: 'İade gelen ürünün satılabilir olup olmadığını onaylayın.', tur: 'uyari', sekme: 'islemler', odak: 'iade' };
+      birincilIslem = teslimAlinmadi
+        ? { kod: 'iade-kontrol', etiket: 'Geri Geleni Kontrol Et', aciklama: 'Müşteri kargoyu teslim almadı. Paket size dönünce ürünün satılabilir olup olmadığını işaretleyin.', tur: 'uyari', sekme: 'islemler', odak: 'iade' }
+        : { kod: 'iade-kontrol', etiket: 'İade Kontrolü Yap', aciklama: 'İade gelen ürünün satılabilir olup olmadığını onaylayın.', tur: 'uyari', sekme: 'islemler', odak: 'iade' };
     } else if (s.durum === 'bolundu' || s.durum === 'bilinmiyor') {
       islemBekliyorMu = true;
       birincilIslem = { kod: 'kanal-kontrol', etiket: 'Kanal Durumunu Kontrol Et', aciklama: `${KANALLAR[s.kanal]} satıcı panelinden paket durumunu kontrol edin.`, tur: 'uyari', sekme: 'islemler', odak: 'kanal' };
@@ -1595,8 +1620,8 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
         ? '/yonetim/siparisler/hazirlik/paketle?id=' + encodeURIComponent(s.id)
         : undefined,
       asama,
-      asamaEtiketi: ASAMA_ADLARI[asama],
-      asamaRenk: ASAMA_RENKLERI[asama],
+      asamaEtiketi: teslimAlinmadi ? 'Teslim alınmadı' : ASAMA_ADLARI[asama],
+      asamaRenk: teslimAlinmadi ? 'turuncu' : ASAMA_RENKLERI[asama],
       hamDurumAdi: `${PY_DURUM_ADLARI[s.durum]}${toplamaBildirildi && s.hamDurum === 'Created' ? ' (Toplanıyor bildirildi)' : ''}`,
       adimlar: ilerlemeAdimlariOlustur(asama),
       odeme,

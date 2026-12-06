@@ -15,7 +15,7 @@ import { finansGunu } from './finans';
 import { faturaAdaylari, type FaturaAdayi } from './faturaMerkezi';
 import type { FaturaKaydi } from './finans';
 import { faturaDosyaKaydet, faturaGuncelle, faturaKaydet, finansOku } from './finansDepo';
-import { PazaryeriApiHatasi, pazaryeriApiDurumu, trendyolDosyaIndir } from './pazaryeriApi';
+import { PazaryeriApiHatasi, hbFaturaYukluMu, pazaryeriApiDurumu, trendyolDosyaIndir } from './pazaryeriApi';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { tyPaketFaturaLinkleri } from './trendyolApi';
 
@@ -184,13 +184,38 @@ export async function trendyolFaturalariniAl(secenek: { enFazlaSorgu?: number; s
  * HB sipariş servisi faturanın YÜKLÜ olduğunu (`hasInvoice: true`) bildiriyor ama dosyanın bağlantısını vermiyor (canlıda denendi).
  * Bu yüzden kayıt "Hepsiburada'da yüklü" olarak açılır, sipariş "Faturası kesilecek" listesinden düşer; numara "HB-<paket no>"
  * yazılır ve panelden gerçek GİB numarasıyla değiştirilebilir, PDF muhasebe arşivi için elle eklenebilir.
- * Ağ isteği yapmaz: bilgi sipariş eşitlemesiyle gelir.
+ *
+ * Bilgi iki yoldan gelir: (1) sipariş eşitlemesi (ağ isteği yok); (2) 06.12.2026'dan beri ayrıca HB'ye sorulur: eşitleme yalnız
+ * son değişen paketleri okur, teslimden sonra yüklenen fatura (1) ile hiç görülmüyordu. Her çalışmada en fazla `enFazlaSorgu`
+ * sipariş sorulur (sırayla dönülür, hep aynıları sorulmaz); 60 günden eski, iptal/iade siparişler sorulmaz.
  */
-export async function hepsiburadaFaturalariniIsaretle(secenek: { siparisNo?: string } = {}): Promise<KanalFaturaSonucu> {
+export async function hepsiburadaFaturalariniIsaretle(secenek: { siparisNo?: string; enFazlaSorgu?: number; sureMs?: number } = {}): Promise<KanalFaturaSonucu> {
   const sonuc: KanalFaturaSonucu = { alinan: [], kontrolEdilen: 0, hatalar: [], dosyasiTamamlanan: [] };
+  const bitis = Date.now() + (secenek.sureMs ?? 15_000);
   const [finans, web, py, ayar] = await Promise.all([finansOku(), siparisleriOku(), pazaryeriSiparisleriOku(), envanterAyarlariOku().catch(() => undefined)]);
-  const adaylar = faturaAdaylari(finans, web, py, ayar)
-    .filter((a) => a.kanal === 'hepsiburada' && !a.fatura && a.py?.kanalFaturaYuklu && (!secenek.siparisNo || a.siparisNo === secenek.siparisNo));
+  const bekleyen = faturaAdaylari(finans, web, py, ayar)
+    .filter((a) => a.kanal === 'hepsiburada' && !a.fatura && a.py && (!secenek.siparisNo || a.siparisNo === secenek.siparisNo));
+  const adaylar = bekleyen.filter((a) => a.py!.kanalFaturaYuklu);
+  // HB'ye sorulacaklar: eşitlemenin "yüklü" demediği, gönderime hazırlanan/kargodaki/teslim edilmiş, en fazla 60 günlük siparişler
+  const sorulacak = pazaryeriApiDurumu('hepsiburada') === 'canli'
+    ? bekleyen.filter((a) => !a.py!.kanalFaturaYuklu && ['hazirlaniyor', 'kargoda', 'teslim-edildi'].includes(a.py!.durum)
+      && Date.now() - Date.parse(a.tarih) <= 60 * 86_400_000)
+    : [];
+  const enFazla = Math.min(sorulacak.length, secenek.enFazlaSorgu ?? 4);
+  // 5 dakikalık dilimlerle sırayı döndür: yanıtı "henüz yok" olan siparişler hep başta kalıp diğerlerini bekletmesin
+  const ilk = sorulacak.length ? Math.floor(Date.now() / 300_000) % sorulacak.length : 0;
+  for (let i = 0; i < enFazla; i++) {
+    if (Date.now() > bitis - 3000) break;
+    const a = sorulacak[(ilk + i) % sorulacak.length]!;
+    try {
+      if (await hbFaturaYukluMu(a.siparisNo, AbortSignal.timeout(Math.max(2000, Math.min(10_000, bitis - Date.now() - 2000))))) {
+        a.py = { ...a.py!, kanalFaturaYuklu: new Date().toISOString() };
+        adaylar.push(a);
+      } else sonuc.kontrolEdilen++;
+    } catch (e) {
+      sonuc.hatalar.push(`${a.siparisNo}: ${e instanceof PazaryeriApiHatasi ? e.message : 'Hepsiburada okunamadı'}`);
+    }
+  }
   const kullanilan = new Set(finans.faturalar.filter((x) => !x.iptal).map((x) => x.no.toUpperCase()));
   for (const a of adaylar) {
     sonuc.kontrolEdilen++;

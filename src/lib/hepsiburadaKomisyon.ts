@@ -53,8 +53,10 @@ export async function hbKomisyonlariniGuncelle(sureMs = 30_000): Promise<Komisyo
         // Yeni kayıtta desi ve KDV varsayılan (3 desi, %20) yerine ürünün Trendyol ilanındaki değerden alınır
         const tyIlan = ayar.kanallar.trendyol.ilanlar[urunId];
         // "elle" kategori: hesaplayıcı kategori tablosu yerine bu ilanın gerçek oranını kullanır
+        // 06.12.2026: kaydın diğer alanları (paketleme, paket ölçüsü, desi dayanağı…) KORUNUR; eskiden kayıt baştan yazılıyordu
         h[urunId] = {
-          kategori: 'elle', desi: eski?.desi ?? tyIlan?.desi ?? 3, kdv: eski?.kdv ?? tyIlan?.kdv ?? 20, ...(eski?.maliyet !== undefined ? { maliyet: eski.maliyet } : {}),
+          ...(eski ?? {}),
+          kategori: 'elle', desi: eski?.desi ?? tyIlan?.desi ?? 3, kdv: eski?.kdv ?? tyIlan?.kdv ?? 20,
           oranBp: k.oranBp, oranKaynak: 'hepsiburada', oranTarih: tarih, ...(k.vadeGun !== undefined ? { vadeGun: k.vadeGun } : {}),
         };
       }

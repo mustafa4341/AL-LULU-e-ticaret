@@ -52,7 +52,8 @@ try {
     const t = T.kargoTahmini({ kanal: 'trendyol', firma: 'DHL eCommerce Marketplace', desi: 24, gun: '2026-12-02' });
     assert.equal(t.net, 43799);
     assert.equal(Math.round(t.net * 1.2), 52559);
-    assert.equal(t.dogrulandi, false, 'üçüncü taraf kaynaklı tarife doğrulanmamış işaretlenir');
+    assert.equal(t.dogrulandi, true, 'DHL sütunu resmî Trendyol tablosuyla (13.07.2026) doğrulandı (06.12.2026)');
+    assert.equal(T.kargoTahmini({ kanal: 'trendyol', firma: 'Trendyol Express', desi: 24 }).dogrulandi, false, 'üçüncü taraf kaynaklı sütun doğrulanmamış kalır');
     assert.equal(H.kargoUcreti('dhl', 24), 44099);
     assert.equal(T.kargoTahmini({ kanal: 'trendyol', firma: 'Trendyol Express', desi: 24 }).net, 29335);
     assert.equal(T.kargoTahmini({ kanal: 'trendyol', firma: 'dhl', desi: 3.2 }).net, 12499, 'küsurat bir üst desiye');
@@ -66,10 +67,18 @@ try {
     assert.equal(T.kargoTahmini({ kanal: 'trendyol', firma: 'dhl', desi: 11, tutar: 13900 }).net, 19999, '10 desi üstü barem değil');
   });
 
-  await test('Tarife tarihi: 05.10.2026 öncesi satışa yeni tablo uygulanmaz; desi yoksa sahte kargo yok', () => {
-    const eski = T.kargoTahmini({ kanal: 'trendyol', firma: 'dhl', desi: 24, gun: '2026-09-30' });
+  await test('Tarife tarihi: tablo öncesi satışa yeni tablo uygulanmaz; DHL resmî tablodan (13.07.2026) beri geçerli; desi yoksa sahte kargo yok', () => {
+    const eski = T.kargoTahmini({ kanal: 'trendyol', firma: 'dhl', desi: 24, gun: '2026-07-01' });
     assert.equal(eski.net, undefined);
-    assert.match(eski.uyari, /05\.10\.2026/);
+    assert.match(eski.uyari, /13\.07\.2026/);
+    // 06.12.2026: DHL sütunu resmî Trendyol tablosuyla birebir aynı → 13.07.2026'dan beri geçerli ve doğrulanmış
+    const dhl = T.kargoTahmini({ kanal: 'trendyol', firma: 'DHL eCommerce Marketplace', desi: 24, gun: '2026-09-30' });
+    assert.deepEqual([dhl.net, dhl.dogrulandi], [43799, true]);
+    assert.match(dhl.tarife, /13\.07\.2026.*resmî/);
+    const aras = T.kargoTahmini({ kanal: 'trendyol', firma: 'aras', desi: 24, gun: '2026-09-30' });
+    assert.equal(aras.net, undefined, 'doğrulanmamış firma üçüncü taraf tablosunun gününden önce uygulanmaz');
+    assert.match(aras.uyari, /05\.10\.2026/);
+    assert.equal(T.kargoTahmini({ kanal: 'trendyol', firma: 'aras', desi: 24 }).dogrulandi, false);
     assert.equal(T.kargoTahmini({ kanal: 'trendyol', firma: 'dhl' }).net, undefined);
   });
 

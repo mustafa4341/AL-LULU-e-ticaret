@@ -138,7 +138,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
   // 3c. Hepsiburada'ya yüklenmiş faturalar (HB yalnız "yüklü" der, bağlantı vermez): Fatura merkezinde "HB'de yüklü" kaydı açılır.
   if (kaldi() > 4000) {
     try {
-      const r = await hepsiburadaFaturalariniIsaretle();
+      const r = await hepsiburadaFaturalariniIsaretle({ enFazlaSorgu: o.gunlukZorla ? 10 : 4, sureMs: Math.min(15_000, kaldi() - 3000) });
       for (const x of r.alinan) ozet.push(`Hepsiburada ${x.siparisNo}: HB’ye yüklenen fatura Fatura merkezine işlendi (${x.no})`);
       for (const h of r.hatalar.slice(0, 2)) if (!(ot.sonOzet ?? []).some((x) => x.endsWith(h))) ozet.push(`HB fatura işleme: ${h}`);
     } catch (e) { ozet.push(`Hepsiburada faturalarını işleme: ${mesaj(e)}`); }

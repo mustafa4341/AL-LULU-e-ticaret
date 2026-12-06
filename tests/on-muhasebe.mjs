@@ -377,6 +377,42 @@ try {
     assert.equal(b.kanallar.find((k) => k.kanal === 'trendyol').tutar, 1276950, 'bankası boş ekstre satırı kesin bekleyen hakediştir');
   });
 
+  // 06.12.2026 canlı hata: ekstresi gelmiş ama kargo faturası gelmediği için "tahmini" kalan sipariş, beklenen tahsilatta hem ekstreden
+  // hem tahminden sayılıyordu (Trendyol 474 bin TL gösteriyordu, gerçek ~367 bin). Ayrıca ekstrede kargo yoksa kargo düşülmemişti.
+  await test('Beklenen tahsilat: ekstresi olan sipariş iki kez sayılmaz; ekstrede kargo yoksa siparişin kargo tahmini düşülür', () => {
+    const f = finansYap({ trendyol: [{ id: 'TY-88', tarih: '2026-11-10', brut: 1350000, indirim: 0, iade: 0, komisyon: 48600, hizmet: 0, kargo: 0, diger: 0, stopaj: 11250 }] });
+    const s = ty('88', '2026-11-10T09:00:00Z', [{ urunId: 'u1', ad: 'T', adet: 1, tutar: 1350000 }]);
+    const s2 = ty('89', '2026-11-11T09:00:00Z', [{ urunId: 'u1', ad: 'T', adet: 1, tutar: 1350000 }]);
+    const d = defter(f, { pazaryeriSiparisleri: [s, s2] });
+    const r88 = d.find((r) => r.siparisNo === '88' && r.tur === 'satis');
+    const r89 = d.find((r) => r.siparisNo === '89' && r.tur === 'satis');
+    assert.notEqual(r88.durum, 'kesin', 'kargo faturası gelmediği için tahmini');
+    const tyB = O.hakedisler(f, d, '2026-11-01', '2026-11-30', '2026-11-30').find((k) => k.kanal === 'trendyol');
+    assert.equal(tyB.bekleyenKesin, r88.hakedis, 'ekstrede kargo yok: siparişin kargo tahmini düşülmüş hakedişi');
+    assert.ok(r88.hakedis < 1350000 - 48600 - 11250, 'kargo tahmini düşülmüş olmalı');
+    assert.equal(tyB.bekleyenTahmini, r89.hakedis, 'ekstresi olan 88 tahminde ikinci kez sayılmaz; yalnız ekstresiz 89');
+  });
+
+  // 06.12.2026 canlı hata: HB satış (Payment) + stopaj kaydı geldi, komisyon kaydı henüz yok → komisyon 0 sayılıyordu (889 TL'lik
+  // satışta kâr 117 TL göründü; gerçek ~20 TL). Siparişin kendi komisyonu (oran × KDV dahil fiyat, üstüne KDV) düşülmeli.
+  await test('Hepsiburada: komisyon kaydı gelmeden siparişteki komisyon düşülür (KDV hariç = oran × fiyat); tahsilat da buna göre', () => {
+    const hbSip = { ...ty('48', '2026-12-02T23:27:00Z', [{ urunId: 'u2', ad: 'Chopper', adet: 1, tutar: 88900, komisyonBp: 900, komisyonTutari: 8001, kdvOrani: 20 }], 'teslim-edildi'),
+      id: 'hepsiburada-48', kanal: 'hepsiburada', kargoFirma: 'hepsiJET' };
+    const kayit = (id, tur, gelir, tutar) => ({ id, tur, durum: 'Bekliyor', gelir, tutar, kdv: 0, net: tutar, siparisNo: '48', vade: '2026-12-20' });
+    const f = finansYap({ hepsiburada: [kayit('p1', 'Payment', true, 88900), kayit('s1', 'Stoppage', false, 741)] });
+    const [r] = defter(f, { pazaryeriSiparisleri: [hbSip] }).filter((x) => x.tur === 'satis');
+    assert.equal(r.komisyon, 9601, 'komisyon 80,01 + KDV 16,00');
+    assert.notEqual(r.durum, 'kesin', 'komisyon kaydı gelene kadar tahmini');
+    const d = defter(f, { pazaryeriSiparisleri: [hbSip] });
+    const hb = O.hakedisler(f, d, '2026-12-01', '2026-12-31', '2026-12-06').find((k) => k.kanal === 'hepsiburada');
+    assert.equal(hb.bekleyenKesin + hb.bekleyenTahmini, r.hakedis, 'beklenen tahsilat = kayıt toplamı değil, komisyon ve kargo düşülmüş hakediş');
+    assert.ok(r.hakedis < 88900 - 741 - 9601, 'kargo tahmini de düşülmüş');
+    // Komisyon kaydı gelince tahmin yerine o kullanılır
+    const f2 = finansYap({ hepsiburada: [kayit('p1', 'Payment', true, 88900), kayit('s1', 'Stoppage', false, 741), { ...kayit('c1', 'Commission', false, 9601), kdv: 1600, net: 8001 }] });
+    const [r2] = defter(f2, { pazaryeriSiparisleri: [hbSip] }).filter((x) => x.tur === 'satis');
+    assert.equal(r2.komisyon, 9601, 'kayıttaki komisyon, iki kez değil');
+  });
+
   // ───────── Yetki ─────────
   await test('T23 Muhasebeci yalnız finansı görür; rol imzalı çerezde değiştirilemez; yönetici parolası muhasebeci sayılmaz', async () => {
     const cerez = () => { const c = { deger: '', set(_a, v) { c.deger = v; } }; return c; };

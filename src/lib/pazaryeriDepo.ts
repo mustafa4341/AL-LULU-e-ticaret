@@ -4,7 +4,7 @@ import {
   siparisleriOku, stokSonrasi, supabaseIstemci, webAyrilanAdetleri, YEREL_STOK_DEFTERI, type StokHareketi,
 } from './depo';
 import {
-  birlestir, bosAyarlar, EnvanterAyarSema, KANALLAR, PY_DURUM_ADLARI, kalemIadeBekliyor, kodNormal, kayitStokPlani, pazaryeriKimligi, PazaryeriSiparisSema, STOK_AKTIF,
+  birlestir, bosAyarlar, EnvanterAyarSema, KANALLAR, PY_DURUM_ADLARI, iadeBekliyor, kalemIadeBekliyor, kodNormal, testKaydiMi, kayitStokPlani, pazaryeriKimligi, PazaryeriSiparisSema, STOK_AKTIF,
   type BirlesimOzeti, type EnvanterAyarlari, type GelenSiparis, type KalemIadesi, type Kanal, type KanalAyari, type PazaryeriSiparisi,
 } from './pazaryeri';
 import { MagazaSema, type Magaza } from './sema';
@@ -59,6 +59,23 @@ export async function pazaryeriBekleyenSayisi(): Promise<number> {
   if (!sb) return 0;
   const { count, error } = await sb.from('pazaryeri_siparisleri').select('id', { count: 'exact', head: true }).in('durum', ['yeni', 'hazirlaniyor']);
   return error ? 0 : count ?? 0;
+}
+
+/**
+ * Geri dönüşü kontrol bekleyen pazaryeri siparişi sayısı (06.12.2026, menü rozeti): iade edilen ya da müşterinin teslim
+ * almadığı (kargo geri dönen) siparişlerde ürün depoya gelince "satılabilir / satılamaz" işaretlenmeyi bekleyenler.
+ * Yalnız bu iki durumdaki satırlar okunur (az sayıda). Okunamazsa 0.
+ */
+export async function pazaryeriDonusBekleyenSayisi(): Promise<number> {
+  const sb = supabaseIstemci();
+  if (!sb) return 0;
+  const { data, error } = await sb.from('pazaryeri_siparisleri').select(SIPARIS_SUTUNLARI).in('durum', ['iade', 'teslim-edilemedi']).limit(500);
+  if (error || !data) return 0;
+  let n = 0;
+  for (const satir of data) {
+    try { const s = siparisCoz(satir); if (!s.stokDisi && !testKaydiMi(s) && iadeBekliyor(s)) n++; } catch { /* bozuk satır sayılmaz */ }
+  }
+  return n;
 }
 
 /** Pazaryeri tabloları kurulu ve okunabiliyor mu (panelde formları açmak için) */

@@ -80,7 +80,7 @@ await test('Taslak oluşur: önce liste, sonra oluştur, sonra yeni ETTN tek anl
   assert.equal(olustur.pageName, 'RG_BASITFATURA');
   assert.equal(olustur.token, 'tkn');
   assert.equal(olustur.url, 'https://earsivportal.efatura.gov.tr/earsiv-services/dispatch');
-  assert.equal(olustur.jp.faturaUuid, '', 'ETTN istemcide üretilmez');
+  assert.ok(!('faturaUuid' in olustur.jp), 'ETTN istemcide üretilmez, boş anahtar da gönderilmez (portal Düzenle ekranı)');
   assert.equal(olustur.jp.faturaTarihi, '03/12/2026');
   assert.match(olustur.jp.saat, /^12:30:\d{2}$/, 'Türkiye saatiyle');
   assert.equal(p.istekler[0].jp.baslangic, '27/11/2026', 'en fazla 7 günlük aralık');

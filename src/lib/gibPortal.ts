@@ -22,6 +22,8 @@ export const GIB_ADRESLERI = {
 const tl = (kurus: number) => Math.round(kurus) / 100;
 const yuvarla4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const noktali = (g: string) => g.split('-').reverse().join('.');
+/** YYYY-MM-DD → portalın tarih biçimi dd/MM/yyyy */
+const egikTarih = (g: string) => /^\d{4}-\d{2}-\d{2}$/.test(g) ? g.split('-').reverse().join('/') : '';
 
 /** "Ayşe Nur Yılmaz" → ["Ayşe Nur", "Yılmaz"]; tek kelimede soyadı boş kalır (uydurulmaz) */
 /** Türkçe baş harf büyük: "nebahat kayaoğlu" → "Nebahat Kayaoğlu" (işletme sahibinin isteği, 04.12) */
@@ -97,17 +99,24 @@ export function gibFaturaVerisi(i: TaslakIcerik): Record<string, unknown> {
       iskontoArttm: 'İskonto', iskontoOrani: isk ? isk.oran : 0, iskontoTutari: isk ? tl(isk.iskonto) : 0, iskontoNedeni: isk ? 'Satış indirimi' : '',
       malHizmetTutari: tl(s.haric),
       kdvOrani: s.kdvOrani, kdvTutari: tl(s.kdv), vergininKdvTutari: 0, ozelMatrahTutari: 0, hesaplananotvtevkifatakatkisi: 0,
+      // 06.12.2026: portalın kendi formunun gönderdiği satır alanları (mlevent/fatura satır modeli). Eksikken taslak oluşuyor
+      // ama portalın "Düzenle" ekranı "bilgiler getirilemedi" diyordu.
+      tevkifatKodu: 0, ozelMatrahNedeni: 0, gtip: '',
     };
   });
+  // Sipariş numarası yazılıyorsa tarihi de yazılır (UBL'de sipariş referansı tarihsiz olamaz; boş tarih "Düzenle"yi bozuyordu).
+  // Pazaryerinde ödeme tarihi = sipariş günü; web'de ödeme günü (siparişle aynı gün ya da sonrası).
+  const siparisTarihi = i.internet?.odemeTarihi ? egikTarih(i.internet.odemeTarihi) : '';
   return {
-    faturaUuid: '', belgeNumarasi: '', faturaTarihi: '', saat: '',
+    // faturaUuid GÖNDERİLMEZ: 2026'dan beri ETTN'i GİB verir; boş anahtar bile gönderilmez (mlevent/fatura da siler)
+    belgeNumarasi: '', faturaTarihi: '', saat: '',
     paraBirimi: 'TRY', dovzTLkur: '0', faturaTipi: 'SATIS', hangiTip: '5000/30000',
     vknTckn: kurumsal ? (al.vergiNo ?? '') : (al.tckn || GENEL_TCKN),
     aliciUnvan: kurumsal ? (al.firma || al.ad) : '', aliciAdi: kurumsal ? '' : adi, aliciSoyadi: kurumsal ? '' : soyadi,
     binaAdi: '', binaNo: '', kapiNo: '', kasabaKoy: '', vergiDairesi: kurumsal ? (al.vergiDairesi ?? '') : '',
     ulke: 'Türkiye', bulvarcaddesokak: adresTemizle(al.adres, al.il, al.ilce), mahalleSemtIlce: al.ilce ?? '', sehir: al.il ?? '', postaKodu: '',
     tel: '', fax: '', eposta: '', websitesi: '',
-    irsaliyeNumarasi: '', irsaliyeTarihi: '', siparisNumarasi: i.siparisNo, siparisTarihi: '',
+    irsaliyeNumarasi: '', irsaliyeTarihi: '', siparisNumarasi: i.siparisNo, siparisTarihi,
     fisNo: '', fisTarihi: '', fisSaati: '', fisTipi: '', zRaporNo: '', okcSeriNo: '',
     iadeTable: [], malHizmetTable, tip: 'İskonto',
     matrah: tl(i.toplam.matrah), malhizmetToplamTutari: tl(brutToplam), toplamIskonto: tl(iskontoToplam),

@@ -372,7 +372,10 @@ try {
     assert.deepEqual(gp.adSoyad('nebahat ŞAHİN kaya'), ['Nebahat Şahin', 'Kaya'], 'baş harf büyük');
     for (const x of ['Bu satış internet üzerinden yapılmıştır.', 'www.trendyol.com', 'Ödeme şekli:', 'Ödeme tarihi: 10.11.2026', 'MNG KARGO YURTİÇİ VE YURTDIŞI TAŞIMACILIK ANONİM ŞİRKETİ (VKN 6080712084)', 'gönderildiği tarih: 11.11.2026', 'İADE BÖLÜMÜ', '11861062951']) assert.ok(not.includes(x), 'notta yok: ' + x);
     const v = gp.gibFaturaVerisi(ic);
-    assert.equal(v.faturaUuid, '', 'ETTN GİB tarafından verilir');
+    assert.ok(!('faturaUuid' in v), 'ETTN GİB tarafından verilir; boş anahtar da gönderilmez');
+    // 06.12: sipariş no yazılınca sipariş tarihi de yazılır (boşken portalın Düzenle ekranı "bilgiler getirilemedi" diyordu)
+    assert.deepEqual([v.siparisNumarasi, v.siparisTarihi], ['11861062951', '10/11/2026']);
+    assert.ok(v.malHizmetTable.every((x) => x.tevkifatKodu === 0 && x.ozelMatrahNedeni === 0 && x.gtip === ''), 'portal formunun satır alanları');
     assert.equal(v.hangiTip, '5000/30000');
     assert.deepEqual([v.aliciAdi, v.aliciSoyadi, v.vknTckn], ['Ayşe Nur', 'Yılmaz', ft.GENEL_TCKN]);
     assert.equal(v.malHizmetTable.length, 2);

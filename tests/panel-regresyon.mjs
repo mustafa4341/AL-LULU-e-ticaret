@@ -332,6 +332,31 @@ try {
     assert.equal(siparisMerkezi.siparisSekmesiCoz('belgesiz'), 'faturasiz');
   });
 
+  // 06.12.2026: müşteri kargoyu teslim almadı (UnDelivered) — "İptal / İade" değil, kendi etiketiyle; kesilmiş fatura için iptal uyarısı
+  await test('Teslim alınmayan kargo: kendi etiketi ve işi var; faturası kesilmişse “Faturayı GİB’de iptal et” istenir', () => {
+    const finans = finansMod.FinansSema.parse({
+      belgeler: [], giderler: [], olaylar: [], trendyol: [],
+      faturalar: [{ id: '22222222-2222-4222-8222-222222222222', kanal: 'trendyol', kayit: 'trendyol-PKG-DONUS', siparisNo: '119010', no: 'TY-PKG-DONUS',
+        tarih: '2026-12-03', alici: 'Test Alıcı', matrah: 245455, kdv: 24545, toplam: 270000, iletim: { durum: 'gonderildi' }, olusturma: '2026-12-03T12:00:00.000Z' }],
+    });
+    const donus = {
+      id: 'trendyol-PKG-DONUS', kanal: 'trendyol', siparisNo: '119010', paketNo: 'PKG-DONUS',
+      tarih: '2026-12-02T17:34:00.000Z', hamDurum: 'UnDelivered', durum: 'teslim-edilemedi', toplam: 270000,
+      ilkAktarim: '2026-12-02T17:35:00.000Z', sonAktarim: '2026-12-05T16:43:00.000Z', kaynak: 'api', gecmis: [],
+      kalemler: [{ anahtar: 'D1', ad: 'Zigon Sehpa', adet: 1, urunId: 'fissler-buhar-aparati-22', tutar: 270000, durum: 'teslim-edilemedi', stok: 'dusuldu', dusulen: 1, eksik: 0 }],
+    };
+    const [k] = siparisMerkezi.siparisMerkeziOlustur({
+      webSiparisleri: [], pazaryeriSiparisleri: [donus], magaza: magazaHam, finans, envanter: pazaryeri.bosAyarlar(),
+      simdi: Date.parse('2026-12-06T09:00:00.000Z'), kanalDurumuBul: () => 'canli',
+    });
+    assert.equal(k.asamaEtiketi, 'Teslim alınmadı');
+    assert.equal(k.birincilIslem.etiket, 'Geri Geleni Kontrol Et');
+    assert.ok(k.eksikIsler.some((x) => x.etiket === 'Kargo geri dönüyor'), JSON.stringify(k.eksikIsler));
+    assert.ok(k.eksikIsler.some((x) => x.etiket === 'Faturayı GİB’de iptal et' && x.renk === 'kirmizi'), JSON.stringify(k.eksikIsler));
+    assert.ok(!k.eksikIsler.some((x) => x.etiket === 'İade kontrolü'));
+    assert.equal(pazaryeri.PY_DURUM_ADLARI['teslim-edilemedi'], 'Teslim alınmadı (kargo dönüyor)');
+  });
+
   // 9. FAZ 4: Akıllı stok uyarıları — bilerek 0 stoklu ürün rutin uyarı vermez ama gerçek stok sorununu asla gizlemez
   await test('Faz 4: bilerekStoktaYok rutin 0 stok uyarısını susturmalı, fakat negatif stok veya pazaryerinde yanlış stok varsa ASLA gizlememeli', () => {
     const ayar = pazaryeri.bosAyarlar();

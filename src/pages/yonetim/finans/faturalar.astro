@@ -225,7 +225,7 @@ if (Astro.request.method === 'POST') {
           : 'Faturası beklenen Trendyol siparişi yok.';
       const dosyaNotu = r.dosyasiTamamlanan.length ? ` ${r.dosyasiTamamlanan.length} faturanın dosyası Trendyol’dan indirilip eklendi.` : '';
       // Aynı düğme Hepsiburada'ya yüklenmiş faturaları da işler (HB yalnız "yüklü" der, dosya bağlantısı vermez)
-      const hbR = siparisNo ? undefined : await hepsiburadaFaturalariniIsaretle().catch(() => undefined);
+      const hbR = siparisNo ? undefined : await hepsiburadaFaturalariniIsaretle({ enFazlaSorgu: 15, sureMs: 20_000 }).catch(() => undefined);
       const hbNotu = hbR?.alinan.length ? ` Hepsiburada’ya yüklenmiş ${hbR.alinan.length} fatura işlendi: ${hbR.alinan.map((x) => x.siparisNo).join(', ')}.` : '';
       const hata = r.hatalar.length ? ' Sorun: ' + r.hatalar.slice(0, 2).join(' · ') : '';
       const varsayilan = `${yol}${siparisNo ? '?sec=' + encodeURIComponent('trendyol:' + (adaylar.find((x) => x.kanal === 'trendyol' && x.siparisNo === siparisNo)?.kayit ?? '')) : ''}`;
@@ -678,7 +678,7 @@ const bugun = finansGunu();
                 </fieldset>
                 <div class="y-izgara y-izgara--2">
                   <label class="y-alan">Alıcı ad soyad<input name="ad" maxlength="200" value={secili.alici.ad} autocomplete="off" /></label>
-                  <label class="y-alan ft-bireysel">TC kimlik no <small>(bilinmiyorsa boş bırakın: faturaya 11111111111 yazılır)</small><input name="tckn" inputmode="numeric" maxlength="11" value={secili.alici.tcknBilinmiyor ? '' : (secili.alici.tckn ?? '')} placeholder="11111111111 (bilinmiyor)" autocomplete="off" /></label>
+                  <label class="y-alan ft-bireysel">TC kimlik no <small>(bilinmiyorsa {GENEL_TCKN} kalsın; müşterinin numarası varsa yazın)</small><input name="tckn" inputmode="numeric" maxlength="11" value={secili.alici.tcknBilinmiyor || !secili.alici.tckn ? GENEL_TCKN : secili.alici.tckn} placeholder={GENEL_TCKN} autocomplete="off" /></label>
                   <label class="y-alan ft-kurumsal">Alıcı firma unvanı<input name="firma" maxlength="200" value={secili.alici.firma ?? ''} autocomplete="off" /></label>
                   <label class="y-alan ft-kurumsal">Alıcının vergi dairesi<input name="vergiDairesi" maxlength="120" value={secili.alici.vergiDairesi ?? ''} autocomplete="off" /></label>
                   <label class="y-alan ft-kurumsal">Alıcının vergi no<input name="vergiNo" inputmode="numeric" maxlength="11" value={secili.alici.vergiNo ?? ''} autocomplete="off" /></label>
@@ -903,6 +903,14 @@ const bugun = finansGunu();
                       <li>Sağ üstteki <strong>Geliştirici modu</strong>nu açın.</li>
                       <li><strong>Paketlenmemiş öğe yükle</strong>’ye basın ve ayıkladığınız klasörü seçin.</li>
                       <li>Bu sayfayı yenileyin: bu uyarı kaybolur, “GİB’e Aktar” çalışır.</li>
+                    </ol>
+                  </div>
+                  <div class="y-uyari ft-eklenti-kur" data-gib-eklenti-eski hidden>
+                    <p><strong>Eklentinizin yeni sürümü var (0.4.0) — lütfen güncelleyin.</strong> Eski sürümün oluşturduğu taslaklar GİB portalında “Düzenle” ile açılamıyordu (“bilgiler getirilemedi”).</p>
+                    <ol>
+                      <li><a class="y-link" href="/yonetim/finans/gib-eklentisi.zip" download>Yeni eklentiyi indirin (ZIP)</a>, sağ tıklayıp <strong>Tümünü ayıkla</strong> deyin.</li>
+                      <li><code>brave://extensions</code> sayfasında eski “Al Lulu Home · GİB Fatura Aktarımı”nı <strong>Kaldır</strong>ın.</li>
+                      <li><strong>Paketlenmemiş öğe yükle</strong> ile yeni klasörü seçin ve bu sayfayı yenileyin.</li>
                     </ol>
                   </div>
                   <p class="ft-gib-kuyruk" data-gib-kuyruk hidden>Taslak eklentiye verildi. Açılan GİB sekmesinde kendi kullanıcı adınızla giriş yapın ve sağ alttaki “Portalda taslak oluştur”a basın. Sonuç bu sayfaya döndüğünüzde işlenir.</p>
@@ -1279,7 +1287,11 @@ const bugun = finansGunu();
   document.addEventListener('allulu-gib-kuyrukta', () => document.querySelectorAll<HTMLElement>('[data-gib-kuyruk]').forEach((x) => { x.hidden = false; }));
   document.dispatchEvent(new CustomEvent('allulu-gib-sonuc-iste'));
   setTimeout(() => {
-    if (!document.documentElement.dataset.alluluGibEklenti) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-yok]').forEach((x) => { x.hidden = false; });
+    const surum = document.documentElement.dataset.alluluGibEklenti;
+    if (!surum) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-yok]').forEach((x) => { x.hidden = false; });
+    // 0.4.0 öncesi eklenti taslağı boş ETTN ile gönderiyordu (portalda "Düzenle" açılmıyordu): güncelleme istenir
+    const [a = 0, b = 0] = (surum ?? '').split('.').map(Number);
+    if (surum && (a < 1 && b < 4)) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-eski]').forEach((x) => { x.hidden = false; });
   }, 800);
 </script>
 <style>

@@ -112,7 +112,9 @@
     const var_ = await mevcutBelge(c, paket, onceki);
     if (var_) return { durum: 'mevcut', ettn: var_.ettn, belgeNo: var_.belgeNumarasi, mesaj: `Bu sipariş için portalda zaten belge var (${var_.belgeNumarasi || var_.ettn}, ${var_.onayDurumu || ''}). Yeni taslak oluşturulmadı.` };
 
-    const jp = Object.assign({}, paket.fatura, { faturaUuid: '', belgeNumarasi: '', faturaTarihi: trTarih(simdi), saat: trSaat(simdi) });
+    // ETTN (faturaUuid) gönderilmez: GİB verir. 0.3.x boş anahtar gönderiyordu; portal taslağı oluşturuyor ama "Düzenle" açılmıyordu.
+    const jp = Object.assign({}, paket.fatura, { belgeNumarasi: '', faturaTarihi: trTarih(simdi), saat: trSaat(simdi) });
+    delete jp.faturaUuid;
     let yanit;
     try {
       yanit = await gonder(c, 'EARSIV_PORTAL_FATURA_OLUSTUR', 'RG_BASITFATURA', jp);

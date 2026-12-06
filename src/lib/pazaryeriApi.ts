@@ -371,6 +371,20 @@ async function hbSiparisleri(a: Baglanti, baslangic: number, sinyal: AbortSignal
   return hepsiburadaSatirlari(siparisler);
 }
 
+/**
+ * Hepsiburada sipariş detayına bakıp faturanın HB'ye yüklenip yüklenmediğini söyler (kalemde `hasInvoice: true`). Yalnız okur.
+ * 06.12.2026: sipariş eşitlemesi yalnız son değişen paketleri okuduğu için, teslimden SONRA HB satıcı panelinden yüklenen
+ * fatura hiç görülmüyordu; sipariş panelde "Fatura kesilecek" kalıyordu. Sipariş detayı kalemsizse undefined (bilinmiyor).
+ */
+export async function hbFaturaYukluMu(siparisNo: string, sinyal: AbortSignal): Promise<boolean | undefined> {
+  const a = baglanti('hepsiburada');
+  const islem = 'Hepsiburada sipariş detayı';
+  const yol = hbYol(a, 'orders', `/ordernumber/${encodeURIComponent(siparisNo)}`);
+  const kalemler = liste(nesne(await istek(a, new URL(yol, hbAdres(a, 'oms')), islem, sinyal)), islem, 'items', 'lineItems');
+  if (!kalemler.length) return undefined;
+  return kalemler.some((k) => { const v = alan(k, 'hasInvoice'); return v === true || v === 'true'; });
+}
+
 export function kanalSiparisAl(kanal: Kanal, baslangic: number, bitis: number, sinyal: AbortSignal) {
   const a = baglanti(kanal);
   return kanal === 'trendyol' ? trendyolSiparisleri(a, baslangic, bitis, sinyal) : hbSiparisleri(a, baslangic, sinyal);

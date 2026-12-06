@@ -1,0 +1,163 @@
+---
+import Yonetim from '../../../layouts/Yonetim.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
+import BilgiKutusu from '../../../components/yonetim/BilgiKutusu.astro';
+import { magazaOku } from '../../../lib/depo';
+import { finansPara, paraOku, type OnMuhasebeAyar } from '../../../lib/finans';
+import { finansOku, paketlemeTopluKaydet } from '../../../lib/finansDepo';
+import { metin } from '../../../lib/form';
+import { kategoriOnerisi } from '../../../lib/hepsiburadaTarife';
+import { onerilenPaketleme } from '../../../lib/paketleme';
+import { bosAyarlar } from '../../../lib/pazaryeri';
+import { envanterAyarlariOku } from '../../../lib/pazaryeriDepo';
+
+/**
+ * Paketleme maliyetleri (06.12.2026, mağaza sahibinin isteği: "paketleme maliyetlerini yönetim paneline ekle, her açıdan çalışsın").
+ * Tek ekranda: her ürünün standart paketleme bütçesi (KDV dahil, gönderi başına) ve ambalaj malzemesi birim fiyatları.
+ * Kayıt "bu andan itibaren geçerli"dir (paketlemeGecmisi); satış kârı satış anındaki tutarla, KDV hariç düşülür.
+ * Ambalaj ALIŞ faturası faaliyet gideri sayılmaz (FAALIYET_GIDERLERI'nde 'paket' yok): aynı para iki kez gider olmaz.
+ */
+let hatalar: string[] = [];
+const muhasebeci = Astro.locals.rol === 'muhasebeci';
+const AMBALAJ: { ad: keyof OnMuhasebeAyar['ambalajFiyatlari']; etiket: string; birim: string }[] = [
+  { ad: 'patpatM2', etiket: 'Patpat', birim: 'm² başına' },
+  { ad: 'kucukKoli', etiket: 'Küçük koli', birim: 'adet' },
+  { ad: 'ortaKoli', etiket: 'Orta boy koli', birim: 'adet' },
+  { ad: 'buyukKoli', etiket: 'Büyük koli', birim: 'adet' },
+  { ad: 'sehpaKoli', etiket: 'Zigon sehpa kolisi', birim: 'adet' },
+  { ad: 'bant', etiket: 'Koli bandı', birim: 'gönderi başına' },
+  { ad: 'etiket', etiket: 'Etiket ve kâğıt', birim: 'gönderi başına' },
+  { ad: 'dolgu', etiket: 'Koruyucu dolgu', birim: 'gönderi başına' },
+  { ad: 'koseKoruyucu', etiket: 'Sehpa köşe koruyucuları', birim: 'takım' },
+];
+
+if (Astro.request.method === 'POST') {
+  const f = await Astro.request.formData();
+  try {
+    if (muhasebeci) throw new Error('Muhasebeci hesabı yalnız görüntüler.');
+    if (metin(f, 'eylem') !== 'kaydet') throw new Error('İşlem tanınmadı.');
+    const [m, env] = await Promise.all([magazaOku(true), envanterAyarlariOku().catch(() => bosAyarlar())]);
+    const degisimler: Parameters<typeof paketlemeTopluKaydet>[0] = [];
+    for (const u of m.urunler) {
+      const ham = metin(f, 'p_' + u.id).trim();
+      // Boş kutu = değişiklik yok (yanlışlıkla silinmesin). Kaydı kaldırmak ürün sayfasından yapılır.
+      if (!ham) continue;
+      let tutar: number;
+      try { tutar = paraOku(ham); } catch { throw new Error(`${u.marka} ${u.kisaAd}: tutarı TL olarak yazın (ör. 40 ya da 37,50).`); }
+      if (tutar > 500_000) throw new Error(`${u.marka} ${u.kisaAd}: paketleme 5.000 TL'den fazla olamaz.`);
+      degisimler.push({ urunId: u.id, paketleme: tutar, varsayilan: { kategori: kategoriOnerisi(u.kategoriler), kdv: env.kanallar.trendyol.ilanlar[u.id]?.kdv ?? 20 } });
+    }
+    const ambalaj: Partial<OnMuhasebeAyar['ambalajFiyatlari']> = {};
+    for (const a of AMBALAJ) {
+      const ham = metin(f, 'a_' + a.ad).trim();
+      if (!ham) continue;
+      try { ambalaj[a.ad] = paraOku(ham); } catch { throw new Error(`${a.etiket}: tutarı TL olarak yazın.`); }
+    }
+    const sayi = await paketlemeTopluKaydet(degisimler, ambalaj, Astro.locals.rol);
+    return Astro.redirect('/yonetim/finans/paketleme?ok=' + encodeURIComponent(sayi
+      ? `${sayi} ürünün paketleme maliyeti kaydedildi. Kâr hesapları bu tutarla yenilendi (KDV hariç düşülür).`
+      : 'Kaydedildi. Ürün paketleme tutarlarında değişiklik yoktu.'), 303);
+  } catch (e) {
+    hatalar = [e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.'];
+  }
+}
+
+const [magaza, finans] = await Promise.all([magazaOku(), finansOku()]);
+const kdvOrani = finans.onMuhasebe.paketlemeKdvOrani ?? 20;
+const haric = (dahil: number) => Math.round((dahil * 100) / (100 + kdvOrani));
+const tlYaz = (k?: number) => k === undefined ? '' : String(k / 100).replace('.', ',');
+const satirlar = magaza.urunler
+  .filter((u) => u.durum !== 'taslak')
+  .map((u) => ({ u, kayitli: finans.hbUrunler[u.id]?.paketleme, oneri: onerilenPaketleme(u.sku) }))
+  .sort((a, b) => Number(a.kayitli !== undefined) - Number(b.kayitli !== undefined) || `${a.u.marka} ${a.u.kisaAd}`.localeCompare(`${b.u.marka} ${b.u.kisaAd}`, 'tr'));
+const girilmis = satirlar.filter((x) => x.kayitli !== undefined).length;
+const oneriFarkli = satirlar.filter((x) => x.oneri !== undefined && x.kayitli !== x.oneri).length;
+const ortalama = girilmis ? Math.round(satirlar.reduce((t, x) => t + (x.kayitli ?? 0), 0) / girilmis) : undefined;
+const urunAdi = new Map(magaza.urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`]));
+const sonDegisiklikler = Object.entries(finans.paketlemeGecmisi)
+  .flatMap(([id, l]) => l.map((x) => ({ id, ...x })))
+  .sort((a, b) => b.an.localeCompare(a.an)).slice(0, 12);
+const anYaz = (iso: string) => new Date(iso).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' });
+const ambalaj = finans.onMuhasebe.ambalajFiyatlari;
+---
+<Yonetim baslik="Paketleme maliyetleri" altBaslik="Her ürünün gönderi başına paketleme bütçesi ve ambalaj malzemesi birim fiyatları. Kargo ücreti bu tutarlara dahil değildir." aktif="finans" genis basari={Astro.url.searchParams.get('ok')} {hatalar}>
+  <Olculer kutular={[
+    { ad: 'Paketlemesi girilen ürün', deger: `${girilmis} / ${satirlar.length}`, not: girilmis === satirlar.length ? 'Hepsi tamam' : 'Eksikler kârı “tahmini” bırakır', ikon: 'paket-tik', ton: girilmis === satirlar.length ? 'yesil' : 'turuncu' },
+    { ad: 'Ortalama paketleme', deger: ortalama === undefined ? '—' : finansPara(ortalama), not: ortalama === undefined ? 'Henüz girilmedi' : `KDV dahil · kârdan ${finansPara(haric(ortalama))} düşer`, ikon: 'kutu' },
+    { ad: 'Listeden farklı', deger: String(oneriFarkli), not: 'Başlangıç listenizden farklı ya da girilmemiş', ikon: 'liste', ton: oneriFarkli ? 'altin' : undefined },
+  ]} />
+
+  <BilgiKutusu baslik="Paketleme maliyeti nasıl işler?" anahtar="paketleme-kurallar" ton="ipucu" acik={girilmis < satirlar.length}>
+    <ul>
+      <li><strong>Fiyatlandırma ekranında</strong> her kanalın tahmini kârından paketleme düşülür (KDV hariç: 40 TL KDV dahil → {finansPara(haric(4000))}).</li>
+      <li><strong>Sipariş kargoya verilince</strong> o siparişin kârına, satış anında geçerli tutarla kendiliğinden işlenir. Bugün tutarı değiştirirseniz geçmiş satışların kârı değişmez.</li>
+      <li>Aynı pakette birden çok ürün varsa ortak koli iki kez yazılmaz: en büyük paketleme tam, diğerleri yarım sayılır.</li>
+      <li><strong>Ekstra koli</strong> kullandığınız siparişte, sipariş sayfasındaki “Paketleme” kutusundan o siparişin gerçek tutarını yazın; standart bütçeye zaten dahilse bir şey yapmayın.</li>
+      <li><strong>Ambalaj alış faturası</strong> (patpat, koli, bant) Giderler'e “Ambalaj alımı” olarak girilir ama kârdan ikinci kez düşülmez; KDV'si indirilir. Böylece aynı para iki kez gider olmaz.</li>
+      <li>İade edilen siparişte kullanılan ambalaj geri gelmez: paketleme gider olarak kalır.</li>
+    </ul>
+  </BilgiKutusu>
+
+  <form method="post" data-tek-gonder>
+    <input type="hidden" name="eylem" value="kaydet" />
+    <section class="y-kart" id="urunler">
+      <div class="y-kart__bas">
+        <div><h2><PIkon ad="paket-tik" /> Ürün başına paketleme (KDV dahil, gönderi başına)</h2>
+          <p class="y-kart__alt">İki kat patpat, orijinal kutu, koli bandı, etiket ve koruyucu malzeme dahil. Boş bıraktığınız kutu değişmez.</p></div>
+        {!muhasebeci && <button type="button" class="btn btn--cizgi btn--kucuk" data-oneri-doldur>Başlangıç listesindeki tutarları yaz</button>}
+      </div>
+      <div class="y-tablo-kap y-tablo-kap--kart">
+        <table class="y-tablo">
+          <thead><tr><th>Ürün</th><th class="y-sayi">Kayıtlı (KDV dahil)</th><th class="y-sayi">Kârdan düşen (KDV hariç)</th><th class="y-sayi">Başlangıç listesi</th><th>Yeni tutar (TL)</th></tr></thead>
+          <tbody>
+            {satirlar.map((x) => (
+              <tr>
+                <td data-etiket="Ürün"><UrunHucre urun={x.u} boyut="kucuk" etiketler={[x.u.sku, x.u.durum === 'gizli' && 'gizli']} /></td>
+                <td data-etiket="Kayıtlı" class="y-sayi">{x.kayitli === undefined ? <span class="y-chip y-chip--turuncu">Girilmedi</span> : <strong>{finansPara(x.kayitli)}</strong>}</td>
+                <td data-etiket="Kârdan düşen" class="y-sayi">{x.kayitli === undefined ? '—' : finansPara(haric(x.kayitli))}</td>
+                <td data-etiket="Liste" class="y-sayi">{x.oneri === undefined ? <span class="muted">Listede yok</span> : finansPara(x.oneri)}</td>
+                <td data-etiket="Yeni tutar">
+                  <input name={'p_' + x.u.id} inputmode="decimal" size="8" placeholder={x.kayitli === undefined ? (x.oneri === undefined ? 'Örn. 40' : tlYaz(x.oneri)) : tlYaz(x.kayitli)}
+                    data-oneri={x.oneri === undefined || x.oneri === x.kayitli ? undefined : tlYaz(x.oneri)} disabled={muhasebeci} aria-label={`${x.u.kisaAd} paketleme maliyeti`} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="y-kart" id="ambalaj">
+      <div class="y-kart__bas"><div><h2><PIkon ad="kutu" /> Ambalaj malzemesi birim fiyatları (KDV dahil)</h2>
+        <p class="y-kart__alt">Ürün sayfasındaki “Paketlemeyi malzemeden hesapla” bu fiyatları kullanır. Gerçek alış faturası gelince güncelleyin; değişiklik ürünlere kayıtlı tutarları kendiliğinden değiştirmez.</p></div></div>
+      <div class="y-izgara y-izgara--3">
+        {AMBALAJ.map((a) => (
+          <label class="y-alan">{a.etiket} <small>({a.birim})</small>
+            <input name={'a_' + a.ad} inputmode="decimal" value={tlYaz(ambalaj[a.ad])} disabled={muhasebeci} />
+          </label>
+        ))}
+      </div>
+      <p class="y-help">Patpat rulosu 50 m × 1 m = 600 TL → {finansPara(ambalaj.patpatM2)}/m². Paketleme KDV oranı %{kdvOrani} (indirilebilir KDV).</p>
+    </section>
+
+    {!muhasebeci && <div class="y-kart__alt" style="margin:8px 0 18px"><button type="submit" class="btn btn--sepet"><PIkon ad="tik" boyut={16} />Paketleme maliyetlerini kaydet</button></div>}
+  </form>
+
+  <section class="y-kart">
+    <div class="y-kart__bas"><h2><PIkon ad="gecmis" /> Son değişiklikler</h2></div>
+    {sonDegisiklikler.length === 0
+      ? <p class="y-bos y-bos--satir">Henüz paketleme kaydı yok.</p>
+      : <ul class="y-liste-sade">{sonDegisiklikler.map((x) => <li>{anYaz(x.an)} · {urunAdi.get(x.id) ?? x.id}: <strong>{x.tutar === null ? 'kaldırıldı' : finansPara(x.tutar)}</strong>{x.kaydeden && <span class="muted"> · {x.kaydeden}</span>}</li>)}</ul>}
+  </section>
+</Yonetim>
+<script>
+  // Başlangıç listesindeki tutarları (03.12.2026) yalnız kutulara yazar; kayıt "Kaydet" ile, sahibin onayıyla olur
+  document.querySelector('[data-oneri-doldur]')?.addEventListener('click', () => {
+    let n = 0;
+    document.querySelectorAll<HTMLInputElement>('input[data-oneri]').forEach((i) => { if (!i.value.trim()) { i.value = i.dataset.oneri ?? ''; n++; } });
+    const b = document.querySelector<HTMLButtonElement>('[data-oneri-doldur]');
+    if (b) b.textContent = n ? `${n} kutu dolduruldu — kontrol edip Kaydet'e basın` : 'Doldurulacak boş kutu yok';
+  });
+</script>

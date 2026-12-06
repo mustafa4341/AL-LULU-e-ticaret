@@ -145,7 +145,9 @@ try {
     const engeller = a.taslak.kontroller.filter((k) => k.seviye === 'engel');
     assert.deepEqual(engeller.map((k) => k.kod + ': ' + k.mesaj), []);
     assert.equal(a.taslak.durum, 'inceleme');
-    assert.match(gp.faturaNotu(ft.taslakIcerigi(a)), /internet üzerinden/);
+    // 04.12 isteği: faturanın Not alanı kısa ("Trendyol siparişi: <no>"); uzun 509 metni faturaNotuUzun'da durur
+    assert.equal(gp.faturaNotu(ft.taslakIcerigi(a)), 'Trendyol siparişi: ' + a.siparisNo);
+    assert.match(gp.faturaNotuUzun(ft.taslakIcerigi(a)), /internet üzerinden/);
   });
 
   await test('QA04-ZINCIR-04', 'Onay: ekranda görülen içerik onaylanır; aynı onay tekrar gelirse tek kayıt', async () => {

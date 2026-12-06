@@ -328,7 +328,12 @@ if (Astro.request.method === 'POST') {
       if (maliyetDegisenler.length) {
         await hbUrunleriGuncelle((h) => {
           for (const d of maliyetDegisenler) {
+            // Ekranda olmayan alanlar (paketleme, paket ölçüsü, desi dayanağı…) korunur; komisyon alanları aşağıda yeniden yazılır
+            const { oranBp: _o, oranKaynak: _k, oranTarih: _t, vadeGun: _v, maliyet: _m, ...korunan } = h[d.id] ?? ({} as Partial<(typeof h)[string]>);
+            // Desi burada elle değiştiyse eski dayanağı ("koli ölçüldü" vb.) artık geçerli değildir
+            if (korunan.desi !== d.desi) delete korunan.desiKaynak;
             h[d.id] = {
+              ...korunan,
               kategori: d.kategori,
               desi: d.desi,
               kdv: d.kdv,

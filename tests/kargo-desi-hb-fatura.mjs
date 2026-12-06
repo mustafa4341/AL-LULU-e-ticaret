@@ -97,6 +97,32 @@ try {
     assert.ok(kayit.kanalFaturaYuklu, 'kanalFaturaYuklu yazılmalı');
     assert.equal(kayit.kalemler[0].desi, 0.75);
   });
+  // 06.12.2026: teslimden SONRA HB'ye yüklenen fatura eşitlemede görülmüyordu (3 sipariş "Fatura kesilecek"te kaldı).
+  // Artık faturası beklenen siparişler için HB sipariş detayı ayrıca sorulur.
+  await test('HB sipariş detayı: kalemde hasInvoice true/"true" → yüklü; false → değil; yalnız okuma (GET), sipariş no adreste', async () => {
+    const api = await vite.ssrLoadModule('/src/lib/pazaryeriApi.ts');
+    const eski = { ...process.env };
+    Object.assign(process.env, { HEPSIBURADA_MERCHANT_ID: '11111111-2222-3333-4444-555555555555', HEPSIBURADA_KULLANICI: 'qa', HEPSIBURADA_PAROLA: 'qa', HEPSIBURADA_USER_AGENT: 'qa_dev', HEPSIBURADA_ORTAM: 'canli' });
+    const gercek = globalThis.fetch;
+    const cagri = [];
+    let yanit = {};
+    globalThis.fetch = async (u, o = {}) => { cagri.push({ url: String(u), yontem: o.method ?? 'GET' }); return new Response(JSON.stringify(yanit), { status: 200, headers: { 'content-type': 'application/json' } }); };
+    try {
+      const sor = () => api.hbFaturaYukluMu('4000000001', AbortSignal.timeout(5000));
+      yanit = { items: [{ lineItemId: 'a', status: 'Delivered', hasInvoice: true }] };
+      assert.equal(await sor(), true);
+      yanit = { items: [{ lineItemId: 'a', hasInvoice: 'true' }, { lineItemId: 'b', hasInvoice: false }] };
+      assert.equal(await sor(), true, 'pakette bir kalem yüklüyse paketin faturası yüklü');
+      yanit = { items: [{ lineItemId: 'a', hasInvoice: false }] };
+      assert.equal(await sor(), false);
+      yanit = { totalCount: 0, items: null };
+      assert.equal(await sor(), undefined, 'kalem yoksa bilinmiyor');
+      assert.ok(cagri.every((c) => c.yontem === 'GET' && /oms-external\.hepsiburada\.com\/orders\/merchantid\/.+\/ordernumber\/4000000001$/.test(c.url)), cagri.map((c) => c.url).join(' '));
+    } finally {
+      globalThis.fetch = gercek;
+      for (const k of Object.keys(process.env)) if (!(k in eski)) delete process.env[k];
+    }
+  });
 } finally {
   await vite.close();
 }

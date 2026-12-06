@@ -27,9 +27,18 @@ const { baslik, altBaslik, aktif, basari, hatalar = [] } = Astro.props;
 const tadilat = Astro.locals.katalog?.site.tadilat.aktif;
 const baglanti = supabaseDurumu();
 /* Rozetler: hazırlanacak/kargolanacak sipariş ve stok uyarısı sayısı (ara katman okumayı önceden başlatır) */
-const { web: bekleyenWeb, pazar: bekleyenPazar, stok: stokUyari, iade: acikIade = 0 } = await (Astro.locals.panelRozet ?? panelRozetiOku());
+const { web: bekleyenWeb, pazar: bekleyenPazar, stok: stokUyari, iade: acikIade = 0, soru = 0, donus = 0, kanalHata = 0 } = await (Astro.locals.panelRozet ?? panelRozetiOku());
 const bekleyen = bekleyenWeb + bekleyenPazar;
-const dikkat = bekleyen + stokUyari + acikIade;
+/* Önemli bildirimler (06.12.2026): iade talebi, geri dönen kargo kontrolü, müşteri sorusu — menüde kırmızı işaret */
+const onemli = acikIade + donus + soru;
+const dikkat = bekleyen + stokUyari + onemli + kanalHata;
+/** Alt menü satırlarındaki işaretler (adres → sayı ve açıklama) */
+const ALT_ROZET: Record<string, { sayi: number; baslik: string }> = {
+  [YOL.siparisler]: { sayi: bekleyen, baslik: `${bekleyen} sipariş hazırlanacak veya kargolanacak` },
+  [YOL.iadeler]: { sayi: acikIade + donus, baslik: `${acikIade} açık iade talebi · ${donus} geri dönen sipariş kontrol bekliyor (iade / teslim alınmadı)` },
+  [YOL.sorular]: { sayi: soru, baslik: `${soru} müşteri sorusu cevap bekliyor (Trendyol ve Hepsiburada)` },
+  [YOL.senkron]: { sayi: kanalHata, baslik: `${kanalHata} satış kanalında eşitleme ya da stok gönderim hatası` },
+};
 const IKON: Record<MenuBolumu, PanelIkonAdi> = { ozet: 'ev', siparisler: 'sepet', urunler: 'kutu', kanallar: 'zincir', finans: 'grafik', site: 'magaza', ayarlar: 'ayar' };
 /* Menü, alt sayfa ve konum tek kaynaktan: lib/panelNavigasyon.ts */
 const konum = panelKonumu(Astro.url);
@@ -87,6 +96,9 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
             <strong>Dikkat bekleyenler</strong>
             <a href="/yonetim/siparisler?durum=islem"><PIkon ad="sepet" boyut={17} /><span>{bekleyen ? `${bekleyen} sipariş hazırlanacak / kargolanacak` : 'Hazırlanacak sipariş yok'}<small>Web {bekleyenWeb} · Pazaryeri {bekleyenPazar}</small></span>{bekleyen > 0 && <b class="y-chip y-chip--turuncu">{bekleyen}</b>}</a>
             <a href="/yonetim/siparisler/iadeler"><PIkon ad="degistir" boyut={17} /><span>{acikIade ? `${acikIade} açık iade talebi` : 'Açık iade talebi yok'}<small>Trendyol ve Hepsiburada · müşteri başlattı ya da onayınızı bekliyor</small></span>{acikIade > 0 && <b class="y-chip y-chip--kirmizi">{acikIade}</b>}</a>
+            {donus > 0 && <a href="/yonetim/siparisler/iadeler"><PIkon ad="kargo" boyut={17} /><span>{donus} geri dönen sipariş kontrol bekliyor<small>İade ya da müşterinin teslim almadığı kargo · gelince satılabilir/satılamaz işaretleyin</small></span><b class="y-chip y-chip--kirmizi">{donus}</b></a>}
+            <a href={YOL.sorular}><PIkon ad="soru" boyut={17} /><span>{soru ? `${soru} müşteri sorusu cevap bekliyor` : 'Cevap bekleyen soru yok'}<small>Trendyol ve Hepsiburada · süresinde cevaplanmalı</small></span>{soru > 0 && <b class="y-chip y-chip--kirmizi">{soru}</b>}</a>
+            {kanalHata > 0 && <a href={YOL.senkron}><PIkon ad="uyari" boyut={17} /><span>{kanalHata} kanalda eşitleme hatası<small>Satış Kanalları › Senkronizasyon ve hatalar</small></span><b class="y-chip y-chip--kirmizi">{kanalHata}</b></a>}
             <a href="/yonetim/urunler?filtre=kritik"><PIkon ad="uyari" boyut={17} /><span>{stokUyari ? `${stokUyari} ürün stok uyarısında` : 'Stok uyarısı yok'}<small>Tükenen veya uyarı eşiğine inen yayındaki ürünler</small></span>{stokUyari > 0 && <b class="y-chip y-chip--kirmizi">{stokUyari}</b>}</a>
             <a href="/yonetim"><PIkon ad="takvim-tik" boyut={17} /><span>İş Merkezi’nin tamamı<small>Fatura, iade, eşleştirme ve otomatik işler</small></span></a>
           </div>
@@ -111,10 +123,12 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
           <a href={adres} aria-current={bolum === id && !secili ? 'page' : undefined} class:list={['y-nav-link', { 'is-grup': bolum === id, 'y-nav-settings': id === 'ayarlar' }]} title={ad}>
             <PIkon ad={IKON[id]} boyut={21} /><span>{ad}</span>
             {id === 'siparisler' && bekleyen > 0 && <b class="y-rozet" title={`${bekleyen} sipariş hazırlanacak veya kargolanacak (web ${bekleyenWeb}, pazaryeri ${bekleyenPazar})`}>{bekleyen}</b>}
+            {id === 'siparisler' && onemli > 0 && <b class="y-rozet y-rozet--onemli" title={`Önemli: ${acikIade} iade talebi, ${donus} geri dönen sipariş, ${soru} müşteri sorusu`}>!{onemli}</b>}
+            {id === 'kanallar' && kanalHata > 0 && <b class="y-rozet y-rozet--onemli" title={`${kanalHata} kanalda eşitleme ya da stok gönderim hatası`}>!{kanalHata}</b>}
             {id === 'urunler' && stokUyari > 0 && <b class="y-rozet y-rozet--stok" title={`${stokUyari} yayındaki ürün tükendi veya stok uyarı eşiğinde`}>{stokUyari}</b>}
           </a>
           {bolum === id && ALT_MENU[id].length > 0 && <div class="y-sidebar-sub">
-            {ALT_MENU[id].map((x) => <a href={x.adres} aria-current={secili === x ? 'page' : undefined}>{x.ad}</a>)}
+            {ALT_MENU[id].map((x) => <a href={x.adres} aria-current={secili === x ? 'page' : undefined}>{x.ad}{(ALT_ROZET[x.adres]?.sayi ?? 0) > 0 && <b class:list={['y-rozet', 'y-rozet--alt', { 'y-rozet--onemli': x.adres !== YOL.siparisler }]} title={ALT_ROZET[x.adres]!.baslik}>{ALT_ROZET[x.adres]!.sayi}</b>}</a>)}
           </div>}
         </>)}
       </div>
@@ -127,7 +141,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
       </div>
     </nav>
     <nav class="y-bottom-nav" aria-label="Mobil yönetim menüsü">
-      {menu.filter((x) => x.mobil).map(({ id, adres, mobil }) => <a href={adres} aria-current={bolum === id ? 'location' : undefined}><PIkon ad={IKON[id]} boyut={20} /><span>{mobil}</span>{id === 'siparisler' && bekleyen > 0 && <b class="y-rozet">{bekleyen}</b>}</a>)}
+      {menu.filter((x) => x.mobil).map(({ id, adres, mobil }) => <a href={adres} aria-current={bolum === id ? 'location' : undefined}><PIkon ad={IKON[id]} boyut={20} /><span>{mobil}</span>{id === 'siparisler' && (bekleyen > 0 || onemli > 0) && <b class:list={['y-rozet', { 'y-rozet--onemli': onemli > 0 }]} title={onemli ? `${onemli} önemli bildirim (iade / geri dönen kargo / soru)` : undefined}>{bekleyen + onemli}</b>}{id === 'kanallar' && kanalHata > 0 && <b class="y-rozet y-rozet--onemli">!</b>}</a>)}
       <button type="button" data-menu-ac aria-controls="y-menu" aria-expanded="false" class:list={{ 'is-active': bolum === 'finans' || bolum === 'site' || bolum === 'ayarlar' }}><PIkon ad="menu" boyut={20} /><span>Diğer</span></button>
     </nav>
     <main class="y-workspace" id="y-icerik" tabindex="-1">

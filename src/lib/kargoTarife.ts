@@ -5,8 +5,9 @@
  * sabit tutar yazılmaz. Her dönem başlangıç tarihiyle saklanır; yeni tarife gelince yeni dönem eklenir, eskisi silinmez
  * (geçmiş satışlar kendi günündeki tarifeyle kalır).
  *
- *  - Trendyol: Trendyol anlaşmalı kargo tarifesi (trendyolKargoTablosu.ts). Kaynak üçüncü taraf sayfası; satıcı panelinden
- *    doğrulanana kadar `dogrulandi: false`. Gerçek tutar kargo faturası detayından (cargo-invoice items) gelince o kullanılır.
+ *  - Trendyol: Trendyol anlaşmalı kargo tarifesi (trendyolKargoTablosu.ts). DHL eCommerce sütunu 06.12.2026'da resmî Trendyol
+ *    tablosuyla (13.07.2026 itibarıyla geçerli) birebir doğrulandı → `dogrulandi: true`; diğer firmalar üçüncü taraf kaynağı,
+ *    `dogrulandi: false`. Gerçek tutar kargo faturası detayından (cargo-invoice items) gelince o kullanılır.
  *  - Hepsiburada: kullanıcının HB'den indirdiği desi/fiyat belgesi (hepsiburadaKargoTablosu.ts), siparişe atanan firma.
  *  - Web: kendi kargo anlaşmamız yok. Tahmin HB belgesindeki seçili firma tarifesiyle yapılır ama her zaman
  *    "doğrulanmadı" işaretlenir; sıfır kargo varsayılmaz.
@@ -14,7 +15,7 @@
 import type { Finans } from './finans';
 import { KARGO_TABLO_TARIHI, desiYuvarla, kargoKodu, kargoUcreti } from './hepsiburadaTarife';
 import {
-  TY_BAREM, TY_BAREM_BANTLARI, TY_BAREM_DESI_SINIRI, TY_BAREM_TARIHI, TY_HIZMET_BEDELI, TY_KARGO_TABLOSU, TY_SON_DESI, TY_TABLO_TARIHI,
+  TY_BAREM, TY_BAREM_BANTLARI, TY_BAREM_DESI_SINIRI, TY_BAREM_TARIHI, TY_DOGRULANAN, TY_HIZMET_BEDELI, TY_KARGO_TABLOSU, TY_SON_DESI, TY_TABLO_TARIHI,
 } from './trendyolKargoTablosu';
 
 export type KargoKanali = 'trendyol' | 'hepsiburada' | 'web';
@@ -69,9 +70,12 @@ export function tyBaremUcreti(firma: string, desi: number, siparisTutari: number
 export function kargoTahmini(g: { kanal: KargoKanali; firma?: string; desi?: number; gun?: string; tutar?: number; hizli?: boolean }): KargoTahmini {
   if (g.kanal === 'trendyol') {
     const firma = tyFirmaKodu(g.firma) ?? g.firma ?? 'dhl';
-    const sonuc: KargoTahmini = { firma, firmaAdi: tyFirmaAdi(firma), tarife: `Trendyol ${TR_TARIH(TY_TABLO_TARIHI)}`, dogrulandi: false };
+    // Resmî belgeyle doğrulanan firma (DHL): o belgenin geçerlilik gününden beri; diğerleri üçüncü taraf tablosunun gününden
+    const resmi = TY_DOGRULANAN[firma];
+    const baslangic = resmi?.baslangic ?? TY_TABLO_TARIHI;
+    const sonuc: KargoTahmini = { firma, firmaAdi: tyFirmaAdi(firma), tarife: `Trendyol ${TR_TARIH(baslangic)}${resmi ? ' (resmî tablo)' : ''}`, dogrulandi: !!resmi };
     if (g.desi === undefined) return { ...sonuc, uyari: 'Ürün desisi girilmemiş' };
-    if (g.gun && g.gun < TY_TABLO_TARIHI) return { ...sonuc, uyari: `Satış gününde (${TR_TARIH(TY_TABLO_TARIHI)} öncesi) geçerli Trendyol tarifesi sistemde yok` };
+    if (g.gun && g.gun < baslangic) return { ...sonuc, uyari: `Satış gününde (${TR_TARIH(baslangic)} öncesi) geçerli Trendyol tarifesi sistemde yok` };
     const barem = g.tutar !== undefined && (!g.gun || g.gun >= TY_BAREM_TARIHI) ? tyBaremUcreti(firma, g.desi, g.tutar, g.hizli) : undefined;
     if (barem !== undefined) return { ...sonuc, net: barem, barem: true };
     const net = tyDesiUcreti(firma, g.desi);

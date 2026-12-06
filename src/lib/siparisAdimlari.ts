@@ -115,7 +115,7 @@ export function pazaryeriYolculugu(s: PazaryeriSiparisi, fatura: FaturaKaydi | u
     for (const a of adimlar) if (a.durum !== 'tamam') a.durum = 'atlandi';
   } else if (s.durum === 'iade' || s.durum === 'teslim-edilemedi') {
     const bekliyor = s.kalemler.some(kalemIadeBekliyor);
-    kapanis = { ad: s.durum === 'iade' ? 'İade' : 'Teslim edilemedi', renk: bekliyor ? 'turuncu' : 'gri',
+    kapanis = { ad: s.durum === 'iade' ? 'İade' : 'Teslim alınmadı', renk: bekliyor ? 'turuncu' : 'gri',
       aciklama: bekliyor ? 'Ürün depoya ulaşınca kontrol edip “satılabilir / satılamaz” kararını girin (Ürünler ve stok kontrolü).'
         : s.kalemler.some((k) => k.stok === 'geri-alindi') ? 'Kontrol edildi; ürün ortak stoğa geri eklendi.' : 'Kontrol edildi.' };
     for (const a of adimlar) if (a.durum === 'bekliyor' || a.durum === 'simdi') a.durum = 'atlandi';

@@ -414,10 +414,10 @@ try {
     assert.equal(ekstreli.durum, 'kesin');
     assert.equal(ekstreli.kargo, 12000);
 
-    // 05.10.2026 tarife tarihinden önceki ekstresiz satışta güncel kargo tablosu uygulanmaz
-    const eskiTarihli = def(fin(), [py({ tarih: '2026-09-15T10:00:00Z' })])[0];
+    // Tarife tarihinden önceki ekstresiz satışta güncel kargo tablosu uygulanmaz (DHL: resmî tablo 13.07.2026'dan beri)
+    const eskiTarihli = def(fin(), [py({ tarih: '2026-07-01T10:00:00Z' })])[0];
     assert.equal(eskiTarihli.durum, 'eksik');
-    assert.match(eskiTarihli.not ?? '', /2026-10-05|05\.10\.2026/);
+    assert.match(eskiTarihli.not ?? '', /2026-10-05|05\.10\.2026|13\.07\.2026/);
 
     // Kanal bazlı kargo firması ayarı (web dhl, TY aras) ayrı çalışır
     const fKanalKargo = fin({ onMuhasebe: { webKargoFirmasi: 'dhl', tyKargoFirmasi: 'aras' } });

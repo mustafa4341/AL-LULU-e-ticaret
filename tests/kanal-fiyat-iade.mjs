@@ -57,7 +57,9 @@ try {
     assert.doesNotMatch(p, /Yolda olan Trendyol iadesi/);
     assert.match(p, /iadeAciklama\('trendyol', false/);
     const y = oku('src/layouts/Yonetim.astro');
-    assert.match(y, /const dikkat = bekleyen \+ stokUyari \+ acikIade;/);
+    // 06.12.2026: zil ayrıca geri dönen kargo, müşteri sorusu ve kanal hatasını sayar; iade talebi "onemli" içinde
+    assert.match(y, /const onemli = acikIade \+ donus \+ soru;/);
+    assert.match(y, /const dikkat = bekleyen \+ stokUyari \+ onemli \+ kanalHata;/);
     assert.match(y, /açık iade talebi/);
   });
 

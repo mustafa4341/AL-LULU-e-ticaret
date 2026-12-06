@@ -3,6 +3,15 @@
 // "Geçerli tarife 5 Ekim 2026". Trendyol satıcı panelinden DOĞRULANMADI. Tutarlar kuruş, KDV HARİÇ, gönderi başına.
 // Küsuratlı desi bir üst satırdan ücretlendirilir. 0–100 desi satır satır (sayfada 500 desiye kadar var; ürünlerimiz 30 desinin altında).
 export const TY_TABLO_TARIHI = '2026-10-05';
+/**
+ * Resmî Trendyol belgesiyle satır satır karşılaştırılıp AYNI bulunan firma sütunları (06.12.2026): mağaza sahibinin ilettiği
+ * "13 Temmuz 2026 itibarıyla geçerli KDV hariç kargo fiyatları" tablosu. DHL eCommerce 0–100 desi birebir aynı (24 desi = 437,99).
+ * Bu firmalar için tarife 13.07.2026'dan beri geçerli sayılır ve "doğrulandı" gösterilir. (Aynı belgede TEX ve PTT bu tablodan
+ * farklıydı; o iki sütun doğrulanmadı, kullanılmıyor.)
+ */
+export const TY_DOGRULANAN: Record<string, { baslangic: string; belge: string }> = {
+  dhl: { baslangic: '2026-07-13', belge: 'Trendyol resmî kargo fiyat tablosu (13.07.2026 itibarıyla geçerli)' },
+};
 export const TY_SON_DESI = 100;
 export const TY_KARGO_TABLOSU: { kod: string; ad: string; acik: number[] }[] = [
   { kod: 'tex', ad: 'Trendyol Express', acik: [8195,8195,8195,10020,10720,11410,12560,13341,14232,15064,16418,17342,18220,19046,19810,20603,21382,22432,23382,24328,25277,26334,27261,28324,29335,30336,31598,32776,33864,35065,36055,41386,42476,43570,44661,45755,46846,47940,49034,50125,51353,52447,53545,54638,55735,56832,57926,59023,60116,61214,62310,63404,64501,65596,66692,67789,68883,69980,71074,72172,73354,74533,75714,76893,78074,79255,80434,81615,82794,83975,85157,86335,87516,88695,89877,91058,92236,93418,94596,95778,96960,98138,99319,100498,101679,102861,104039,105220,106399,107580,108761,109941,111122,112300,113482,114663,115841,117022,118202,119383,120564] },

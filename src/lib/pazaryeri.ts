@@ -39,7 +39,7 @@ export const PY_DURUM_ADLARI: Record<PyDurum, string> = {
   iptal: 'İptal',
   bolundu: 'Paket bölündü',
   iade: 'İade',
-  'teslim-edilemedi': 'Teslim edilemedi',
+  'teslim-edilemedi': 'Teslim alınmadı (kargo dönüyor)',
   bilinmiyor: 'Durum tanınmadı',
 };
 export const PY_DURUM_RENK: Record<PyDurum, 'yesil' | 'turuncu' | 'kirmizi' | 'gri'> = {

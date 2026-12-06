@@ -10,10 +10,10 @@
  *  • Stopaj = vergi mahsubu; kârı değil hakedişi azaltır.
  */
 import {
-  finansGunu, hakEdis, hbIsaretli, hbKayitGunu,
+  finansGunu, hakEdis, hbIsaretli, hbKayitGunu, hbKayitlariBul, tyEkstreBul,
   type AlisFaturasi, type AlisKalemi, type Finans, type GunKapanisi, type Gider, type TrendyolSatiri,
 } from './finans';
-import { odendi } from './hepsiburadaFinans';
+import { hbGrubu, odendi } from './hepsiburadaFinans';
 import { defterToplami, FAALIYET_GIDERLERI, paylastir, urunKarliligi, type DefterSatiri } from './satisDefteri';
 import type { Magaza } from './sema';
 
@@ -182,20 +182,49 @@ export type HakedisOzeti = {
 export function hakedisler(f: Finans, defter: DefterSatiri[], bas: string, son: string, bugun = finansGunu()): HakedisOzeti[] {
   const aralikta = (g: string) => g >= bas && g <= son;
   const tahsilat = (k: HakedisKanali) => f.tahsilatlar.filter((x) => x.kanal === k && aralikta(x.tarih)).reduce((t, x) => t + x.tutar, 0);
-  const tahmini = (k: HakedisKanali) => defter.filter((r) => r.kanal === k && r.durum !== 'kesin' && (r.tur === 'satis' || r.tur === 'iade')).reduce((t, r) => t + (r.hakedis ?? 0), 0);
+  // Platform kaydı (Trendyol ekstresi / Hepsiburada muhasebe kaydı) olan siparişin hakedişi aşağıda o kayıttan sayılır. Defter satırı
+  // ekstreye rağmen "tahmini" kalabilir (ör. kargo faturası henüz gelmedi); o satır burada ikinci kez sayılmaz (06.12.2026:
+  // Trendyol beklenen tahsilatı ekstredeki 35 siparişi iki kez sayıyordu).
+  const platformKayitli = (r: DefterSatiri) => r.kanal === 'trendyol' ? !!tyEkstreBul(f, r.siparisNo)
+    : r.kanal === 'hepsiburada' ? hbKayitlariBul(f, r.siparisNo).length > 0 : false;
+  const tahmini = (k: HakedisKanali) => defter.filter((r) => r.kanal === k && r.durum !== 'kesin' && (r.tur === 'satis' || r.tur === 'iade') && !platformKayitli(r))
+    .reduce((t, r) => t + (r.hakedis ?? 0), 0);
 
-  // Trendyol
+  // Trendyol. Siparişin ekstre satırında kargo yoksa (Trendyol kargoyu ayrı kargo faturasıyla keser, henüz gelmedi) ekstre tutarı
+  // kargo kadar fazladır: o siparişin defter hakedişi (kargo faturası ya da tarife tahmini düşülmüş) esas alınır (06.12.2026).
+  const tyDefter = new Map<string, number>();
+  for (const r of defter) if (r.kanal === 'trendyol' && (r.tur === 'satis' || r.tur === 'iade') && r.hakedis !== undefined) tyDefter.set(r.siparisNo, (tyDefter.get(r.siparisNo) ?? 0) + r.hakedis);
   let tyOdenen = 0, tyBekleyen = 0;
   for (const x of f.trendyol) {
-    if (x.banka !== undefined) { if (aralikta(x.tarih)) tyOdenen += x.banka; }
-    else tyBekleyen += hakEdis(x);
+    if (x.banka !== undefined) { if (aralikta(x.tarih)) tyOdenen += x.banka; continue; }
+    const sip = x.id.startsWith('TY-') ? x.id.slice(3) : undefined;
+    const defterli = sip !== undefined && x.kargo === 0 ? tyDefter.get(sip) : undefined;
+    tyBekleyen += defterli ?? hakEdis(x);
   }
-  // Hepsiburada
+  // Hepsiburada. HB satış (Payment) ve stopaj kaydını hemen, komisyon ve kargo kaydını sonra gönderir: o kayıtlar gelmemiş
+  // siparişte kayıt toplamı komisyon + kargo kadar fazladır. Böyle siparişte defter hakedişi (komisyon siparişten, kargo
+  // tarifeden tahmin edilmiş) esas alınır; tutar siparişin satış kaydının vadesine yazılır (06.12.2026).
+  const hbDefter = new Map<string, number>();
+  for (const r of defter) if (r.kanal === 'hepsiburada' && (r.tur === 'satis' || r.tur === 'iade') && r.hakedis !== undefined) hbDefter.set(r.siparisNo, (hbDefter.get(r.siparisNo) ?? 0) + r.hakedis);
+  const hbEksikKesinti = new Set<string>();
+  const hbSiparisKayitlari = new Map<string, typeof f.hepsiburada>();
+  for (const x of f.hepsiburada) if (x.siparisNo) { const l = hbSiparisKayitlari.get(x.siparisNo); if (l) l.push(x); else hbSiparisKayitlari.set(x.siparisNo, [x]); }
+  for (const [sip, grup] of hbSiparisKayitlari) {
+    const gruplar = new Set(grup.map((x) => hbGrubu(x.tur)));
+    if (gruplar.has('satis') && (!gruplar.has('komisyon') || !gruplar.has('kargo')) && hbDefter.has(sip) && grup.every((x) => !odendi(x))) hbEksikKesinti.add(sip);
+  }
   let hbOdenen = 0, hbBekleyen = 0;
+  const hbYazilan = new Set<string>();
   const hbTakvim = new Map<string, number>();
   for (const x of f.hepsiburada) {
-    const etki = hbIsaretli(x);
+    let etki = hbIsaretli(x);
     if (odendi(x)) { if (aralikta(hbKayitGunu(x))) hbOdenen += etki; continue; }
+    if (x.siparisNo && hbEksikKesinti.has(x.siparisNo)) {
+      // Siparişin bütün kayıtları yerine tek tutar: defter hakedişi, yalnız ilk satış kaydında sayılır (diğer kayıtları atlanır)
+      if (hbGrubu(x.tur) !== 'satis' || hbYazilan.has(x.siparisNo)) continue;
+      etki = hbDefter.get(x.siparisNo)!;
+      hbYazilan.add(x.siparisNo);
+    }
     hbBekleyen += etki;
     const v = x.vade?.slice(0, 10);
     if (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) hbTakvim.set(v < bugun ? bugun : v, (hbTakvim.get(v < bugun ? bugun : v) ?? 0) + etki);
@@ -502,7 +531,7 @@ export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'uru
   if (kesilecekFatura > 0) g.push({ kod: 'fatura', seviye: 'turuncu', metin: `Faturası kesilecek ${kesilecekFatura} satış`, href: '/yonetim/finans/faturalar', sayi: kesilecekFatura });
   // Kargo ve paketleme (03.12.2026 maliyet denetimi): eksik gider 0 TL sayılıp kesin kâr gösterilmez
   const paketlemesiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.paketleme === undefined);
-  if (paketlemesiz.length) g.push({ kod: 'paketleme', seviye: 'turuncu', metin: `${paketlemesiz.length} yayındaki ürünün paketleme maliyeti girilmemiş (kâr kesin sayılmıyor)`, href: '/yonetim/urunler/' + encodeURIComponent(paketlemesiz[0]!.id) + '?bolum=fiyat#bolum-kargo', sayi: paketlemesiz.length });
+  if (paketlemesiz.length) g.push({ kod: 'paketleme', seviye: 'turuncu', metin: `${paketlemesiz.length} yayındaki ürünün paketleme maliyeti girilmemiş (kâr kesin sayılmıyor)`, href: '/yonetim/finans/paketleme', sayi: paketlemesiz.length });
   const desisiz = m.urunler.filter((u) => u.durum === 'yayinda' && f.hbUrunler[u.id]?.desi === undefined);
   if (komisyonsuz?.length) g.push({ kod: 'komisyon', seviye: 'turuncu', metin: `${komisyonsuz.length} pazaryeri ilanında komisyon oranı kayıtlı değil (kâr hesaplanamaz)`, href: '/yonetim/fiyatlar', sayi: komisyonsuz.length });
   if (desisiz.length) g.push({ kod: 'desi', seviye: 'turuncu', metin: `${desisiz.length} yayındaki ürünün desisi girilmemiş (kargo tahmin edilemiyor)`, href: '/yonetim/urunler/' + encodeURIComponent(desisiz[0]!.id) + '?bolum=fiyat#bolum-kargo', sayi: desisiz.length });

@@ -460,7 +460,10 @@ export function hbUrunKaydet(urunId: string, ayar: HbUrunAyar) {
     const f = await finansOku();
     const eski = { [urunId]: f.hbUrunler[urunId]?.maliyet };
     const eskiOran = { [urunId]: etkinHbOran(f.hbUrunler[urunId]) };
-    f.hbUrunler[urunId] = HbUrunAyarSema.parse(ayar);
+    // 06.12.2026: hesaplayıcının bilmediği alanlar (paketleme, paket ölçüsü, desi dayanağı, malzeme dökümü, vade) korunur
+    const o = f.hbUrunler[urunId];
+    const korunan = o ? Object.fromEntries((['paketleme', 'paketDetay', 'paketOlcu', 'desiKaynak', 'vadeGun'] as const).filter((a) => o[a] !== undefined).map((a) => [a, o[a]])) : {};
+    f.hbUrunler[urunId] = HbUrunAyarSema.parse({ ...korunan, ...Object.fromEntries(Object.entries(ayar).filter(([, v]) => v !== undefined)) });
     gecmisleriIsle(f, eski, eskiOran);
     await kaydet(f);
   });
@@ -1061,6 +1064,46 @@ export function urunKargoPaketKaydet(urunId: string, varsayilan: Pick<HbUrunAyar
     }
     f.olaylar.push({ tarih: simdi(), islem: 'urun-kargo-paket:' + urunId });
     await kaydet(f);
+  });
+}
+
+/**
+ * Paketleme ekranından toplu kayıt (06.12.2026): birden çok ürünün standart paketleme maliyeti (KDV dahil kuruş; null = sil)
+ * ve isteğe bağlı ambalaj birim fiyatları TEK kayıtta yazılır. Yalnız değişen ürünler için "bu andan itibaren geçerli" geçmiş
+ * kaydı eklenir (urunKargoPaketKaydet ile aynı kural). Ürün kaydı yoksa `varsayilan` (kategori/KDV) ile açılır.
+ * Dönen: değişen ürün sayısı.
+ */
+export function paketlemeTopluKaydet(
+  degisimler: { urunId: string; paketleme: number | null; varsayilan: Pick<HbUrunAyar, 'kategori' | 'kdv'> }[],
+  ambalaj?: Partial<OnMuhasebeAyar['ambalajFiyatlari']>, kaydeden?: string,
+): Promise<number> {
+  for (const d of degisimler) {
+    if (!/^[a-z0-9-]{1,80}$/.test(d.urunId)) throw new Error('Ürün bulunamadı.');
+    if (d.paketleme !== null && !(Number.isSafeInteger(d.paketleme) && d.paketleme >= 0 && d.paketleme <= 500_000)) throw new Error('Paketleme 0 ile 5.000 TL arasında olmalı.');
+  }
+  return sirala(async () => {
+    const f = await finansOku();
+    const an = simdi();
+    let sayi = 0;
+    for (const d of degisimler) {
+      const onceki = f.hbUrunler[d.urunId];
+      if ((onceki?.paketleme ?? null) === d.paketleme) continue;
+      const yeni = HbUrunAyarSema.parse({ ...(onceki ?? d.varsayilan), ...(d.paketleme === null ? {} : { paketleme: d.paketleme }) });
+      if (d.paketleme === null) delete yeni.paketleme;
+      f.hbUrunler[d.urunId] = yeni;
+      (f.paketlemeGecmisi[d.urunId] ??= []).push({ an, tutar: d.paketleme, ...(kaydeden ? { kaydeden: kaydeden.slice(0, 60) } : {}) });
+      sayi++;
+    }
+    let ambalajDegisti = false;
+    if (ambalaj) {
+      const yeniAmbalaj = OnMuhasebeAyarSema.shape.ambalajFiyatlari.parse({ ...f.onMuhasebe.ambalajFiyatlari, ...ambalaj });
+      ambalajDegisti = JSON.stringify(yeniAmbalaj) !== JSON.stringify(f.onMuhasebe.ambalajFiyatlari);
+      f.onMuhasebe.ambalajFiyatlari = yeniAmbalaj;
+    }
+    if (!sayi && !ambalajDegisti) return 0;
+    f.olaylar.push({ tarih: an, islem: `paketleme-toplu:${sayi}${ambalajDegisti ? '+ambalaj' : ''}` });
+    await kaydet(f);
+    return sayi;
   });
 }
 

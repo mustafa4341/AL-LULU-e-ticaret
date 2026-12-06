@@ -161,9 +161,15 @@ function iadeDurumu(h: HamAday, fatura: FaturaKaydi): FaturaAdayi['iade'] {
     else if (adet > 0) { tur = 'kismi'; aciklama = `${adet} adet ürün iade alındı.`; }
   } else if (h.py) {
     const k = h.py.kalemler;
-    const iptal = k.filter((x) => x.durum === 'iptal' || x.durum === 'iade');
+    // 06.12.2026: "teslim edilemedi" (müşteri kargoyu almadı, paket geri dönüyor) da satış değildir: kesilmiş faturaya belge gerekir
+    const iptal = k.filter((x) => x.durum === 'iptal' || x.durum === 'iade' || x.durum === 'teslim-edilemedi');
     const kismiAdet = k.reduce((t, x) => t + (x.iadeAdet ?? 0), 0);
-    if (iptal.length === k.length) { tur = 'tam'; aciklama = iptal.some((x) => x.durum === 'iade') ? 'Paketin tamamı iade edildi.' : 'Paket fatura kesildikten sonra iptal edildi.'; }
+    if (iptal.length === k.length) {
+      tur = 'tam';
+      aciklama = iptal.every((x) => x.durum === 'teslim-edilemedi')
+        ? 'Müşteri kargoyu teslim almadı; paket size geri dönüyor, satış gerçekleşmedi. Bireysel alıcıya kesilen e-Arşiv fatura GİB portalında kısa süre içinde (genelde 7 gün) iptal edilebilir; süre geçtiyse muhasebecinizin önerdiği belgeyi düzenleyin.'
+        : iptal.some((x) => x.durum === 'iade') ? 'Paketin tamamı iade edildi.' : 'Paket fatura kesildikten sonra iptal edildi.';
+    }
     else if (iptal.length || kismiAdet) { tur = 'kismi'; aciklama = `${iptal.length ? `${iptal.length} kalem iptal/iade` : ''}${iptal.length && kismiAdet ? ', ' : ''}${kismiAdet ? `${kismiAdet} adet kısmi iade` : ''}.`; }
   }
   if (!tur) return undefined;
