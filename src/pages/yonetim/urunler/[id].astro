@@ -22,6 +22,10 @@ import { KOLI_ADLARI, onerilenPaketleme } from '../../../lib/paketleme';
 import { gercekDesiler, onerilenDesi } from '../../../lib/tyKargoFatura';
 import { finansPara } from '../../../lib/finans';
 import BilgiKutusu from '../../../components/yonetim/BilgiKutusu.astro';
+import ZararOnayAlani from '../../../components/yonetim/ZararOnayAlani.astro';
+import { fiyatBaglamiOku } from '../../../lib/fiyatBaglami';
+import { kilitKarari, zararKontrolu, zararOnayiOku } from '../../../lib/fiyatMotoru';
+import { fiyatOnaylariniKaydet, type FiyatOnayKaydi } from '../../../lib/finansDepo';
 
 const IKON_SECENEK: [IkonAdi, string][] = [
   ['tencere', 'Tencere'], ['duduklu', 'Düdüklü'], ['tava', 'Tava'], ['ates', 'Ocak / ateş'],
@@ -102,10 +106,26 @@ if (Astro.request.method === 'POST') {
       ? benzersizKod(`${aday.marka} ${aday.kisaAd || aday.ad}`.trim() || 'urun', new Set(m.urunler.map((u) => u.id)))
       : urun.id;
 
+    // Zarar kilidi (OPT-01): web fiyatı ya da sepette indirimi değişiyorsa müşterinin ödeyeceği tutar ortak motorla denetlenir.
+    // Onay yalnız gerekçeyle; kayıt geçmişe fiyattan ÖNCE yazılır.
+    let fiyatOnayKayitlari: FiyatOnayKaydi[] = [];
+    const onay = zararOnayiOku(f);
+    if (onay.hata) hatalar = [onay.hata];
+    else if (fiyat > 0 && (yeni || fiyat !== urun.fiyat || aday.sepetteIndirim !== urun.sepetteIndirim)) {
+      try {
+        const k = zararKontrolu(await fiyatBaglamiOku(), { ...urun, ...aday }, 'web', fiyat, { mevcutTL: yeni ? undefined : urun.fiyat });
+        const karar = kilitKarari(k.riskli ? [{ ad: `${aday.marka} ${aday.kisaAd}`.trim(), u: urun, k }] : [], onay, yeni ? 'Yeni ürün' : 'Ürün düzenleme', Astro.locals.rol);
+        if (karar.hata) hatalar = karar.hata;
+        else fiyatOnayKayitlari = karar.kayitlar;
+      } catch (e) {
+        hatalar = [(e as Error).message];
+      }
+    }
+
     // Görseller: mevcutlar (sıra, açıklama, silme) + yeni yüklenenler
     const silinecek = urun.gorseller.map((g) => g.src).filter((src) => liste(f, 'gorsel_sil').includes(src));
     const yuklenen: { src: string; alt: string }[] = [];
-    try {
+    if (!hatalar.length) try {
       for (const d of f.getAll('yeni_gorsel')) {
         if (d instanceof File && d.size > 0) yuklenen.push({ src: await gorselKaydet(d, hedefId), alt: `${aday.marka} ${aday.ad}`.trim() });
       }
@@ -117,6 +137,7 @@ if (Astro.request.method === 'POST') {
 
     if (!hatalar.length) {
       try {
+        await fiyatOnaylariniKaydet(fiyatOnayKayitlari);
         await magazaGuncelle((mm) => {
           let u = mm.urunler.find((x) => x.id === hedefId);
           if (yeni && u) throw new DogrulamaHatasi(["Aynı ürün adresi bu sırada oluşturuldu. Yeniden deneyin."]);
@@ -388,6 +409,7 @@ const fotoTamam = u.gorseller.length > 0;
             <span class="y-ipucu">0 girildiğinde sepet indirimi uygulanmaz.</span>
           </div>
         </div>
+        <ZararOnayAlani acik={hatalar.some((h) => h.includes('zarar'))} />
 
         {!yeni && (
           <div class="y-veri-not" style="margin-top:12px">

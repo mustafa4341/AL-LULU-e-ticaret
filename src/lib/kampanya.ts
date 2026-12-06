@@ -12,6 +12,7 @@
 import { finansGunu, gonderiPaketlemesi, type Finans, type Kampanya } from './finans';
 import { hbKategori, kanalKargoFirmasi, kategoriOnerisi, satisHesabi, type HesapGirdisi } from './hepsiburadaTarife';
 import { kargoTahmini, tyHizmetBedeli } from './kargoTarife';
+import { TY_BAREM_BANTLARI, TY_BAREM_DESI_SINIRI } from './trendyolKargoTablosu';
 import { kanalHedefFiyati, type EnvanterAyarlari, type Kanal } from './pazaryeri';
 import type { DefterKanali, DefterSatiri } from './satisDefteri';
 import type { Urun, UrunSeti } from './sema';
@@ -167,26 +168,57 @@ export function kanalKargoGirdisi(kanal: Kampanya['kanal'], desi: number, f: Fin
   return {
     kargoFirmasi: firma,
     kargoNet: kargoTahmini({ kanal: kanalT, firma, desi }).net,
-    ...(kanal === 'trendyol' ? { kargoFn: (fiyat: number) => kargoTahmini({ kanal: 'trendyol', firma, desi, tutar: fiyat }).net } : {}),
+    // Trendyol baremi: kargo satış tutarıyla değişir; bant sınırları başabaş çözücüsüne verilir (OPT-01)
+    ...(kanal === 'trendyol' ? {
+      kargoFn: (fiyat: number) => kargoTahmini({ kanal: 'trendyol', firma, desi, tutar: fiyat }).net,
+      ...(desi <= TY_BAREM_DESI_SINIRI ? { kirilmalar: TY_BAREM_BANTLARI.flatMap((b) => [b.alt, b.ust]) } : {}),
+    } : {}),
+  };
+}
+
+/** Web müşteri kargo kuralı (mağaza ayarı, TL): ücret ve ücretsiz kargo sınırı */
+export type WebKargoKurali = { ucret: number; ucretsizEsik: number };
+/** Kayıt öncesi kontrol için ekrandaki (henüz kaydedilmemiş) değerler: maliyet/desi/oran değişikliği hesaba hemen yansır */
+export type GirdiDegisikligi = { maliyet?: number; desi?: number; oranBp?: number; kdv?: number };
+/** PayTR kesintisinin kâr girdisi: oran KDV dahilse kâra KDV hariç yazılır, KDV hariç ise +KDV; doğrulanmamış/BSMV'de tamamı gider (posMaliyeti ile aynı kural) */
+export function webPosGirdisi(f: Finans) {
+  const vergi = f.onMuhasebe.posVergi;
+  const sabit = f.onMuhasebe.posSabit ?? 0;
+  return {
+    oranBp: f.onMuhasebe.posOranBp ?? 0,
+    komisyonKdvDahil: vergi === 'kdv-dahil',
+    islemBedeli: vergi === 'kdv-dahil' ? Math.round((sabit * 100) / 120) : sabit,
+    kesintiKdvsiz: vergi !== 'kdv-dahil' && vergi !== 'kdv-haric',
+    hizmetBedeli: 0, stopajBp: 0,
   };
 }
 const paketlemeNet = (f: Finans, dahil?: number) => dahil === undefined ? 0 : Math.round((dahil * 100) / (100 + (f.onMuhasebe.paketlemeKdvOrani ?? 20)));
 
-/** Ürünün kanaldaki geçerli fiyatı (kuruş) ve kesinti girdileri. Fiyat tablosuyla aynı kurallar (kargo, paketleme, hizmet bedeli dahil). */
-export function kanalGirdisi(u: Urun, kanal: Kampanya['kanal'], f: Finans, a: EnvanterAyarlari, firmalar: KargoFirmalari = {}): { bagli: boolean; fiyat?: number; girdi: Girdi } {
+/**
+ * Ürünün kanaldaki geçerli fiyatı (kuruş) ve kesinti girdileri — TÜM fiyat/kâr ekranlarının ORTAK girdisi (OPT-01): Fiyatlandırma
+ * tablosu, kayıt öncesi zarar kilidi, HB hesaplayıcı, Kampanya ekranı, Toplu Excel ve otomatik fiyat gönderimi aynı kurallarla
+ * (alış maliyeti, KDV, kanalın gerçek kargo firması ve güncel tarifesi, paketleme, komisyon, PayTR, hizmet bedeli, web müşteri kargosu).
+ * `webKargo` verilmezse web hesabına müşteri kargo geliri eklenmez (eski çağrılar); fiyat ekranları her zaman verir.
+ */
+export function kanalGirdisi(
+  u: Urun, kanal: Kampanya['kanal'], f: Finans, a: EnvanterAyarlari, firmalar: KargoFirmalari = {},
+  webKargo?: WebKargoKurali, degisiklik: GirdiDegisikligi = {},
+): { bagli: boolean; fiyat?: number; girdi: Girdi } {
   const hb = f.hbUrunler[u.id];
   const tyIlan = a.kanallar.trendyol.ilanlar[u.id];
-  const desi = hb?.desi ?? tyIlan?.desi ?? 3;
+  const desi = degisiklik.desi ?? hb?.desi ?? tyIlan?.desi ?? 3;
   const ortak = {
-    urunKdv: tyIlan?.kdv ?? hb?.kdv ?? 20, desi, maliyet: hb?.maliyet,
+    urunKdv: degisiklik.kdv ?? tyIlan?.kdv ?? hb?.kdv ?? 20, desi, maliyet: 'maliyet' in degisiklik ? degisiklik.maliyet : hb?.maliyet,
     paketleme: paketlemeNet(f, hb?.paketleme),
     ...kanalKargoGirdisi(kanal, desi, f, firmalar),
   };
   if (kanal === 'web') {
     return {
       bagli: u.durum === 'yayinda', fiyat: Math.round(u.fiyat * 100),
-      // PayTR: oran KDV dahilse kâra KDV hariç yazılır; BSMV/doğrulanmamışta tamamı gider (posMaliyeti ile aynı kural)
-      girdi: { ...ortak, oranBp: f.onMuhasebe.posOranBp ?? 0, komisyonKdvDahil: f.onMuhasebe.posVergi === 'kdv-dahil', islemBedeli: f.onMuhasebe.posSabit ?? 0, hizmetBedeli: 0, stopajBp: 0 },
+      girdi: {
+        ...ortak, ...webPosGirdisi(f),
+        ...(webKargo ? { musteriKargo: { ucret: Math.round(webKargo.ucret * 100), esik: Math.round(webKargo.ucretsizEsik * 100) } } : {}),
+      },
     };
   }
   const e = a.kanallar[kanal].urunler[u.id];
@@ -196,7 +228,7 @@ export function kanalGirdisi(u: Urun, kanal: Kampanya['kanal'], f: Finans, a: En
     ? { ...ortak, oranBp: e?.komisyonBp, komisyonKdvDahil: true, islemBedeli: 0, hizmetBedeli: tyHizmetBedeli(), stopajBp: 100 }
     : {
       ...ortak, komisyonKdvDahil: false, islemBedeli: f.hbAyar.islemBedeli, hizmetBedeli: f.hbAyar.hizmetBedeli, stopajBp: f.hbAyar.stopajBp,
-      oranBp: hb ? (hb.kategori === 'elle' ? hb.oranBp : hbKategori(hb.kategori)?.oranBp) : hbKategori(kategoriOnerisi(u.kategoriler))?.oranBp,
+      oranBp: degisiklik.oranBp ?? (hb ? (hb.kategori === 'elle' ? hb.oranBp : hbKategori(hb.kategori)?.oranBp) : hbKategori(kategoriOnerisi(u.kategoriler))?.oranBp),
     };
   return { bagli, ...(tl ? { fiyat: Math.round(tl * 100) } : {}), girdi };
 }
@@ -226,8 +258,8 @@ export type KampanyaOzeti = {
   gorunen?: { fiyat: number; indirim: number; saticiKarsilarsa?: number; platformKarsilarsa?: number; tarih?: string };
 };
 /** Bugünkü kampanyalarla tek ürün özeti; kanalda fiyatı olmayan ürün için undefined. */
-export function kampanyaOzeti(u: Urun, kanal: Kampanya['kanal'], f: Finans, a: EnvanterAyarlari, gun = finansGunu(), firmalar: KargoFirmalari = {}): KampanyaOzeti | undefined {
-  const { fiyat, girdi } = kanalGirdisi(u, kanal, f, a, firmalar);
+export function kampanyaOzeti(u: Urun, kanal: Kampanya['kanal'], f: Finans, a: EnvanterAyarlari, gun = finansGunu(), firmalar: KargoFirmalari = {}, webKargo?: WebKargoKurali): KampanyaOzeti | undefined {
+  const { fiyat, girdi } = kanalGirdisi(u, kanal, f, a, firmalar, webKargo);
   if (!fiyat) return undefined;
   const kampanyalar = urunKampanyalari(f, kanal, u.id, gun);
   // Sitedeki "sepette indirim" ürün kartında tanımlıdır; satıcı karşılar

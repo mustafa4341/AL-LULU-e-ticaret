@@ -16,42 +16,13 @@ import { KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kodNormal, type Kanal, type 
 import { PazaryeriApiHatasi, hbTumIlanlar, kanalFiyatGonder, kanalFiyatSonucu, kanalStokOku, pazaryeriApiDurumu, trendyolTumIlanlar, type FiyatKalemi } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, sonKargoFirmalari } from './pazaryeriDepo';
 import { finansOku } from './finansDepo';
-import { hbKategori, hedefFiyat, kanalKargoFirmasi, kategoriOnerisi } from './hepsiburadaTarife';
-import { kargoTahmini, tyHizmetBedeli } from './kargoTarife';
+import { zararKontrolu } from './fiyatMotoru';
 import { urunGtin } from './urunKimlik';
 import { disFiyatiUygula, kanalFiyatOkumasi } from './kanalDisDegisim';
 
 const TEKRAR_BEKLE_MS = 30 * 60_000;
-/** Otomatik çalışmada kanal fiyatının yarısından fazla düşüş gönderilmez (sitede yazım hatası olabilir); panelden onaylanır. */
-const OTOMATIK_EN_COK_DUSUS = 0.5;
-
-export type FiyatGuvenlikKontrolGirdisi = {
-  hedefTL: number;
-  mevcutTL?: number;
-  maliyetKurus?: number;
-  basaBasKurus?: number;
-};
-
-export type FiyatGuvenlikKontrolSonucu = {
-  riskli: boolean;
-  tur?: 'maliyet-alti' | 'basabas-alti' | 'buyuk-dusus';
-  mesaj?: string;
-};
-
-/** Zararına / başabaş altı veya >%50 düşen fiyatları tespit eder; açık onay olmadan pazaryerine gönderilmesini önler. */
-export function fiyatGuvenlikKontrolu(g: FiyatGuvenlikKontrolGirdisi): FiyatGuvenlikKontrolSonucu {
-  const hedefKurus = Math.round(g.hedefTL * 100);
-  if (g.maliyetKurus !== undefined && g.maliyetKurus > 0 && hedefKurus < g.maliyetKurus) {
-    return { riskli: true, tur: 'maliyet-alti', mesaj: 'alış maliyetinin altında' };
-  }
-  if (g.basaBasKurus !== undefined && g.basaBasKurus > 0 && hedefKurus < g.basaBasKurus) {
-    return { riskli: true, tur: 'basabas-alti', mesaj: 'zararsız alt sınırın (başabaş) altında' };
-  }
-  if (g.mevcutTL !== undefined && g.mevcutTL > 0 && g.hedefTL < g.mevcutTL * (1 - OTOMATIK_EN_COK_DUSUS)) {
-    return { riskli: true, tur: 'buyuk-dusus', mesaj: 'büyük düşüş (>%50)' };
-  }
-  return { riskli: false };
-}
+// Kilit kuralı ortak fiyat motorunda (OPT-01): eski içe aktarmalar bozulmasın diye buradan da verilir
+export { fiyatGuvenlikKontrolu, type FiyatGuvenlikKontrolGirdisi, type FiyatGuvenlikKontrolSonucu } from './fiyatMotoru';
 
 export type FiyatFarki = { urunId: string; ad: string; kod: string; kanalda?: number; site: number; neden?: string };
 export type KanalFiyatSonucu = {
@@ -127,9 +98,9 @@ async function kanalFiyatlariniEsitle(kanal: Kanal, s: FiyatSecenegi, simdi: num
     finansOku().catch(() => undefined),
     sonKargoFirmalari().catch(() => ({})),
   ]);
-  // Zararına satış kontrolü kanalın gerçek kargo firmasıyla (Trendyol DHL eCommerce, HB hepsiJET) yapılır; fiyat ekranıyla aynı kural
-  const kargoFirmasi = kanalKargoFirmasi(kanal, sonFirmalar, { hbKargoFirmasi: finans?.hbAyar.kargoFirmasi, tyKargoFirmasi: finans?.onMuhasebe.tyKargoFirmasi });
-  const maliyetler = finans?.hbUrunler ?? {};
+  // Zararına satış kontrolü ortak fiyat motoruyla (OPT-01): kanalın gerçek kargo firması + barem, paketleme, komisyon, hizmet bedeli;
+  // karar gönderilecek fiyattaki gerçek net kâra göre. Finans kayıtları okunamazsa zarar denetlenemez: fiyat gönderilmez.
+  const baglam = finans ? { finans, ayar, firmalar: sonFirmalar, webKargo: magaza.site.kargo } : undefined;
   await fiyatSonuclariniOku(kanal, ayar.kanallar[kanal], new Map(magaza.urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`])), sonuc);
   const k = ayar.kanallar[kanal];
   const urunler = new Map(magaza.urunler.map((u) => [u.id, u]));
@@ -165,32 +136,14 @@ async function kanalFiyatlariniEsitle(kanal: Kanal, s: FiyatSecenegi, simdi: num
     if (yakin(e.fiyat, hedef) && (otomatik ? sonGonderim < TEKRAR_BEKLE_MS : !!e.fiyatIstek && sonGonderim < 2 * 60_000)) { sonuc.bekleyen++; continue; }
     if (!(hedef > 0)) continue;
     const fark: FiyatFarki = { urunId, ad: `${u.marka} ${u.kisaAd}`, kod: e.kod!, kanalda: ilan.fiyat, site: hedef };
-    const hbBilgi = maliyetler[urunId];
-    const maliyet = hbBilgi?.maliyet;
-    let basaBasKurus: number | undefined;
-    if (maliyet !== undefined) {
-      const urunKdv = k.ilanlar[urunId]?.kdv ?? hbBilgi?.kdv ?? 20;
-      const desi = hbBilgi?.desi ?? k.ilanlar[urunId]?.desi ?? 3;
-      const paketlemeNet = hbBilgi?.paketleme === undefined ? 0 : Math.round(hbBilgi.paketleme * 100 / (100 + (finans?.onMuhasebe.paketlemeKdvOrani ?? 20)));
-      if (kanal === 'trendyol' && e.komisyonBp !== undefined && kargoFirmasi) {
-        basaBasKurus = hedefFiyat({
-          oranBp: e.komisyonBp, komisyonKdvDahil: true, urunKdv, desi, kargoFirmasi, kargoNet: kargoTahmini({ kanal: 'trendyol', firma: kargoFirmasi, desi }).net,
-          paketleme: paketlemeNet, islemBedeli: 0, hizmetBedeli: tyHizmetBedeli(), stopajBp: 100, maliyet,
-        }, 0);
-      } else if (kanal === 'hepsiburada' && kargoFirmasi) {
-        const hbOran = hbBilgi ? (hbBilgi.kategori === 'elle' ? hbBilgi.oranBp : hbKategori(hbBilgi.kategori)?.oranBp) : hbKategori(kategoriOnerisi(u.kategoriler))?.oranBp;
-        if (hbOran !== undefined) {
-          basaBasKurus = hedefFiyat({
-            oranBp: hbOran, komisyonKdvDahil: false, urunKdv, desi, kargoFirmasi, paketleme: paketlemeNet,
-            islemBedeli: finans?.hbAyar.islemBedeli ?? 0, hizmetBedeli: finans?.hbAyar.hizmetBedeli ?? 0, stopajBp: finans?.hbAyar.stopajBp ?? 100, maliyet,
-          }, 0);
-        }
+    if (!baglam) {
+      if (otomatik || !s.zararinaOnay) { sonuc.onayBekleyen.push({ ...fark, neden: 'maliyet kayıtları okunamadı; zarar kontrolü yapılamadığı için gönderilmedi' }); continue; }
+    } else {
+      const kontrol = zararKontrolu(baglam, u, kanal, hedef, { mevcutTL: ilan.fiyat });
+      if (kontrol.riskli && (otomatik || !s.zararinaOnay)) {
+        sonuc.onayBekleyen.push({ ...fark, neden: kontrol.mesaj + (kontrol.basaBas ? ` (zararsız alt sınır ${(kontrol.basaBas / 100).toLocaleString('tr-TR')} TL)` : '') });
+        continue;
       }
-    }
-    const kontrol = fiyatGuvenlikKontrolu({ hedefTL: hedef, mevcutTL: ilan.fiyat, maliyetKurus: maliyet, basaBasKurus });
-    if (kontrol.riskli && (otomatik || !s.zararinaOnay)) {
-      sonuc.onayBekleyen.push({ ...fark, neden: kontrol.mesaj });
-      continue;
     }
     gonder.push({ ...fark, fiyat: hedef, onceki: ilan.fiyat });
   }

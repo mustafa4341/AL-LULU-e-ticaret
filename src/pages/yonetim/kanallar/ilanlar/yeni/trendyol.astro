@@ -15,6 +15,10 @@ import { tyAdresler, tyKategoriAra, tyKategoriOzellikleri, tyMarkaAra, tyUrunGon
 import { ilanAciklamasi, ilanFiyati, ilanGorselleri, ilanIstegi, ilanVarsayilani, kategoriAramaTerimi, ozellikOnerileri, ozellikleriTamamla, sade, tahminiDesi } from '../../../../../lib/trendyolIlan';
 import { ilanBekliyor, ilanDurumlariniYenile } from '../../../../../lib/trendyolIlanIslem';
 import { yTarih } from '../../../../../lib/yonetimRapor';
+import ZararOnayAlani from '../../../../../components/yonetim/ZararOnayAlani.astro';
+import { fiyatBaglamiOku } from '../../../../../lib/fiyatBaglami';
+import { kilitKarari, zararKontrolu, zararOnayiOku } from '../../../../../lib/fiyatMotoru';
+import { fiyatOnaylariniKaydet } from '../../../../../lib/finansDepo';
 
 const yol = YOL.tyYeniIlan;
 const q = Astro.url.searchParams;
@@ -126,7 +130,18 @@ if (Astro.request.method === 'POST') {
         const tamMarka = markalar.find((m) => sade(m.ad) === sade(u.marka));
         if (tamMarka) { yeni.markaId = tamMarka.id; yeni.markaAdi = tamMarka.ad; }
       }
+      // Zarar kilidi (OPT-01): yeni ilanın Trendyol'a gidecek fiyatı (ya da taslağa yazılan özel fiyat) ortak motorla denetlenir
+      const fiyatKilidi = async (tl: number | undefined) => {
+        if (!(tl && tl > 0)) return;
+        const onay = zararOnayiOku(f);
+        if (onay.hata) throw new DogrulamaHatasi([onay.hata]);
+        const kz = zararKontrolu(await fiyatBaglamiOku(), u, 'trendyol', tl);
+        const karar = kilitKarari(kz.riskli ? [{ ad: `${u.marka} ${u.kisaAd}`, u, k: kz }] : [], onay, 'Yeni Trendyol ilanı', Astro.locals.rol);
+        if (karar.hata) throw new DogrulamaHatasi(karar.hata);
+        await fiyatOnaylariniKaydet(karar.kayitlar);
+      };
       if (eylem === 'kaydet') {
+        if (f.has('ozelFiyat') && !k.urunler[urunId]?.kod) await fiyatKilidi(yeni.fiyat);
         await envanterAyarlariGuncelle((a) => {
           a.kanallar.trendyol.ilanlar[urunId] = yeni;
           // Kanala bağlı ürünün fiyatı Fiyatlandırma ekranına aittir; taslak kaydı onu değiştirmez (eskiden boş alan özel fiyatı siliyordu)
@@ -143,6 +158,7 @@ if (Astro.request.method === 'POST') {
         await envanterAyarlariGuncelle((a) => { a.kanallar.trendyol.ilanlar[urunId] = yeni; });
         throw new DogrulamaHatasi(['Gönderim için eksik: ' + hazir.eksikler.join(', ') + '.']);
       }
+      await fiyatKilidi(hazir.istek.salePrice);
       const batchId = await tyUrunGonder([hazir.istek]);
       const tarih = new Date().toISOString();
       await envanterAyarlariGuncelle((a) => {
@@ -340,6 +356,7 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
         {k.urunler[secili.id]?.kod
           ? <div class="y-alan"><span>Trendyol satış fiyatı</span><strong>{para(ilanFiyati(secili, k, taslak))}</strong><a class="y-link" href={'/yonetim/fiyatlar?gorunum=trendyol#f-' + encodeURIComponent(secili.id)}>Fiyatı merkezde aç</a></div>
           : <label class="y-alan">Trendyol özel satış fiyatı (TL, isteğe bağlı)<input name="ozelFiyat" inputmode="decimal" value={(taslak.fiyat ?? k.urunler[secili.id]?.ozelFiyat) !== undefined ? String(taslak.fiyat ?? k.urunler[secili.id]?.ozelFiyat).replace('.', ',') : ''} placeholder={`Site/kural fiyatı: ${para(ilanFiyati(secili, k))}`} /><small class="muted">Boş bırakırsanız sitedeki son fiyat (veya genel Trendyol kuralı) uygulanır: şu an <strong>{para(ilanFiyati(secili, k, taslak))}</strong>.</small></label>}
+          <ZararOnayAlani acik={hatalar.some((h) => h.includes('zarar'))} />
         <div class="y-alan"><span>Gönderilecek stok</span><strong>{stokHedefi ?? '—'} adet</strong><small class="muted">Depodaki satılabilir stok − {k.guvenlikPayi} güvenlik payı. Sonra otomatik eşitlenir.</small></div>
       </div>
 

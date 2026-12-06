@@ -13,7 +13,11 @@ import { KANALLAR, bosAyarlar, kanalHedefFiyati, kritikEsik, pazaryerindeYanlisS
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../../lib/pazaryeriDepo';
 import { stokDegisimiKuyrugaAl } from '../../../lib/pazaryeriSenkron';
 import BilgiKutusu from '../../../components/yonetim/BilgiKutusu.astro';
+import ZararOnayAlani from '../../../components/yonetim/ZararOnayAlani.astro';
 import { urunGtin } from '../../../lib/urunKimlik';
+import { fiyatBaglamiOku } from '../../../lib/fiyatBaglami';
+import { kilitKarari, zararKontrolu, zararOnayiOku } from '../../../lib/fiyatMotoru';
+import { fiyatOnaylariniKaydet } from '../../../lib/finansDepo';
 import Ikon from '../../../components/Ikon.astro';
 
 const basari = Astro.url.searchParams.get('ok');
@@ -64,6 +68,21 @@ if (Astro.request.method === 'POST') {
   duzenle = metin(f, 'id');
   form = f;
   try {
+    // Zarar kilidi (OPT-01): web fiyatı ya da sepette indirimi değişiyorsa müşterinin ödeyeceği tutar ortak motorla denetlenir
+    const onay = zararOnayiOku(f);
+    if (onay.hata) throw new DogrulamaHatasi([onay.hata]);
+    const baglam = await fiyatBaglamiOku();
+    const mevcut = (await magazaOku(true)).urunler.find((x) => x.id === duzenle);
+    if (mevcut) {
+      const yeniFiyat = f.has('fiyat') ? sayi(f, 'fiyat', -1) : mevcut.fiyat;
+      const yeniIndirim = sayi(f, 'sepetteIndirim', -1);
+      if (yeniFiyat > 0 && yeniIndirim >= 0 && (yeniFiyat !== mevcut.fiyat || yeniIndirim !== mevcut.sepetteIndirim)) {
+        const k = zararKontrolu(baglam, { ...mevcut, sepetteIndirim: yeniIndirim }, 'web', yeniFiyat, { mevcutTL: mevcut.fiyat });
+        const karar = kilitKarari(k.riskli ? [{ ad: `${mevcut.marka} ${mevcut.kisaAd}`, u: mevcut, k }] : [], onay, 'Ürünler › hızlı düzenleme', Astro.locals.rol);
+        if (karar.hata) throw new DogrulamaHatasi(karar.hata);
+        await fiyatOnaylariniKaydet(karar.kayitlar);
+      }
+    }
     await magazaGuncelle((m) => {
       const u = m.urunler.find((x) => x.id === duzenle);
       if (!u) throw new Error('Ürün bulunamadı.');
@@ -327,6 +346,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
             <span>Web: <strong>{formatTL(u.fiyat)}</strong> · Trendyol: <strong>{envanter.kanallar.trendyol.urunler[u.id]?.kod ? formatTL(kanalHedefFiyati(u, envanter.kanallar.trendyol).hedef) : 'Bağlı değil'}</strong> · Hepsiburada: <strong>{envanter.kanallar.hepsiburada.urunler[u.id]?.kod ? formatTL(kanalHedefFiyati(u, envanter.kanallar.hepsiburada).hedef) : 'Bağlı değil'}</strong></span>
             <a class="y-link" href={'/yonetim/fiyatlar#f-' + encodeURIComponent(u.id)}>Fiyatlandırma’da değiştir</a>
           </div>
+          <ZararOnayAlani acik={duzenle === u.id && hatalar.some((h) => h.includes('zarar'))} />
           <div class="y-ust-aksiyonlar"><a class="btn btn--cizgi" href={'/yonetim/urunler/' + u.id}>Tüm alanları düzenle</a><button class="btn btn--sepet" type="submit">Değişiklikleri kaydet</button></div>
         </form>
       </section>;

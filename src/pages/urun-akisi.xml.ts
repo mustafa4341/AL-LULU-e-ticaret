@@ -12,6 +12,7 @@
 import type { APIContext, APIRoute } from 'astro';
 import { markaliUrunAdi, urunGtin, urunMpn } from '../lib/urunKimlik';
 import { urunSatisOzeti } from '../lib/urunTanitim';
+import { musteriKargoUcreti } from '../lib/fiyat';
 
 const x = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!);
 const tl = (n: number) => `${n.toFixed(2)} TRY`;
@@ -53,7 +54,7 @@ export function urunAkisi({ locals, site: astroSite }: APIContext, hedef: 'googl
     const kat = k.kategoriBul(katId);
     const gKat = GOOGLE_URUN_KATEGORI[u.id] ?? GOOGLE_KATEGORI[katId];
     const gorseller = u.gorseller.map((g) => new URL(g.src, kok).href);
-    const kargoUcreti = odenecek >= kargo.ucretsizEsik ? 0 : kargo.ucret;
+    const kargoUcreti = musteriKargoUcreti(odenecek, kargo);
     const cumle = (v: string) => { const t = v.replace(/\*+/g, '').replace(/\s*\|\s*/g, ': ').trim(); return /[.!?]$/.test(t) ? t : t + '.'; };
     const ad = markaliUrunAdi(u);
     const satisOzeti = urunSatisOzeti(u);

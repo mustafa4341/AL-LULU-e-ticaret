@@ -3,7 +3,7 @@
  * Her istekte middleware tarafından oluşturulur ve Astro.locals.katalog ile her bileşene ulaşır.
  */
 import type { Durum, Kategori, Magaza, Urun, UrunSeti } from './sema';
-import { YASAL_INDIRIM_GUN, gecerliSepetteIndirim, oncekiFiyat, sepetteFiyat, setToplamlari, sonGunlerinEnDusugu, type IstemciKatalog, type IstemciSet, type IstemciUrun } from './fiyat';
+import { YASAL_INDIRIM_GUN, gecerliSepetteIndirim, musteriKargoUcreti, oncekiFiyat, sepetteFiyat, setToplamlari, sonGunlerinEnDusugu, type IstemciKatalog, type IstemciSet, type IstemciUrun } from './fiyat';
 import { TAKSIT_ACIK } from './taksit';
 import { urunAra, urunAramaMetni } from './arama';
 
@@ -190,7 +190,7 @@ export class Katalog {
     if (TAKSIT_ACIK && this.site.taksit.pesinFiyatinaTaksit) kucuk.push(`Peşin fiyatına ${this.site.taksit.pesinFiyatinaTaksit} taksit`);
     // Ücretsiz kargo sepette ödenecek (sepette indirimli) fiyata göre: sepet de aynı tutarla hesaplar (denetim AUD-017)
     const odenecek = sepetteFiyat(u.fiyat, gecerliSepetteIndirim({ sepetteIndirim: u.sepetteIndirim, firsatBitis: u.firsat?.bitis }));
-    const serit = odenecek >= this.site.kargo.ucretsizEsik ? 'Kargo Bedava' : undefined;
+    const serit = musteriKargoUcreti(odenecek, this.site.kargo) === 0 ? 'Kargo Bedava' : undefined;
     const stokSeridi = u.stok > 0 && u.stok <= 5 ? `Son ${u.stok} Ürün` : undefined;
     return { damga, damgaTon, damgaStil, serit, stokSeridi, kucuk };
   }

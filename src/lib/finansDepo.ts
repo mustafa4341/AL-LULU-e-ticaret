@@ -1351,3 +1351,20 @@ export function faturaTaslagiGibBaslat(anahtar: string, ozet: string, zorla: boo
     return { tamam: true };
   });
 }
+
+export type FiyatOnayKaydi = Omit<Finans['fiyatOnaylari'][number], 'an'>;
+/**
+ * Bilerek onaylanan zararına / başabaş altı / büyük düşüşlü fiyatların geçmişi (OPT-01): fiyat kilidi gerekçeyle aşılınca
+ * her ürün-kanal için bir kayıt yazılır. Kayıtlar silinmez; en yeni 2.000 kayıt tutulur.
+ */
+export function fiyatOnaylariniKaydet(kayitlar: FiyatOnayKaydi[]) {
+  if (!kayitlar.length) return Promise.resolve();
+  return sirala(async () => {
+    const f = await finansOku();
+    const an = simdi();
+    f.fiyatOnaylari.push(...kayitlar.map((x) => ({ ...x, an, gerekce: x.gerekce.slice(0, 300), ad: x.ad.slice(0, 200), ...(x.kaydeden ? { kaydeden: x.kaydeden.slice(0, 60) } : {}) })));
+    if (f.fiyatOnaylari.length > 2000) f.fiyatOnaylari.splice(0, f.fiyatOnaylari.length - 2000);
+    f.olaylar.push({ tarih: an, islem: `fiyat-onayi:${kayitlar.length}` });
+    await kaydet(f);
+  });
+}

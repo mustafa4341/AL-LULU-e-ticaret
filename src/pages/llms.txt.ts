@@ -3,7 +3,7 @@
  * Panel verisinden her istekte üretilir; fiyat, stok ve politikalar sitedekiyle hep aynıdır. Uydurma bilgi yoktur.
  */
 import type { APIRoute } from 'astro';
-import { formatTL } from '../lib/fiyat';
+import { formatTL, musteriKargoUcreti } from '../lib/fiyat';
 import { Katalog } from '../lib/katalog';
 import { ODEME_BAGLI } from '../lib/altyapi';
 import { YASAL_SAYFALAR } from '../lib/yasal';
@@ -19,7 +19,7 @@ export const GET: APIRoute = async ({ locals, site: astroSite }) => {
   const urunler = k.tumUrunler().map((u) => {
     const b = k.fiyatBilgisi(u);
     const fiyat = b.sepette?.fiyat ?? b.fiyat;
-    const kargoUcretsiz = fiyat >= s.kargo.ucretsizEsik;
+    const kargoUcretsiz = musteriKargoUcreti(fiyat, s.kargo) === 0;
     const gtin = urunGtin(u);
     const mpn = urunMpn(u);
     const ozellik = u.teknik.filter(([a]) => !/barkod|ean|gtin/i.test(a)).slice(0, 8).map(([a, d]) => `${a}: ${d}`).join('; ');

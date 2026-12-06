@@ -24,7 +24,7 @@ export const TOPLU_BILGI_BASLIK = BILGI_KANALLARI.flatMap(([, ad]) => [
 const DURUM_ADI = { yayinda: 'Yayında', taslak: 'Taslak', gizli: 'Gizli' } as const;
 
 /** İndirilecek tablo: başlık + her ürün bir satır. Finans verilirse kampanya sonrası fiyat/komisyon/kâr bilgi sütunları eklenir. */
-export function topluSablon(m: Pick<Magaza, 'urunler'>, a: EnvanterAyarlari, f?: Finans, firmalar: KargoFirmalari = {}): (string | number)[][] {
+export function topluSablon(m: Pick<Magaza, 'urunler'> & Partial<Pick<Magaza, 'site'>>, a: EnvanterAyarlari, f?: Finans, firmalar: KargoFirmalari = {}): (string | number)[][] {
   const urunler = [...m.urunler].sort((x, y) => `${x.marka} ${x.kisaAd}`.localeCompare(`${y.marka} ${y.kisaAd}`, 'tr'));
   return [
     [...TOPLU_BASLIK, ...(f ? TOPLU_BILGI_BASLIK : [])],
@@ -32,7 +32,7 @@ export function topluSablon(m: Pick<Magaza, 'urunler'>, a: EnvanterAyarlari, f?:
       u.id, u.sku, urunGtin(u) ?? '', `${u.marka} ${u.kisaAd}`, DURUM_ADI[u.durum], u.fiyat, u.stok,
       a.kanallar.trendyol.urunler[u.id]?.ozelFiyat ?? '', a.kanallar.hepsiburada.urunler[u.id]?.ozelFiyat ?? '',
       ...(f ? BILGI_KANALLARI.flatMap(([kanal]) => {
-        const o = kanalGirdisi(u, kanal, f, a, firmalar).bagli ? kampanyaOzeti(u, kanal, f, a, undefined, firmalar) : undefined;
+        const o = kanalGirdisi(u, kanal, f, a, firmalar).bagli ? kampanyaOzeti(u, kanal, f, a, undefined, firmalar, m.site?.kargo) : undefined; // web: müşteri kargosu ve ücretsiz kargo sınırı (OPT-01)
         if (!o) return ['', '', '', '', '', ''];
         const s = o.sonuc;
         const ad = [...s.uygulanan.map((x) => x.ad), ...(s.ozelOran && !s.uygulanan.length ? ['Özel komisyon'] : []), ...(o.gorunen ? ['Vitrinde indirimli görünüyor (tanımsız)'] : [])].join(' + ');

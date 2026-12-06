@@ -10,11 +10,12 @@ import { metin } from '../../../../lib/form';
 import { hbHesapParametreleri, hbUrunHesapAyariniKaydet, ondalik, tlKurus, yuzdeBp } from '../../../../lib/hbPanelHesap';
 import { hbGercekOrtalamalar } from '../../../../lib/hepsiburadaFinans';
 import {
-  HB_KATEGORILER, KARGO_FIRMALARI, KARGO_TABLO_TARIHI, ODEME_VADESI_IS_GUNU,
-  hbKategori, hedefFiyat, kargoUstSiniri, kategoriOnerisi, satisHesabi,
+  HB_KATEGORILER, KARGO_TABLO_TARIHI, ODEME_VADESI_IS_GUNU,
+  hbKategori, hedefFiyat, kanalKargoFirmasi, kargoFirmaAdi, kargoUstSiniri, kategoriOnerisi, satisHesabi, zararsizFiyat,
 } from '../../../../lib/hepsiburadaTarife';
+import { kanalGirdisi, kanalKargoGirdisi } from '../../../../lib/kampanya';
 import { kanalHedefFiyati } from '../../../../lib/pazaryeri';
-import { envanterAyarlariOku } from '../../../../lib/pazaryeriDepo';
+import { envanterAyarlariOku, sonKargoFirmalari } from '../../../../lib/pazaryeriDepo';
 import { hbHesaplayiciYolu } from '../../../../lib/panelNavigasyon';
 
 const sorgu = new URLSearchParams(Astro.url.searchParams);
@@ -34,9 +35,11 @@ if (Astro.request.method === 'POST') {
   }
 }
 const q = { get: (k: string) => sorgu.get(k) || null };
-const [finans, magaza, envAyar] = await Promise.all([
-  finansOku(), magazaOku(), envanterAyarlariOku().catch(() => undefined),
+const [finans, magaza, envAyar, sonFirmalar] = await Promise.all([
+  finansOku(), magazaOku(), envanterAyarlariOku().catch(() => undefined), sonKargoFirmalari().catch((): Partial<Record<'trendyol' | 'hepsiburada', string>> => ({})),
 ]);
+// Ortak fiyat motoru (OPT-01): Fiyatlandırma tablosuyla aynı kargo firması (HB'deki son gerçek gönderi) ve paketleme
+const kargoFirmasi = kanalKargoFirmasi('hepsiburada', sonFirmalar, { hbKargoFirmasi: finans.hbAyar.kargoFirmasi, tyKargoFirmasi: finans.onMuhasebe.tyKargoFirmasi });
 const hbKanal = envAyar?.kanallar.hepsiburada;
 const urunler = [...magaza.urunler].sort((a, b) => a.ad.localeCompare(b.ad, 'tr'));
 const ayar = finans.hbAyar;
@@ -68,6 +71,8 @@ const hedefGirdi = q.get('hedef') ?? '';
 let hesap: ReturnType<typeof satisHesabi> | undefined;
 let hedef: number | undefined;
 let basaBas: number | undefined;
+let kayip: [number, number][] = [];
+let paketlemeNet = 0;
 const eksikler: string[] = [];
 try {
   const fiyat = tlKurus(fiyatGirdi);
@@ -76,13 +81,20 @@ try {
   if (fiyat === undefined) eksikler.push('satış fiyatı');
   if (desi === undefined || Number.isNaN(desi)) eksikler.push('desi');
   if (oranBp === undefined || Number.isNaN(oranBp)) eksikler.push('komisyon oranı');
-  if (!ayar.kargoFirmasi) eksikler.push('kargo firması (Ayarlar)');
   if (!eksikler.length && fiyat !== undefined && desi !== undefined && oranBp !== undefined) {
-    const girdi = { oranBp, urunKdv: [0, 1, 10, 20].includes(kdv) ? kdv : 20, desi, kargoFirmasi: ayar.kargoFirmasi, islemBedeli: ayar.islemBedeli, hizmetBedeli: ayar.hizmetBedeli, stopajBp: ayar.stopajBp, maliyet };
+    const urunKdv = [0, 1, 10, 20].includes(kdv) ? kdv : 20;
+    // Seçili ürün: tablo ve kilitle aynı girdi (paketleme dahil), ekrandaki değerlerle; serbest hesapta paketleme yok
+    const temel = secili && envAyar
+      ? kanalGirdisi(secili, 'hepsiburada', finans, envAyar, sonFirmalar, undefined, { maliyet, desi, oranBp, kdv: urunKdv }).girdi
+      : { ...kanalKargoGirdisi('hepsiburada', desi, finans, sonFirmalar), urunKdv, desi, maliyet, paketleme: 0, komisyonKdvDahil: false, islemBedeli: ayar.islemBedeli, hizmetBedeli: ayar.hizmetBedeli, stopajBp: ayar.stopajBp };
+    const girdi = { ...temel, oranBp };
+    paketlemeNet = girdi.paketleme ?? 0;
     hesap = satisHesabi({ ...girdi, fiyat });
     const hedefKurus = tlKurus(hedefGirdi);
     if (hedefKurus !== undefined) hedef = hedefFiyat(girdi, hedefKurus);
-    basaBas = hedefFiyat(girdi, 0);
+    const z = zararsizFiyat(girdi);
+    basaBas = z.guvenliAlt;
+    kayip = z.kayipAraliklari;
   }
 } catch (e) {
   hatalar.push((e as Error).message);
@@ -149,7 +161,7 @@ try {
         </div>
       </div>
       {eksikler.length > 0 && <p class="y-uyari">Hesaplamak için soldaki formdan şu bilgileri girin: <strong>{eksikler.join(', ')}</strong>.</p>}
-      {hesap?.kargoBulunamadi && <p class="y-uyari">Kârı hesaplamak için geçerli bir kargo ücreti gerekiyor. Seçili tarife en fazla {kargoUstSiniri(ayar.kargoFirmasi)} desiyi kapsıyor.</p>}
+      {hesap?.kargoBulunamadi && <p class="y-uyari">Kârı hesaplamak için geçerli bir kargo ücreti gerekiyor. {kargoFirmaAdi(kargoFirmasi)} tarifesi en fazla {kargoUstSiniri(kargoFirmasi)} desiyi kapsıyor.</p>}
       {hesap && !hesap.kargoBulunamadi && <>
         <div class="y-sonuc-vurgu">
           <PIkon ad="para" />
@@ -159,7 +171,7 @@ try {
         </div>
         <div class="y-sonuc-kutular">
           <div class="y-sonuc-kutu"><PIkon ad="yuzde" boyut={18} /><span>Kâr marjı</span><strong>{hesap.marj !== undefined ? '%' + (hesap.marj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : '—'}</strong><small>KDV hariç satışa oranı</small></div>
-          <div class="y-sonuc-kutu"><PIkon ad="hedef" boyut={18} /><span>Zararsız en düşük fiyat</span><strong>{basaBas !== undefined ? finansPara(basaBas) : '—'}</strong><small>Başabaş satış sınırı</small></div>
+          <div class="y-sonuc-kutu"><PIkon ad="hedef" boyut={18} /><span>Zararsız en düşük fiyat</span><strong>{basaBas !== undefined ? finansPara(basaBas) : '—'}</strong><small>{kayip.length ? `Dikkat: ${kayip.map(([a, z]) => `${finansPara(a)}–${finansPara(z - 100)}`).join(', ')} arası zarar` : 'Bu fiyat ve üstü zararsız'}</small></div>
           <div class="y-sonuc-kutu"><PIkon ad="trend" boyut={18} /><span>Hedef kâr için fiyat</span><strong>{hedef !== undefined ? finansPara(hedef) : '—'}</strong><small>{hedef !== undefined ? finansPara(tlKurus(hedefGirdi)!) + ' net kâr için' : 'Soldan hedef kâr girin'}</small></div>
         </div>
         <h3>1. Bankaya yatacak hakediş hesabı</h3>
@@ -172,6 +184,7 @@ try {
         <h3>2. Vergi ve alış maliyeti sonrası net kâr</h3>
         <dl class="y-hesap">
           <div class="alt"><dt>Devlete ödenecek KDV farkı <small>satış KDV'si − kesinti KDV'si (alış KDV'si hariç)</small></dt><dd>{finansPara(hesap.kdvFarki)}</dd></div>
+          <div class="eksi"><dt>Paketleme <small>{secili ? (paketlemeNet ? 'ürünün kayıtlı ambalajı, KDV hariç' : 'ürüne paketleme maliyeti girilmemiş (0 sayıldı)') : 'serbest hesapta yok'}</small></dt><dd>−{finansPara(paketlemeNet)}</dd></div>
           {hesap.netKar !== undefined
             ? <div class="sonuc"><dt>Cebe kalan tahmini net kâr <small>KDV hariç satış − kesintiler − alış maliyeti</small></dt><dd class:list={{ 'y-negatif': hesap.netKar < 0 }}>{isaretli(hesap.netKar)}</dd></div>
             : <div class="alt"><dt>Tahmini net kâr</dt><dd>Alış maliyetini girin</dd></div>}
@@ -186,7 +199,7 @@ try {
       <div class="y-kart__bas"><div><h2><PIkon ad="ayarlar-cubuk" /> Hesaplama Varsayımları</h2><p class="y-kart__alt">Bu hesapta kullanılan temel oranlar.</p></div></div>
       <ul class="y-varsayim">
         <li><PIkon ad="yuzde" /><span>Platform komisyonu<small>{kategori === 'elle' ? 'Elle girilen oran' : hbKategori(kategori)?.ad ?? 'Kategori seçilmedi'}</small></span><strong>{oranBp !== undefined && !Number.isNaN(oranBp) ? yuzde(oranBp) : '—'}</strong></li>
-        <li><PIkon ad="kargo" /><span>Kargo firması<small>HB anlaşmalı desi tablosu</small></span><strong>{KARGO_FIRMALARI.find((k) => k.kod === ayar.kargoFirmasi)?.ad ?? 'Seçilmedi'}</strong></li>
+        <li><PIkon ad="kargo" /><span>Kargo firması<small>{sonFirmalar.hepsiburada ? 'HB’deki son gerçek gönderinin firması' : 'Ayarlardaki firma (HB gönderisi yok)'} · HB desi tablosu</small></span><strong>{kargoFirmaAdi(kargoFirmasi)}</strong></li>
         <li><PIkon ad="fatura" /><span>İşlem / Hizmet bedeli<small>KDV hariç</small></span><strong>{finansPara(ayar.islemBedeli + ayar.hizmetBedeli)}</strong></li>
         <li><PIkon ad="banka" /><span>E-ticaret stopajı<small>KDV hariç satış üzerinden</small></span><strong>{yuzde(ayar.stopajBp)}</strong></li>
         <li><PIkon ad="belge" /><span>Ürün KDV oranı</span><strong>%{kdv}</strong></li>

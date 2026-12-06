@@ -58,6 +58,15 @@ export function sonGunlerinEnDusugu(gecmis: FiyatKaydi[], gun: number, guncelFiy
   return guncelFiyat <= Math.min(...fiyatlar) && Math.max(...fiyatlar) > guncelFiyat;
 }
 
+/**
+ * Web müşteri kargo ücreti — TEK MERKEZİ KURAL (OPT-01, 06.12.2026). Sepet, ödeme (sunucu), ürün sayfası, Merchant akışı ve
+ * fiyat/kâr hesabı yalnız bunu kullanır. Ara toplam (sepette indirim düşülmüş, kargo hariç) sınır ve üstündeyse ücretsiz, altındaysa
+ * ayardaki ücret; boş sepet 0. Birim bağımsızdır (TL ya da kuruş, iki tarafta aynı birim). Sınır mağaza ayarıdır (işletme kararı 1.999 TL).
+ */
+export function musteriKargoUcreti(araToplam: number, kargo: { ucret: number; ucretsizEsik: number }): number {
+  return araToplam <= 0 || araToplam >= kargo.ucretsizEsik ? 0 : kargo.ucret;
+}
+
 export function sepetteFiyat(fiyat: number, yuzde: number): number {
   return yuzde > 0 ? fiyat - Math.round((fiyat * yuzde) / 100) : fiyat;
 }
@@ -155,7 +164,7 @@ export function sepetHesapla(kalemler: readonly SepetKalemi[], ik: IstemciKatalo
   const setIndirimi = satirlar.reduce((t, s) => t + (s.birimAyriAyri ? (s.birimAyriAyri - s.birimFiyat) * s.adet : 0), 0);
   const sepetIndirimi = satirlar.reduce((t, s) => t + s.indirim, 0);
   const araToplam = urunlerToplami - setIndirimi - sepetIndirimi;
-  const kargo = araToplam <= 0 ? 0 : araToplam >= ik.kargo.ucretsizEsik ? 0 : ik.kargo.ucret;
+  const kargo = musteriKargoUcreti(araToplam, ik.kargo);
   return {
     satirlar,
     adet: satirlar.reduce((t, s) => t + s.adet, 0),

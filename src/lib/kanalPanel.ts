@@ -14,6 +14,9 @@ import { YOL } from './panelNavigasyon';
 import { stokAyrilamadi } from './siparisAkisi';
 import { tyWebhookAktif, tyWebhookGuncelle, tyWebhookKur, tyWebhooklar } from './trendyolApi';
 import type { Magaza } from './sema';
+import { fiyatBaglamiOku } from './fiyatBaglami';
+import { kilitKarari, zararKontrolu, zararOnayiOku } from './fiyatMotoru';
+import { fiyatOnaylariniKaydet } from './finansDepo';
 
 export const kanalApiHazir = (k: Kanal) => ['canli', 'test'].includes(pazaryeriApiDurumu(k));
 export const BAGLANTI_ADI = { kapali: 'Bağlı değil', eksik: 'API ayarları eksik', test: 'Test bağlantısı', canli: 'Canlı bağlantı' } as const;
@@ -202,6 +205,17 @@ export async function kanalIslemi(f: FormData, ctx: { ayar: EnvanterAyarlari; ma
       throw new DogrulamaHatasi(['Özel kanal fiyatı 0’dan büyük geçerli bir TL tutarı olmalı (site/kural fiyatını kullanmak için boş bırakın).']);
     }
     if (!urunVar(urunId) || kod.length > 120) throw new DogrulamaHatasi(['Ürün veya pazaryeri ilan kodu geçersiz.']);
+    // Zarar kilidi (OPT-01): bu formdan özel fiyat gelirse (eski form / doğrudan istek) Fiyatlandırma ile aynı kural uygulanır
+    const eskiOzel = ctx.ayar.kanallar[kanal].urunler[urunId]?.ozelFiyat;
+    const urunKaydi = ctx.magaza.urunler.find((x) => x.id === urunId);
+    if (fiyatAlaniGonderildi && ozelFiyat !== undefined && ozelFiyat !== eskiOzel && urunKaydi) {
+      const onay = zararOnayiOku(f);
+      if (onay.hata) throw new DogrulamaHatasi([onay.hata]);
+      const kz = zararKontrolu(await fiyatBaglamiOku(ctx.magaza), urunKaydi, kanal, ozelFiyat, { mevcutTL: ctx.ayar.kanallar[kanal].urunler[urunId]?.kanalFiyat });
+      const karar = kilitKarari(kz.riskli ? [{ ad: `${urunKaydi.marka} ${urunKaydi.kisaAd}`, u: urunKaydi, k: kz }] : [], onay, 'Ürün eşleştirme');
+      if (karar.hata) throw new DogrulamaHatasi([...karar.hata, 'Kanal fiyatını Fiyatlandırma ekranından değiştirin.']);
+      await fiyatOnaylariniKaydet(karar.kayitlar);
+    }
     await envanterAyarlariGuncelle((a) => {
       const k = a.kanallar[kanal];
       if (k.bekleyenStok) throw new DogrulamaHatasi(['Kanalın stok güncellemesi onaylanınca ürün kodunu düzenleyebilirsiniz.']);

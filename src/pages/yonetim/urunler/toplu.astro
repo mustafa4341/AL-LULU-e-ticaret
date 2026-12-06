@@ -9,6 +9,32 @@ import { TopluDegisiklikSema, topluOnizle, type TopluOnizleme } from '../../../l
 import { csvOku, excelOku } from '../../../lib/trendyolDosya';
 import { fiyatUygula } from '../../../lib/urunIslem';
 import { z } from 'astro/zod';
+import ZararOnayAlani from '../../../components/yonetim/ZararOnayAlani.astro';
+import { fiyatBaglamiOku } from '../../../lib/fiyatBaglami';
+import { kilitKarari, zararKontrolu, zararMesaji, zararOnayiOku, type FiyatBaglami, type RiskliFiyat } from '../../../lib/fiyatMotoru';
+import { fiyatOnaylariniKaydet } from '../../../lib/finansDepo';
+import type { TopluDegisiklik } from '../../../lib/topluGuncelleme';
+import type { Urun } from '../../../lib/sema';
+
+/** Excel satırlarının zarar kilidi (OPT-01): web fiyatı ve kanal özel fiyatları ortak motorla denetlenir */
+function topluRiskleri(liste: TopluDegisiklik[], b: FiyatBaglami, urunler: ReadonlyMap<string, Urun>): (RiskliFiyat & { urunId: string; alan: 'fiyat' | 'trendyol' | 'hepsiburada' })[] {
+  const r: (RiskliFiyat & { urunId: string; alan: 'fiyat' | 'trendyol' | 'hepsiburada' })[] = [];
+  for (const d of liste) {
+    const u = urunler.get(d.urunId);
+    if (!u) continue;
+    if (d.fiyat) {
+      const k = zararKontrolu(b, u, 'web', d.fiyat.yeni, { mevcutTL: d.fiyat.eski });
+      if (k.riskli) r.push({ ad: d.ad, u, k, urunId: d.urunId, alan: 'fiyat' });
+    }
+    for (const kanal of ['trendyol', 'hepsiburada'] as const) {
+      const c = d[kanal];
+      if (!c?.yeni) continue;
+      const k = zararKontrolu(b, u, kanal, c.yeni, { mevcutTL: b.ayar.kanallar[kanal].urunler[d.urunId]?.kanalFiyat ?? c.eski ?? undefined });
+      if (k.riskli) r.push({ ad: d.ad, u, k, urunId: d.urunId, alan: kanal });
+    }
+  }
+  return r;
+}
 
 /**
  * Excel / CSV ile toplu fiyat ve stok: indir → değiştir → yükle → önizle → onayla.
@@ -16,6 +42,7 @@ import { z } from 'astro/zod';
  */
 const hatalar: string[] = [];
 let onizleme: TopluOnizleme | undefined;
+let onizlemeRiskleri = new Map<string, string[]>();
 let basari = Astro.url.searchParams.get('ok') ?? undefined;
 const tl = (n: number | null | undefined) => n === null || n === undefined ? 'yok (site/kural fiyatı)' : n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
 
@@ -34,14 +61,33 @@ if (Astro.request.method === 'POST') {
       const [m, a] = await Promise.all([magazaOku(true), envanterAyarlariOku()]);
       try { onizleme = topluOnizle(tablo.map((r) => r.map((x) => String(x ?? ''))), m, a); }
       catch (e) { throw new DogrulamaHatasi([e instanceof Error ? e.message : 'Dosya okunamadı.']); }
+      // Önizlemede zararına satırlar işaretlenir; uygularken onay + gerekçe yoksa bu satırlar atlanır
+      const riskler = topluRiskleri(onizleme.degisiklikler, await fiyatBaglamiOku(m), new Map(m.urunler.map((u) => [u.id, u])));
+      for (const x of riskler) onizlemeRiskleri.set(x.urunId, [...(onizlemeRiskleri.get(x.urunId) ?? []), zararMesaji(x.ad, x.k)]);
     } else if (eylem === 'uygula') {
       let ham: unknown;
       try { ham = JSON.parse(metin(f, 'degisiklikler')); } catch { throw new DogrulamaHatasi(['Önizleme bozuldu; dosyayı yeniden yükleyin.']); }
       const sonuc = z.array(TopluDegisiklikSema).max(5000).safeParse(ham);
       if (!sonuc.success || !sonuc.data.length) throw new DogrulamaHatasi(['Uygulanacak değişiklik yok; dosyayı yeniden yükleyin.']);
-      const liste = sonuc.data;
+      let liste = sonuc.data;
       const atlanan: string[] = [];
       let urunSayisi = 0;
+      // Zarar kilidi (OPT-01): onay + gerekçe yoksa riskli satırın ilgili fiyatı uygulanmaz; varsa önce geçmişe yazılır
+      const onay = zararOnayiOku(f);
+      if (onay.hata) throw new DogrulamaHatasi([onay.hata]);
+      const guncelMagaza = await magazaOku(true);
+      const riskler = topluRiskleri(liste, await fiyatBaglamiOku(guncelMagaza), new Map(guncelMagaza.urunler.map((u) => [u.id, u])));
+      const karar = kilitKarari(riskler, onay, 'Toplu güncelleme (Excel)', Astro.locals.rol);
+      if (karar.hata) {
+        const engel = new Set(riskler.map((x) => `${x.urunId}:${x.alan}`));
+        liste = liste.map((d) => ({
+          ...d,
+          ...(engel.has(`${d.urunId}:fiyat`) ? { fiyat: undefined } : {}),
+          ...(engel.has(`${d.urunId}:trendyol`) ? { trendyol: undefined } : {}),
+          ...(engel.has(`${d.urunId}:hepsiburada`) ? { hepsiburada: undefined } : {}),
+        }));
+        for (const x of riskler) atlanan.push(`${x.ad}: zarar kilidi (${x.k.mesaj}; onay + gerekçe ile uygulanabilir)`);
+      } else await fiyatOnaylariniKaydet(karar.kayitlar);
       // 1) Site fiyatı ve depo stoğu (tek kayıt, stok defterine "Toplu güncelleme" sebebiyle yazılır)
       const magazaDegisimi = liste.filter((d) => d.fiyat || d.stok);
       if (magazaDegisimi.length) {
@@ -131,7 +177,7 @@ const urunBul = new Map(onizleme ? (await magazaOku()).urunler.map((u) => [u.id,
           <tr><th>Ürün</th><th class="y-sayi bolge--web">Eski → yeni</th><th class="y-sayi bolge--stok">Eski → yeni</th><th class="bolge--ty">Kanal özel fiyatı</th></tr>
         </thead>
         <tbody>{onizleme.degisiklikler.map((d) => <tr class:list={{ 'tg-uyari': !!d.uyari }}>
-          <td data-etiket="Ürün"><UrunHucre urun={urunBul.get(d.urunId)} ad={urunBul.has(d.urunId) ? undefined : d.ad}>{d.uyari && <small class="y-yazi-kirmizi">{d.uyari}</small>}</UrunHucre></td>
+          <td data-etiket="Ürün"><UrunHucre urun={urunBul.get(d.urunId)} ad={urunBul.has(d.urunId) ? undefined : d.ad}>{d.uyari && <small class="y-yazi-kirmizi">{d.uyari}</small>}{(onizlemeRiskleri.get(d.urunId) ?? []).map((m) => <small class="y-yazi-kirmizi">⚠ {m}</small>)}</UrunHucre></td>
           <td data-etiket="Satış fiyatı" class="y-sayi y-nowrap bolge--web">{d.fiyat ? <><span class="muted">{tl(d.fiyat.eski)} →</span> <strong class="y-tutar">{tl(d.fiyat.yeni)}</strong></> : <span class="muted">—</span>}</td>
           <td data-etiket="Depo stoğu" class="y-sayi y-nowrap bolge--stok">{d.stok ? <><span class="muted">{d.stok.eski} →</span> <strong>{d.stok.yeni}</strong></> : <span class="muted">—</span>}</td>
           <td data-etiket="Kanal özel fiyatı" class="bolge--ty">{[d.trendyol && `Trendyol: ${tl(d.trendyol.eski)} → ${tl(d.trendyol.yeni)}`, d.hepsiburada && `Hepsiburada: ${tl(d.hepsiburada.eski)} → ${tl(d.hepsiburada.yeni)}`].filter(Boolean).join(' · ') || <span class="muted">—</span>}</td>
@@ -141,6 +187,10 @@ const urunBul = new Map(onizleme ? (await magazaOku()).urunler.map((u) => [u.id,
         <input type="hidden" name="eylem" value="uygula" />
         <input type="hidden" name="degisiklikler" value={JSON.stringify(onizleme.degisiklikler)} />
         <label class="y-secim"><input type="checkbox" required /> Değişiklikleri kontrol ettim{onizleme.degisiklikler.some((d) => d.uyari) ? ' (⚠ işaretli büyük fiyat değişiklikleri dahil)' : ''}.</label>
+        {onizlemeRiskleri.size > 0 && <>
+          <p class="y-uyari">{onizlemeRiskleri.size} üründe zararına / büyük düşüşlü fiyat var. Onay vermezseniz bu fiyatlar uygulanmaz (diğer değişiklikler uygulanır).</p>
+          <ZararOnayAlani acik />
+        </>}
         <button class="btn btn--sepet" type="submit"><PIkon ad="tik" boyut={18} />{onizleme.degisiklikler.length} ürünü güncelle</button>
       </form>
     </> : <p class="y-bos">Uygulanacak değişiklik yok.</p>}

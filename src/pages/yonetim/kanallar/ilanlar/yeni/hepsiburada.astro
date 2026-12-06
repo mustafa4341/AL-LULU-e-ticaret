@@ -1,4 +1,8 @@
 ---
+import ZararOnayAlani from '../../../../../components/yonetim/ZararOnayAlani.astro';
+import { fiyatBaglamiOku } from '../../../../../lib/fiyatBaglami';
+import { kilitKarari, zararKontrolu, zararOnayiOku, type RiskliFiyat } from '../../../../../lib/fiyatMotoru';
+import { fiyatOnaylariniKaydet } from '../../../../../lib/finansDepo';
 /**
  * Hepsiburada'ya ürün yükleme (01.12.2026): site ürün kartından ya da Trendyol'daki onaylı ilandan taslak oluşturulur,
  * HB kategorisi ve zorunlu özellikleri seçilir, katalog API'siyle gönderilir; HB'nin kontrol/onay durumu burada izlenir.
@@ -205,6 +209,20 @@ if (Astro.request.method === 'POST') {
         if (e.length) eksikler.push(`${x.baslik.slice(0, 60)}: ${e.join(' ')}`);
       }
       if (eksikler.length) throw new DogrulamaHatasi(['Gönderilmedi, eksik bilgi var:', ...eksikler]);
+      // Zarar kilidi (OPT-01): site ürününe bağlı taslakların Hepsiburada'ya gidecek fiyatı ortak motorla denetlenir
+      const onay = zararOnayiOku(f);
+      if (onay.hata) throw new DogrulamaHatasi([onay.hata]);
+      const baglam = await fiyatBaglamiOku();
+      const riskliler: RiskliFiyat[] = [];
+      for (const [, x] of gidecek) {
+        const su = x.urunId ? urunler.find((y) => y.id === x.urunId) : undefined;
+        if (!su || !x.fiyat) continue;
+        const kz = zararKontrolu(baglam, su, 'hepsiburada', x.fiyat, { degisiklik: { ...(x.desi ? { desi: x.desi } : {}) } });
+        if (kz.riskli) riskliler.push({ ad: `${su.marka} ${su.kisaAd}`, u: su, k: kz });
+      }
+      const karar = kilitKarari(riskliler, onay, 'Yeni Hepsiburada ilanı', Astro.locals.rol);
+      if (karar.hata) throw new DogrulamaHatasi(karar.hata);
+      await fiyatOnaylariniKaydet(karar.kayitlar);
       const trackingId = await hbUrunleriGonder(gidecek.map(([, x]) => gonderimHali(x)), hbSaticiKimligi());
       const tarih = new Date().toISOString();
       await envanterAyarlariGuncelle((a) => {
@@ -334,6 +352,7 @@ const bekliyor = taslak ? ['gonderildi', 'incelemede', 'eslesen'].includes(tasla
         <label class="y-alan">Satıcı stok kodu<input name="stokKodu" value={taslak.stokKodu} maxlength="100" required /></label>
         <label class="y-alan">Model (varyant grup) kodu<input name="varyantGrup" value={taslak.varyantGrup} maxlength="100" /><small class="muted">Renk seçenekleri aynı kodla HB’de tek sayfada birleşir.</small></label>
         <label class="y-alan">Satış fiyatı (TL)<input name="fiyat" inputmode="decimal" value={taslak.fiyat === undefined ? '' : String(taslak.fiyat).replace('.', ',')} placeholder="ör. 4000" required /></label>
+        <ZararOnayAlani acik={hatalar.some((h) => h.includes('zarar'))} />
         <label class="y-alan">Stok{taslak.urunId ? ' (sitedeki ürünle ortak)' : ''}<input name="stok" inputmode="numeric" value={taslak.urunId ? String(siteStogu(taslak.urunId) ?? '') : taslak.stok ?? ''} readonly={!!taslak.urunId} /></label>
         <label class="y-alan">Desi<input name="desi" inputmode="decimal" value={taslak.desi === undefined ? '' : String(taslak.desi).replace('.', ',')} placeholder="ör. 12" /><small class="muted">Koli en × boy × yükseklik (cm) ÷ 3000.</small></label>
         <label class="y-alan">KDV<select name="kdv">{[20, 10, 1, 0].map((o) => <option value={o} selected={o === taslak.kdv}>%{o}</option>)}</select></label>

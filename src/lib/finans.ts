@@ -529,6 +529,15 @@ export const FinansSema = z.looseObject({
    * bugün paketleme değişse geçmiş satışın kârı değişmez.
    */
   paketlemeGecmisi: z.record(z.string(), z.array(z.object({ an: z.string(), tutar: k.nullable(), kaydeden: z.string().max(60).optional() }))).default({}),
+  /**
+   * Bilerek onaylanan zararına / başabaş altı / büyük düşüşlü fiyat kayıtları (OPT-01): kim, ne zaman, hangi gerekçeyle.
+   * Fiyat kilidi gerekçesiz aşılamaz; kayıt silinmez (en yeni 2.000 kayıt tutulur).
+   */
+  fiyatOnaylari: z.array(z.object({
+    an: z.string(), kanal: z.enum(['web', 'trendyol', 'hepsiburada']), urunId: z.string().max(120), ad: z.string().max(200),
+    fiyat: k, onceki: k.optional(), netKar: z.number().int().optional(), basaBas: k.optional(),
+    tur: z.string().max(40), gerekce: z.string().max(300), kaynak: z.string().max(80), kaydeden: z.string().max(60).optional(),
+  })).default([]),
   /** Sipariş/paket bazında gerçekleşen paketleme düzeltmesi (anahtar: web sipariş no ya da pazaryeri kayıt kimliği). KDV dahil kuruş. */
   siparisPaketleme: z.record(z.string().max(120), z.object({
     tutar: k, not: z.string().max(300).optional(), an: z.string(), kaydeden: z.string().max(60).optional(),
