@@ -35,6 +35,9 @@ try {
 if (!kayit && Astro.response.status !== 503) return Astro.redirect(siparisler + '?hata=' + encodeURIComponent('Pazaryeri siparişi bulunamadı.'));
 
 const hatalar: string[] = [];
+// Listeden gelindiyse dönüş adresi (filtreler + seçili sipariş) korunur; yalnız /yonetim altı kabul edilir (P0-2)
+const listeGeri = Astro.url.searchParams.get('geri') ?? '';
+const buSayfa = Astro.url.pathname + (listeGeri ? '?geri=' + encodeURIComponent(listeGeri) : '');
 if (kayit && Astro.request.method === 'POST') {
   let geriHam = '';
   try {
@@ -48,7 +51,7 @@ if (kayit && Astro.request.method === 'POST') {
       const tl = Number(ham);
       if (!sifirla && (!ham || !Number.isFinite(tl) || tl < 0 || tl > 5000)) throw new DogrulamaHatasi(['Paketleme tutarını 0 ile 5.000 TL arasında girin.']);
       await siparisPaketlemeKaydet(kayit.id, sifirla ? undefined : Math.round(tl * 100), metin(f, 'not'), Astro.locals.rol);
-      return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, Astro.url.pathname, { tur: 'ok', mesaj: sifirla ? 'Paketleme ürün standardına döndü.' : 'Bu siparişin paketleme maliyeti kaydedildi.' }), 303);
+      return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, buSayfa, { tur: 'ok', mesaj: sifirla ? 'Paketleme ürün standardına döndü.' : 'Bu siparişin paketleme maliyeti kaydedildi.' }), 303);
     }
     if (tur.startsWith('ty-')) {
       if (kayit.kanal !== 'trendyol' || !kayit.paketNo) throw new DogrulamaHatasi(['Bu işlem yalnız Trendyol paketlerinde yapılabilir.']);
@@ -84,7 +87,7 @@ if (kayit && Astro.request.method === 'POST') {
         if (e instanceof TypeError) throw new DogrulamaHatasi(['Fatura bağlantısını tam adres olarak girin (https://...).']);
         throw e;
       }
-      return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, Astro.url.pathname, { tur: 'ok', mesaj }, '#trendyol-islem'), 303);
+      return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, buSayfa, { tur: 'ok', mesaj }, '#trendyol-islem'), 303);
     }
     if (tur.startsWith('hb-')) {
       if (kayit.kanal !== 'hepsiburada') throw new DogrulamaHatasi(['Bu işlem yalnız Hepsiburada siparişlerinde yapılabilir.']);
@@ -156,7 +159,7 @@ if (kayit && Astro.request.method === 'POST') {
         if (e instanceof TypeError) throw new DogrulamaHatasi(['Fatura bağlantısını tam adres olarak girin (https://...).']);
         throw e;
       }
-      return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, Astro.url.pathname, { tur: 'ok', mesaj }, '#hepsiburada-islem'), 303);
+      return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, buSayfa, { tur: 'ok', mesaj }, '#hepsiburada-islem'), 303);
     }
     const kalem = metin(f, 'kalem');
     const surum = Number(metin(f, 'surum'));
@@ -189,7 +192,7 @@ if (kayit && Astro.request.method === 'POST') {
     } else {
       throw new DogrulamaHatasi(['Geçersiz sipariş işlemi.']);
     }
-    return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, Astro.url.pathname, { tur: 'ok', mesaj }, '#urunler'), 303);
+    return Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, buSayfa, { tur: 'ok', mesaj }, '#urunler'), 303);
   } catch (e) {
     const liste = e instanceof DogrulamaHatasi ? e.hatalar : ['Sipariş işlemi tamamlanamadı. Sayfayı yenileyip tekrar deneyin.'];
     if (geriHam) {
@@ -238,7 +241,7 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
 <Yonetim baslik={s ? 'Sipariş ' + s.siparisNo : 'Pazaryeri siparişi'} altBaslik={s ? `${KANALLAR[s.kanal]} · ${tarihYaz(s.tarih) ?? 'Tarih belirtilmemiş'}` : undefined} aktif="siparisler" basari={Astro.url.searchParams.get('ok')} hatalar={hatalar}>
   {s && <KanalLogo slot="baslik-onu" kanal={s.kanal} boyut="buyuk" />}
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a href={siparisler + '?durum=tumu' + (s ? '&kanal=' + s.kanal : '')} class="btn btn--cizgi"><PIkon ad="ok-sol" boyut={18} />Sipariş listesi</a>
+    <a href={yonetimGeriAdresi(listeGeri, Astro.url, siparisler + '?durum=tumu' + (s ? '&kanal=' + s.kanal : ''))} class="btn btn--cizgi"><PIkon ad="ok-sol" boyut={18} />Sipariş listesi</a>
     {s && <a href={KANAL_PANELI[s.kanal]} target="_blank" rel="noreferrer noopener" class="btn btn--sepet"><PIkon ad="dis-baglanti" boyut={18} />{KANALLAR[s.kanal]} panelini aç</a>}
   </div>
 

@@ -133,7 +133,7 @@ export function zararMesaji(ad: string, k: ZararKontrolu): string {
   const ek: string[] = [];
   if (k.basaBas) ek.push(`zararsız alt sınır: ${finansPara(k.basaBas)}`);
   const kayip = k.hesap.zararsiz.kayipAraliklari;
-  if (kayip.length) ek.push(`${kayip.map(([a, z]) => `${finansPara(a)}–${finansPara(z - 100)}`).join(', ')} arası zarar (${k.kanal === 'web' ? 'ücretsiz kargo sınırı' : 'kargo baremi'}; altındaki ${finansPara(k.hesap.zararsiz.enDusuk ?? 0)} kârlı)`);
+  if (kayip.length) ek.push(`${kayip.map(([a, z]) => `${finansPara(a)}–${finansPara(z - 100)}`).join(', ')} arası zarar (${k.kanal === 'web' ? 'ücretsiz kargo sınırı' : 'kargo baremi'}); ${finansPara(k.hesap.zararsiz.enDusuk ?? 0)}–${finansPara(kayip[0]![0] - 100)} arası kârlı`);
   return `${ad} (${FIYAT_KANAL_ADI[k.kanal]}): ${k.hedefTL.toLocaleString('tr-TR')} TL — ${k.mesaj}${ek.length ? ` (${ek.join('; ')})` : ''}.`;
 }
 

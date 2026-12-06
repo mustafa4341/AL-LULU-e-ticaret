@@ -31,6 +31,8 @@ type Gorunum = (typeof gorunumler)[number];
 const gorunum: Gorunum = gorunumler.includes(q.get('gorunum') as Gorunum) ? (q.get('gorunum') as Gorunum) : 'tumu';
 const hatalar: string[] = [];
 const basari = q.get('ok');
+/** Kilit/doğrulama hatasında kullanıcının yazdığı değerler kaybolmasın (onay verip tekrar kaydedebilsin; OPT-01/P0-2) */
+let gonderilenForm: FormData | undefined;
 
 const ondalikOku = (v: string) => {
   const s = v.trim().replace(/\s/g, '').replace(',', '.');
@@ -48,8 +50,16 @@ const tlSayiOku = (v: string) => {
 if (Astro.request.method === 'POST') {
   try {
     const f = await Astro.request.formData();
+    gonderilenForm = f;
     const eylem = metin(f, 'eylem');
     const donusGorunum = gorunumler.includes(metin(f, 'gorunum') as Gorunum) ? metin(f, 'gorunum') : gorunum;
+    // Kayıttan sonra arama ve durum süzgeci korunur (P0-2): istemci gizli alanlara yazar
+    const donusSuzgec = new URLSearchParams({ gorunum: donusGorunum });
+    const donusAra = metin(f, 'donusAra').slice(0, 80);
+    const donusDurum = metin(f, 'donusDurum');
+    if (donusAra) donusSuzgec.set('q', donusAra);
+    if (['zarar', 'maliyetsiz', 'fark'].includes(donusDurum)) donusSuzgec.set('durum', donusDurum);
+    const donus = (mesaj: string) => `${yol}?${donusSuzgec}&ok=${encodeURIComponent(mesaj)}`;
 
     if (eylem === 'ty-komisyon-yenile') {
       if (!['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'))) {
@@ -67,7 +77,7 @@ if (Astro.request.method === 'POST') {
         throw new DogrulamaHatasi([`Trendyol ilan listesi eksik geldi: ${r.cekim?.neden ?? 'sayfalar tamamlanmadı'}. ${parcalar.join(', ')}. Son başarılı tam çekim zamanı güncellenmedi; birkaç dakika sonra tekrar deneyin.`]);
       }
       const mesaj = parcalar.join(' · ') + '.';
-      return Astro.redirect(`${yol}?gorunum=${donusGorunum}&ok=${encodeURIComponent(mesaj)}`, 303);
+      return Astro.redirect(donus(mesaj), 303);
     }
 
     if (eylem === 'hb-komisyon-yenile') {
@@ -79,12 +89,12 @@ if (Astro.request.method === 'POST') {
       const mesaj = degisen.length
         ? `${degisen.length} ürünün Hepsiburada komisyon oranı güncellendi.`
         : `Hepsiburada komisyon oranları kontrol edildi (${r.guncellenen.length} ürün); hepsi güncel.`;
-      return Astro.redirect(`${yol}?gorunum=${donusGorunum}&ok=${encodeURIComponent(mesaj)}`, 303);
+      return Astro.redirect(donus(mesaj), 303);
     }
 
     if (eylem.startsWith('fiyat-koru:')) {
       const fiyat = await kanalFiyatiniKoru(eylem.slice('fiyat-koru:'.length));
-      return Astro.redirect(`${yol}?gorunum=${donusGorunum}&ok=${encodeURIComponent(`Trendyol’daki ${fiyat.toLocaleString('tr-TR')} TL bu ürünün Trendyol fiyatı olarak kaydedildi.`)}`, 303);
+      return Astro.redirect(donus(`Trendyol’daki ${fiyat.toLocaleString('tr-TR')} TL bu ürünün Trendyol fiyatı olarak kaydedildi.`), 303);
     }
 
     if (eylem === 'kanal-fiyat-cek') {
@@ -98,7 +108,7 @@ if (Astro.request.method === 'POST') {
         const alinan = r.alinan?.length ? ` ${r.alinan.slice(0, 3).join('; ')}${r.alinan.length > 3 ? ` (+${r.alinan.length - 3} ürün)` : ''}.` : '';
         return `${ad}: ${r.okunan} ilanın güncel fiyatı okundu.${alinan}${red}`;
       });
-      return Astro.redirect(`${yol}?gorunum=${donusGorunum}&ok=${encodeURIComponent(parcalar.join(' ').slice(0, 900))}`, 303);
+      return Astro.redirect(donus(parcalar.join(' ').slice(0, 900)), 303);
     }
 
     if (eylem === 'kaydet' || eylem === 'kaydet-ve-gonder' || eylem.startsWith('tek-gonder:')) {
@@ -408,7 +418,9 @@ if (Astro.request.method === 'POST') {
       }
 
       if (!parcalar.length) parcalar.push('Değişen bir alan yok.');
-      return Astro.redirect(`${yol}?gorunum=${donusGorunum}&ok=${encodeURIComponent(parcalar.join(' ').slice(0, 950))}`, 303);
+      // Tek ürün gönderiminde o satıra dönülür
+      const tekUrun = eylem.startsWith('tek-gonder:') ? '#f-' + encodeURIComponent(eylem.split(':')[2] ?? '') : '';
+      return Astro.redirect(donus(parcalar.join(' ').slice(0, 950)) + tekUrun, 303);
     }
 
     throw new DogrulamaHatasi(['Geçersiz işlem.']);
@@ -472,6 +484,7 @@ function fiyatNotu(kanalAd: string, e: KanalKaydi | undefined, fiyatTL: number |
   };
 }
 
+const geriDoldur = (ad: string, varsayilan: string | number) => hatalar.length && gonderilenForm?.has(ad) ? String(gonderilenForm.get(ad)) : varsayilan;
 const fiyatBaglami: FiyatBaglami = { finans, ayar: envanter, firmalar: sonFirmalar, webKargo: magaza.site.kargo };
 const urunler = [...magaza.urunler]
   .filter((u) => u.durum !== 'gizli')
@@ -632,9 +645,9 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
         {([['tumu', 'Tüm kanallar'], ['web', 'Web'], ['trendyol', 'Trendyol'], ['hepsiburada', 'Hepsiburada']] as const).map(([id, ad]) => <a href={'?gorunum=' + id} aria-current={gorunum === id ? 'true' : undefined}>{ad}</a>)}
       </div>
       <div class="y-suzgec__cipler" role="group" aria-label="Durum" data-fkm-durumlar hidden>
-        {([['', 'Tümü'], ['zarar', 'Zararda'], ['maliyetsiz', 'Maliyeti eksik'], ['fark', 'Kanalla farklı']] as const).map(([id, ad]) => <button type="button" data-fkm-durum={id} aria-pressed={id === '' ? 'true' : 'false'}>{ad}</button>)}
+        {([['', 'Tümü'], ['zarar', 'Zararda'], ['maliyetsiz', 'Maliyeti eksik'], ['fark', 'Kanalla farklı']] as const).map(([id, ad]) => <button type="button" data-fkm-durum={id} aria-pressed={id === (['zarar', 'maliyetsiz', 'fark'].includes(q.get('durum') ?? '') ? q.get('durum') : '') ? 'true' : 'false'}>{ad}</button>)}
       </div>
-      <input class="y-girdi" type="search" placeholder="Ürün veya SKU ara…" aria-label="Ürün ara" data-fkm-ara hidden />
+      <input class="y-girdi" type="search" placeholder="Ürün veya SKU ara…" aria-label="Ürün ara" data-fkm-ara value={q.get('q') ?? ''} hidden />
     </div>
   </div>
 
@@ -653,6 +666,8 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
 
   <form method="post" class="fkm-form" data-fkm-form>
     <input type="hidden" name="gorunum" value={gorunum} />
+    <input type="hidden" name="donusAra" value={q.get('q') ?? ''} data-fkm-donus-ara />
+    <input type="hidden" name="donusDurum" value={q.get('durum') ?? ''} data-fkm-donus-durum />
 
     <section class="y-kart fkm-kart">
       <div class="y-tablo-kap y-tablo-kap--kart">
@@ -734,7 +749,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                           type="text"
                           inputmode="decimal"
                           name={'maliyet_' + u.id}
-                          value={s.maliyet !== undefined ? sayiYazi(s.maliyet / 100) : ''}
+                          value={geriDoldur('maliyet_' + u.id, s.maliyet !== undefined ? sayiYazi(s.maliyet / 100) : '')}
                           placeholder="Girilmedi"
                           data-fkm-maliyet
                           class="y-girdi fkm-kutu"
@@ -746,7 +761,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                           type="text"
                           inputmode="decimal"
                           name={'desi_' + u.id}
-                          value={sayiYazi(s.desi)}
+                          value={geriDoldur('desi_' + u.id, sayiYazi(s.desi))}
                           class="y-girdi fkm-kutu fkm-kutu--desi"
                         />
                       </label>
@@ -763,7 +778,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                           type="text"
                           inputmode="numeric"
                           name={'web_' + u.id}
-                          value={u.fiyat}
+                          value={geriDoldur('web_' + u.id, u.fiyat)}
                           data-fkm-web
                           class="y-girdi fkm-kutu"
                           aria-label={`${u.kisaAd} Web satış fiyatı`}
@@ -777,7 +792,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                           type="text"
                           inputmode="numeric"
                           name={'webOnceki_' + u.id}
-                          value={u.kampanya?.oncekiFiyat ?? ''}
+                          value={geriDoldur('webOnceki_' + u.id, u.kampanya?.oncekiFiyat ?? '')}
                           placeholder="Yok"
                           class="y-girdi fkm-kutu fkm-kutu--kucuk"
                           aria-label={`${u.kisaAd} Web üstü çizili önceki fiyat`}
@@ -827,7 +842,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                               type="text"
                               inputmode="decimal"
                               name={'ty_' + u.id}
-                              value={sayiYazi(ty.fiyatTL)}
+                              value={geriDoldur('ty_' + u.id, sayiYazi(ty.fiyatTL))}
                               placeholder="Trendyol fiyatı"
                               data-fkm-ty
                               class="y-girdi fkm-kutu"
@@ -882,7 +897,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                               type="text"
                               inputmode="decimal"
                               name={'hbOran_' + u.id}
-                              value={hb.oranBp !== undefined ? sayiYazi(hb.oranBp / 100) : ''}
+                              value={geriDoldur('hbOran_' + u.id, hb.oranBp !== undefined ? sayiYazi(hb.oranBp / 100) : '')}
                               data-fkm-hb-oran
                               class="y-girdi fkm-kutu fkm-kutu--oran"
                               aria-label={`${u.kisaAd} Hepsiburada komisyon yüzdesi`}
@@ -906,7 +921,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                               type="text"
                               inputmode="decimal"
                               name={'hb_' + u.id}
-                              value={sayiYazi(hb.fiyatTL)}
+                              value={geriDoldur('hb_' + u.id, sayiYazi(hb.fiyatTL))}
                               placeholder="HB fiyatı"
                               data-fkm-hb
                               class="y-girdi fkm-kutu"
@@ -934,7 +949,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                                 type="text"
                                 inputmode="decimal"
                                 name={'hbOran_' + u.id}
-                                value={hb.oranBp !== undefined ? sayiYazi(hb.oranBp / 100) : ''}
+                                value={geriDoldur('hbOran_' + u.id, hb.oranBp !== undefined ? sayiYazi(hb.oranBp / 100) : '')}
                                 data-fkm-hb-oran
                                 class="y-girdi fkm-kutu fkm-kutu--oran"
                                 aria-label={`${u.kisaAd} Hepsiburada komisyon yüzdesi`}
@@ -984,6 +999,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
             <span class="fkm-not">Web fiyatını değiştirmek pazaryeri fiyatını değiştirmez. </span><span data-fkm-degisen></span>
           </p>
           <ZararOnayAlani acik={hatalar.some((h) => h.includes('zarar'))} />
+          {hatalar.length > 0 && gonderilenForm && <span data-geri-dolduruldu hidden></span>}
         </div>
         <div class="fkm-aksiyonlar">
           <button type="submit" name="eylem" value="kaydet" class="btn btn--cizgi">
@@ -1080,18 +1096,31 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
     };
 
     satir.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', hesapla));
+    // Kilit hatasından sonra geri doldurulan değerlerin kârı hemen görünsün
+    if (document.querySelector('[data-geri-dolduruldu]')) hesapla();
   }
 
   /* Süzgeç: görünüm ve durum yalnız listeyi daraltır; gizli satırlar da kaydedilir (değerleri değişmediği için yazılmaz) */
   const satirlar = [...document.querySelectorAll<HTMLTableRowElement>('[data-fkm-satir]')];
   const araKutu = document.querySelector<HTMLInputElement>('[data-fkm-ara]');
   const durumKap = document.querySelector<HTMLElement>('[data-fkm-durumlar]');
-  let seciliDurum = '';
+  let seciliDurum = durumKap?.querySelector<HTMLElement>('[data-fkm-durum][aria-pressed="true"]')?.dataset.fkmDurum ?? '';
+  const donusAra = document.querySelector<HTMLInputElement>('[data-fkm-donus-ara]');
+  const donusDurum = document.querySelector<HTMLInputElement>('[data-fkm-donus-durum]');
   const suz = () => {
-    const sorgu = (araKutu?.value ?? '').trim().toLocaleLowerCase('tr');
+    const ham = (araKutu?.value ?? '').trim();
+    const sorgu = ham.toLocaleLowerCase('tr');
     for (const x of satirlar) {
       x.hidden = !(x.dataset.aranan ?? '').toLocaleLowerCase('tr').includes(sorgu) || (!!seciliDurum && !(x.dataset.durumlar ?? '').split(' ').includes(seciliDurum));
     }
+    // Süzgeç adres çubuğuna ve forma yazılır: kaydet/gönder sonrası ve sayfa yenilenince aynı görünüm (P0-2)
+    if (donusAra) donusAra.value = ham;
+    if (donusDurum) donusDurum.value = seciliDurum;
+    const u = new URL(location.href);
+    if (ham) u.searchParams.set('q', ham); else u.searchParams.delete('q');
+    if (seciliDurum) u.searchParams.set('durum', seciliDurum); else u.searchParams.delete('durum');
+    u.searchParams.delete('ok');
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash);
   };
   if (araKutu) { araKutu.hidden = false; araKutu.addEventListener('input', suz); araKutu.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); }); }
   if (durumKap) {
@@ -1102,6 +1131,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
       suz();
     });
   }
+  if ((araKutu?.value ?? '') || seciliDurum) suz();
 
   /* Kaydedilmemiş fiyat sayısı */
   const fiyatKutulari = [...document.querySelectorAll<HTMLInputElement>('[data-fkm-web], [data-fkm-ty], [data-fkm-hb]')];

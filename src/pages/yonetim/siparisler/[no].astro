@@ -33,11 +33,14 @@ const s = (await siparisleriOku()).find((x) => x.no === no);
 if (!s) return Astro.redirect('/yonetim/siparisler?hata=' + encodeURIComponent(no + ' numaralı sipariş bulunamadı.'));
 let hatalar: string[] = [];
 let forma: FormData | undefined;
+// Listeden gelindiyse dönüş adresi (filtreler + seçili sipariş) korunur; yalnız /yonetim altı kabul edilir (P0-2)
+const listeGeri = Astro.url.searchParams.get('geri') ?? '';
+const listeAdresi = yonetimGeriAdresi(listeGeri, Astro.url, '/yonetim/siparisler');
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
   forma = f;
   const geriHam = metin(f, 'geri');
-  const varsayilanAdres = '/yonetim/siparisler/' + no;
+  const varsayilanAdres = '/yonetim/siparisler/' + no + (listeGeri ? '?geri=' + encodeURIComponent(listeGeri) : '');
   try {
     if (metin(f, 'eylem') === 'paketleme-duzelt') {
       // Siparişte gerçekten kullanılan ambalaj (ör. ek dış koli): yalnız bu siparişin kârını değiştirir
@@ -177,7 +180,7 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
 <Yonetim baslik={'Sipariş ' + s.no} altBaslik={yTarih.format(new Date(s.tarih)) + ' · Web sitesi'} aktif="siparisler" basari={Astro.url.searchParams.get('ok')} hatalar={[...hatalar, ...(Astro.url.searchParams.get('hata') ? [Astro.url.searchParams.get('hata')!] : [])]}>
   <KanalLogo slot="baslik-onu" kanal="web" boyut="buyuk" />
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a class="btn btn--cizgi" href="/yonetim/siparisler"><PIkon ad="ok-sol" boyut={18} />Siparişlere dön</a>
+    <a class="btn btn--cizgi" href={listeAdresi}><PIkon ad="ok-sol" boyut={18} />Siparişlere dön</a>
     <button class="btn btn--cizgi" type="button" data-kopyala={s.no} title="Sipariş numarasını kopyala"><PIkon ad="kopya" boyut={18} />Numarayı kopyala</button>
     <details class="y-row-menu y-row-menu--sag">
       <summary class="btn btn--cizgi" aria-label="Diğer işlemler">•••</summary>
