@@ -14,14 +14,27 @@ import { envanterAyarlariOku, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { pazaryeriApiDurumu } from './pazaryeriApi';
 import { pazaryeriDurumu } from '../components/yonetim/pazaryeriGorunumu';
 import { faturaAdaylari, type FaturaAdayi } from './faturaMerkezi';
+import { webAyrilanAdetleri } from './depo';
+import { hataliEpostalariOku } from './bildirim';
+import { ONCELIK, ozTanilama, pazaryeriKargoAcil, webKargoAcil, type OncelikGrubu } from './ozTanilama';
+import { sonKargoFirmalari } from './pazaryeriDepo';
+
+const TON_SIRASI = { kirmizi: 0, turuncu: 1, gri: 2 } as const;
+/**
+ * İş Merkezi sırası (P1-1, işletme sahibinin önceliği): kargoya yetişecek → süresi yaklaşan fatura/iade → stok uyuşmazlığı →
+ * reddedilen fiyat/stok/API → finans/hakediş farkı → zararına ürün → eksik maliyet/vergi → diğer. Aynı grupta kırmızı önce.
+ */
+export const isSirasi = (x: { grup?: OncelikGrubu; ton: keyof typeof TON_SIRASI }) => ONCELIK[x.grup ?? 'diger'] * 10 + TON_SIRASI[x.ton];
 
 export async function panelIsleriniOku() {
   let okumaHatasi: string | undefined;
-  const [m, tum, finans, sonYedek, yorumlar, pazar, envanter] = await Promise.all([
+  const [m, tum, finans, sonYedek, yorumlar, pazar, envanter, firmalar, hataliEposta] = await Promise.all([
     magazaOku(), siparisleriOku(), finansOku(), sonYedekTarihi().catch(() => undefined), tumYorumlar().catch(() => []),
     // Okunamayan sipariş listesi "sipariş yok" sayılmaz: görev listesi yarım veriyle "her şey tamam" göstermesin (QA02-003)
     pazaryeriSiparisleriOku().catch((e: unknown) => { okumaHatasi = e instanceof Error ? e.message : 'Pazaryeri siparişleri okunamadı.'; return []; }),
     envanterAyarlariOku().catch((e: unknown) => { okumaHatasi ??= e instanceof Error ? e.message : 'Kanal ayarları okunamadı.'; return bosAyarlar(); }),
+    sonKargoFirmalari().catch(() => ({})),
+    hataliEpostalariOku(50).then((l) => l.length, () => undefined),
   ]);
   const bekleyenYorum = yorumlar.filter((y) => y.durum === 'bekliyor').length;
   const yedekGun = sonYedek ? Math.floor((Date.now() - Date.parse(sonYedek)) / 86_400_000) : undefined;
@@ -29,11 +42,22 @@ export async function panelIsleriniOku() {
   const siparisler = tum.filter((s) => !s.paytr?.test).sort((a, b) => Date.parse(b.tarih) - Date.parse(a.tarih));
   const hazirlanacak = siparisler.filter((s) => s.durum === 'odendi' && !stokAyrilamadi(s));
   const kargolanacak = siparisler.filter((s) => s.durum === 'hazirlaniyor');
+  // Kargo SLA (P1-1): bugün kesimden önce ödenmiş web siparişi kesime 2 saatten az kala "Önce bunlar"a çıkar (normal satırdan düşer)
+  const simdiAn = Date.now();
+  const webAcil = [...hazirlanacak, ...kargolanacak].filter((s) => webKargoAcil(s, m.site.kargo.kesimSaati, simdiAn));
+  const webAcilNo = new Set(webAcil.map((s) => s.no));
   const belgesiz = siparisler.filter((s) => onayliSatis(s) && !finans.belgeler.some((b) => b.siparisNo === s.no && belgeGecerli(b)));
   const faturaListesi = faturaAdaylari(finans, siparisler, pazar, envanter);
   const faturasiz = faturaListesi.filter((x) => !x.fatura);
   const faturaTaslagi = (...d: FaturaAdayi['taslak']['durum'][]) => faturasiz.filter((x) => d.includes(x.taslak.durum));
   const sureYaklasan = faturasiz.filter((x) => x.taslak.kontroller.some((k) => k.kod === 'sure'));
+  // Tekilleştirme (P1-1): süresi dolan fatura ayrı satırda ikinci kez sayılmaz; ilgili taslak grubunun rengi yükselir.
+  // Yalnız hiçbir taslak grubuna girmeyenler (taslağı henüz yok) ayrı satırda kalır.
+  const sureKiyas = (l: FaturaAdayi[]) => l.filter((x) => sureYaklasan.includes(x));
+  const sureNotu = (l: FaturaAdayi[]) => sureKiyas(l).length ? ` ${sureKiyas(l).length} tanesinin yasal süresi dolmak üzere.` : '';
+  const sureTonu = (l: FaturaAdayi[], normal: 'turuncu' | 'kirmizi') => sureKiyas(l).length ? 'kirmizi' as const : normal;
+  const taslakGruplari = new Set<FaturaAdayi['taslak']['durum']>(['eksik', 'inceleme', 'degisti', 'onayli', 'gib']);
+  const sureliKalan = sureYaklasan.filter((x) => !taslakGruplari.has(x.taslak.durum));
   const faturaIletilmedi = faturaListesi.filter((x) => x.fatura && ['bekliyor', 'hata'].includes(x.fatura.iletim.durum));
   const odemeKontrol = siparisler.filter((s) => s.durum === 'odeme-bekliyor' && !s.paytr);
   const stokUyusmazligi = siparisler.filter((s) => stokAyrilamadi(s) && s.durum !== 'iptal' && !iadeEdildi(s));
@@ -60,9 +84,14 @@ export async function panelIsleriniOku() {
     'vade-gecti': 'Cariyi Aç', vade: 'Cariyi Aç', pos: 'Oranı Gir', gun: 'Günü Kapat', ekstre: 'Hakedişi Aç',
     paketleme: 'Paketleme Gir', desi: 'Desi Gir', komisyon: 'Oranları Aç', 'kargo-faturasi': 'Hakedişi Aç', 'kargo-kdv': 'Hakedişi Aç',
   };
+  // Finans görevlerinin öncelik grubu: zarar → "zararına ürün", maliyet/komisyon/desi/paketleme → "eksik bilgi", diğerleri finans
+  const GOREV_GRUBU: Record<string, OncelikGrubu> = {
+    zarar: 'zarar', hedef: 'zarar', maliyet: 'eksik', 'maliyet-gecmisi': 'eksik', 'eksik-satis': 'eksik', paketleme: 'eksik', desi: 'eksik', komisyon: 'eksik', pos: 'eksik',
+    'kart-iade': 'sureli', gun: 'diger',
+  };
   const gorevIsi = (g: Gorev) => ({
     ad: g.metin, aciklama: 'Finans', eylem: GOREV_EYLEMI[g.kod.split(':')[0]!],
-    sayi: g.sayi ?? '!', url: g.href, ton: g.seviye === 'bilgi' ? 'gri' as const : g.seviye,
+    sayi: g.sayi ?? '!', url: g.href, ton: g.seviye === 'bilgi' ? 'gri' as const : g.seviye, grup: GOREV_GRUBU[g.kod.split(':')[0]!] ?? 'finans',
   });
   const negatifVeyaYanlisStok = m.urunler.filter((u) => u.stok < 0 || pazaryerindeYanlisStokKanallari(u, envanter).length > 0);
   const tukenen = m.urunler.filter((u) => u.durum === 'yayinda' && u.stok === 0 && !envanter.bilerekStoktaYok[u.id]);
@@ -73,6 +102,9 @@ export async function panelIsleriniOku() {
   const canliPazar = pazar.filter((s) => !s.stokDisi && !testKaydiMi(s) && pazaryeriApiDurumu(s.kanal) !== 'test');
   const pazarDurum = canliPazar.map((s) => ({ s, d: pazaryeriDurumu(s, simdi, urunIdleri) }));
   const pazarHazirlanacak = (k: Kanal) => pazarDurum.filter(({ s, d }) => s.kanal === k && (d.hazirlanacak || d.hazirlaniyor)).length;
+  // Kargo SLA: son kargolama anına 4 saatten az kalan ya da geçen paketler ayrı (kırmızı) satırda; normal satırdan düşülür
+  const pazarAcil = (k: Kanal) => pazarDurum.filter(({ s, d }) => s.kanal === k && (d.hazirlanacak || d.hazirlaniyor) && pazaryeriKargoAcil(d.sonKargo, simdi));
+  const saatYaz = (t: number) => new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(t);
   const pazarKontrol = pazarDurum.filter(({ d }) => d.uyari.some((u) => u.renk === 'kirmizi')).length;
   const kanalHatasi = KANAL_LISTESI.filter((k) => envanter.kanallar[k].sonApiHata || envanter.kanallar[k].sonStokHata);
   const kanalGecikti = KANAL_LISTESI.filter((k) => {
@@ -90,61 +122,74 @@ export async function panelIsleriniOku() {
     const ozet = l.slice(0, 3).map((x) => `${x.siparisNo} · ${x.urun}${x.sebep ? ' — ' + x.sebep : ''}`).join(' | ');
     return ozet ? `${ozet}${l.length > 3 ? ` (+${l.length - 3})` : ''}. ${ne}` : ne;
   };
-  type Is = { ad: string; sayi: number | string; url: string; ton: 'turuncu' | 'kirmizi' | 'gri'; aciklama?: string; eylem?: string; kanal?: 'web' | 'trendyol' | 'hepsiburada' };
+  type Is = { ad: string; sayi: number | string; url: string; ton: 'turuncu' | 'kirmizi' | 'gri'; aciklama?: string; eylem?: string; kanal?: 'web' | 'trendyol' | 'hepsiburada'; grup?: OncelikGrubu };
+  const hbYuklenecek = faturaIletilmedi.filter((x) => x.kanal === 'hepsiburada' && x.fatura?.iletim.durum === 'bekliyor').length;
   const isler: Is[] = ([
-    { ad: 'Pazaryeri siparişleri okunamadı — liste eksik', aciklama: okumaHatasi, eylem: 'Servis Kontrolü Aç', sayi: okumaHatasi ? '!' : 0, url: '/yonetim/servis-kontrol', ton: 'kirmizi' },
-    { ad: 'Ödeme alındı, stok ayrılamadı', aciklama: 'Siparişi açıp stoğu ayırın veya geri ödemeyi doğrulayıp iptal edin.', eylem: 'Stoğu Ayır', kanal: 'web', sayi: stokUyusmazligi.length, url: stokUyusmazligi.length === 1 ? '/yonetim/siparisler?durum=kontrol&sec=' + encodeURIComponent('web:' + stokUyusmazligi[0]!.no) : '/yonetim/siparisler?durum=kontrol&kanal=web', ton: 'kirmizi' },
-    { ad: 'Negatif stok veya pazaryerinde yanlış stok adedi', aciklama: 'Depoda 0/eksi olan ürün pazaryerinde hâlâ stoklu görünüyor; aşırı satışı önlemek için hemen eşitleyin.', eylem: 'Hemen Eşitle', sayi: negatifVeyaYanlisStok.length, url: '/yonetim/fiyatlar', ton: 'kirmizi' },
-    { ad: 'İptal edildi ama kargo takip numarası var', aciklama: 'Gönderiyi kargo firmasından durdurup siparişi kontrol edin.', eylem: 'Siparişi Kontrol Et', kanal: 'web', sayi: iptalKargo.length, url: iptalKargo.length === 1 ? '/yonetim/siparisler?durum=iptal&sec=' + encodeURIComponent('web:' + iptalKargo[0]!.no) : '/yonetim/siparisler?durum=iptal', ton: 'kirmizi' },
-    { ad: 'Hazırlanacak web siparişleri', aciklama: 'Sipariş çalışma panelinden tek tıkla hazırlamaya alın.', eylem: 'Siparişleri Hazırla', kanal: 'web', sayi: hazirlanacak.length, url: '/yonetim/siparisler?durum=hazirlanacak&kanal=web', ton: 'turuncu' },
-    { ad: 'Kargoya verilecek web siparişleri', aciklama: 'Paketi teslim edin ve kargo takip numarasını kaydedin.', eylem: 'Kargoya Ver', kanal: 'web', sayi: kargolanacak.length, url: '/yonetim/siparisler?durum=hazirlaniyor&kanal=web', ton: 'turuncu' },
-    // Fatura taslakları: her iş Faturalar ekranının filtreli görünümüne gider (form burada tekrarlanmaz)
-    { ad: 'Eksik bilgili fatura taslakları', aciklama: 'Fatura adresi, vergi bilgisi ya da tutarı eksik/hatalı; onaydan önce tamamlayın.', eylem: 'Eksiği Tamamla', sayi: faturaTaslagi('eksik').length, url: '/yonetim/finans/faturalar?durum=eksik', ton: 'kirmizi' },
-    { ad: 'İncelenecek fatura taslakları', aciklama: 'Taslak siparişten hazırlandı; kontrol edip onaylayın.', eylem: 'İncele ve Onayla', sayi: faturaTaslagi('inceleme', 'degisti').length, url: '/yonetim/finans/faturalar?durum=inceleme', ton: 'turuncu' },
-    { ad: 'Onaylı, GİB’e aktarılacak / imzalanacak faturalar', aciklama: 'GİB’e aktarın, portalda imzalayın, numarasını Faturalar ekranına kaydedin.', eylem: 'GİB’e Aktar', sayi: faturaTaslagi('onayli', 'gib').length, url: '/yonetim/finans/faturalar?durum=onayli', ton: 'turuncu' },
-    { ad: 'Fatura kesildikten sonra iade/iptal: belge gerekli', aciklama: 'Kesilmiş fatura silinmez; iade için düzenlenen/alınan resmî belgeyi Faturalar ekranında kaydedin.', eylem: 'Belgeyi Kaydet', sayi: faturaListesi.filter((x) => x.taslak.durum === 'iade-gerekli').length, url: '/yonetim/finans/faturalar?durum=iade', ton: 'kirmizi' },
-    { ad: 'Fatura süresi dolmak üzere', aciklama: 'Sipariş 4+ gün önce verildi; fatura teslimden itibaren en geç 7 gün içinde düzenlenmeli.', eylem: 'Faturaları Aç', sayi: sureYaklasan.length, url: '/yonetim/finans/faturalar?durum=kesilecek', ton: sureYaklasan.some((x) => Date.now() - Date.parse(x.tarih) >= 7 * 86_400_000) ? 'kirmizi' : 'turuncu' },
-    { ad: 'Hepsiburada’ya yüklenecek faturalar', sayi: faturaIletilmedi.filter((x) => x.kanal === 'hepsiburada' && x.fatura?.iletim.durum === 'bekliyor').length, url: '/yonetim/finans/faturalar?durum=iletilecek&kanal=hepsiburada', ton: 'turuncu', aciklama: 'PDF’i satıcı paneline yükleyip sipariş panelinde “3/3 Tamamla” işaretleyin.', eylem: 'Faturaları Yükle', kanal: 'hepsiburada' },
-    { ad: 'Faturası müşteriye / kanala iletilmedi', aciklama: 'Kaydedilen ancak iletimi tamamlanmayan veya hata veren faturalar.', eylem: 'İletimi Tamamla', sayi: faturaIletilmedi.length, url: '/yonetim/finans/faturalar?durum=iletilecek', ton: faturaIletilmedi.some((x) => x.fatura?.iletim.durum === 'hata') ? 'kirmizi' : 'turuncu' },
-    { ad: 'İç sipariş belgesi hazırlanmamış web siparişleri', aciklama: 'İsteğe bağlı koli içi fiş veya sipariş özeti oluşturun.', eylem: 'Siparişleri Gör', kanal: 'web', sayi: belgesiz.length, url: '/yonetim/siparisler?durum=islem&kanal=web', ton: 'gri' },
-    { ad: 'Hata veren belgeler (yeniden dene)', aciklama: 'Belge oluşturma hatasını kontrol edin.', eylem: 'Belgeleri Aç', sayi: belgeHatasi.length, url: koliBelgeleriYolu, ton: 'kirmizi' },
-    { ad: 'Ödemesi kontrol edilecek (havale/EFT)', aciklama: 'Banka hesabını kontrol edip ödemeyi onaylayın.', eylem: 'Ödemeyi Onayla', kanal: 'web', sayi: odemeKontrol.length, url: '/yonetim/siparisler?durum=odeme-bekleyen&kanal=web', ton: 'turuncu' },
+    { ad: 'Pazaryeri siparişleri okunamadı — liste eksik', aciklama: okumaHatasi, eylem: 'Servis Kontrolü Aç', sayi: okumaHatasi ? '!' : 0, url: '/yonetim/servis-kontrol', ton: 'kirmizi', grup: 'kargo' },
+    // Kargo SLA: bugün kargoya yetişmeli (web aynı gün sözü, pazaryeri son kargolama anı)
+    { ad: `Bugün kargoya yetişmeli: web (kesim ${m.site.kargo.kesimSaati}:00)`, aciklama: `${webAcil.slice(0, 3).map((s) => s.no).join(', ')}${webAcil.length > 3 ? ` (+${webAcil.length - 3})` : ''}. Bugün kesimden önce ödendi; “aynı gün kargo” sözü için paketleyip teslim edin.`, eylem: 'Hemen Hazırla', kanal: 'web', sayi: webAcil.length, url: webAcil.length === 1 ? '/yonetim/siparisler?durum=islem&kanal=web&sec=' + encodeURIComponent('web:' + webAcil[0]!.no) : '/yonetim/siparisler?durum=islem&kanal=web', ton: 'kirmizi', grup: 'kargo' },
+    ...KANAL_LISTESI.map((k) => {
+      const l = pazarAcil(k);
+      const gecen = l.filter(({ d }) => d.sonKargo <= simdi).length;
+      return { ad: `${KANALLAR[k]}: kargoya son ${gecen ? 'süresi geçti' : '4 saatten az kaldı'}`, aciklama: `${l.slice(0, 3).map(({ s, d }) => `${s.siparisNo} (son ${saatYaz(d.sonKargo)})`).join(', ')}${l.length > 3 ? ` (+${l.length - 3})` : ''}. Geç kargolama ${KANALLAR[k]} cezası ve mağaza puanı kaybı doğurur.`, eylem: 'Hemen Kargola', kanal: k, sayi: l.length, url: `/yonetim/siparisler?kanal=${k}&durum=islem`, ton: 'kirmizi' as const, grup: 'kargo' as const };
+    }),
+    { ad: 'Ödeme alındı, stok ayrılamadı', aciklama: 'Siparişi açıp stoğu ayırın veya geri ödemeyi doğrulayıp iptal edin.', eylem: 'Stoğu Ayır', kanal: 'web', sayi: stokUyusmazligi.length, url: stokUyusmazligi.length === 1 ? '/yonetim/siparisler?durum=kontrol&sec=' + encodeURIComponent('web:' + stokUyusmazligi[0]!.no) : '/yonetim/siparisler?durum=kontrol&kanal=web', ton: 'kirmizi', grup: 'stok' },
+    { ad: 'Negatif stok veya pazaryerinde yanlış stok adedi', aciklama: 'Depoda 0/eksi olan ürün pazaryerinde hâlâ stoklu görünüyor; aşırı satışı önlemek için hemen eşitleyin.', eylem: 'Hemen Eşitle', sayi: negatifVeyaYanlisStok.length, url: '/yonetim/fiyatlar', ton: 'kirmizi', grup: 'stok' },
+    { ad: 'İptal edildi ama kargo takip numarası var', aciklama: 'Gönderiyi kargo firmasından durdurup siparişi kontrol edin.', eylem: 'Siparişi Kontrol Et', kanal: 'web', sayi: iptalKargo.length, url: iptalKargo.length === 1 ? '/yonetim/siparisler?durum=iptal&sec=' + encodeURIComponent('web:' + iptalKargo[0]!.no) : '/yonetim/siparisler?durum=iptal', ton: 'kirmizi', grup: 'kargo' },
+    { ad: 'Hazırlanacak web siparişleri', aciklama: 'Sipariş çalışma panelinden tek tıkla hazırlamaya alın.', eylem: 'Siparişleri Hazırla', kanal: 'web', sayi: hazirlanacak.filter((s) => !webAcilNo.has(s.no)).length, url: '/yonetim/siparisler?durum=hazirlanacak&kanal=web', ton: 'turuncu', grup: 'kargo' },
+    { ad: 'Kargoya verilecek web siparişleri', aciklama: 'Paketi teslim edin ve kargo takip numarasını kaydedin.', eylem: 'Kargoya Ver', kanal: 'web', sayi: kargolanacak.filter((s) => !webAcilNo.has(s.no)).length, url: '/yonetim/siparisler?durum=hazirlaniyor&kanal=web', ton: 'turuncu', grup: 'kargo' },
+    // Fatura taslakları: her iş Faturalar ekranının filtreli görünümüne gider (form burada tekrarlanmaz). Süresi dolanlar ayrı satır değil, grubun rengini yükseltir.
+    { ad: 'Eksik bilgili fatura taslakları', aciklama: 'Fatura adresi, vergi bilgisi ya da tutarı eksik/hatalı; onaydan önce tamamlayın.' + sureNotu(faturaTaslagi('eksik')), eylem: 'Eksiği Tamamla', sayi: faturaTaslagi('eksik').length, url: '/yonetim/finans/faturalar?durum=eksik', ton: 'kirmizi', grup: 'sureli' },
+    { ad: 'İncelenecek fatura taslakları', aciklama: 'Taslak siparişten hazırlandı; kontrol edip onaylayın.' + sureNotu(faturaTaslagi('inceleme', 'degisti')), eylem: 'İncele ve Onayla', sayi: faturaTaslagi('inceleme', 'degisti').length, url: '/yonetim/finans/faturalar?durum=inceleme', ton: sureTonu(faturaTaslagi('inceleme', 'degisti'), 'turuncu'), grup: 'sureli' },
+    { ad: 'Onaylı, GİB’e aktarılacak / imzalanacak faturalar', aciklama: 'GİB’e aktarın, portalda imzalayın, numarasını Faturalar ekranına kaydedin.' + sureNotu(faturaTaslagi('onayli', 'gib')), eylem: 'GİB’e Aktar', sayi: faturaTaslagi('onayli', 'gib').length, url: '/yonetim/finans/faturalar?durum=onayli', ton: sureTonu(faturaTaslagi('onayli', 'gib'), 'turuncu'), grup: 'sureli' },
+    { ad: 'Fatura kesildikten sonra iade/iptal: belge gerekli', aciklama: 'Kesilmiş fatura silinmez; iade için düzenlenen/alınan resmî belgeyi Faturalar ekranında kaydedin.', eylem: 'Belgeyi Kaydet', sayi: faturaListesi.filter((x) => x.taslak.durum === 'iade-gerekli').length, url: '/yonetim/finans/faturalar?durum=iade', ton: 'kirmizi', grup: 'sureli' },
+    { ad: 'Fatura süresi dolmak üzere (taslağı henüz yok)', aciklama: 'Sipariş 4+ gün önce verildi; fatura teslimden itibaren en geç 7 gün içinde düzenlenmeli.', eylem: 'Faturaları Aç', sayi: sureliKalan.length, url: '/yonetim/finans/faturalar?durum=kesilecek', ton: sureliKalan.some((x) => Date.now() - Date.parse(x.tarih) >= 7 * 86_400_000) ? 'kirmizi' : 'turuncu', grup: 'sureli' },
+    // Tekilleştirme: HB'ye yüklenecekler "iletilmedi" kümesinin alt kümesi; tek satırda, kanal kırılımı açıklamada
+    { ad: 'Faturası müşteriye / kanala iletilmedi', aciklama: `Kaydedilen ancak iletimi tamamlanmayan veya hata veren faturalar.${hbYuklenecek ? ` ${hbYuklenecek} tanesi Hepsiburada’ya yüklenecek: PDF’i satıcı paneline yükleyip sipariş panelinde “3/3 Tamamla” işaretleyin.` : ''}`, eylem: hbYuklenecek === faturaIletilmedi.length && hbYuklenecek ? 'Faturaları Yükle' : 'İletimi Tamamla', kanal: hbYuklenecek === faturaIletilmedi.length && hbYuklenecek ? 'hepsiburada' : undefined, sayi: faturaIletilmedi.length, url: hbYuklenecek === faturaIletilmedi.length && hbYuklenecek ? '/yonetim/finans/faturalar?durum=iletilecek&kanal=hepsiburada' : '/yonetim/finans/faturalar?durum=iletilecek', ton: faturaIletilmedi.some((x) => x.fatura?.iletim.durum === 'hata') ? 'kirmizi' : 'turuncu', grup: 'sureli' },
+    { ad: 'İç sipariş belgesi hazırlanmamış web siparişleri', aciklama: 'İsteğe bağlı koli içi fiş veya sipariş özeti oluşturun.', eylem: 'Siparişleri Gör', kanal: 'web', sayi: belgesiz.length, url: '/yonetim/siparisler?durum=islem&kanal=web', ton: 'gri', grup: 'diger' },
+    { ad: 'Hata veren belgeler (yeniden dene)', aciklama: 'Belge oluşturma hatasını kontrol edin.', eylem: 'Belgeleri Aç', sayi: belgeHatasi.length, url: koliBelgeleriYolu, ton: 'kirmizi', grup: 'red' },
+    { ad: 'Ödemesi kontrol edilecek (havale/EFT)', aciklama: 'Banka hesabını kontrol edip ödemeyi onaylayın.', eylem: 'Ödemeyi Onayla', kanal: 'web', sayi: odemeKontrol.length, url: '/yonetim/siparisler?durum=odeme-bekleyen&kanal=web', ton: 'turuncu', grup: 'sureli' },
     {
-      ad: 'Bankaya geçmesi beklenen hakediş', eylem: 'Hakedişleri Aç', url: '/yonetim/finans/hakedis', ton: 'gri',
+      ad: 'Bankaya geçmesi beklenen hakediş', eylem: 'Hakedişleri Aç', url: '/yonetim/finans/hakedis', ton: 'gri', grup: 'finans',
       aciklama: hakedis.kanallar.filter((k) => k.tutar !== 0).map((k) => `${HAKEDIS_ADLARI[k.kanal]} ${finansPara(k.tutar)}`).join(' · '),
       sayi: hakedis.toplam > 0 ? finansPara(hakedis.toplam) : 0,
     },
     ...finansGorevleri.map(gorevIsi),
-    ...kanalHatasi.map((k) => ({ ad: `${KANALLAR[k]} bağlantısında / stok eşitlemesinde sorun var`, aciklama: envanter.kanallar[k].sonApiHata || envanter.kanallar[k].sonStokHata, eylem: 'Tanıla ve Onar', kanal: k, sayi: '!', url: '/yonetim/servis-kontrol#' + k, ton: 'kirmizi' as const })),
-    { ad: 'Trendyol’da çift ilan (aynı ürün iki ilanla satışta)', aciklama: 'Depodaki tek adet iki ilandan satılabilir. Kalacak ilanı seçin; fazlasının stoğu 0 yapılır.', eylem: 'Çift İlanları Çöz', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.ciftIlanlar?.length ?? 0, url: '/yonetim/kanallar/ilanlar/trendyol#cift', ton: 'kirmizi' },
-    { ad: 'Hepsiburada’da çift ilan (aynı ürün iki ilanla satışta)', aciklama: 'Depodaki tek adet iki ilandan satılabilir. Kalacak ilanı seçin; fazlasının stoğu 0 yapılır.', eylem: 'Çift İlanları Çöz', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.ciftIlanlar?.length ?? 0, url: '/yonetim/kanallar/ilanlar/hepsiburada#cift', ton: 'kirmizi' },
-    { ad: 'Kontrol gereken pazaryeri siparişleri', aciklama: 'Siparişteki uyarıyı açarak stok, eşleşme veya kargo durumunu inceleyin.', eylem: 'Ürünleri Eşleştir / Kontrol Et', sayi: pazarKontrol, url: '/yonetim/siparisler?durum=kontrol', ton: 'kirmizi' },
-    ...KANAL_LISTESI.map((k) => ({ ad: `${KANALLAR[k]} siparişi hazırlanacak (kargo ${KANALLAR[k]} panelinden)`, aciklama: `${KANALLAR[k]} paketlerini hazırlayıp kargoya teslim edin.`, eylem: 'Siparişleri Aç', kanal: k, sayi: pazarHazirlanacak(k), url: `/yonetim/siparisler?kanal=${k}&durum=islem`, ton: 'turuncu' as const })),
+    ...kanalHatasi.map((k) => ({ ad: `${KANALLAR[k]} bağlantısında / stok eşitlemesinde sorun var`, aciklama: envanter.kanallar[k].sonApiHata || envanter.kanallar[k].sonStokHata, eylem: 'Tanıla ve Onar', kanal: k, sayi: '!', url: '/yonetim/servis-kontrol#' + k, ton: 'kirmizi' as const, grup: 'red' as const })),
+    { ad: 'Trendyol’da çift ilan (aynı ürün iki ilanla satışta)', aciklama: 'Depodaki tek adet iki ilandan satılabilir. Kalacak ilanı seçin; fazlasının stoğu 0 yapılır.', eylem: 'Çift İlanları Çöz', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.ciftIlanlar?.length ?? 0, url: '/yonetim/kanallar/ilanlar/trendyol#cift', ton: 'kirmizi', grup: 'stok' },
+    { ad: 'Hepsiburada’da çift ilan (aynı ürün iki ilanla satışta)', aciklama: 'Depodaki tek adet iki ilandan satılabilir. Kalacak ilanı seçin; fazlasının stoğu 0 yapılır.', eylem: 'Çift İlanları Çöz', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.ciftIlanlar?.length ?? 0, url: '/yonetim/kanallar/ilanlar/hepsiburada#cift', ton: 'kirmizi', grup: 'stok' },
+    { ad: 'Kontrol gereken pazaryeri siparişleri', aciklama: 'Siparişteki uyarıyı açarak stok, eşleşme veya kargo durumunu inceleyin.', eylem: 'Ürünleri Eşleştir / Kontrol Et', sayi: pazarKontrol, url: '/yonetim/siparisler?durum=kontrol', ton: 'kirmizi', grup: 'stok' },
+    ...KANAL_LISTESI.map((k) => ({ ad: `${KANALLAR[k]} siparişi hazırlanacak (kargo ${KANALLAR[k]} panelinden)`, aciklama: `${KANALLAR[k]} paketlerini hazırlayıp kargoya teslim edin.`, eylem: 'Siparişleri Aç', kanal: k, sayi: pazarHazirlanacak(k) - pazarAcil(k).length, url: `/yonetim/siparisler?kanal=${k}&durum=islem`, ton: 'turuncu' as const, grup: 'kargo' as const })),
     ...kanalGecikti.map((k) => ({
       ad: envanter.kanallar[k].sonOtomatikApi ? `${KANALLAR[k]} otomatik eşitlemesi gecikiyor` : `${KANALLAR[k]} için ilk otomatik çekim bekleniyor`,
       aciklama: 'Senkronizasyon ekranından son çekimi kontrol edip yeniden çalıştırın.', eylem: 'Kanalı Aç', kanal: k,
-      sayi: '!', url: '/yonetim/kanallar/senkron', ton: 'turuncu' as const,
+      sayi: '!', url: '/yonetim/kanallar/senkron', ton: 'turuncu' as const, grup: 'red' as const,
     })),
     // İadeler (03.12.2026): müşteri iade başlattığı anda da "Önce bunlar"da görünür; hangi sipariş, ürün ve sebep yazılır.
-    { ad: 'Trendyol iadesi depoya ulaştı, onayınız bekleniyor', aciklama: iadeAciklama('trendyol', true, 'Ürünü kontrol edip iadeyi onaylayın; sonra siparişte “satılabilir / satılamaz” seçin.'), eylem: 'İadeleri Aç', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.iade?.bekleyen ?? 0, url: '/yonetim/siparisler/iadeler?kanal=trendyol', ton: 'kirmizi' },
-    { ad: 'Trendyol’da iade başlatıldı (ürün size geri geliyor)', aciklama: iadeAciklama('trendyol', false, 'Ürün depoya ulaşınca onayınız istenecek; o sırada ürünü kontrol edin.'), eylem: 'İadeleri Gör', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.iade?.acik ?? 0, url: '/yonetim/siparisler/iadeler?kanal=trendyol', ton: 'kirmizi' },
-    { ad: 'Hepsiburada iadesi işleminizi bekliyor', aciklama: iadeAciklama('hepsiburada', true, 'Ürün depoya ulaştı ya da ön onay istendi; talebi kontrol edip kabul edin veya reddedin.'), eylem: 'İadeleri Aç', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.iade?.bekleyen ?? 0, url: '/yonetim/siparisler/iadeler?kanal=hepsiburada', ton: 'kirmizi' },
-    { ad: 'Hepsiburada’da iade / iptal talebi açıldı', aciklama: iadeAciklama('hepsiburada', false, 'Ürün depoya ulaşınca işleminiz istenecek.'), eylem: 'Talepleri Gör', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.iade?.acik ?? 0, url: '/yonetim/siparisler/iadeler?kanal=hepsiburada', ton: 'kirmizi' },
+    { ad: 'Trendyol iadesi depoya ulaştı, onayınız bekleniyor', aciklama: iadeAciklama('trendyol', true, 'Ürünü kontrol edip iadeyi onaylayın; sonra siparişte “satılabilir / satılamaz” seçin.'), eylem: 'İadeleri Aç', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.iade?.bekleyen ?? 0, url: '/yonetim/siparisler/iadeler?kanal=trendyol', ton: 'kirmizi', grup: 'sureli' },
+    { ad: 'Trendyol’da iade başlatıldı (ürün size geri geliyor)', aciklama: iadeAciklama('trendyol', false, 'Ürün depoya ulaşınca onayınız istenecek; o sırada ürünü kontrol edin.'), eylem: 'İadeleri Gör', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.iade?.acik ?? 0, url: '/yonetim/siparisler/iadeler?kanal=trendyol', ton: 'kirmizi', grup: 'sureli' },
+    { ad: 'Hepsiburada iadesi işleminizi bekliyor', aciklama: iadeAciklama('hepsiburada', true, 'Ürün depoya ulaştı ya da ön onay istendi; talebi kontrol edip kabul edin veya reddedin.'), eylem: 'İadeleri Aç', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.iade?.bekleyen ?? 0, url: '/yonetim/siparisler/iadeler?kanal=hepsiburada', ton: 'kirmizi', grup: 'sureli' },
+    { ad: 'Hepsiburada’da iade / iptal talebi açıldı', aciklama: iadeAciklama('hepsiburada', false, 'Ürün depoya ulaşınca işleminiz istenecek.'), eylem: 'Talepleri Gör', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.iade?.acik ?? 0, url: '/yonetim/siparisler/iadeler?kanal=hepsiburada', ton: 'kirmizi', grup: 'sureli' },
     { ad: 'Cevap bekleyen Hepsiburada müşteri sorusu', aciklama: 'Hızlı cevap mağaza puanını ve satışı etkiler; panelden cevaplayın.', eylem: 'Soruları Cevapla', kanal: 'hepsiburada', sayi: envanter.kanallar.hepsiburada.soru?.bekleyen ?? 0, url: '/yonetim/siparisler/sorular?kanal=hepsiburada', ton: 'turuncu' },
     ...KANAL_LISTESI.map((k) => ({
       ad: `${KANALLAR[k]} panelinde değişen stok onayınızı bekliyor`, aciklama: 'Kanaldaki adet siteden farklı. Siteye alınsın mı, yoksa sitedeki adet kanala mı yazılsın?', eylem: 'Stok Farkını Aç', kanal: k,
       sayi: envanter.kanallar[k].disStokPolitikasi === 'onayli' ? Object.values(envanter.kanallar[k].urunler).filter((u) => u.disStok && !u.disStok.karar).length : 0,
-      url: '/yonetim/kanallar/senkron#stok-farklari', ton: 'turuncu' as const,
+      url: '/yonetim/kanallar/senkron#stok-farklari', ton: 'turuncu' as const, grup: 'stok' as const,
     })),
     { ad: 'Cevap bekleyen Trendyol müşteri sorusu', aciklama: 'Hızlı cevap mağaza puanını ve satışı etkiler; panelden cevaplayın.', eylem: 'Soruları Cevapla', kanal: 'trendyol', sayi: envanter.kanallar.trendyol.soru.bekleyen, url: '/yonetim/siparisler/sorular?kanal=trendyol', ton: 'turuncu' },
     { ad: 'Onay bekleyen müşteri değerlendirmesi', aciklama: 'Teslim edilen siparişlere yazılan müşteri yorumlarını inceleyin.', eylem: 'Yorumları İncele', sayi: bekleyenYorum, url: '/yonetim/yorumlar', ton: 'turuncu' },
-    { ad: 'Tükenen ürün (sitede “stokta yok” görünüyor)', aciklama: 'Stok geldiyse adedi güncelleyin.', eylem: 'Stokları Güncelle', sayi: tukenen.length, url: '/yonetim/urunler?filtre=kritik', ton: 'kirmizi' },
-    { ad: `Azalan stok (${envanter.kritikVarsayilan} adet ve altı)`, aciklama: 'Kritik eşik altına inen ürünlerin stoğunu kontrol edin.', eylem: 'Stokları Kontrol Et', sayi: kritikStok.length, url: '/yonetim/urunler?filtre=kritik', ton: 'turuncu' },
+    // Tekilleştirme: tükenen ve azalan stok tek satırda (ayrıntı İş Merkezi'nin yan sütununda ilk ürünlerle)
+    { ad: tukenen.length ? `Stok uyarısı: ${tukenen.length} ürün tükendi${kritikStok.length ? `, ${kritikStok.length} ürün azaldı` : ''}` : `Azalan stok (${envanter.kritikVarsayilan} adet ve altı)`, aciklama: tukenen.length ? 'Tükenen ürün sitede “stokta yok” görünüyor; stok geldiyse adedi güncelleyin.' : 'Kritik eşik altına inen ürünlerin stoğunu kontrol edin.', eylem: 'Stokları Güncelle', sayi: tukenen.length + kritikStok.length, url: '/yonetim/urunler?filtre=kritik', ton: tukenen.length ? 'kirmizi' : 'turuncu', grup: 'stok' },
     { ad: 'Yayındaki üründe fotoğraf eksik', aciklama: 'Müşteri sayfasında görselsiz görünen ürünü tamamlayın.', eylem: 'Fotoğraf Ekle', sayi: fotosuz.length, url: fotosuz.length === 1 ? '/yonetim/urunler/' + fotosuz[0]!.id + '?bolum=fotograf' : '/yonetim/urunler', ton: 'gri' },
     { ad: 'Yayına hazır taslak set', aciklama: 'Tüm ürünleri yayında olan taslak seti satışa açabilirsiniz.', eylem: 'Setleri Aç', sayi: taslakSetler.length, url: '/yonetim/setler', ton: 'gri' },
     { ad: yedekGun === undefined ? 'Veri yedeği hiç alınmadı (indir)' : `Aylık veri yedeği zamanı (son: ${yedekGun} gün önce)`, aciklama: 'Mağaza, sipariş ve finans verilerinin yedeğini bilgisayarınıza indirin.', eylem: 'Yedek İndir', sayi: yedekGerekli ? '!' : 0, url: '/yonetim/yedek', ton: 'turuncu' },
+    // Öz-tanılama (OPT-06): 10 kural; yalnız okur, hiçbir şeyi kendiliğinden değiştirmez. Çözülen sorun bir sonraki açılışta kendiliğinden kalkar.
+    ...ozTanilama({
+      magaza: m, webSiparisleri: siparisler, pazar: canliPazar, finans,
+      baglam: { finans, ayar: envanter, firmalar, webKargo: m.site.kargo },
+      webAyrilan: webAyrilanAdetleri(tum, simdi, m.paytrStokIslemleri), hataliEposta, simdi,
+    }).map(({ kod: _k, kesinlik, ...t }) => ({ ...t, ad: kesinlik === 'supheli' ? t.ad + ' · şüphe' : t.ad })),
   ] satisfies Is[]).filter((x) => x.sayi !== 0);
-  const oncelik = { kirmizi: 0, turuncu: 1, gri: 2 };
-  isler.sort((a, b) => oncelik[a.ton] - oncelik[b.ton]);
+  isler.sort((a, b) => isSirasi(a) - isSirasi(b));
   return { magaza: m, siparisler, finans, pazar, envanter, defter, yedekGun, hazirlanacak, kargolanacak, faturasiz, kanalHatasi, kanalGecikti, tukenen, kritikStok, bilerekSifirSayisi, negatifVeyaYanlisStok, isler, pazarHazirlanacak };
 }
