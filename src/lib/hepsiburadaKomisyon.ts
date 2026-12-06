@@ -7,6 +7,7 @@
  */
 import { magazaOku } from './depo';
 import { hbUrunleriGuncelle, finansOku } from './finansDepo';
+import type { HbUrunAyar } from './finans';
 import { hbKomisyonlari, hbTumIlanlar, pazaryeriApiDurumu, type HbIlani } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
 import { kanalFiyatiniYaz } from './kanalFiyat';
@@ -19,6 +20,18 @@ export type KomisyonSonucu = {
 };
 
 const norm = (s: string) => s.trim().toLocaleUpperCase('en-US');
+
+/**
+ * Ürünün finans kaydına HB komisyon oranını yazar. 06.12.2026: kaydın diğer alanları (paketleme, paket ölçüsü, desi dayanağı,
+ * maliyet…) KORUNUR; eskiden kayıt baştan yazılıyor ve günlük komisyon güncellemesi paketleme tutarlarını siliyordu.
+ */
+export function hbKomisyonKaydi(eski: HbUrunAyar | undefined, k: { oranBp: number; vadeGun?: number }, tyIlan: { desi?: number; kdv?: number } | undefined, tarih: string): HbUrunAyar {
+  return {
+    ...(eski ?? {}),
+    kategori: 'elle', desi: eski?.desi ?? tyIlan?.desi ?? 3, kdv: eski?.kdv ?? tyIlan?.kdv ?? 20,
+    oranBp: k.oranBp, oranKaynak: 'hepsiburada', oranTarih: tarih, ...(k.vadeGun !== undefined ? { vadeGun: k.vadeGun } : {}),
+  };
+}
 
 export async function hbKomisyonlariniGuncelle(sureMs = 30_000): Promise<KomisyonSonucu> {
   if (!['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada'))) throw new Error('Hepsiburada API bağlantısı yok. Canlı Hepsiburada bilgileri tanımlanınca komisyonlar otomatik çekilir.');
@@ -53,12 +66,7 @@ export async function hbKomisyonlariniGuncelle(sureMs = 30_000): Promise<Komisyo
         // Yeni kayıtta desi ve KDV varsayılan (3 desi, %20) yerine ürünün Trendyol ilanındaki değerden alınır
         const tyIlan = ayar.kanallar.trendyol.ilanlar[urunId];
         // "elle" kategori: hesaplayıcı kategori tablosu yerine bu ilanın gerçek oranını kullanır
-        // 06.12.2026: kaydın diğer alanları (paketleme, paket ölçüsü, desi dayanağı…) KORUNUR; eskiden kayıt baştan yazılıyordu
-        h[urunId] = {
-          ...(eski ?? {}),
-          kategori: 'elle', desi: eski?.desi ?? tyIlan?.desi ?? 3, kdv: eski?.kdv ?? tyIlan?.kdv ?? 20,
-          oranBp: k.oranBp, oranKaynak: 'hepsiburada', oranTarih: tarih, ...(k.vadeGun !== undefined ? { vadeGun: k.vadeGun } : {}),
-        };
+        h[urunId] = hbKomisyonKaydi(eski, k, tyIlan, tarih);
       }
     });
   }

@@ -123,6 +123,14 @@ try {
       for (const k of Object.keys(process.env)) if (!(k in eski)) delete process.env[k];
     }
   });
+  // 06.12.2026 canlı hata: günlük HB komisyon güncellemesi ürünün finans kaydını baştan yazıp paketleme alanlarını siliyordu
+  await test('HB komisyon güncellemesi kaydın paketleme, paket ölçüsü, desi dayanağı ve maliyet alanlarını korur', async () => {
+    const hk = await vite.ssrLoadModule('/src/lib/hepsiburadaKomisyon.ts');
+    const eski = { kategori: 'zuccaciye', desi: 6, kdv: 20, maliyet: 541667, paketleme: 2000, paketOlcu: { en: 30, boy: 20, yukseklik: 20 }, desiKaynak: 'olculen', paketDetay: { patpatM2: 2, koli: 'kucuk', koruyucu: 0, sarf: 800 } };
+    const y = hk.hbKomisyonKaydi(eski, { oranBp: 900, vadeGun: 28 }, undefined, '2026-12-06T10:00:00Z');
+    assert.deepEqual([y.paketleme, y.paketOlcu, y.desiKaynak, y.paketDetay, y.maliyet, y.desi], [2000, eski.paketOlcu, 'olculen', eski.paketDetay, 541667, 6]);
+    assert.deepEqual([y.kategori, y.oranBp, y.oranKaynak, y.vadeGun], ['elle', 900, 'hepsiburada', 28]);
+  });
 } finally {
   await vite.close();
 }

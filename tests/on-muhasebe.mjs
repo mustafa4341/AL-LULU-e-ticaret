@@ -418,6 +418,14 @@ try {
     assert.equal(r2.komisyon, 9601, 'kayıttaki komisyon, iki kez değil');
   });
 
+  await test('HB hesaplayıcı kaydı (hbUrunKaydet) paketleme ve paket alanlarını silmez', async () => {
+    await depo.paketlemeTopluKaydet([{ urunId: 'u1', paketleme: 4000, varsayilan: { kategori: 'elle', kdv: 20 } }], undefined, 'qa');
+    await depo.urunKargoPaketKaydet('u1', { kategori: 'elle', kdv: 20 }, { paketOlcu: { en: 40, boy: 30, yukseklik: 30 }, desiKaynak: 'olculen' });
+    await depo.hbUrunKaydet('u1', { kategori: 'elle', desi: 12, kdv: 20, maliyet: 791667, oranBp: 900 });
+    const u = (await depo.finansOku()).hbUrunler.u1;
+    assert.deepEqual([u.paketleme, u.paketOlcu?.en, u.desiKaynak, u.desi, u.oranBp], [4000, 40, 'olculen', 12, 900]);
+  });
+
   // ───────── Yetki ─────────
   await test('T23 Muhasebeci yalnız finansı görür; rol imzalı çerezde değiştirilemez; yönetici parolası muhasebeci sayılmaz', async () => {
     const cerez = () => { const c = { deger: '', set(_a, v) { c.deger = v; } }; return c; };
