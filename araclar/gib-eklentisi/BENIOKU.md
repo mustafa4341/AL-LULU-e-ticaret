@@ -47,6 +47,7 @@ Böylece portalda alıcıyı, adresi, ürünleri, KDV'yi ve notu tek tek yazman�
 
 ## Sürüm
 
+0.5.1 (07.12.2026): oluşturma sonrası geri okumada fark görülürse 3 sn arayla iki kez yeniden okunur (061 yanlış alarmı).
 0.5.0 (07.12.2026): toplu aktarım; giriş yapılmış GİB sekmesi açıkken panel yeni sekme açmaz; bireysel alıcılarda (11111111111) mükerrer araması ad-soyadla daraltılır.
 0.2.0 (04.12.2026): panelde sunucu tarafı aktarım kilidi, paket ömrü, yalnız gerçek panel adresi.
 Yerel test kopyasında (127.0.0.1) eklenti çalışmaz; bu bilerek böyle (sahte sayfadan veri alınmasın).

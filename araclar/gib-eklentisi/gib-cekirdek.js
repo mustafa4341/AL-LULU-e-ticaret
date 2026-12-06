@@ -143,9 +143,14 @@
 
     // QA-04: oluşan taslak portaldan GERİ OKUNUR ve paketle karşılaştırılır; eksik/farklı alan varsa başarı denmez (imzalanmamalı)
     const t = yeni[0];
-    let d;
-    try { d = await ayrinti(c, t.ettn); } catch (e) { d = undefined; }
-    const k = dogrula(paket, d);
+    const oku = async () => { try { return await ayrinti(c, t.ettn); } catch (e) { return undefined; } };
+    let k = dogrula(paket, await oku());
+    // 07.12: oluşturmanın hemen ardından portal taslağı eksik hesaplanmış gösterebiliyor (GIB…061: ilk okumada KDV 0,00, portalda
+    // 2.173,54). Fark ya da okunamayan alan varsa birkaç saniye bekleyip iki kez daha okunur; ancak hâlâ farklıysa "belirsiz" denir.
+    for (let deneme = 0; deneme < 2 && (k.farklar.length || k.okunamayan.length); deneme++) {
+      await (c.bekle || ((ms) => new Promise((ok) => setTimeout(ok, ms))))(3000);
+      k = dogrula(paket, await oku());
+    }
     if (k.okunamayan.length) {
       return { durum: 'belirsiz', ettn: t.ettn, belgeNo: t.belgeNumarasi, dogrulama: k,
         mesaj: `Taslak oluştu (${t.belgeNumarasi || t.ettn}) ama portaldan şu alanlar okunamadı: ${k.okunamayan.join(', ')}. İmzalamadan önce portalda taslağı açıp panelle karşılaştırın.` };

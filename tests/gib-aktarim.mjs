@@ -66,7 +66,7 @@ const paket = (o = {}) => ({
   ...o,
 });
 const SIMDI = new Date('2026-12-03T09:30:00Z');
-const baglam = (p, ek = {}) => ({ fetch: p.fetch, kok: 'https://earsivportal.efatura.gov.tr', token: 'tkn', simdi: SIMDI, ...ek });
+const baglam = (p, ek = {}) => ({ fetch: p.fetch, kok: 'https://earsivportal.efatura.gov.tr', token: 'tkn', simdi: SIMDI, bekle: async () => {}, ...ek });
 
 await test('Taslak oluşur: önce liste, sonra oluştur, sonra yeni ETTN tek anlamlı bulunur; tarih/saat aktarım anında yazılır', async () => {
   const p = portal();
@@ -199,6 +199,24 @@ await test('QA05-GIB-GOSTER Gerçek portal biçimi: FATURA_GOSTER HTML yanıtı 
   for (const a of ['alıcı kimlik no', 'sipariş no', 'toplam', 'satır sayısı', 'KDV', 'matrah']) assert.ok(r.dogrulama.tutan.includes(a), a);
   const yanlis = portal({ ayrintiYok: true, gosterHtml: () => html('11861062951', '142.99') });
   assert.equal((await G.aktar(paket(), baglam(yanlis))).durum, 'belirsiz');
+});
+
+await test('GIB-KDV0-07.12 Oluşturmanın hemen ardından portal KDV’yi 0 gösterip sonra doğru gösterirse yeniden okunur, "taslak" denir; hep 0 ise "belirsiz"', async () => {
+  const html = (kdv) => '<html><div id="qrvalue"> {"avkntckn":"11111111111", "hesaplanankdv(20)":"' + kdv + '", "kdvmatrah(20)":"10867.68", "odenecek":"13041.22"}</div>'
+    + '<td align="left"><span style="font-weight:bold; ">Sipariş No:</span></td><td align="left">11909946086</td></tr>'
+    + '<tr class="lineTableTr"><td class="lineTableTd">&nbsp;1</td></tr></html>';
+  const pk = paket({ siparisNo: '11909946086', toplam: 1304122, fatura: { ...paket().fatura, siparisNumarasi: '11909946086', hesaplanankdv: 2173.54, matrah: 10867.68 } });
+  let n = 0; const beklemeler = [];
+  const p = portal({ ayrintiYok: true, gosterHtml: () => html(++n === 1 ? '0' : '2173.54') });
+  const r = await G.aktar(pk, baglam(p, { bekle: async (ms) => { beklemeler.push(ms); } }));
+  assert.equal(r.durum, 'taslak', JSON.stringify(r.dogrulama));
+  assert.ok(r.dogrulama.tutan.includes('KDV'));
+  assert.equal(beklemeler.length, 1, 'bir kez beklenip yeniden okundu');
+  const hep0 = portal({ ayrintiYok: true, gosterHtml: () => html('0') });
+  const r2 = await G.aktar(pk, baglam(hep0));
+  assert.equal(r2.durum, 'belirsiz');
+  assert.match(r2.mesaj, /KDV 0\.00 ≠ 2173\.54/);
+  assert.equal(hep0.istekler.filter((x) => x.cmd === 'EARSIV_PORTAL_FATURA_OLUSTUR').length, 1, 'yeniden okuma yeni taslak açmaz');
 });
 
 await test('QA04-GIB-03 Portal ayrıntısı okunamazsa (alan yok / DOM-API değişti / bağlantı koptu) başarı denmez', async () => {
