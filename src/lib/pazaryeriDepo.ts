@@ -40,16 +40,18 @@ function yazmaDeposu(): Depo {
   return sb;
 }
 
-/* Aynı anda gelen ayar okumaları tek isteği paylaşır (Genel Bakış'ta kanal durumu, sipariş listesi ve
- * stok eşiği aynı satırı okur). Önbellek yok: her yeni istek güncel satırı görür. */
+/* Aynı anda gelen salt-okuma ayar istekleri tek sorguyu paylaşır (Genel Bakış'ta kanal durumu, sipariş listesi ve
+ * stok eşiği aynı satırı okur). Yazma işlemleri (taze = true) bayat surum görmemek için her zaman doğrudan okur. */
 let ayarOkunan: Promise<AyarKaydi> | undefined;
-function ayarKaydiOku(sb: Depo): Promise<AyarKaydi> {
-  if (ayarOkunan) return ayarOkunan;
-  const is: Promise<AyarKaydi> = (async () => {
+function ayarKaydiOku(sb: Depo, taze = false): Promise<AyarKaydi> {
+  if (!taze && ayarOkunan) return ayarOkunan;
+  const oku = async (): Promise<AyarKaydi> => {
     const { data, error } = await sb.from('envanter_ayarlari').select('veri, surum').eq('id', 1).single();
     if (error || !data) depoHatasi('Ayarlar okuma', error ?? undefined);
     return { ayar: EnvanterAyarSema.parse(data.veri), surum: data.surum };
-  })().finally(() => { if (ayarOkunan === is) ayarOkunan = undefined; });
+  };
+  if (taze) return oku();
+  const is = oku().finally(() => { if (ayarOkunan === is) ayarOkunan = undefined; });
   ayarOkunan = is;
   return is;
 }
@@ -100,31 +102,84 @@ async function envanterAyarlariOkuTaze(): Promise<EnvanterAyarlari> {
 }
 
 async function tekrarDene<T>(islem: () => Promise<T>): Promise<T> {
-  for (let deneme = 0; deneme < 4; deneme++) {
+  const EN_FAZLA = 10;
+  for (let deneme = 0; deneme < EN_FAZLA; deneme++) {
     try {
       return await islem();
     } catch (e) {
       if (!(e instanceof PazaryeriCakismasi)) throw e;
-      if (deneme < 3) await new Promise((resolve) => setTimeout(resolve, 25 * (deneme + 1) + Math.random() * 25));
+      if (deneme < EN_FAZLA - 1) {
+        const taban = Math.min(800, 30 * 2 ** deneme);
+        const bekleme = Math.round(taban * 0.4 + Math.random() * taban * 0.8);
+        await new Promise((resolve) => setTimeout(resolve, bekleme));
+      }
     }
   }
   throw new DogrulamaHatasi(['Kayıtlar eşzamanlı güncellendi. Biraz sonra tekrar deneyin.']);
 }
 
-/** Gerekirse tekrar çalıştırılan değişiklik fonksiyonu yalnız ayar kopyasını düzenler. */
+type AyarIsi = {
+  degistir: (ayar: EnvanterAyarlari) => void;
+  tamam: (ayar: EnvanterAyarlari) => void;
+  ret: (hata: unknown) => void;
+};
+const bekleyenAyarIsleri: AyarIsi[] = [];
+let ayarKuyrukPlanli = false;
+
+function ayarKuyrukPlanla(sb: Depo): void {
+  if (ayarKuyrukPlanli || !bekleyenAyarIsleri.length) return;
+  ayarKuyrukPlanli = true;
+  void depoSirasi(async () => {
+    ayarKuyrukPlanli = false;
+    const grup = bekleyenAyarIsleri.splice(0);
+    if (!grup.length) return;
+    const hatalar = new Map<number, unknown>();
+    try {
+      const sonuc = await tekrarDene(async () => {
+        hatalar.clear();
+        const { ayar, surum } = await ayarKaydiOku(sb, true);
+        let birikmis = structuredClone(ayar);
+        for (let i = 0; i < grup.length; i++) {
+          try {
+            const aday = structuredClone(birikmis);
+            grup[i]!.degistir(aday);
+            const dogrulanmis = EnvanterAyarSema.parse(aday);
+            baslangiclariDogrula(ayar, dogrulanmis);
+            birikmis = dogrulanmis;
+          } catch (e) {
+            hatalar.set(i, e);
+          }
+        }
+        if (JSON.stringify(ayar) === JSON.stringify(birikmis)) return birikmis;
+        const { error } = await sb.rpc('envanter_ayar_kaydet', { ayarlar: birikmis, ayar_surum: surum });
+        if (error) depoHatasi('Ayarlar kayıt', error);
+        istekOnbellegiSil('envanter'); // aynı istekteki sonraki okuma taze (P0-3)
+        return birikmis;
+      });
+      for (let i = 0; i < grup.length; i++) {
+        if (hatalar.has(i)) grup[i]!.ret(hatalar.get(i));
+        else grup[i]!.tamam(sonuc);
+      }
+    } catch (genelHata) {
+      for (let i = 0; i < grup.length; i++) {
+        grup[i]!.ret(hatalar.get(i) ?? genelHata);
+      }
+    } finally {
+      if (bekleyenAyarIsleri.length) ayarKuyrukPlanla(sb);
+    }
+  });
+}
+
+/**
+ * Gerekirse tekrar çalıştırılan değişiklik fonksiyonu yalnız ayar kopyasını düzenler.
+ * Aynı sunucu sürecinde eşzamanlı gelen değişiklikler (ör. webhook patlaması) depoSirasi içinde tek yazmada birleştirilir;
+ * pazaryeri_kaydet ile de aynı kuyruğu paylaştığından süreç içi 409 çakışması oluşmaz (STAB-01 §4).
+ */
 export function envanterAyarlariGuncelle(degistir: (ayar: EnvanterAyarlari) => void): Promise<EnvanterAyarlari> {
   const sb = yazmaDeposu();
-  return tekrarDene(async () => {
-    const { ayar, surum } = await ayarKaydiOku(sb);
-    const yeni = structuredClone(ayar);
-    degistir(yeni);
-    const dogrulanmis = EnvanterAyarSema.parse(yeni);
-    baslangiclariDogrula(ayar, dogrulanmis);
-    if (JSON.stringify(ayar) === JSON.stringify(dogrulanmis)) return ayar;
-    const { error } = await sb.rpc('envanter_ayar_kaydet', { ayarlar: dogrulanmis, ayar_surum: surum });
-    if (error) depoHatasi('Ayarlar kayıt', error);
-    istekOnbellegiSil('envanter'); // aynı istekteki sonraki okuma taze (P0-3)
-    return dogrulanmis;
+  return new Promise<EnvanterAyarlari>((tamam, ret) => {
+    bekleyenAyarIsleri.push({ degistir, tamam, ret });
+    ayarKuyrukPlanla(sb);
   });
 }
 
@@ -241,6 +296,7 @@ async function pazaryeriKaydet(
     ayarlar: yeniAyar, ayar_surum: ayarSurum, sebep,
   });
   if (error) depoHatasi('Sipariş ve stok kaydı', error);
+  if (yeniAyar) istekOnbellegiSil('envanter');
   if (yeniMagaza) {
     const sonuc = MagazaSema.safeParse(data);
     const kaydedilen = sonuc.success ? sonuc.data : yeniMagaza;
@@ -274,7 +330,7 @@ export function pazaryeriAktar(
   const sb = yazmaDeposu();
   const gelen = gelenSiparisleriDogrula(kanal, gelenler);
   return depoSirasi(() => tekrarDene(async () => {
-    const { ayar, surum } = await ayarKaydiOku(sb);
+    const { ayar, surum } = await ayarKaydiOku(sb, true);
     const testModu = kaynak === 'api' && pazaryeriApiDurumu(kanal) === 'test';
     // Aktarım başladıktan sonra bağlantı kapatılmış/ortamı değişmiş olabilir: ortamı bilinmeyen veri yazılmaz (QA02-006)
     if (kaynak === 'api' && !testModu && pazaryeriApiDurumu(kanal) !== 'canli') {
@@ -320,7 +376,7 @@ export function pazaryeriKalemIsle(id: string, beklenenSurum: number, kalemAnaht
   const sb = yazmaDeposu();
   if (!gecerliId(id)) throw new DogrulamaHatasi(['Sipariş numarası geçersiz.']);
   return depoSirasi(() => tekrarDene(async () => {
-    const [{ ayar, surum }, s, magaza] = await Promise.all([ayarKaydiOku(sb), siparisOku(sb, id), magazaOku(true)]);
+    const [{ ayar, surum }, s, magaza] = await Promise.all([ayarKaydiOku(sb, true), siparisOku(sb, id), magazaOku(true)]);
     let yeniAyar: EnvanterAyarlari | null = null;
     if (!s) throw new DogrulamaHatasi(['Pazaryeri siparişi bulunamadı.']);
     if (s.surum !== beklenenSurum) throw new DogrulamaHatasi(['Sipariş güncellendi. Sayfayı yenileyip tekrar deneyin.']);
@@ -416,7 +472,7 @@ export function pazaryeriGecmiseEkle(id: string, not: string): Promise<void> {
   const sb = yazmaDeposu();
   if (!gecerliId(id)) throw new DogrulamaHatasi(['Sipariş numarası geçersiz.']);
   return depoSirasi(() => tekrarDene(async () => {
-    const [{ surum }, s, magaza] = await Promise.all([ayarKaydiOku(sb), siparisOku(sb, id), magazaOku(true)]);
+    const [{ surum }, s, magaza] = await Promise.all([ayarKaydiOku(sb, true), siparisOku(sb, id), magazaOku(true)]);
     if (!s) return;
     s.gecmis.push({ tarih: new Date().toISOString(), durum: s.durum, not: not.slice(0, 300) });
     await pazaryeriKaydet(sb, surum, magaza, [s], new Map(), `${KANALLAR[s.kanal]} ${s.siparisNo} · ${not}`.slice(0, 200));
@@ -434,7 +490,7 @@ export function pazaryeriKanalIadesiIsle(id: string, g: { iadeId: string; barkod
   const sb = yazmaDeposu();
   if (!gecerliId(id) || !/^[A-Za-z0-9-]{1,80}$/.test(g.iadeId)) throw new DogrulamaHatasi(['İade kaydı geçersiz.']);
   return depoSirasi(() => tekrarDene(async () => {
-    const [{ surum }, s, magaza] = await Promise.all([ayarKaydiOku(sb), siparisOku(sb, id), magazaOku(true)]);
+    const [{ surum }, s, magaza] = await Promise.all([ayarKaydiOku(sb, true), siparisOku(sb, id), magazaOku(true)]);
     if (!s || s.stokDisi || testKaydiMi(s)) return 'bulunamadi';
     if (s.kalemler.some((k) => k.kanalIadeId === g.iadeId)) return 'zaten';
     const adaylar = s.kalemler.filter((k) => SATIS_DURUMLARI.has(k.durum) && !k.kanalIadeId);

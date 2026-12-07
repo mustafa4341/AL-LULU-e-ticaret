@@ -4,12 +4,11 @@ import { arkaPlanda } from '../../../lib/arkaPlan';
 import { bildirimAnahtari } from '../../../lib/pazaryeriApi';
 import { envanterAyarlariGuncelle } from '../../../lib/pazaryeriDepo';
 import { bildirimEkle, bildirimOlayi, govdeOku } from '../../../lib/kanalBildirim';
-import { pazaryeriSenkron } from '../../../lib/pazaryeriSenkron';
+import { bildirimSenkronTetikle } from '../../../lib/pazaryeriSenkron';
 
 export const prerender = false;
 const headers = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' };
 const KANAL = { ty: 'trendyol' } as const;
-const bekle = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Anlık sipariş bildirimi (webhook). Trendyol sipariş paketi oluştuğunda/durumu değiştiğinde bu adrese POST atar
@@ -35,14 +34,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     return Response.json({ durum: 'tekrar' }, { status: 503, headers: { ...headers, 'Retry-After': '30' } });
   }
 
-  arkaPlanda((async () => {
-    // Başka bir eşitleme sürüyorsa 5 sn sonra bir kez daha dene (işlev 60 sn sınırında); olmazsa 5 dakikalık zamanlayıcı yakalar.
-    const r = await pazaryeriSenkron('bildirim').catch(() => undefined);
-    if (r?.durum === 'bekliyor') {
-      await bekle(5000);
-      await pazaryeriSenkron('bildirim').catch(() => undefined);
-    }
-  })(), 'kanal bildirimi');
+  arkaPlanda(bildirimSenkronTetikle(), 'kanal bildirimi');
   return Response.json({ durum: 'alindi' }, { headers });
 };
 

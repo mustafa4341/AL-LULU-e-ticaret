@@ -62,7 +62,7 @@ await test('OPT02-STOK-01', 'Stok değişince kanallara anında (arka planda) g�
     assert.match(oku(d), /stokDegisimiKuyrugaAl\(/, d);
   }
   const s = oku('src/lib/pazaryeriSenkron.ts');
-  assert.match(s, /arkaPlanda\(pazaryeriSenkron\('bildirim'\), sebep\)/);
+  assert.match(s, /arkaPlanda\(bildirimSenkronTetikle\(\), sebep\)/);
   assert.match(s, /pazaryeri_senkron_kilidi_birak/, 'eşzamanlı iki senkron aynı stoğu iki kez uygulamaz (veritabanı kilidi)');
 });
 

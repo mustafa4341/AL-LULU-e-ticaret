@@ -201,9 +201,12 @@ async function stokHazirla(kanal: Kanal, a: KanalAyari, katalog: Awaited<ReturnT
   return { katalog, hedefler, ilanlar, uyarilar, notlar };
 }
 
+const OKUMA_DAMGA_KORUMA_MS = 15 * 60_000;
+
 async function stokYayimla(
   kanal: Kanal, a: KanalAyari, hazir: Awaited<ReturnType<typeof stokHazirla>>, artisEngeli: boolean, sinyal: AbortSignal,
   artisiZorla = false, bekletilen: ReadonlySet<string> = new Set(), ozet: string[] = [],
+  tetikleyen: 'panel' | 'zamanlayici' | 'bildirim' = 'zamanlayici',
 ) {
   const { katalog, hedefler, ilanlar, uyarilar, notlar } = hazir;
   const uyariMetni = uyarilar.length
@@ -211,7 +214,7 @@ async function stokYayimla(
     : undefined;
   const notMetni = [
     notlar.length
-      ? `${KANALLAR[kanal]}’da henüz onaylı ilanı görünmeyen ${notlar.length} bağlı ürün: ${notlar.slice(0, 4).join('; ')}${notlar.length > 4 ? '…' : ''}. İlan onaylanınca stoğu kendiliğinden eşitlenir.`
+      ? `${KANALLAR[kanal]}’da henüz onaylı ilanı görünmeyen ${notlar.length} bağlı ürün: ${notlar.slice(0, 4).join('; ')}${notlar.slice(0, 4).length < notlar.length ? '…' : ''}. İlan onaylanınca stoğu kendiliğinden eşitlenir.`
       : '',
     bekletilen.size
       ? `${KANALLAR[kanal]} panelinde stoğu değiştirilen ${bekletilen.size} ilan algılandı (${[...bekletilen].slice(0, 3).map((id) => katalog.urunAdlari.get(id) ?? id).join('; ')}${bekletilen.size > 3 ? '…' : ''}); aradaki siparişler aktarılınca birkaç dakika içinde sitedeki stoğa alınacak.`
@@ -227,44 +230,62 @@ async function stokYayimla(
     // Kanalda doğal olarak azalan adedi her taramada eski hedefe geri çıkarmayız (panelden elle zorlanmadıkça).
     return gercek < k.stok && artisAcik && (artisiZorla || onceki === undefined || k.stok > onceki);
   }).slice(0, 1000);
+  const farkVar = !degisen.length && hedefler.some((k) => ilanlar.get(k.kod)!.stok < k.stok);
+  // Kanal adedi hedefin altında kalıyorsa (artış bu turda engelli) bu bir hata değil, bilgi notudur
+  const farkNotu = farkVar && !artisAcik ? 'Bazı ilanlarda kanal adedi depodan az; artış bir sonraki uygun eşitlemede gönderilecek.' : null;
+  const birlesikNot = [notMetni, farkNotu].filter(Boolean).join(' ') || undefined;
+
   if (hedefler.length) {
     const canliKanal = pazaryeriApiDurumu(kanal) === 'canli';
     const fiyatMesajlari: string[] = [];
     await kanalAyariYaz(kanal, (taze) => {
       fiyatMesajlari.length = 0; // güncelleme çakışınca yeniden çalışabilir
-      const tarih = new Date().toISOString();
+      const simdiMs = Date.now();
+      const tarih = new Date(simdiMs).toISOString();
+      const damgaTazeMi = (eski?: string) => tetikleyen === 'bildirim' && Boolean(eski && simdiMs - Date.parse(eski) < OKUMA_DAMGA_KORUMA_MS);
       for (const k of hedefler) {
         const urun = taze.urunler[k.urunId];
         const ilan = ilanlar.get(k.kod)!;
         if (k.urunId.startsWith(SET_ON) || (urun && urun.kod !== k.kod)) {
           // Ek ilan / set ilanı: yalnız okunan adet yazılır; fiyatı panel tarafından yönetilmez
           const ek = ilanKaydi(taze, k.urunId, k.kod);
-          if (ek) { ek.bildirilen = ilan.stok; ek.tarih = tarih; if (ek.bildirilen === k.stok) ek.sonHedef = k.stok; }
+          if (ek) {
+            const stokDegisti = ek.bildirilen !== ilan.stok || (ilan.stok === k.stok && ek.sonHedef !== k.stok);
+            ek.bildirilen = ilan.stok;
+            if (stokDegisti || !damgaTazeMi(ek.tarih)) ek.tarih = tarih;
+            if (ek.bildirilen === k.stok) ek.sonHedef = k.stok;
+          }
           const set = k.urunId.startsWith(SET_ON) ? taze.setIlanlari[k.urunId.slice(SET_ON.length)] : undefined;
           if (set && canliKanal && ilan.fiyat !== undefined) set.kanalFiyat = ilan.fiyat;
           continue;
         }
         if (!urun) continue;
+        const stokDegisti = urun.bildirilen !== ilan.stok || (ilan.stok === k.stok && urun.sonHedef !== k.stok);
         urun.bildirilen = ilan.stok;
-        urun.tarih = tarih;
+        if (stokDegisti || !damgaTazeMi(urun.tarih)) urun.tarih = tarih;
         if (urun.bildirilen === k.stok) urun.sonHedef = k.stok;
         // Aynı okumada gelen kanal fiyatı da saklanır: panelde "Trendyol'da / HB'de şu an" her 5 dakikada tazelenir.
         // Test (SIT/stage) hesabındaki fiyat gerçek mağazanın fiyatı olmadığı için yalnız canlı bağlantıda yazılır.
         // Kanal panelinde elle değiştirilen fiyat panele (kanala özel fiyat olarak) alınır; takip açıksa da geri ezilmez.
         if (canliKanal) {
           const u = katalog.urunler.get(k.urunId);
-          const d = kanalFiyatiniYaz(urun, ilan.fiyat, tarih, u && urun.satista !== false ? { kanal: taze, urunId: k.urunId, hedef: kanalHedefFiyati(u, taze).hedef } : undefined);
-          if (d) fiyatMesajlari.push(disFiyatMesaji(kanal, d, katalog.urunAdlari.get(k.urunId) ?? k.urunId));
+          const fiyatAyniVeTaze = ilan.fiyat !== undefined && urun.kanalFiyat !== undefined
+            && Math.abs(urun.kanalFiyat - ilan.fiyat) < 0.005 && damgaTazeMi(urun.kanalFiyatTarih);
+          if (!fiyatAyniVeTaze) {
+            const d = kanalFiyatiniYaz(urun, ilan.fiyat, tarih, u && urun.satista !== false ? { kanal: taze, urunId: k.urunId, hedef: kanalHedefFiyati(u, taze).hedef } : undefined);
+            if (d) fiyatMesajlari.push(disFiyatMesaji(kanal, d, katalog.urunAdlari.get(k.urunId) ?? k.urunId));
+          }
         }
+      }
+      if (!degisen.length) {
+        taze.sonStokHata = uyariMetni;
+        taze.sonStokNot = birlesikNot;
       }
     });
     ozet.push(...fiyatMesajlari);
   }
   if (!degisen.length) {
-    const farkVar = hedefler.some((k) => ilanlar.get(k.kod)!.stok < k.stok);
-    // Kanal adedi hedefin altında kalıyorsa (artış bu turda engelli) bu bir hata değil, bilgi notudur
-    const farkNotu = farkVar && !artisAcik ? 'Bazı ilanlarda kanal adedi depodan az; artış bir sonraki uygun eşitlemede gönderilecek.' : null;
-    await stokHatasiYaz(kanal, uyariMetni, [notMetni, farkNotu].filter(Boolean).join(' ') || null);
+    if (!hedefler.length) await stokHatasiYaz(kanal, uyariMetni, birlesikNot ?? null);
     return 0;
   }
   const [tazeKatalog, tazeAyarlar] = await Promise.all([katalogStogu(), envanterAyarlariOku()]);
@@ -286,8 +307,14 @@ async function stokYayimla(
     }
     throw e;
   }
-  await bekleyenSatiriYaz(kanal, bekleyen, { ...bekleyen, id });
-  await stokHatasiYaz(kanal, uyariMetni, notMetni);
+  await kanalAyariYaz(kanal, (k) => {
+    if (k.bekleyenStok?.id !== bekleyen.id || k.bekleyenStok?.tarih !== bekleyen.tarih) {
+      throw new PazaryeriApiHatasi('Stok gönderim kaydı eşzamanlı değişti. Bir sonraki senkron bekleniyor.');
+    }
+    k.bekleyenStok = { ...bekleyen, id };
+    k.sonStokHata = uyariMetni;
+    k.sonStokNot = notMetni ?? undefined;
+  });
   return undefined;
 }
 
@@ -483,7 +510,7 @@ export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bi
             const a = guncelAyar.kanallar[kanal];
             const hazir = hazirlar.get(kanal);
             const stok = a.bekleyenStok ? await stokSonuclandir(kanal, a.bekleyenStok, sinyal)
-              : hazir ? await stokYayimla(kanal, a, hazir, artisEngeli, sinyal, tetikleyen === 'panel', bekletilen.get(kanal), disOzet) : undefined;
+              : hazir ? await stokYayimla(kanal, a, hazir, artisEngeli, sinyal, tetikleyen === 'panel', bekletilen.get(kanal), disOzet, tetikleyen) : undefined;
             if (stok !== undefined) kanallar[kanal] = { ...kanallar[kanal], stok };
           } catch (e) {
             await stokHatasiniKaydet(kanal, e);
@@ -525,9 +552,45 @@ export function beklenenCanliKanallar(
   });
 }
 
+let aktifBildirimSenkronu: Promise<void> | undefined;
+let ekBildirimGeldi = false;
+
+/**
+ * Anlık webhook ya da manuel stok değişimi geldiğinde süreç içi eşzamanlı tetiklemeleri birleştirir (STAB-01 §4):
+ * - Aynı süreçte çalışmakta olan bir eşitleme varsa yeni bir paralel eşitleme başlatmaz; yalnız 1 takip turu işaretler.
+ * - Başka bir sunucu kopyası veya cron kilidi tutuyorsa (`bekliyor`), jitter'lı kısa bekleme sonrası en fazla 2 kez yeniden dener.
+ */
+export function bildirimSenkronTetikle(
+  calistir: () => Promise<Pick<SenkronSonucu, 'durum'> | undefined> = () => pazaryeriSenkron('bildirim'),
+  beklemeMs = 4500,
+): Promise<void> {
+  if (aktifBildirimSenkronu) {
+    ekBildirimGeldi = true;
+    return aktifBildirimSenkronu;
+  }
+  const is = (async () => {
+    for (;;) {
+      ekBildirimGeldi = false;
+      let bekleyenDeneme = 0;
+      for (;;) {
+        const sonuc = await calistir().catch(() => undefined);
+        if (sonuc?.durum !== 'bekliyor' || bekleyenDeneme >= 2) break;
+        bekleyenDeneme++;
+        const gecikme = beklemeMs + Math.round(Math.random() * Math.max(20, Math.round(beklemeMs * 0.35)));
+        await new Promise((r) => setTimeout(r, gecikme));
+      }
+      if (!ekBildirimGeldi) break;
+    }
+  })().finally(() => {
+    if (aktifBildirimSenkronu === is) aktifBildirimSenkronu = undefined;
+  });
+  aktifBildirimSenkronu = is;
+  return is;
+}
+
 /** Panelde manuel stok değişikliği yapıldığında 5 dakikalık cron'u beklemeden canlı kanallara stok eşitlemesini kuyruğa alır. */
 export function stokDegisimiKuyrugaAl(sebep = 'manuel stok değişikliği sonrası pazaryeri stoğu'): void {
   if (!otomatikStokYazmaAcik()) return;
   if (!KANAL_LISTESI.some((k) => pazaryeriApiDurumu(k) === 'canli')) return;
-  arkaPlanda(pazaryeriSenkron('bildirim'), sebep);
+  arkaPlanda(bildirimSenkronTetikle(), sebep);
 }
