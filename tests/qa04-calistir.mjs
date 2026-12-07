@@ -54,6 +54,7 @@ const PAKETLER = [
   { ad: 'opt06-is-merkezi', dosya: 'tests/opt/is-merkezi.mjs', gruplar: ['unit', 'regression'], qa: 'OPT-06 P1-1' },
   { ad: 'opt02-otomasyon-guvenli', dosya: 'tests/opt/otomasyon-guvenli.mjs', gruplar: ['unit', 'invoice', 'stock'], qa: 'OPT-02 P1-2' },
   { ad: 'opt04-karar-destegi', dosya: 'tests/opt/karar-destegi.mjs', gruplar: ['unit', 'finance'], qa: 'OPT-04 P1-3' },
+  { ad: 'opt05-performans-kalite', dosya: 'tests/opt/performans-kalite.mjs', gruplar: ['unit', 'regression'], qa: 'OPT-05 P0-3/P2-2/P3-1' },
   { ad: 'qa05-fatura-duzelt', dosya: 'tests/qa05/fatura-duzelt.mjs', gruplar: ['unit', 'invoice'], qa: 'QA-05 fatura ekranı' },
   { ad: 'qa04-guvenlik', dosya: 'tests/qa04/guvenlik.mjs', gruplar: ['security'], qa: 'QA-04 §8.9/§22' },
   { ad: 'fatura-veritabani', dosya: 'tests/fatura-veritabani.mjs', gruplar: ['integration', 'invoice'], vt: true, qa: 'QA-04 fatura' },

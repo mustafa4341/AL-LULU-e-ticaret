@@ -1,4 +1,6 @@
 import { defineMiddleware } from 'astro:middleware';
+import type { MiddlewareHandler } from 'astro';
+import { istekKapsami } from './lib/istekOnbellegi';
 import { Katalog } from './lib/katalog';
 import { magazaOku, magazaYedektenMi, satisAdetleri } from './lib/depo';
 import { CEREZ, girisYolu, muhasebeciIzinli, oturumRolu } from './lib/oturum';
@@ -7,7 +9,16 @@ import { PAYTR_BILDIRIM, PAYTR_ORIGIN } from './lib/paytr';
 import { panelRozetiOku } from './lib/panelRozet';
 import { islemOlarak } from './lib/islemBaglami';
 
-export const onRequest = defineMiddleware(async (ctx, next) => {
+/**
+ * Panelin GET sayfalarında istek kapsamlı okuma önbelleği açılır (P0-3): menü rozeti ve sayfa aynı kaydı bir kez okur.
+ * POST, zamanlayıcı, kanal bildirimleri, vitrin ve ödeme bunu kullanmaz (her zaman taze okur).
+ */
+export const onRequest = defineMiddleware((ctx, next) => {
+  const panelGet = ['GET', 'HEAD'].includes(ctx.request.method) && (ctx.url.pathname === '/yonetim' || ctx.url.pathname.startsWith('/yonetim/'));
+  return panelGet ? istekKapsami(() => asilIstek(ctx, next)) : asilIstek(ctx, next);
+});
+
+const asilIstek: MiddlewareHandler = async (ctx, next) => {
   const yol = ctx.url.pathname;
   // PayTR'nin POST isteği uygulama oturumu taşımaz. Bu tek uç nokta HMAC doğrular.
   if (yol === PAYTR_BILDIRIM && ctx.request.method === 'POST') return islemOlarak('paytr', () => next());
@@ -89,7 +100,8 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
         console.error('[Katalog] Mağaza verisi okunamadı:', hata);
         return null;
       }),
-      katalogDosyasi ? undefined : satisAdetleri(),
+      // Satış adetleri yalnız vitrindeki "çok satan" etiketi içindir: panel isteğinde okunmaz (P0-3; panel önizlemesi kendisi okur)
+      katalogDosyasi || panel ? undefined : satisAdetleri(),
     ]);
     if (!magaza || (guncelKatalogGerekli && magazaYedektenMi(magaza))) {
       const yanit = new Response('Ürün bilgilerine geçici olarak ulaşılamıyor. Lütfen tekrar deneyin.', {
@@ -146,7 +158,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     yanit.headers.set('X-Frame-Options', 'DENY');
   }
   return yanit;
-});
+};
 
 /** Tüm yanıtlar: tıklama tuzağı (başka sitenin sayfamızı çerçeve içinde göstermesi), tür karışıklığı ve gereksiz tarayıcı izinlerine karşı.
  *  Çerçeve izni yalnızca kendi sitemize: paneldeki canlı önizleme mağaza sayfalarını iframe içinde açar. */

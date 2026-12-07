@@ -16,7 +16,6 @@
  */
 import { z } from 'astro/zod';
 import { bosIseVarsayilan } from './zodUyum';
-import { gecerliSepetteIndirim, sepetteFiyat } from './fiyat';
 import type { Magaza, Urun } from './sema';
 import { urunGtin } from './urunKimlik';
 import { SET_ON, setKalemleriniAc, setKoduMu } from './setKalem';
@@ -571,19 +570,10 @@ export type KanalAyari = z.infer<typeof KanalAyarSema>;
 export type KanalIlanTaslagi = z.infer<typeof IlanSema>;
 
 /**
- * Müşterinin sitede ödediği son birim fiyat (TL): fiyat düşüşü (kampanya) ve sepette indirim dahil;
- * fırsat süresi bitince sepette indirim kendiliğinden düşer.
- */
-export function kanalSatisFiyati(u: Pick<Urun, 'fiyat' | 'sepetteIndirim' | 'firsat'>, simdi = Date.now()): number {
-  const yuzde = gecerliSepetteIndirim({ sepetteIndirim: u.sepetteIndirim, firsatBitis: u.firsat?.bitis }, simdi);
-  return Math.round(sepetteFiyat(u.fiyat, yuzde) * 100) / 100;
-}
-
-/**
  * Pazaryeri hedef satış fiyatı:
  * 1) Ürüne özel kanal fiyatı (`urunler[id].ozelFiyat` veya `ilanlar[id].fiyat`) girilmişse o fiyat kullanılır.
  * 2) Kanal fiyat kuralı (`% fark`, `+TL ek`, `,90 yuvarlama`) girilmişse sitedeki son fiyata uygulanır.
- * 3) Hiçbiri yoksa sitedeki son fiyat (`kanalSatisFiyati`) birebir kullanılır.
+ * 3) Hiçbiri yoksa sitedeki son fiyat (raf fiyatı; web sepette indirimi pazaryerine yansımaz) birebir kullanılır.
  */
 export function kanalHedefFiyati(
   u: Pick<Urun, 'id' | 'fiyat' | 'sepetteIndirim' | 'firsat'>,
@@ -745,10 +735,6 @@ export function sutunlariBul(tablo: string[][], kayitli: Record<string, string> 
   en.eksik = zorunluEksikler(en.eslesme);
   return en;
 }
-
-/** Elle seçilen eşleştirmeyi (alan → sütun sırası) kayda uygun biçime çevirir (alan → başlık kodu) */
-export const eslesmeKaydi = (basliklar: string[], e: Partial<Record<Alan, number>>) =>
-  Object.fromEntries(Object.entries(e).filter(([, i]) => i !== undefined && basliklar[i!]).map(([a, i]) => [a, normal(basliklar[i!])]));
 
 export interface TabloSonucu { siparisler: GelenSiparis[]; uyarilar: string[]; atlanan: number }
 

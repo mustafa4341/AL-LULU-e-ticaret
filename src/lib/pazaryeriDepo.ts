@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { istekIcinde, istekOnbellegiSil } from './istekOnbellegi';
 import {
   cakismaHatasi, depoSirasi, DogrulamaHatasi, magazaAdayi, magazaOku, magazaYansit,
   siparisleriOku, stokSonrasi, supabaseIstemci, webAyrilanAdetleri, YEREL_STOK_DEFTERI, type StokHareketi,
@@ -85,7 +86,11 @@ export async function pazaryeriHazirMi(): Promise<boolean> {
   try { await ayarKaydiOku(sb); return true; } catch { return false; }
 }
 
-export async function envanterAyarlariOku(): Promise<EnvanterAyarlari> {
+/** Kanal ayarları (~584 KB). Panel GET isteğinde aynı istekte bir kez okunur, her çağırana ayrı kopya (istekOnbellegi, P0-3). */
+export function envanterAyarlariOku(): Promise<EnvanterAyarlari> {
+  return istekIcinde('envanter', envanterAyarlariOkuTaze);
+}
+async function envanterAyarlariOkuTaze(): Promise<EnvanterAyarlari> {
   const sb = supabaseIstemci();
   if (!sb) return bosAyarlar();
   try { return (await ayarKaydiOku(sb)).ayar; } catch (e) {
@@ -118,6 +123,7 @@ export function envanterAyarlariGuncelle(degistir: (ayar: EnvanterAyarlari) => v
     if (JSON.stringify(ayar) === JSON.stringify(dogrulanmis)) return ayar;
     const { error } = await sb.rpc('envanter_ayar_kaydet', { ayarlar: dogrulanmis, ayar_surum: surum });
     if (error) depoHatasi('Ayarlar kayıt', error);
+    istekOnbellegiSil('envanter'); // aynı istekteki sonraki okuma taze (P0-3)
     return dogrulanmis;
   });
 }

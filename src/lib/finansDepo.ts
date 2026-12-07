@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { cakismaHatasi, magazaOku, siparisleriOku, supabaseIstemci, VERI_KOKU } from './depo';
+import { istekIcinde, istekOnbellegiSil } from './istekOnbellegi';
 import { AlisFaturasiSema, GunKapanisiSema, KampanyaSema, KartIadesiSema, PaytrIslemSema, type Kampanya, type KartIadesi, type PaytrIslem, OnMuhasebeAyarSema, TahsilatSema, TedarikciOdemesiSema, TedarikciSema, type AlisFaturasi, type AlisKalemi, type OnMuhasebeAyar, type Tahsilat, type TedarikciOdemesi, BELGE_SABLON_SURUMU, FINANS_SEMA_SURUMU, BelgeAyarSema, FinansSema, faturaKaydiSema, type FaturaKaydi, HbAyarSema, HbUrunAyarSema, belgeGecerli, giderSema, type Belge, type BelgeAyarlari, type BelgeTuru, type Finans, type Gider, type HbAyar, type HbKayit, type HbPerformans, type HbUrunAyar, type TrendyolParcasi, type TrendyolSatiri, ESKI_MALIYET_BASLANGICI, finansGunu, maliyetBul, FaturaTaslakKaydiSema, TaslakDuzeltmeSema, TaslakIcerikSema, TasiyiciSema, type Tasiyici, type TaslakDuzeltme, type TaslakIcerik } from './finans';
 import { hbKategori } from './hepsiburadaTarife';
 import { logoDataUri, svgdenPdf, svgdenPng } from './finansPdf';
@@ -99,7 +100,14 @@ async function bulutYaz(bulutYol: string, veri: string | Buffer, icerikTuru: str
   if (error) throw new Error(`Supabase finans kayıt hatası: ${error.message}`);
 }
 
-export async function finansOku(): Promise<Finans> {
+/**
+ * Finans kayıtları. Panel GET isteğinde aynı istekte bir kez okunur (istekOnbellegi, P0-3); her çağırana ayrı kopya ve aynı
+ * kaynak özeti verilir (koşullu yazma bozulmaz). Yazma işlemleri (sirala) her denemede taze okur.
+ */
+export function finansOku(): Promise<Finans> {
+  return istekIcinde('finans', finansOkuTaze, (f) => { const k = structuredClone(f); if (kaynakOzeti.has(f)) kaynakOzeti.set(k, kaynakOzeti.get(f)!); return k; });
+}
+async function finansOkuTaze(): Promise<Finans> {
   const ham = await bulutHamOku(BULUT_KAYIT); // veritabanı hatasında burada durur; boş finansa düşmez
   if (ham) {
     let f: Finans;
@@ -131,6 +139,8 @@ function sirala<T>(islem: () => Promise<T>): Promise<T> {
   const tekrarli = async (): Promise<T> => {
     for (let deneme = 0; ; deneme++) {
       try {
+        // Yazma işlemi istek önbelleğinden değil, veritabanından taze okur (P0-3)
+        istekOnbellegiSil('finans');
         return await islem();
       } catch (e) {
         if (!(e instanceof FinansCakismasi)) throw e;
@@ -151,6 +161,7 @@ async function kaydet(f: Finans) {
     const eski = kaynakOzeti.has(f) ? kaynakOzeti.get(f)! : null;
     kaynakOzeti.set(f, await kosulluYaz(BULUT_KAYIT, Buffer.from(metin, 'utf8'), eski));
   }
+  istekOnbellegiSil('finans');
   // Yerel kopya yalnız bu bilgisayarda (Vercel'in geçici diskindeki eski bir kopyaya hiç güvenilmez)
   if (!supabaseIstemci()) await yaz(kayit, metin);
   else if (!process.env.VERCEL) await yaz(kayit, metin).catch(() => undefined);

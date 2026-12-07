@@ -321,6 +321,22 @@ export function siparisleriOku(kayitIcin = false): Promise<Siparis[]> {
   return is;
 }
 
+/**
+ * Tek web siparişi (OPT-05 / P0-3): sipariş takip ve sipariş detay sayfası bütün listeyi okumaz. Veritabanında `siparis_oku`
+ * işlevi yoksa (migration 20261207120000 henüz uygulanmadıysa) ya da hata verirse eski yola (tüm liste) düşer; sonuç aynıdır.
+ */
+let tekilOkumaYok = false;
+export async function siparisOku(no: string): Promise<Siparis | undefined> {
+  const sb = supabaseIstemci();
+  if (sb && !tekilOkumaYok && /^[A-Za-z0-9-]{1,40}$/.test(no)) {
+    const { data, error } = await sb.rpc('siparis_oku', { p_no: no });
+    if (!error) return data == null ? undefined : SiparisSema.parse(data);
+    if (error.code === 'PGRST202' || /siparis_oku/.test(error.message)) tekilOkumaYok = true;
+    else console.error('[Supabase] siparis_oku hatası:', error.message);
+  }
+  return (await siparisleriOku()).find((x) => x.no === no);
+}
+
 async function siparisleriOkuIc(kayitIcin: boolean): Promise<Siparis[]> {
   const nesil = siparisNesil;
   const sakla = (o: NonNullable<typeof siparisOnbellek>) => { if (nesil === siparisNesil) siparisOnbellek = o; };

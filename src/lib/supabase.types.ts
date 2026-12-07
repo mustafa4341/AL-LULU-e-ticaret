@@ -539,6 +539,10 @@ export type Database = {
       sema_surumu: { Args: Record<string, never>; Returns: Json };
       web_siparis_olustur: { Args: { yeni_siparis: Json; belge: Json | null }; Returns: undefined };
       siparisleri_oku: { Args: Record<string, never>; Returns: Json };
+      /** Tek sipariş (migration 20261207120000; uygulanmadıysa uygulama siparisleri_oku'ya düşer) */
+      siparis_oku: { Args: { p_no: string }; Returns: Json };
+      /** Mağaza yedek budaması: varsayılan prova, yalnız elle (migration 20261207121000) */
+      magaza_yedekleri_buda: { Args: { p_uygula?: boolean }; Returns: Json };
       sunucu_yetkili_mi: { Args: Record<string, never>; Returns: boolean };
       /** p_artir: 0 = oku, 1 = say, null = sıfırla → penceredeki deneme sayısı */
       istek_say: { Args: { p_anahtar: string; p_pencere_sn: number; p_artir: number | null }; Returns: number };
