@@ -41,19 +41,29 @@ const paket = (no) => ({ surum: 1, kaynak: 'alluluhome', anahtar: 'web:' + no, o
     aliciAdi: 'Deneme', aliciSoyadi: 'Kişi', malHizmetTable: [{}], odenecekTutar: 12, hesaplanankdv: 2, matrah: 10 } });
 const html = '<!doctype html><meta charset="utf-8"><main><h1>Yerel GİB test sayfası</h1></main>';
 const panelHtml = '<!doctype html><meta charset="utf-8"><main><button type="button" data-gib-aktar="tek" data-gib-adres="' + portal + '/intragiris.html">Tek aktar</button>'
-  + '<button type="button" data-gib-toplu="toplu" data-gib-adres="' + portal + '/intragiris.html">Toplu aktar</button></main>'
+  + '<button type="button" data-gib-toplu="toplu" data-gib-adres="' + portal + '/intragiris.html">Toplu aktar</button><p hidden data-gib-belge-koprusu></p></main>'
   + '<script id="tek" type="application/json">' + JSON.stringify(paket('AL-1')) + '</script>'
   + '<script id="toplu" type="application/json">' + JSON.stringify([paket('AL-2'), paket('AL-3')]) + '</script>';
 
 function yanit(url, istek) {
   if (url.href === panel) {
     if (istek.method === 'POST') {
+      if (Object.values(istek.headers).some((v) => String(v).startsWith('multipart/form-data'))) {
+        assert.ok(!istek.postData?.includes('izole-sentetik'), 'GİB belirteci panele gitmemeli');
+        return { tur: 'application/json', veri: JSON.stringify({ tamam: true, mesaj: 'Belge arşivde.' }) };
+      }
       assert.equal(new URLSearchParams(istek.postData).get('eylem'), 'gib-baslat');
       return { tur: 'application/json', veri: JSON.stringify({ tamam: true }) };
     }
     return { tur: 'text/html', veri: panelHtml };
   }
   if (url.origin !== portal) return undefined;
+  if (url.pathname === '/earsiv-services/download') {
+    assert.equal(url.searchParams.get('ettn'), belgeler[0].ettn);
+    assert.equal(url.searchParams.get('onayDurumu'), 'Onaylandı');
+    islemler.push('INDIR');
+    return { tur: 'application/zip', veri: Buffer.from([80, 75, 3, 4, 10, 20]) };
+  }
   if (url.pathname !== '/earsiv-services/dispatch') return { tur: 'text/html', veri: html };
   if (oturumDustu) return { tur: 'text/html', veri: '<html>Giriş</html>' };
   const f = new URLSearchParams(istek.postData);
@@ -138,7 +148,7 @@ try {
   await kosul(() => g.oku('!!document.querySelector("#allulu-gib-kutu")'), 'Eklenti GİB sayfasına yüklenemedi.');
   const p = await tabAc();
   await p.komut('Page.navigate', { url: panel });
-  await kosul(() => p.oku('document.documentElement.dataset.alluluGibEklenti === "0.6.0"'), 'Panel köprüsü yüklenmedi.');
+  await kosul(() => p.oku('document.documentElement.dataset.alluluGibEklenti === "0.7.0"'), 'Panel köprüsü yüklenmedi.');
   await p.oku('window.sonuclar = {}; document.addEventListener("allulu-gib-sonuclar",e=>window.sonuclar=JSON.parse(e.detail)); true');
   await p.tikla('Tek aktar');
   const durum = (aranan) => g.oku('document.querySelector("#allulu-gib-kutu")?.textContent.includes(' + JSON.stringify(aranan) + ')');
@@ -163,6 +173,12 @@ try {
     const ekran = await g.komut('Page.captureScreenshot', { format: 'png' });
     await fs.writeFile(process.env.QA_GIB_EKRAN, Buffer.from(ekran.data, 'base64'));
   }
+  await g.oku('window.dosyaAdi = null; document.addEventListener("click", e => { if (e.target instanceof HTMLAnchorElement && e.target.download) window.dosyaAdi = e.target.download; }); document.querySelector("#allulu-gib-kutu details").open = true; true');
+  await g.tikla('İndir ve arşivle');
+  await kosul(() => g.oku('window.dosyaAdi === "GIB2026000000009.zip"'), 'Onaylı belgeye tarayıcı indirmesi başlatılmadı.');
+  await kosul(() => p.oku('document.querySelector("[data-gib-belge-koprusu]").textContent.includes("Belge arşivde")'), 'Belge Faturalar köprüsüne ulaşmadı.');
+  assert.equal(islemler.filter((k) => k === 'INDIR').length, 1);
+  console.log('PASS Brave: onaylı belge tek tıkla indirildi ve Faturalar köprüsüne aktarıldı');
   oturumDustu = true;
   await g.tikla('İmzalananları kontrol et');
   await kosul(() => durum('Portal listesi okunamadı'), 'Kapanan portal oturumu bildirilmedi.');

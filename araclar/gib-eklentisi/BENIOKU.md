@@ -1,4 +1,4 @@
-# Al Lulu Home · GİB Fatura Asistanı 0.6.0
+# Al Lulu Home · GİB Fatura Asistanı 0.7.0
 
 ## Brave veya Chrome’a kurulum
 
@@ -16,9 +16,9 @@
 ## İmzadan sonra
 
 1. GİB sekmesindeki **İmzalananları kontrol et** düğmesi seçtiğiniz bitiş gününe kadar yedi günlük durumu okur. Eski belgeler için bitiş gününü değiştirin.
-2. GİB’in **Düzenlenen Belgeler** ekranından onaylı faturanın XML veya ZIP dosyasını indirin. **Belgeleri Faturalar’da arşivle** bağlantısından belgeleri seçin veya alana bırakın. Onay durumunu gördüğünüzü işaretleyin ve **Arşivle** deyin.
-3. Ayrıntı ekranından XML ve kaynak ZIP’i açabilirsiniz. PDF veya görüntü kopyası ayrı eklenir. **Fatura arşivini indir** bölümünde gün, hafta, tarih aralığı veya tablodan seçtiğiniz faturaları indirebilirsiniz.
+2. Yönetici oturumu açık **Faturalar** sekmesini açık tutun. GİB’de onaylı belgenin yanındaki **İndir ve arşivle** düğmesine basın. Tarayıcı GİB dosyasını fatura numarasıyla indirir. XML veya ZIP, Faturalar ekranına da aktarılır. Eski eklentide veya portal indirmesi çalışmazsa GİB’in **Düzenlenen Belgeler** ekranından dosyayı indirip Faturalar’da yükleyebilirsiniz.
+3. Eklenti yalnız GİB listesiyle ve siparişle eşleşen imzalı XML’i arşivler. Aynı ZIP’te doğrulanabilir fatura PDF’i varsa onu da ekler. **Fatura arşivini indir** bölümünden gün, hafta, aralık veya seçtiğiniz faturaları ayrıntılı adlarıyla indirebilirsiniz.
 
 Eski faturaların arşive alınması müşteri iletimi başlatmaz. Elektronik imzanın geçerliliği GİB portalından kontrol edilir. Test portalı kendi kuyruğunu kullanır. Test sonuçları canlı Faturalar kaydına işlenmez.
 
-Chrome/Brave indirme API’si dosyayı indirebilir ve adlandırabilir. GİB’in oturum içi özgün belge indirme işleminin yanıtı doğrulanana kadar 0.6.0, resmi portal indirme düğmesini ve ardından Faturalar’ın dosya yükleme alanını kullanır. Portal hesabı veya tarayıcı oturum belirteci AL LULU HOME sunucusuna aktarılmaz.
+Yeni ve eşleşen faturanın kendi kanalına otomatik iletilmesi için işletmenin satıcı VKN’si ve kanal API ayarları doğrulanmalı, Fatura yeniden deneme ayarı ve ilgili kanalın otomatik iletim anahtarı açılmalıdır. Bu ayarlar ilk kurulumda kapalıdır. Portal oturum belirteci, GİB kökenindeki indirme isteğinde kullanılır. Faturalar tarafına yalnız belge baytları ve belge kimliği aktarılır.

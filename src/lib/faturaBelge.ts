@@ -90,10 +90,10 @@ export function xmlMetni(veri: Buffer): string {
   }
 }
 
-export function belgeKaynaklari(ad: string, veri: Buffer, arsiv = true): { xmller: Buffer[]; zip?: Buffer } {
+export function belgeKaynaklari(ad: string, veri: Buffer, arsiv = true): { xmller: Buffer[]; zip?: Buffer; pdfler?: { ad: string; veri: Buffer }[] } {
   if (veri.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) {
     const kayitlar = zipCoz(veri, 20, arsiv);
-    return { xmller: kayitlar.filter((x) => /\.xml$/i.test(x.ad)).map((x) => x.veri), zip: veri };
+    return { xmller: kayitlar.filter((x) => /\.xml$/i.test(x.ad)).map((x) => x.veri), zip: veri, pdfler: kayitlar.filter((x) => /\.pdf$/i.test(x.ad)) };
   }
   const metin = xmlMetni(veri);
   if (!/^\s*</.test(metin)) throw new Error(`${ad}: XML ya da ZIP değil. GİB portalından “İndir” ile aldığınız dosyayı yükleyin (PDF’i ayrıca ekleyebilirsiniz).`);

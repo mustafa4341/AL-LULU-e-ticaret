@@ -273,7 +273,49 @@
     return { sonuclar, durdu: false, kalan: 0 };
   }
 
-  const api = { GibHatasi, trTarih, trSaat, govde, gonder, belgeler, mevcutBelge, aktar, aktarToplu, dogrula, tutarOku, imzaliBelgeler };
+  /** Portalın İndir işlemi. Oturum belirteci yalnız aynı GİB kökenindeki istekte kullanılır. */
+  async function onayliBelgeyiIndir(c, belge) {
+    if (!c.token || !/^https:\/\/earsivportal(?:test)?\.efatura\.gov\.tr$/.test(c.kok)) {
+      throw new GibHatasi('Önce GİB portalına giriş yapın.');
+    }
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(belge?.ettn) || !/^[A-Z0-9]{3}20\d{11}$/.test(belge?.no)) {
+      throw new GibHatasi('Onaylı fatura kimliği okunamadı.');
+    }
+    const sorgu = new URLSearchParams({
+      token: c.token, ettn: belge.ettn, belgeTip: 'FATURA', onayDurumu: 'Onaylandı', cmd: 'EARSIV_PORTAL_BELGE_INDIR',
+    });
+    const sinir = 24 * 1024 * 1024;
+    let y;
+    try {
+      y = await c.fetch(c.kok + '/earsiv-services/download?' + sorgu, {
+        credentials: 'same-origin', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(25_000),
+      });
+    } catch { throw new GibHatasi('Belge alınamadı. Oturumunuzu ve GİB’in İndir düğmesini kontrol edin.'); }
+    if (!y.ok || !y.body || Number(y.headers.get('content-length')) > sinir) throw new GibHatasi('Belge okunamadı veya indirme sınırını aşıyor. GİB’in İndir düğmesini kullanın.');
+    const okuyucu = y.body.getReader();
+    const parcalar = [];
+    let boyut = 0;
+    try {
+      for (;;) {
+        const { done, value } = await okuyucu.read();
+        if (done) break;
+        boyut += value.byteLength;
+        if (boyut > sinir) { await okuyucu.cancel(); throw new GibHatasi('Belge indirme sınırını aşıyor.'); }
+        parcalar.push(value);
+      }
+    } catch { throw new GibHatasi('Belge indirilemedi. GİB’in İndir düğmesini kullanın.'); }
+    finally { okuyucu.releaseLock(); }
+    const veri = new Uint8Array(boyut);
+    let konum = 0;
+    for (const p of parcalar) { veri.set(p, konum); konum += p.length; }
+    const ilk = new TextDecoder().decode(veri.subarray(0, 768));
+    if (veri[0] === 80 && veri[1] === 75 && veri[2] === 3 && veri[3] === 4) return { veri, tur: 'application/zip', uzanti: 'zip' };
+    if (ilk.startsWith('%PDF-')) return { veri, tur: 'application/pdf', uzanti: 'pdf' };
+    if (/^\s*(?:<\?xml[^>]*>\s*)?<(?:[\w-]+:)?Invoice\/i.test(ilk)) return { veri, tur: 'application/xml', uzanti: 'xml' };
+    throw new GibHatasi('Portal ZIP, PDF veya fatura XML’i döndürmedi. Oturumu kontrol edin.');
+  }
+
+  const api = { GibHatasi, trTarih, trSaat, govde, gonder, belgeler, mevcutBelge, aktar, aktarToplu, dogrula, tutarOku, imzaliBelgeler, onayliBelgeyiIndir };
   kok.AlluluGib = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

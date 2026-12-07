@@ -170,6 +170,7 @@ const faturaKaydi = z.object({
     kaydeden: z.string().max(60).optional(),
     xmlSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     zipSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    portalPdfSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     urun: z.string().max(180).optional(),
     ekUrunSayisi: z.number().int().nonnegative().optional(),
     zipBelgeSayisi: z.number().int().positive().optional(),
@@ -503,7 +504,7 @@ export type OnMuhasebeAyar = z.infer<typeof OnMuhasebeAyarSema>;
  * 1: ön muhasebe + QA-01 alanları · 2: sürüm damgası · 3: (QA-04) alış stok kilidi, PayTR taksit matrisi, kart iadeleri, kampanyalar
  *    + (03.12 maliyet denetimi) paketleme, paket ölçüsü, Trendyol kargo faturası detayları — ikisi birlikte canlıya çıkar
  */
-export const FINANS_SEMA_SURUMU = 4;
+export const FINANS_SEMA_SURUMU = 5;
 export const FinansSema = z.looseObject({
   semaSurumu: z.number().int().min(0).default(0),
   belgeler: z.array(belge), giderler: z.array(gider).transform((giderler) => giderler.map((g) => {

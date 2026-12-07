@@ -94,4 +94,44 @@
   document.addEventListener('allulu-gib-sonuc-iste', ilet);
   chrome.storage.onChanged.addListener((d) => { if (d.sonuclar) ilet(); });
   ilet();
+
+  let belgeAktariliyor = false;
+  async function arsiveAktar() {
+    const hedef = document.querySelector('[data-gib-belge-koprusu]');
+    if (!hedef || belgeAktariliyor) return;
+    belgeAktariliyor = true;
+    try {
+      const { gibAktarimDosyasi: dosya, sonuclar = {} } = await depo.get(['gibAktarimDosyasi', 'sonuclar']);
+      if (!dosya) return;
+      if (Date.now() - dosya.zaman > 20 * 60000) { await depo.remove('gibAktarimDosyasi'); return; }
+      if (typeof dosya.base64 !== 'string' || dosya.base64.length > 6 * 1024 * 1024) return;
+      hedef.textContent = dosya.no + ' arşive aktarılıyor…';
+      hedef.hidden = false;
+      const xmlZip = Uint8Array.from(atob(dosya.base64), (b) => b.charCodeAt(0));
+      const f = new FormData();
+      f.set('eylem', 'gib-belge-asistan');
+      f.set('ettn', dosya.ettn);
+      f.set('no', dosya.no);
+      const taslakSonucu = Object.values(sonuclar).find((x) => x.durum === 'taslak' && x.test === false && x.ettn?.toLowerCase() === dosya.ettn);
+      if (taslakSonucu) {
+        f.set('taslakAnahtar', taslakSonucu.anahtar);
+        f.set('taslakOzet', taslakSonucu.ozet);
+      }
+      f.set('belge', new File([xmlZip], dosya.ad, { type: dosya.tur }));
+      const r = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(45_000), body: f });
+      const s = await r.json();
+      const mesaj = typeof s.mesaj === 'string' ? s.mesaj : 'Arşiv yanıtı okunamadı.';
+      hedef.textContent = dosya.no + ' · ' + mesaj;
+      if ((r.ok && s.tamam) || r.status === 422) {
+        const { gibAktarimDosyasi } = await depo.get('gibAktarimDosyasi');
+        if (gibAktarimDosyasi?.id === dosya.id) await depo.remove('gibAktarimDosyasi');
+        await depo.set({ gibAktarimSonucu: { mesaj: hedef.textContent, zaman: Date.now() } });
+      }
+    } catch {
+      hedef.hidden = false;
+      hedef.textContent = 'Belge şimdilik arşivlenemedi. Faturalar sekmesini yenileyin veya indirdiğiniz dosyayı ekleyin.';
+    } finally { belgeAktariliyor = false; }
+  }
+  chrome.storage.onChanged.addListener((d) => { if (d.gibAktarimDosyasi?.newValue) arsiveAktar(); });
+  arsiveAktar();
 })();

@@ -1,0 +1,35 @@
+import { belgeArsivKontrolu, belgeArsivHedefi, belgeKaynaklari, satisBelgesiOku, xmlMetni } from './faturaBelge';
+import type { FaturaAdayi } from './faturaMerkezi';
+import { ettnGecerli, gibBelgeNoGecerli } from './gibPortal';
+import { finansGunu } from './finans';
+import { testKaydiMi } from './pazaryeri';
+
+export function gibOnayliBelgeDogrula(dosya: { ad: string; veri: Buffer }, kimlik: { ettn: string; no: string }, adaylar: FaturaAdayi[], saticiVkn?: string, bugun = finansGunu(), sonuc?: { anahtar: string; ozet: string }) {
+  if (!ettnGecerli(kimlik.ettn) || !gibBelgeNoGecerli(kimlik.no)) throw new Error('GİB fatura kimliği okunamadı.');
+  const { xmller, zip, pdfler = [] } = belgeKaynaklari(dosya.ad, dosya.veri);
+  if (xmller.length !== 1) throw new Error('Otomatik arşiv için tek bir imzalı GİB XML’i gerekir. İndirilen dosyayı GİB ekranından inceleyin.');
+  const xml = xmller[0]!;
+  const b = satisBelgesiOku(xmlMetni(xml));
+  if (b.no !== kimlik.no || b.ettn !== kimlik.ettn.toLowerCase()) throw new Error('İndirilen belgenin numarası veya ETTN bilgisi GİB listesiyle uyuşmuyor.');
+  const a = belgeArsivHedefi(b, adaylar);
+  const engeller = belgeArsivKontrolu(b, a, saticiVkn);
+  if (engeller.length) throw new Error(engeller.join(' '));
+
+  const portal = a.taslak.kayit?.gib;
+  const ozetUyuyor = portal && portal.ozet === a.taslak.ozet;
+  const portalTaslagi = ozetUyuyor && (portal.durum === 'taslak' && portal.ettn?.toLowerCase() === b.ettn
+    || portal.durum === 'gonderiliyor' && sonuc?.anahtar === a.anahtar && sonuc.ozet === portal.ozet);
+  const pdfDosyasi = pdfler.length === 1 ? pdfler[0] : undefined;
+  const pdfKimligi = pdfDosyasi?.ad.split(/[\\/]/).at(-1)?.slice(0, -4).toUpperCase();
+  const pdf = pdfDosyasi && (pdfKimligi === b.no || pdfKimligi === b.ettn?.toUpperCase()) && pdfDosyasi.veri.length <= 4 * 1024 * 1024
+    && pdfDosyasi.veri.subarray(0, 5).toString('ascii') === '%PDF-' && /%%EOF\s*$/.test(pdfDosyasi.veri.subarray(-1024).toString('latin1')) ? pdfDosyasi.veri : undefined;
+  const hemenIletilebilir = !!pdf && portalTaslagi && !!saticiVkn && b.tarih === bugun && !a.iade && !(a.py && testKaydiMi(a.py))
+    && (a.kanal === 'hepsiburada' || (a.kanal === 'trendyol' && !!a.paketNo));
+
+  return { a, girdi: {
+    kanal: a.kanal, kayit: a.kayit, siparisNo: a.siparisNo, paketNo: a.paketNo, alici: (a.alici.firma || a.alici.ad).slice(0, 200),
+    matrah: b.matrah ?? a.toplam.matrah, kdv: b.kdv!, toplam: b.toplam!, no: b.no!, ettn: b.ettn!, tarih: b.tarih!,
+    profil: b.profil, xml, zip, portalPdf: pdf, arsivle: !hemenIletilebilir, zipBelgeSayisi: zip ? 1 : undefined,
+    urun: a.satirlar[0]?.ad, ekUrunSayisi: Math.max(0, a.satirlar.length - 1),
+  } };
+}

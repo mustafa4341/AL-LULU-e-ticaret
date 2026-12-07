@@ -7,6 +7,7 @@ const FA = await yukle('/src/lib/faturaArsiv.ts');
 const FF = await yukle('/src/pages/yonetim/finans/fatura-dosya.ts');
 const { zipOlustur } = await yukle('/src/lib/finansArsiv.ts');
 const { faturaImzasiGecerli } = await yukle('/src/lib/faturaBaglantisi.ts');
+const { gibOnayliBelgeDogrula } = await yukle('/src/lib/gibOnayliBelge.ts');
 const ettn = 'aaaaaaaa-0000-4000-8000-000000000001';
 const b = { no: 'GIB2026000000011', ettn, tarih: '2026-12-06', notlar: [], imzali: true, satirlar: [], kdv: 200, toplam: 1200, matrah: 1000, aliciKimlik: '11111111111', aliciAd: 'Ayşe Yılmaz' };
 const a = { anahtar: 'trendyol:1', kanal: 'trendyol', siparisNo: '111', paketNo: '101', tarih: '2026-12-05',
@@ -68,6 +69,41 @@ await test('GIB-ARSIV-03', 'BOM dahil orijinal XML ve ZIP saklanır, çift işle
   pdfUrl.searchParams.delete('alici');
   const alicisiz = await FF.GET({ url: pdfUrl, locals: { rol: 'yonetici' } });
   assert.doesNotMatch(decodeURIComponent(alicisiz.headers.get('content-disposition')), /Ayşe|Yılmaz/);
+});
+
+await test('GIB-ARSIV-04', 'Portalın aynı belgeye ait XML ve PDF’i tek işlemde arşivlenir; geçmiş veya eşleşmeyen PDF otomatik iletime girmez', async () => {
+  const kimlik = { no: 'GIB2026000000013', ettn: 'bbbbbbbb-0000-4000-8000-000000000013' };
+  const gun = '2026-12-06';
+  const vkn = '1234567890';
+  const aday = { ...a, kayit: 'birlikte', anahtar: 'trendyol:birlikte', siparisNo: '0013',
+    taslak: { ozet: 'gib-ozeti', kayit: { gib: { durum: 'taslak', ettn: kimlik.ettn, ozet: 'gib-ozeti' } } } };
+  const xml = Buffer.from('<Invoice><ID>' + kimlik.no + '</ID><UUID>' + kimlik.ettn + '</UUID><IssueDate>' + gun + '</IssueDate>'
+    + '<AccountingSupplierParty><ID schemeID="VKN">' + vkn + '</ID></AccountingSupplierParty>'
+    + '<AccountingCustomerParty><ID schemeID="TCKN">11111111111</ID><FirstName>Ayşe</FirstName><FamilyName>Yılmaz</FamilyName></AccountingCustomerParty>'
+    + '<Note>Trendyol siparişi: 0013</Note><TaxTotal><TaxAmount>2</TaxAmount></TaxTotal>'
+    + '<LegalMonetaryTotal><TaxExclusiveAmount>10</TaxExclusiveAmount><PayableAmount>12</PayableAmount></LegalMonetaryTotal>'
+    + '<Signature><SignatureValue>' + 'A'.repeat(64) + '</SignatureValue></Signature></Invoice>');
+  const pdf = Buffer.from('%PDF-1.5\n%%EOF\n');
+  const dosya = (ad) => ({ ad: 'portal.zip', veri: zipOlustur([{ ad: kimlik.ettn + '.xml', veri: xml }, { ad, veri: pdf }]) });
+  const portal = dosya(kimlik.no + '.pdf');
+  const oku = (d, t = gun) => gibOnayliBelgeDogrula(d, kimlik, [aday], vkn, t);
+  assert.throws(() => gibOnayliBelgeDogrula(portal, { ...kimlik, no: 'GIB2026000000014' }, [aday], vkn), /uyuşmuyor/);
+  assert.equal(oku(dosya('baska.pdf')).girdi.portalPdf, undefined);
+  assert.equal(oku(portal, '2026-12-07').girdi.arsivle, true);
+  assert.equal(gibOnayliBelgeDogrula(portal, kimlik, [aday], undefined, gun).girdi.arsivle, true);
+  const donenTaslak = { ...aday, taslak: { ozet: 'gib-ozeti', kayit: { gib: { durum: 'gonderiliyor', ozet: 'gib-ozeti' } } } };
+  assert.equal(gibOnayliBelgeDogrula(portal, kimlik, [donenTaslak], vkn, gun, { anahtar: 'yanlis', ozet: 'gib-ozeti' }).girdi.arsivle, true);
+  assert.equal(gibOnayliBelgeDogrula(portal, kimlik, [donenTaslak], vkn, gun, { anahtar: aday.anahtar, ozet: 'gib-ozeti' }).girdi.arsivle, false);
+  const { girdi } = oku(portal);
+  assert.equal(girdi.arsivle, false);
+  const [k, k2] = await Promise.all([FD.faturaBelgesiKaydet(girdi), FD.faturaBelgesiKaydet(girdi)]);
+  assert.equal(k.id, k2.id);
+  assert.ok(k.belge.portalPdfSha256);
+  assert.deepEqual((await FD.faturaEki(k.id)).veri, pdf);
+  assert.equal(FI.otomatikIletilebilir(k, false), true);
+  assert.equal(FI.otomatikFaturaKanaliAcik(k.kanal), false);
+  const arsiv = await FA.faturaArsivDosyalari([k]);
+  assert.ok(arsiv.dosyalar.some((x) => x.ad.endsWith('.pdf') && x.veri.equals(pdf)));
 });
 
 Object.assign(process.env, {

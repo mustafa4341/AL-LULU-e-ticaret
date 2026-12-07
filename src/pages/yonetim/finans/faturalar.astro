@@ -17,10 +17,12 @@ import { evet, liste as formListe, metin } from '../../../lib/form';
 import { yonetimGeriAdresi } from '../../../lib/istek';
 import { pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
-import { faturaIlet, faturaIletiminiSorgula } from '../../../lib/faturaIlet';
+import { faturaIlet, faturaIletiminiSorgula, otomatikFaturaKanaliAcik, otomatikIletilebilir } from '../../../lib/faturaIlet';
 import { faturaKanalLinki, hepsiburadaFaturalariniIsaretle, trendyolFaturalariniAl } from '../../../lib/faturaKanaldan';
 import { urunBulucu } from '../../../lib/urunBul';
 import { yTarih } from '../../../lib/yonetimRapor';
+import { gibOnayliBelgeDogrula } from '../../../lib/gibOnayliBelge';
+import { arkaPlanda } from '../../../lib/arkaPlan';
 
 const yol = '/yonetim/finans/faturalar';
 const q = Astro.url.searchParams;
@@ -55,7 +57,34 @@ if (Astro.request.method === 'POST') {
     const don = (tur: 'ok' | 'hata', mesaj: string, varsayilan: string, varsayilanHash = '') =>
       Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, varsayilan, { tur, mesaj }, varsayilanHash), 303);
     const eylem = metin(f, 'eylem');
-    const { finans, adaylar } = await veriOku();
+    const { finans, adaylar, ayar } = await veriOku();
+    if (eylem === 'gib-belge-asistan') {
+      const yanit = (tamam: boolean, mesaj: string, status = 200) => Response.json({ tamam, mesaj }, { status, headers: { 'Cache-Control': 'no-store' } });
+      if (Astro.locals.rol !== 'yonetici') return yanit(false, 'Belgeyi arşivlemek için yönetici oturumu gerekir.', 403);
+      const dosya = f.get('belge');
+      if (!(dosya instanceof File) || !dosya.size || dosya.size > 4 * 1024 * 1024) return yanit(false, 'Belge yok veya arşiv sınırı 4 MB aşıldı.', 422);
+      let belge;
+      try {
+        belge = gibOnayliBelgeDogrula({ ad: dosya.name, veri: Buffer.from(await dosya.arrayBuffer()) },
+          { no: metin(f, 'no'), ettn: metin(f, 'ettn') }, adaylar, finans.faturaAyar.saticiVkn, undefined,
+          { anahtar: metin(f, 'taslakAnahtar'), ozet: metin(f, 'taslakOzet') });
+      } catch (e) { return yanit(false, e instanceof Error ? e.message : 'İndirilen belge doğrulanamadı.', 422); }
+      let k: FaturaKaydi;
+      try { k = await faturaBelgesiKaydet({ ...belge.girdi, kaydeden: Astro.locals.rol }); }
+      catch { return yanit(false, 'Belge kaydedilemedi. Faturalar ekranından belge durumunu kontrol edin.', 503); }
+      const kanal = k.kanal;
+      const apiHazir = kanal !== 'web' && pazaryeriApiDurumu(kanal) === 'canli';
+      const iletimHazir = !belge.girdi.arsivle && k.belge?.portalPdfSha256 && ayar?.otomasyon.faturaYenidenDene && apiHazir
+        && otomatikFaturaKanaliAcik(kanal) && otomatikIletilebilir(k, hbBagli) && Astro.url.origin === 'https://alluluhome.com';
+      if (iletimHazir) {
+        arkaPlanda((async () => {
+          const ek = await faturaEki(k.id);
+          if (ek?.kayit.ek) await faturaIlet(belge.a, k, { veri: ek.veri, ...ek.kayit.ek }, 'https://alluluhome.com', false);
+        })(), 'GİB faturası kanal iletimi');
+      }
+      return yanit(true, iletimHazir ? 'Belge arşivde. İlgili satış kanalına iletim işleniyor.' :
+        k.belge?.portalPdfSha256 ? 'XML ve PDF arşivde. İletim durumunu Faturalar’dan kontrol edin.' : 'XML arşivde. Kanal iletimi için PDF gerekiyor.');
+    }
     if (eylem === 'gib-belge') {
       if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
       if (!evet(f, 'gibImzaTeyidi')) throw new Error('GİB portalında belgenin onaylı durumunu kontrol edin ve kutuyu işaretleyin.');
@@ -553,6 +582,7 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
 
   {yonetici && (
     <div class="ft-ust-araclar">
+      <p role="status" data-gib-belge-koprusu hidden></p>
       <a class="y-link" href="/yonetim/finans/gib-eklentisi.zip" download>GİB Fatura Asistanı’nı indir (ZIP)</a>
       <form id="gib-arsiv" method="post" enctype="multipart/form-data" class="ft-genel-yukle">
         <input type="hidden" name="eylem" value="gib-belge" />
