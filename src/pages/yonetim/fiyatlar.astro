@@ -798,6 +798,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                       </div>
                       <details class="y-aciklama"><summary>Ayrıntı</summary><dl class="fkm-ayrinti">
                         <div><dt>Zararsız en düşük</dt><dd>{para(s.webBasaBas)}</dd></div>
+                        <div><dt>Senaryo</dt><dd><a class="y-link" href={'/yonetim/fiyatlar/hepsiburada/hesaplayici?urun=' + encodeURIComponent(u.id) + '&kd_kanal=web#karar'}>Karar desteği ›</a></dd></div>
                         {s.webKayip.length > 0 && <div><dt>Dikkat: kargo sınırı</dt><dd class="y-yazi-kirmizi">{s.webKayip.map(([a, z]) => `${para(a)}–${para(z - 100)}`).join(', ')} arası zarar (ücretsiz kargo sınırı; {para(s.webEnDusuk)} – {para(s.webKayip[0]![0] - 100)} kârlı)</dd></div>}
                         <div><dt>Hedef kâr fiyatı</dt><dd>{para(s.webHedef)}</dd></div>
                         <div><dt>Kart komisyonu</dt><dd>{posOran === undefined ? 'Oran girilmedi' : <>{para(s.webPos)}{posVergi === 'dogrulanmadi' && <small class="muted"> · vergi durumu doğrulanmadı</small>}</>}</dd></div>
@@ -868,6 +869,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             {ty.hizmetTutar !== undefined && ty.hizmetTutar > 0 && <div><dt>Hizmet bedeli</dt><dd>{para(ty.hizmetTutar)}</dd></div>}
                             <div><dt>Paketleme</dt><dd>{s.paketleme === undefined ? 'Girilmedi' : para(s.paketleme)}</dd></div>
                             <div><dt>Zararsız en düşük</dt><dd>{para(ty.basaBas)}</dd></div>
+                            <div><dt>Senaryo</dt><dd><a class="y-link" href={'/yonetim/fiyatlar/hepsiburada/hesaplayici?urun=' + encodeURIComponent(u.id) + '&kd_kanal=trendyol#karar'}>Karar desteği ›</a></dd></div>
                             <div><dt>Hedef kâr fiyatı</dt><dd>{para(ty.hedef)}</dd></div>
                             {ty.kanaldakiKar !== undefined && <div><dt>Trendyol’daki {tlYaz(ty.kanalFiyat!)} ile kâr</dt><dd class:list={{ 'y-yazi-kirmizi': ty.kanaldakiKar < 0 }}>{para(ty.kanaldakiKar)}</dd></div>}
                           </dl>{ty.farkVar && <button type="submit" name="eylem" value={'fiyat-koru:' + u.id} class="btn btn--cizgi btn--kucuk">Trendyol’daki fiyatı kullan</button>}</details>}
@@ -964,6 +966,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                             {!hb.hesap.kargoBulunamadi && <div><dt>Kargo {kargoFirmaAdi(hbKargoFirmasi)} ({sayiYazi(s.desi)} desi)</dt><dd>{para(hb.hesap.kalemler[1]!.net + hb.hesap.kalemler[1]!.kdv)}</dd></div>}
                             <div><dt>Paketleme</dt><dd>{s.paketleme === undefined ? 'Girilmedi' : para(s.paketleme)}</dd></div>
                             <div><dt>Zararsız en düşük</dt><dd>{para(hb.basaBas)}</dd></div>
+                            <div><dt>Senaryo</dt><dd><a class="y-link" href={'/yonetim/fiyatlar/hepsiburada/hesaplayici?urun=' + encodeURIComponent(u.id) + '&kd_kanal=hepsiburada#karar'}>Karar desteği ›</a></dd></div>
                             <div><dt>Hedef kâr fiyatı</dt><dd>{para(hb.hedef)}</dd></div>
                             {hb.kanalFiyat && <div><dt>Hepsiburada’da şu an</dt><dd>{tlYaz(hb.kanalFiyat)}{hb.kanalFiyatTarih ? ` · ${saatYaz(hb.kanalFiyatTarih)}` : ''}</dd></div>}
                             {hb.kanaldakiKar !== undefined && <div><dt>O fiyatla kâr</dt><dd class:list={{ 'y-yazi-kirmizi': hb.kanaldakiKar < 0 }}>{para(hb.kanaldakiKar)}</dd></div>}
@@ -1144,6 +1147,27 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   };
   document.querySelector('[data-fkm-form]')?.addEventListener('input', degisenleriSay);
   document.querySelector('[data-fkm-form]')?.addEventListener('change', degisenleriSay);
+
+  /* Karar desteğinden gelen öneri (OPT-04): ?doldur=kanal:urun:fiyat yalnız ilgili kutuyu doldurur; kaydetmez, kanala göndermez */
+  const adres = new URL(location.href);
+  const doldur = adres.searchParams.get('doldur');
+  if (doldur) {
+    const [kanal, urunId, tl] = doldur.split(':');
+    const onek = ({ web: 'web_', trendyol: 'ty_', hepsiburada: 'hb_' } as Record<string, string>)[kanal ?? ''];
+    const kutu = onek && urunId && /^\d{1,8}$/.test(tl ?? '') ? document.querySelector<HTMLInputElement>(`[name="${CSS.escape(onek + urunId)}"]`) : null;
+    if (kutu) {
+      kutu.value = tl!;
+      kutu.title = 'Karar desteğinden dolduruldu: kontrol edip “Yalnız kaydet” ya da “Kaydet ve gönder”e basın';
+      kutu.dispatchEvent(new Event('input', { bubbles: true }));
+      const tr = kutu.closest('tr');
+      tr?.classList.add('fkm-acik');
+      tr?.querySelector('[data-fkm-ac]')?.setAttribute('aria-expanded', 'true');
+      kutu.scrollIntoView({ block: 'center' });
+      kutu.focus({ preventScroll: true });
+    }
+    adres.searchParams.delete('doldur');
+    history.replaceState(history.state, '', adres.pathname + adres.search + adres.hash);
+  }
   degisenleriSay();
 
   /* Toplu değişiklik: kutulara yazar (önizleme). Kaydetme ve zarar kilidi sunucuda aynen çalışır. */

@@ -1,0 +1,113 @@
+---
+/**
+ * Fiyat karar desteği (OPT-04 / P1-3): seçili ürün için üç kanalda tahmini / gerçekleşen kâr, hedef fiyat, fiyat değişikliğinde
+ * adet çarpanı, kargo firması ve komisyon etkisi, iade riski. Yalnız hesaplar; öneri düğmesi Fiyatlandırma'daki kutuyu doldurur,
+ * kaydetmez ve kanala göndermez. Ayrıntılar açılır-kapanır (istenirse bakılır).
+ */
+import PIkon from './PIkon.astro';
+import KanalLogo from './KanalLogo.astro';
+import { finansPara } from '../../lib/finans';
+import { urunKanalHesabi, FIYAT_KANAL_ADI, type FiyatBaglami, type FiyatKanali } from '../../lib/fiyatMotoru';
+import { beklenenKar, gerceklesenKar, gerekliAdetCarpani, hedefFiyatlari, iadeRiski, kargoKarsilastirmasi, komisyonEtkisi } from '../../lib/kararDestegi';
+import type { DefterSatiri } from '../../lib/satisDefteri';
+import type { Urun } from '../../lib/sema';
+
+interface Props {
+  baglam: FiyatBaglami; urun: Urun; defter: DefterSatiri[]; bugun: string; kanal: FiyatKanali;
+  yeniFiyatTL?: number; hedefTLKurus?: number; hedefMarj?: number; eylemAdresi: string;
+}
+const { baglam, urun: u, defter, bugun, kanal, yeniFiyatTL, hedefTLKurus, hedefMarj, eylemAdresi } = Astro.props;
+const KANALLAR: FiyatKanali[] = ['web', 'trendyol', 'hepsiburada'];
+const bagli = (k: FiyatKanali) => k === 'web' || Boolean(baglam.ayar.kanallar[k].urunler[u.id]?.kod);
+const para = (k?: number) => k === undefined ? '—' : finansPara(k);
+const isaretli = (k?: number) => k === undefined ? '—' : (k > 0 ? '+' : k < 0 ? '−' : '') + finansPara(Math.abs(k));
+const ozet = KANALLAR.map((k) => ({ k, bagli: bagli(k), h: urunKanalHesabi(baglam, u, k, { sepetteIndirimUygula: false }), g: gerceklesenKar(defter, u.id, k, bugun) }));
+const secili = ozet.find((x) => x.k === kanal)!;
+const mevcutFiyat = secili.h.fiyat;
+const yeniFiyat = yeniFiyatTL ? Math.round(yeniFiyatTL * 100) : undefined;
+const yeniH = yeniFiyat ? urunKanalHesabi(baglam, u, kanal, { fiyatTL: yeniFiyat / 100, sepetteIndirimUygula: false }) : undefined;
+const carpan = secili.h.netKar !== undefined && yeniH?.netKar !== undefined ? gerekliAdetCarpani(secili.h.netKar, yeniH.netKar) : undefined;
+const hedef = hedefFiyatlari(baglam, u, kanal, { tlKurus: hedefTLKurus, marj: hedefMarj });
+const kargo = mevcutFiyat ? kargoKarsilastirmasi(baglam, u, kanal, mevcutFiyat) : [];
+const komisyon = mevcutFiyat ? komisyonEtkisi(baglam, u, kanal, mevcutFiyat) : [];
+const risk = iadeRiski(defter, u.id, kanal, bugun);
+const kargoNet = secili.h.hesap?.kalemler[1]?.net;
+const beklenen = secili.h.netKar !== undefined ? beklenenKar(secili.h.netKar, risk, kargoNet !== undefined ? kargoNet * 2 : undefined) : undefined;
+/** Öneri yalnız Fiyatlandırma'daki kutuyu doldurur (kaydetmez, göndermez) */
+const doldur = (fiyatKurus?: number) => fiyatKurus ? `/yonetim/fiyatlar?doldur=${encodeURIComponent(`${kanal}:${u.id}:${Math.round(fiyatKurus / 100)}`)}#f-${encodeURIComponent(u.id)}` : undefined;
+---
+<section class="y-kart kd" id="karar">
+  <div class="y-kart__bas"><div><h2><PIkon ad="terazi" /> Karar desteği: {u.marka} {u.kisaAd}</h2><p class="y-kart__alt">Yalnız hesaplar. “Kutuya doldur” Fiyatlandırma’daki fiyat kutusunu doldurur; kaydetmek ve kanala göndermek size kalır.</p></div></div>
+
+  <div class="y-tablo-kap"><table class="y-tablo kd-tablo">
+    <thead><tr><th>Kanal</th><th class="y-sayi">Fiyat</th><th class="y-sayi">Tahmini birim kâr</th><th class="y-sayi">Gerçekleşen (90 gün)</th><th class="y-sayi">Zararsız alt sınır</th></tr></thead>
+    <tbody>{ozet.map((x) => <tr class:list={{ 'kd-secili': x.k === kanal }}>
+      <td data-etiket="Kanal"><a href={`${eylemAdresi}&kd_kanal=${x.k}#karar`} class="kd-kanal"><KanalLogo kanal={x.k} boyut="kucuk" />{FIYAT_KANAL_ADI[x.k]}</a>{!x.bagli && <small class="muted"> · ilan yok</small>}</td>
+      <td data-etiket="Fiyat" class="y-sayi">{x.h.fiyat ? para(x.h.fiyat) : '—'}</td>
+      <td data-etiket="Tahmini" class="y-sayi"><span class:list={[x.h.netKar !== undefined && (x.h.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil')]}>{isaretli(x.h.netKar)}</span> <span class:list={['y-chip', x.h.kesin ? 'y-chip--yesil' : 'y-chip--gri']} title={x.h.eksikler.join(' · ')}>{x.h.kesin ? 'Kesin girdi' : 'Tahmin'}</span></td>
+      <td data-etiket="Gerçekleşen" class="y-sayi">{x.g.ortalama !== undefined ? <>{isaretli(x.g.ortalama)} <small class="muted">({x.g.adet} adet{!x.g.yeterli ? ', veri az' : ''})</small></> : <small class="muted">satış yok</small>}</td>
+      <td data-etiket="Alt sınır" class="y-sayi">{para(x.h.zararsiz.guvenliAlt)}</td>
+    </tr>)}</tbody>
+  </table></div>
+  {secili.h.eksikler.length > 0 && <p class="y-help">{FIYAT_KANAL_ADI[kanal]} hesabı tahmini: {secili.h.eksikler.join(' · ')}.</p>}
+
+  <form method="get" class="y-izgara kd-form" action={'#karar'}>
+    {[...new URL(eylemAdresi, 'http://x').searchParams].filter(([a]) => !a.startsWith('kd_')).map(([a, d]) => <input type="hidden" name={a} value={d} />)}
+    <input type="hidden" name="kd_kanal" value={kanal} />
+    <div class="y-izgara y-izgara--3">
+      <label class="y-alan">Yeni fiyat senaryosu (TL)<input name="kd_yeni" inputmode="decimal" value={yeniFiyatTL ?? ''} placeholder={mevcutFiyat ? String(Math.round(mevcutFiyat / 100)) : 'ör. 1999'} /></label>
+      <label class="y-alan">Hedef net kâr (TL)<input name="kd_hedef" inputmode="decimal" value={hedefTLKurus !== undefined ? String(hedefTLKurus / 100) : ''} placeholder="ör. 300" /></label>
+      <label class="y-alan">Hedef marj (%)<input name="kd_marj" inputmode="decimal" value={hedefMarj !== undefined ? String(Math.round(hedefMarj * 1000) / 10) : ''} placeholder="ör. 15" /></label>
+    </div>
+    <button class="btn btn--cizgi" type="submit"><PIkon ad="hedef" boyut={17} />{FIYAT_KANAL_ADI[kanal]} için hesapla</button>
+  </form>
+
+  <div class="kd-kutular">
+    <div class="kd-kutu"><span>Hedef fiyatlar</span>
+      <dl class="fkm-ayrinti">
+        <div><dt>Zararsız alt sınır</dt><dd>{para(hedef.basaBas)} {doldur(hedef.basaBas) && <a class="y-link" href={doldur(hedef.basaBas)}>Kutuya doldur</a>}</dd></div>
+        {hedefTLKurus !== undefined && <div><dt>{finansPara(hedefTLKurus)} net kâr için</dt><dd>{para(hedef.tl)} {doldur(hedef.tl) && <a class="y-link" href={doldur(hedef.tl)}>Kutuya doldur</a>}</dd></div>}
+        {hedefMarj !== undefined && <div><dt>%{(hedefMarj * 100).toLocaleString('tr-TR')} marj için</dt><dd>{para(hedef.marj)} {doldur(hedef.marj) && <a class="y-link" href={doldur(hedef.marj)}>Kutuya doldur</a>}</dd></div>}
+      </dl>
+    </div>
+    {yeniH && <div class="kd-kutu"><span>Fiyat değişikliği: {para(mevcutFiyat)} → {para(yeniFiyat)}</span>
+      <dl class="fkm-ayrinti">
+        <div><dt>Birim kâr</dt><dd>{isaretli(secili.h.netKar)} → <strong class:list={[yeniH.netKar !== undefined && yeniH.netKar < 0 && 'y-yazi-kirmizi']}>{isaretli(yeniH.netKar)}</strong></dd></div>
+        <div><dt>Aynı toplam kâr için</dt><dd>{!carpan ? '—' : carpan.zarar ? <span class="y-yazi-kirmizi">Adet artsa da kâr artmaz (her satış zarar)</span> : `${carpan.carpan!.toLocaleString('tr-TR')} kat adet`}</dd></div>
+        {yeniH.zararsiz.kayipAraliklari.length > 0 && <div><dt>Dikkat</dt><dd class="y-yazi-kirmizi">{yeniH.zararsiz.kayipAraliklari.map(([a, z]) => `${para(a)}–${para(z - 100)}`).join(', ')} arası zarar (kargo sınırı)</dd></div>}
+      </dl>
+      <small class="muted">Çarpan bir satış tahmini değildir: yalnız aynı toplam kâra ulaşmak için gereken adet oranıdır.</small>
+      {doldur(yeniFiyat) && <a class="y-link" href={doldur(yeniFiyat)}>Bu fiyatı kutuya doldur</a>}
+    </div>}
+    <div class="kd-kutu"><span>İade riski</span>
+      <dl class="fkm-ayrinti">
+        <div><dt>İade oranı</dt><dd>{risk.oran !== undefined ? `%${(risk.oran * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} (${risk.kaynak === 'urun' ? 'bu ürün' : 'kanal geneli'})` : 'Tahmin yok'}</dd></div>
+        {beklenen?.deger !== undefined && <div><dt>Riskle beklenen birim kâr</dt><dd>{isaretli(beklenen.deger)}</dd></div>}
+        {beklenen?.kayip !== undefined && <div><dt>İade başına kayıp</dt><dd>{para(beklenen.kayip)}{beklenen.kayipVarsayim ? ' (varsayım: gidiş + dönüş kargosu)' : ' (gerçekleşen ortalama)'}</dd></div>}
+      </dl>
+      {risk.uyari && <small class="y-yazi-turuncu">{risk.uyari}</small>}
+    </div>
+  </div>
+
+  {kargo.length > 0 && <details class="y-aciklama"><summary>Kargo firması değişirse ({FIYAT_KANAL_ADI[kanal]} anlaşmalı firmaları, {para(mevcutFiyat)} fiyatla)</summary>
+    <div class="y-tablo-kap"><table class="y-tablo"><thead><tr><th>Firma</th><th class="y-sayi">Kargo (KDV hariç)</th><th class="y-sayi">Birim kâr</th><th class="y-sayi">Fark</th><th class="y-sayi">Alt sınır</th></tr></thead>
+      <tbody>{kargo.map((x) => <tr class:list={{ 'kd-secili': x.mevcut }}><td data-etiket="Firma">{x.ad}{x.mevcut && <small class="muted"> · şu an</small>}</td><td data-etiket="Kargo" class="y-sayi">{para(x.kargoNet)}</td><td data-etiket="Kâr" class="y-sayi">{isaretli(x.netKar)}</td><td data-etiket="Fark" class="y-sayi">{x.mevcut ? '—' : isaretli(x.fark)}</td><td data-etiket="Alt sınır" class="y-sayi">{para(x.basaBas)}</td></tr>)}</tbody></table></div>
+    <small class="muted">Firma satıcı panelinden değiştirilir; tarifeler {kanal === 'trendyol' ? 'Trendyol anlaşmalı kargo tablosundan (DHL resmî tablo, diğerleri üçüncü taraf kaynak)' : 'Hepsiburada belgesinden'}. Kullanılabilirliği kanal panelinde teyit edin.</small>
+  </details>}
+  {komisyon.length > 0 && <details class="y-aciklama"><summary>Komisyon değişirse ({para(mevcutFiyat)} fiyatla)</summary>
+    <div class="y-tablo-kap"><table class="y-tablo"><thead><tr><th>Oran</th><th class="y-sayi">Birim kâr</th><th class="y-sayi">Fark</th><th class="y-sayi">Alt sınır</th></tr></thead>
+      <tbody>{komisyon.map((x) => <tr><td data-etiket="Oran">%{(x.oranBp / 100).toLocaleString('tr-TR')} <small class="muted">({x.degisimBp > 0 ? '+' : '−'}{Math.abs(x.degisimBp / 100)} puan)</small></td><td data-etiket="Kâr" class="y-sayi">{isaretli(x.netKar)}</td><td data-etiket="Fark" class="y-sayi">{isaretli(x.fark)}</td><td data-etiket="Alt sınır" class="y-sayi">{para(x.basaBas)}</td></tr>)}</tbody></table></div>
+  </details>}
+</section>
+<style>
+  .kd-kanal { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; text-decoration: none; color: var(--y-ink); }
+  .kd-secili { background: var(--y-surface-2); }
+  .kd-form { margin: 14px 0; }
+  .kd-kutular { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; margin-bottom: 12px; }
+  .kd-kutu { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--y-border); border-radius: 12px; background: #fff; }
+  .kd-kutu > span { font-weight: 700; }
+  .kd .fkm-ayrinti { display: grid; gap: 4px; margin: 0; font-size: 13.5px; }
+  .kd .fkm-ayrinti div { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .kd .fkm-ayrinti dt { color: var(--y-muted); }
+  .kd .fkm-ayrinti dd { margin: 0; font-weight: 650; }
+</style>

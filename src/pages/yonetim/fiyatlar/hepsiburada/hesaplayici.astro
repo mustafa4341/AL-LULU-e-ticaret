@@ -3,7 +3,11 @@ import Yonetim from '../../../../layouts/Yonetim.astro';
 import FiyatSekmeleri from '../../../../components/yonetim/FiyatSekmeleri.astro';
 import KanalLogo from '../../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../../components/yonetim/PIkon.astro';
-import { magazaOku } from '../../../../lib/depo';
+import KararDestegi from '../../../../components/yonetim/KararDestegi.astro';
+import { magazaOku, siparisleriOku } from '../../../../lib/depo';
+import { satisDefteri } from '../../../../lib/satisDefteri';
+import { finansGunu } from '../../../../lib/finans';
+import type { FiyatKanali } from '../../../../lib/fiyatMotoru';
 import { finansPara } from '../../../../lib/finans';
 import { finansOku } from '../../../../lib/finansDepo';
 import { metin } from '../../../../lib/form';
@@ -15,7 +19,7 @@ import {
 } from '../../../../lib/hepsiburadaTarife';
 import { kanalGirdisi, kanalKargoGirdisi } from '../../../../lib/kampanya';
 import { kanalHedefFiyati } from '../../../../lib/pazaryeri';
-import { envanterAyarlariOku, sonKargoFirmalari } from '../../../../lib/pazaryeriDepo';
+import { envanterAyarlariOku, pazaryeriSiparisleriOku, sonKargoFirmalari } from '../../../../lib/pazaryeriDepo';
 import { hbHesaplayiciYolu } from '../../../../lib/panelNavigasyon';
 
 const sorgu = new URLSearchParams(Astro.url.searchParams);
@@ -35,8 +39,9 @@ if (Astro.request.method === 'POST') {
   }
 }
 const q = { get: (k: string) => sorgu.get(k) || null };
-const [finans, magaza, envAyar, sonFirmalar] = await Promise.all([
+const [finans, magaza, envAyar, sonFirmalar, webSiparisleri, pySiparisleri] = await Promise.all([
   finansOku(), magazaOku(), envanterAyarlariOku().catch(() => undefined), sonKargoFirmalari().catch((): Partial<Record<'trendyol' | 'hepsiburada', string>> => ({})),
+  siparisleriOku().catch(() => []), pazaryeriSiparisleriOku().catch(() => []),
 ]);
 // Ortak fiyat motoru (OPT-01): Fiyatlandırma tablosuyla aynı kargo firması (HB'deki son gerçek gönderi) ve paketleme
 const kargoFirmasi = kanalKargoFirmasi('hepsiburada', sonFirmalar, { hbKargoFirmasi: finans.hbAyar.kargoFirmasi, tyKargoFirmasi: finans.onMuhasebe.tyKargoFirmasi });
@@ -99,6 +104,18 @@ try {
 } catch (e) {
   hatalar.push((e as Error).message);
 }
+/* Karar desteği (OPT-04): üç kanal, seçili ürünün kayıtlı verisiyle (yukarıdaki HB simülasyon kutularından bağımsız) */
+const kdKanalHam = q.get('kd_kanal');
+const kdKanal: FiyatKanali = kdKanalHam === 'web' || kdKanalHam === 'trendyol' ? kdKanalHam : 'hepsiburada';
+const kdSayi = (v: string | null) => { if (!v) return undefined; const n = Number(v.replace(/\s/g, '').replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : undefined; };
+const kdYeni = kdSayi(q.get('kd_yeni'));
+const kdHedef = kdSayi(q.get('kd_hedef'));
+const kdMarj = kdSayi(q.get('kd_marj'));
+const bugunKd = finansGunu();
+const kdDefter = secili && envAyar ? satisDefteri({ webSiparisleri, pazaryeriSiparisleri: pySiparisleri, magaza, finans, envanter: envAyar, bas: new Date(Date.now() - 181 * 86_400_000).toISOString().slice(0, 10), son: bugunKd }) : [];
+const kdBaglam = envAyar ? { finans, ayar: envAyar, firmalar: sonFirmalar, webKargo: magaza.site.kargo } : undefined;
+const kdAdres = hbHesaplayiciYolu + '?' + new URLSearchParams([...sorgu].filter(([a]) => !['ok', 'kd_kanal'].includes(a)));
+
 ---
 <Yonetim baslik="Kâr Hesaplayıcı" altBaslik="Bir ürün için tahmini kârı ve başabaş fiyatını hesaplayın." aktif={saltOkunur ? 'finans' : 'urunler'} genis basari={q.get('ok')} {hatalar}>
   <KanalLogo slot="baslik-onu" kanal="hepsiburada" boyut="buyuk" />
@@ -211,6 +228,7 @@ try {
     </aside>
   </div>
 
+  {secili && kdBaglam && <KararDestegi baglam={kdBaglam} urun={secili} defter={kdDefter} bugun={bugunKd} kanal={kdKanal} yeniFiyatTL={kdYeni} hedefTLKurus={kdHedef !== undefined ? Math.round(kdHedef * 100) : undefined} hedefMarj={kdMarj !== undefined ? kdMarj / 100 : undefined} eylemAdresi={kdAdres} />}
 </Yonetim>
 <style>
   .y-negatif { color: #8a2d22; }
