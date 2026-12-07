@@ -5,7 +5,7 @@ const tablo = Uint32Array.from({ length: 256 }, (_, i) => {
   for (let j = 0; j < 8; j++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
   return c >>> 0;
 });
-const crc32 = (v: Buffer) => {
+export const crc32 = (v: Buffer) => {
   let c = 0xffffffff;
   for (const b of v) c = (c >>> 8) ^ tablo[(c ^ b) & 255]!;
   return (c ^ 0xffffffff) >>> 0;

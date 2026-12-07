@@ -57,6 +57,7 @@ if (Astro.request.method === 'POST') {
         ayar.epostaBildirimi = f.get('epostaBildirimi') === '1';
         // Otomatik fiyat takibi (otoFiyat) Fiyatlandırma › Kurallar ekranına aittir; burada değişmez
         for (const [k] of OTOMASYON_KURALLARI) ayar.otomasyon[k] = f.get(k) === '1';
+        ayar.otomasyon.faturaIletKanallari = { trendyol: f.get('faturaIlet:trendyol') === '1', hepsiburada: f.get('faturaIlet:hepsiburada') === '1', web: f.get('faturaIlet:web') === '1' };
       });
       return Astro.redirect('/yonetim/ayarlar?bolum=bildirim&ok=' + encodeURIComponent('Bildirim ve otomasyon tercihleri kaydedildi.'), 303);
     }
@@ -269,6 +270,14 @@ const bulutBagli = supabaseBagliMi();
               <div><strong>{ad}</strong><small>{aciklama}</small></div>
               <input type="checkbox" name={k} value="1" checked={envAyar?.otomasyon[k] ?? false} disabled={!bulutBagli} />
             </label>)}
+            <fieldset class="ay-kanal-ilet">
+              <legend>Fatura hangi kanala kendiliğinden gitsin? <small>(yukarıdaki “Doğrulanmış faturaları otomatik ilet” de açık olmalı)</small></legend>
+              {([['trendyol', 'Trendyol', 'PDF varsa dosya, yoksa GİB fatura görüntüsünün bağlantısı pakete eklenir.'], ['hepsiburada', 'Hepsiburada', 'Fatura bağlantısı HB paketine eklenir.'], ['web', 'Web (e-posta)', 'Fatura müşteriye e-postayla gider.']] as const).map(([kanal, ad, aciklama]) => <label class="ay-anahtar-satir">
+                <div><strong>{ad}</strong><small>{aciklama}</small></div>
+                <input type="checkbox" name={'faturaIlet:' + kanal} value="1" checked={envAyar?.otomasyon.faturaIletKanallari?.[kanal] ?? false} disabled={!bulutBagli} />
+              </label>)}
+              <small class="y-help">Yalnız GİB Fatura Asistanı’yla son 7 günde oluşturulup imzalanan, siparişle tutan faturalar gider; eski ya da elle yüklenen belgeler kendiliğinden gönderilmez. Kapatınca hemen durur.</small>
+            </fieldset>
           </div>
           <p class="y-help">Fiyat takibi: <a class="y-link" href="/yonetim/fiyatlar/kurallar">Fiyatlandırma › Kurallar</a>. Çalışma günlüğü: <a class="y-link" href="/yonetim/kanallar/senkron#gunluk">Senkronizasyon ve hatalar</a>.</p>
           {!bulutBagli ? (

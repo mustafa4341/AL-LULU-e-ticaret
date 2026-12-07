@@ -381,13 +381,20 @@ export async function tyPaketDurumu(paketId: string, satirlar: { lineId: number;
 }
 
 /** seller-invoice-file — PDF/JPEG/PNG, en fazla 10 MB, ileri tarihli olamaz. */
-export async function tyFaturaDosyasi(paketId: string, dosya: File) {
+export async function tyFaturaDosyasi(paketId: string, dosya: File, fatura?: { no: string; tarih: string }) {
   if (!/^\d{1,20}$/.test(paketId)) throw new PazaryeriApiHatasi('Trendyol paket numarası geçersiz.');
   if (!['application/pdf', 'image/jpeg', 'image/png'].includes(dosya.type)) throw new PazaryeriApiHatasi('Fatura PDF, JPEG veya PNG olmalı.');
   if (dosya.size > 10 * 1024 * 1024) throw new PazaryeriApiHatasi('Fatura dosyası 10 MB’tan büyük olamaz.');
   const form = new FormData();
   form.set('shipmentPackageId', paketId);
   form.set('file', dosya, dosya.name || 'fatura.pdf');
+  if (fatura && /^[A-Z0-9]{3}20[2-9][0-9]\d{9}$/.test(fatura.no)) {
+    const tarih = Date.parse(fatura.tarih + 'T00:00:00+03:00');
+    if (Number.isFinite(tarih) && tarih > 0) {
+      form.set('invoiceNumber', fatura.no);
+      form.set('invoiceDateTime', String(tarih));
+    }
+  }
   await trendyolCagir((id) => `/sellers/${id}/seller-invoice-file`, 'Trendyol fatura dosyası', sinyal(40_000), { form });
 }
 
@@ -409,7 +416,7 @@ export async function tyFaturaLinki(paketId: string, link: string, faturaNo?: st
  */
 export async function tyPaketFaturaLinkleri(siparisNo: string): Promise<Map<string, string>> {
   if (!/^\d{1,20}$/.test(siparisNo)) throw new PazaryeriApiHatasi('Trendyol sipariş numarası geçersiz.');
-  const y = nesne(await trendyolCagir((id) => `/order/sellers/${id}/orders`, 'Trendyol fatura bilgisi', sinyal(), { sorgu: { orderNumber: siparisNo, size: 50 } }));
+  const y = nesne(await trendyolCagir((id) => `/order/sellers/${id}/v2/orders`, 'Trendyol fatura bilgisi', sinyal(), { sorgu: { orderNumber: siparisNo, size: 50 } }));
   const sonuc = new Map<string, string>();
   for (const p of dizi(y.content)) {
     const paket = yazi(p.shipmentPackageId) ?? yazi(p.id);

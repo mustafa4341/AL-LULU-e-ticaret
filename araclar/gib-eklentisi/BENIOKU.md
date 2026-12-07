@@ -1,59 +1,32 @@
-# Al Lulu Home · GİB Fatura Aktarımı (tarayıcı eklentisi)
+# Al Lulu Home · GİB Fatura Asistanı 0.8.0
 
-Panelde onayladığınız fatura taslağını, **sizin açtığınız** GİB e-Arşiv Portalı oturumunda **taslak** olarak oluşturur.
-Böylece portalda alıcıyı, adresi, ürünleri, KDV'yi ve notu tek tek yazmanız gerekmez.
+## Brave veya Chrome’a kurulum
 
-## Ne yapar, ne yapmaz
+1. Yetkili bir Faturalar ekranından **GİB Fatura Asistanı’nı indir** bağlantısını kullanın veya sağlanan ZIP’i ayıklayın.
+2. Brave’de `brave://extensions`, Chrome’da `chrome://extensions`, Edge’de `edge://extensions` sayfasını açın. **Geliştirici modu**nu açın.
+3. Eski sürümü **Kaldır**ın. **Paketlenmemiş öğe yükle** ile `manifest.json` dosyasının bulunduğu `al-lulu-gib-eklentisi` klasörünü seçin. GİB ve Faturalar sekmelerini yenileyin.
+4. Eski sürümü değiştirmeden önce bekleyen taslakları ve portal sonuçlarını tamamlayın. Yeni sürümde ortamı belirlenemeyen eski paketler Faturalar’dan yeniden sıraya alınır.
 
-| Yapar | Yapmaz |
-|---|---|
-| Panelde onaylı taslağı alır, GİB portalını açar | GİB kullanıcı adınızı, şifrenizi, SMS kodunuzu görmez, saklamaz, siteye göndermez |
-| Siz portala girdikten sonra, **siz tıklayınca** portalda taslak oluşturur | Faturayı imzalamaz (SMS onayı portalda sizde kalır) |
-| Aynı sipariş için portalda belge varsa **yenisini oluşturmaz** | CAPTCHA, SMS ya da başka güvenlik adımını atlatmaz |
-| Oluşan taslağın ETTN ve belge numarasını panele geri getirir | Kendiliğinden (siz tıklamadan) hiçbir istek yapmaz |
-| Aktarmadan hemen önce panele "onay hâlâ geçerli mi, başka sekme/cihazdan gönderildi mi" diye sorar | Yalnız `alluluhome.com` panelinden paket alır (başka sayfadan almaz) |
-| 2 saatten eski paketi aktarmaz (onay arada değişmiş olabilir) | Tarayıcıda yalnız "depolama" iznini kullanır (çerez, geçmiş, şifre izni yok) |
-| Sonuç belirsizse "portalda kontrol edin" der, tekrar denemez | Resmî fatura kesmez |
+## Taslağı GİB’e aktarın
 
-**Önemli:** Eklenti GİB portalının kendi ekranının kullandığı iç istekleri kullanır. Bunlar GİB'in yayımladığı resmî bir API değildir. Portal değişirse eklenti hata verir ya da sonucu "belirsiz" sayar. Bu durumda paneldeki **"Elle kopyalayın"** bölümü her zaman çalışır.
+1. **Finans → Faturalar** bölümünde taslağı inceleyip onaylayın. Ardından **GİB’e Aktar** veya **Hepsini GİB’e aktar** deyin.
+2. GİB’e kendi hesabınızla giriş yapın. Asistan kutusunda **Portalda taslak oluştur** veya **Hepsini sırayla oluştur** düğmesini kullanın.
+3. GİB’de **Düzenlenen Belgeler** bölümünden taslağı kontrol edin ve SMS imzasını tamamlayın. Eklenti sıra dışı sonuç bildirdiğinde önce taslağı portalda inceleyin.
 
-## Kurulum (Brave, Chrome veya Edge)
+## İmzadan sonra (0.8.0)
 
-1. Bu klasörü (`araclar/gib-eklentisi`) bilgisayarınızda bir yere kopyalayın.
-2. Tarayıcıda eklentiler sayfasını açın:
-   - Brave: `brave://extensions`
-   - Chrome: `chrome://extensions`
-   - Edge: `edge://extensions`
-3. Sağ üstten **Geliştirici modu**nu açın.
-4. **Paketlenmemiş öğe yükle** (Edge'de "Paketlenmemiş uzantı yükle") düğmesine basın ve bu klasörü seçin.
-5. Panelde **Finans → Faturalar** sayfasını yenileyin. Onaylı bir taslakta "eklenti kurulu değil" uyarısı kaybolmalı.
+1. **Kendiliğinden indirme:** Bu eklentiyle oluşturduğunuz bir taslağı portalda imzaladığınızda, GİB sekmesi açıkken en geç 45 saniye içinde (sekmeye döndüğünüzde hemen) eklenti bunu fark eder. Faturayı bilgisayarınıza indirir. Dosya adı `Ad_Soyad_Kanal_Tutar_SiparişNo_FaturaNo.zip` biçimindedir. Ayarı asistan kutusundaki **…kendiliğinden indir ve arşivle** kutusundan kapatabilirsiniz.
+2. **Arşiv sırası:** İndirilen belgeler sıraya girer. Yönetici oturumu açık **Faturalar** sekmesi açıldığında sırayla arşive aktarılır. Sıra en fazla 15 belge tutar ve 24 saat bekler. Faturalar sekmesi kapalıyken düğmeyle indirdiğinizde eklenti Faturalar sekmesini bir kez açar.
+3. **Toplu ve eski belgeler:** **İmzalananları kontrol et** seçtiğiniz bitiş gününe kadar yedi günü okur. **Yeni imzalananları indir ve arşivle (N)** listede henüz inmemiş bütün belgeleri sırayla indirir. Tek tek **İndir ve arşivle** de kullanılabilir. Daha önce inen belge ✓ ile gösterilir ve kendiliğinden yeniden inmez.
+4. Chrome/Brave ilk kendiliğinden indirmede **birden çok dosya indirme** izni sorabilir. GİB sitesi için **İzin ver** deyin.
 
-## Kullanım
+## Kanala otomatik gönderim
 
-1. Panelde taslağı inceleyip **Taslağı Onayla**'ya basın.
-2. **GİB'e Aktar**'a basın. GİB portalı yeni sekmede açılır.
-3. Portala kendi kullanıcı adınız ve şifrenizle girin.
-4. Sağ altta çıkan **Al Lulu Home** kutusunda **Portalda taslak oluştur**'a basın.
-5. Portalda **Düzenlenen Belgeler**'den taslağı kontrol edin ve **imzalayın** (SMS).
-6. Panele dönün. Üstte çıkan **Sonucu panele işle** düğmesine basın.
-7. Fatura numarası kutuya hazır gelir. PDF'i ekleyip kaydedin. Trendyol / Hepsiburada / müşteri iletimi kendiliğinden başlar.
+Eklentiyle oluşturulan, son 7 gün içinde düzenlenip imzalanan ve siparişle tutan fatura kendi satış kanalına gider. Bunun için iki ayar açık olmalı: Ayarlar → Otomasyon'daki **Doğrulanmış faturaları otomatik ilet** ve aynı yerdeki ilgili kanal kutusu (Trendyol / Hepsiburada / Web). Kanallar ilk kurulumda kapalıdır.
 
-## Toplu aktarım (0.5.0)
+- GİB’in ZIP’i genelde fatura XML’i ile **HTML fatura görüntüsünü** içerir, PDF içermez. Panel bu görüntüyü arşivler. Trendyol’a ve Hepsiburada’ya bu görüntünün imzalı bağlantısını verir. ZIP’te PDF varsa PDF kullanılır.
+- Eski, elle yüklenen ya da siparişle tutmayan belgeler kendiliğinden gönderilmez. Ayrıntıdaki **İlet** düğmesiyle gönderebilirsiniz.
+- Acil durdurma için sunucu ayarı `FATURA_OTO_TRENDYOL=0`, `FATURA_OTO_HEPSIBURADA=0` ya da `FATURA_OTO_WEB=0` kullanılır. Bu ayar paneldeki seçimi ezer.
+- Fatura bağlantısının imza anahtarı (`FATURA_BAGLANTI_ANAHTARI`) değiştirilirse daha önce verilen bağlantılar açılmaz. Trendyol bu bağlantıların 10 yıl açık kalmasını istiyor, bu yüzden anahtarı değiştirmeyin.
 
-1. Panelde **Finans → Faturalar** sayfasının üstündeki **Toplu GİB aktarımı** kutusunda **Hepsini GİB'e aktar**'a basın.
-2. GİB sekmeniz açık ve girişliyse yeni sekme açılmaz (yeniden giriş istemez). Açık değilse portal bir kez açılır, bir kez giriş yaparsınız.
-3. GİB sekmesinde sağ alttaki kutuda **Hepsini sırayla oluştur**'a basın. Taslaklar tek tek oluşturulur ve her biri portaldan geri okunup panelle karşılaştırılır. Bir taslakta fark çıkarsa (ör. KDV) aktarım **durur**, kalanlar bekler.
-4. Panele dönüp **Tüm sonuçları panele işle**'ye basın, sonra portalda imzalayın.
-
-## Sürüm
-
-0.5.1 (07.12.2026): oluşturma sonrası geri okumada fark görülürse 3 sn arayla iki kez yeniden okunur (061 yanlış alarmı).
-0.5.0 (07.12.2026): toplu aktarım; giriş yapılmış GİB sekmesi açıkken panel yeni sekme açmaz; bireysel alıcılarda (11111111111) mükerrer araması ad-soyadla daraltılır.
-0.2.0 (04.12.2026): panelde sunucu tarafı aktarım kilidi, paket ömrü, yalnız gerçek panel adresi.
-Yerel test kopyasında (127.0.0.1) eklenti çalışmaz; bu bilerek böyle (sahte sayfadan veri alınmasın).
-
-## İlk deneme için öneri
-
-Gerçek portalda denemeden önce paneldeki **"GİB test portalında dene"** düğmesini kullanın. GİB'in test portalı (earsivportaltest.efatura.gov.tr) kendi sayfasında deneme kullanıcısı verir. Test portalındaki sonuç panele işlenmez.
-
-Gerçek portalda da oluşan **taslak**, imzalanmadıkça fatura değildir. Portalda "Düzenlenen Belgeler"den silinebilir.
+Elektronik imzanın geçerliliği GİB portalından kontrol edilir. Test portalı kendi kuyruğunu kullanır ve test sonuçları canlı Faturalar kaydına işlenmez. Portal oturum belirteci yalnız GİB kökenindeki istekte kullanılır. Faturalar tarafına yalnız belge baytları ve belge kimliği aktarılır.

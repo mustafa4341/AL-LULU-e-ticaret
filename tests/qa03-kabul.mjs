@@ -206,7 +206,9 @@ try {
     for (const p of ['src/lib/siparisMerkezi.ts', 'src/components/yonetim/SiparisCalismaPaneli.astro']) { assert.match(oku(p), /Hazırlamaya Başla/); assert.doesNotMatch(oku(p), /Toplamaya Başla|Hazırlamaya Al\b|Kargoya Hazırla \(/); }
     const h = oku('src/pages/yonetim/siparisler/hazirlik.astro');
     assert.match(h, /Etiketi yazdır/); assert.match(h, /Barkod okuyucuyla kontrol/); assert.doesNotMatch(h, />Barkodla paketle</);
-    assert.match(oku('src/pages/yonetim/siparisler/hazirlik/etiketler.astro'), /hbEtiketBilgisi/, 'toplu etikette Hepsiburada var');
+    // Toplu etiket ekranı ortak etiket servisini kullanır; Hepsiburada etiket bilgisi o serviste okunur (kargo etiketi birleşmesi)
+    assert.match(oku('src/pages/yonetim/siparisler/hazirlik/etiketler.astro'), /kargoEtiketleriHazirla/, 'toplu etiket ortak servisten gelir');
+    assert.match(oku('src/lib/kargoEtiket.ts'), /hbEtiketBilgisi\(/, 'toplu etikette Hepsiburada var');
   });
 
   await test('Vergi tahmini: dönem vergisi kümülatif farktır, stopaj mahsubu gerçekleşen kesintidir', () => {

@@ -15,7 +15,7 @@ const yazi = (v: unknown) => typeof v === 'string' && v.trim() ? v.trim() : type
 const sinyal = (ms = 20_000) => AbortSignal.timeout(ms);
 const kod = (v: string) => encodeURIComponent(v);
 
-export type HbKalemDurumu = { id: string; adet: number; durum: string; paketNo?: string; kargo?: string; paketlenebilir: boolean; iptalEdilebilir: boolean; ad?: string };
+export type HbKalemDurumu = { id: string; adet: number; durum: string; paketNo?: string; kargo?: string; paketlenebilir: boolean; iptalEdilebilir: boolean; hasInvoice?: boolean; ad?: string };
 
 /** Siparişin kalemleri anlık (paket numaraları dahil). Kayıtlı veride paket numarası yalnız ilk kalem için tutulur. */
 export async function hbSiparisKalemleri(siparisNo: string): Promise<HbKalemDurumu[]> {
@@ -25,6 +25,7 @@ export async function hbSiparisKalemleri(siparisNo: string): Promise<HbKalemDuru
   return kalemler.map(nesne).map((k) => ({
     id: yazi(k.id) ?? '', adet: Number(k.quantity) || 0, durum: yazi(k.status) ?? '',
     paketNo: yazi(k.packageNumber), kargo: yazi(k.cargoCompany) ?? yazi(nesne(k.cargoCompanyModel).name),
+    hasInvoice: k.hasInvoice === true || k.hasInvoice === 'true' ? true : k.hasInvoice === false || k.hasInvoice === 'false' ? false : undefined,
     paketlenebilir: k.canCreatePackage === true, iptalEdilebilir: k.isCancellable === true, ad: yazi(k.name),
   })).filter((k) => k.id && k.adet > 0);
 }
@@ -147,6 +148,11 @@ export type HbEtiketBilgisi = {
   siparisNo: string; paketNo: string; kargoFirma?: string; kargoTakip?: string; durum?: string;
   alici: { ad?: string; adres?: string; mahalle?: string; ilce?: string; il?: string; postaKodu?: string };
   kalemler: { ad: string; adet: number; barkod?: string; stokKodu?: string }[];
+  /**
+   * Siparişin iptal edilmemiş kalemlerinin HB'deki gerçek paketleri (kargo etiketi için, 07.12.2026). Paketlenmemiş kalemler
+   * `paketNo` boş grupta toplanır. İstenen paket bu listede yoksa paket bozulmuş/değişmiştir: etiket basılmaz.
+   */
+  paketler: { paketNo?: string; kargoFirma?: string; kargoTakip?: string; durum?: string; kalemler: { ad: string; adet: number }[] }[];
 };
 
 /**
@@ -173,5 +179,12 @@ export async function hbEtiketBilgisi(siparisNo: string, paketNo?: string, kayit
       il: yazi(adres.city), postaKodu: yazi(adres.postalCode),
     },
     kalemler: kalemler.map((k) => ({ ad: yazi(k.name) ?? 'Ürün', adet: Number(k.quantity) || 1, stokKodu: yazi(k.merchantSku), barkod: yazi(k.sku) })),
+    paketler: [...tum.filter((k) => !/^Cancel/i.test(yazi(k.status) ?? '')).reduce((m, k) => {
+      const no = yazi(k.packageNumber) ?? '';
+      const p = m.get(no) ?? { ...(no ? { paketNo: no } : {}), kargoFirma: yazi(k.cargoCompany) ?? yazi(nesne(k.cargoCompanyModel).name),
+        kargoTakip: yazi(k.barcode) ?? yazi(k.trackingInfoCode), durum: yazi(k.status), kalemler: [] as { ad: string; adet: number }[] };
+      p.kalemler.push({ ad: yazi(k.name) ?? 'Ürün', adet: Number(k.quantity) || 1 });
+      return m.set(no, p);
+    }, new Map<string, HbEtiketBilgisi['paketler'][number]>()).values()],
   };
 }

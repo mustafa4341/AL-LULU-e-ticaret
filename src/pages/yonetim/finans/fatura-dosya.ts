@@ -1,6 +1,9 @@
 import type { APIRoute } from 'astro';
-import { faturaEki, faturaXmlOku, finansOku } from '../../../lib/finansDepo';
+import { ekUzantisi, faturaEki, faturaGibHtmlOku, faturaOrijinalZipOku, faturaXmlOku, finansOku } from '../../../lib/finansDepo';
 import { dosyaYaniti } from '../../../lib/finansDisari';
+import { finansGunu, gecerliGun } from '../../../lib/finans';
+import { faturaArsivDosyalari, faturaDosyaAdi } from '../../../lib/faturaArsiv';
+import { csvOlustur, zipOlustur } from '../../../lib/finansArsiv';
 import { faturaKanalLinki, kanalFaturaDosyasiniTamamla } from '../../../lib/faturaKanaldan';
 
 export const prerender = false;
@@ -20,20 +23,44 @@ const bilgiSayfasi = (baslik: string, aciklama: string, faturaUrl = '/yonetim/fi
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
   });
 
-export const GET: APIRoute = async ({ url }) => {
+export const GET: APIRoute = async ({ url, locals }) => {
+  if (locals.rol !== 'yonetici' && locals.rol !== 'muhasebeci') return new Response('Yetkisiz', { status: 403 });
+  const aliciDahil = url.searchParams.get('alici') === '1';
+  if (url.searchParams.get('arsiv') === '1') {
+    const bas = url.searchParams.get('bas') ?? finansGunu();
+    const son = url.searchParams.get('son') ?? bas;
+    const kimlikler = url.searchParams.getAll('sec');
+    if (!gecerliGun(bas) || !gecerliGun(son) || bas > son || Date.parse(son) - Date.parse(bas) > 31 * 86400000 || kimlikler.length > 100) {
+      return bilgiSayfasi('Arşiv aralığı geçersiz', 'En fazla 31 günlük aralık veya 100 fatura seçin.', undefined, 400);
+    }
+    const secim = new Set(kimlikler);
+    const kayitlar = (await finansOku()).faturalar.filter((x) => secim.size ? secim.has(x.id) : x.tarih >= bas && x.tarih <= son);
+    if (!kayitlar.length) return bilgiSayfasi('Fatura bulunamadı', 'Bu seçimde kayıtlı fatura yok.', undefined, 404);
+    const arsiv = await faturaArsivDosyalari(kayitlar, aliciDahil);
+    if (!arsiv) return bilgiSayfasi('Arşiv boyut sınırını aştı', 'Daha kısa bir aralık veya daha az fatura seçin.', undefined, 413);
+    if (arsiv.eksikler.length) arsiv.dosyalar.push({ ad: 'eksik-belgeler.csv', veri: Buffer.from(csvOlustur([['Tür', 'Tarih', 'Fatura', 'Tutar (TL)', 'Eksik'], ...arsiv.eksikler])) });
+    return dosyaYaniti(zipOlustur(arsiv.dosyalar), 'application/zip', 'AL-LULU-Faturalar-' + (secim.size ? 'secili' : bas + '_' + son) + '.zip');
+  }
   const id = url.searchParams.get('id') ?? '';
-  if (url.searchParams.get('xml') === '1') {
-    // GİB belgesinin XML'i: yalnız panel oturumuyla (middleware) ve kayıtta doğrulanmış belge varsa
+  const orijinal = url.searchParams.get('orijinal') === '1';
+  if (orijinal || url.searchParams.get('xml') === '1') {
     const kayit = (await finansOku()).faturalar.find((x) => x.id === id);
-    const xml = kayit?.belge ? await faturaXmlOku(id) : undefined;
-    if (!kayit || !xml) return bilgiSayfasi('GİB belgesi (XML) yok', 'Bu fatura için yüklenmiş ve doğrulanmış bir GİB XML belgesi bulunmuyor.', '/yonetim/finans/faturalar', 404);
-    return dosyaYaniti(xml, 'application/xml', `Fatura-${kayit.no}.xml`.replace(/[^A-Za-z0-9._-]/g, '_'), false);
+    const kaynak = kayit?.belge && (orijinal ? await faturaOrijinalZipOku(kayit) : await faturaXmlOku(id, kayit));
+    if (!kayit || !kaynak) return bilgiSayfasi('GİB belgesi bulunamadı', 'Bu kayıtta istenen GİB dosyası bulunmuyor.', undefined, 404);
+    return dosyaYaniti(kaynak, orijinal ? 'application/zip' : 'application/xml', faturaDosyaAdi(kayit, orijinal ? 'zip' : 'xml', aliciDahil));
   }
   let ek = await faturaEki(id);
   if (!ek?.kayit.ek) {
     const kayit = (await finansOku()).faturalar.find((x) => x.id === id);
     if (!kayit) return bilgiSayfasi('Fatura kaydı bulunamadı', 'Aradığınız fatura kaydı silinmiş veya bulunamıyor.', '/yonetim/finans/faturalar', 404);
     const secUrl = `/yonetim/finans/faturalar?sec=${encodeURIComponent(kayit.kanal + ':' + kayit.kayit)}#secili`;
+    // PDF yoksa GİB'in kendi fatura görüntüsü (HTML): sitenin kökeninden yalıtılmış (sandbox), ağ erişimi kapalı
+    const html = kayit.belge?.portalHtmlSha256 ? await faturaGibHtmlOku(kayit).catch(() => undefined) : undefined;
+    if (html) return new Response(new Uint8Array(html), { headers: {
+      'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': (url.searchParams.get('indir') === '1' ? 'attachment' : 'inline') + "; filename*=UTF-8''" + encodeURIComponent(faturaDosyaAdi(kayit, 'html', aliciDahil)),
+      'Content-Security-Policy': "sandbox allow-scripts allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'",
+    } });
     if (!faturaKanalLinki(kayit)) {
       return bilgiSayfasi('Fatura PDF dosyası henüz eklenmemiş', `${kayit.siparisNo} numaralı siparişin fatura numarası kayıtlı ancak PDF dosyası yüklenmemiş. Faturalar ekranından PDF dosyasını ekleyebilirsiniz.`, secUrl, 404);
     }
@@ -49,5 +76,6 @@ export const GET: APIRoute = async ({ url }) => {
     ek = await faturaEki(id);
     if (!ek?.kayit.ek) return bilgiSayfasi('Fatura dosyası okunamadı', 'Sayfayı yenileyip tekrar deneyin.', secUrl, 503);
   }
-  return dosyaYaniti(ek.veri, ek.kayit.ek!.tur, ek.kayit.ek!.ad, true);
+  const indir = url.searchParams.get('indir') === '1';
+  return dosyaYaniti(ek.veri, ek.kayit.ek!.tur, indir ? faturaDosyaAdi(ek.kayit, ekUzantisi(ek.kayit.ek!.tur), aliciDahil) : ek.kayit.ek!.ad, !indir);
 };

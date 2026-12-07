@@ -134,17 +134,24 @@ const faturaKaydi = z.object({
   /** Web: sipariş no · pazaryeri: kayıt kimliği (trendyol-<paket>) */
   kayit: z.string().min(1).max(120),
   siparisNo: z.string().max(60),
+  paketNo: z.string().max(100).optional(),
   no: z.string().trim().min(1).max(40),
   tarih,
   alici: z.string().max(200),
   matrah: k, kdv: k, toplam: k,
   ek: dosya.optional(),
+  otomatikIletimKapali: z.boolean().optional(),
   iletim: z.object({
     durum: z.enum(['bekliyor', 'gonderildi', 'elle', 'hata', 'yok']),
     mesaj: z.string().max(500).optional(),
     tarih: z.string().optional(),
     /** Kullanıcı bu faturanın iletilmesini istedi (OPT-02): otomatik tekrar deneme yalnız bunlarda ya da GİB XML'i doğrulanmış faturada */
     istendi: z.boolean().optional(),
+    sonuc: z.enum(['isleniyor', 'kabul', 'kanal', 'inceleme', 'kalici', 'gecici']).optional(),
+    denemeId: z.string().uuid().optional(),
+    denemeSayisi: z.number().int().nonnegative().optional(),
+    tekrarZamani: z.string().optional(),
+    paketNo: z.string().max(100).optional(),
   }).default({ durum: 'bekliyor' }),
   iptal: z.boolean().default(false),
   olusturma: z.string(),
@@ -161,6 +168,17 @@ const faturaKaydi = z.object({
   belge: z.object({
     profil: z.string().max(40).optional(), imzali: z.boolean(), dogrulama: z.string(), xmlBoyut: z.number().int().min(1),
     kaydeden: z.string().max(60).optional(),
+    xmlSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    zipSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    portalPdfSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    /**
+     * GİB portalının "İndir" ZIP'indeki fatura görüntüsü (HTML, GİB'in kendi XSLT çıktısı; 07.12.2026). PDF yoksa kanala bu
+     * görüntünün imzalı bağlantısı verilir (Hepsiburada invoiceLink text/html kabul eder; Trendyol seller-invoice-links).
+     */
+    portalHtmlSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    urun: z.string().max(180).optional(),
+    ekUrunSayisi: z.number().int().nonnegative().optional(),
+    zipBelgeSayisi: z.number().int().positive().optional(),
   }).optional(),
   /**
    * Fatura kesildikten sonraki iade/iptal için düzenlenen RESMÎ belge kaydı (iade faturası, gider pusulası, faturanın iade bölümü…).
@@ -491,7 +509,7 @@ export type OnMuhasebeAyar = z.infer<typeof OnMuhasebeAyarSema>;
  * 1: ön muhasebe + QA-01 alanları · 2: sürüm damgası · 3: (QA-04) alış stok kilidi, PayTR taksit matrisi, kart iadeleri, kampanyalar
  *    + (03.12 maliyet denetimi) paketleme, paket ölçüsü, Trendyol kargo faturası detayları — ikisi birlikte canlıya çıkar
  */
-export const FINANS_SEMA_SURUMU = 3;
+export const FINANS_SEMA_SURUMU = 5;
 export const FinansSema = z.looseObject({
   semaSurumu: z.number().int().min(0).default(0),
   belgeler: z.array(belge), giderler: z.array(gider).transform((giderler) => giderler.map((g) => {
@@ -509,6 +527,14 @@ export const FinansSema = z.looseObject({
   /** Kargo firmalarının fatura bilgileri (varsayılan listenin üstüne yazılır; bkz. lib/tasiyici.ts) */
   tasiyicilar: z.array(TasiyiciSema).default([]),
   faturaAyar: FaturaAyarSema.default({}),
+  /**
+   * Kargo etiketi basım izi (07.12.2026): sipariş anahtarı ("web:AL…", "trendyol-…", "hepsiburada-…") → ilk/son basım, kaç kez
+   * basıldığı ve basılan barkodlar. Liste ekranlarında “etiket basıldı” işareti buradan gelir; tekrar basım serbesttir.
+   */
+  kargoEtiketleri: z.record(z.string().max(60), z.object({
+    ilk: z.string(), son: z.string(), sayi: z.number().int().min(1),
+    barkodlar: z.array(z.string().max(40)).max(10).optional(), kaydeden: z.string().max(60).optional(),
+  })).default({}),
   ayarlar: bosIseVarsayilan(BelgeAyarSema),
   /** Belge türü ve yıla göre son verilen sıra numarası, ör. { "ozet-2026": 12 } */
   sayaclar: z.record(z.string(), z.number().int().nonnegative()).default({}),

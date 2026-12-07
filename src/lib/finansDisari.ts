@@ -286,10 +286,11 @@ export const muhasebeTablolari = (
       ...r.iadeler.map(({ siparis: s, gun, tutar }) => [s.no, 'Web', gun, durum(s), s.toplam, tl(tutar), tutar ? '' : 'Ödeme alınmamıştı']),
     ] },
     { ad: 'Faturalar', kod: 'faturalar', satirlar: [
-      ['Fatura no', 'Fatura tarihi', 'Kanal', 'Sipariş no', 'Alıcı', 'KDV hariç (TL)', 'KDV (TL)', 'Toplam (TL)', 'Durum', 'Müşteriye iletim'],
+      ['Fatura no', 'Fatura tarihi', 'Kanal', 'Sipariş no', 'Alıcı', 'KDV hariç (TL)', 'KDV (TL)', 'Toplam (TL)', 'Durum', 'Müşteriye iletim', 'Paket', 'Ürün', 'ETTN', 'GİB XML', 'Orijinal ZIP', 'İade veya iptal belgesi'],
       ...f.faturalar.filter((x) => aralikta(x.tarih, bas, son)).sort((a, b) => a.tarih.localeCompare(b.tarih) || a.no.localeCompare(b.no))
         .map((x) => [x.no, x.tarih, x.kanal === 'web' ? 'Web' : KANALLAR[x.kanal], x.siparisNo, x.alici, tl(x.matrah), tl(x.kdv), tl(x.toplam),
-          x.iptal ? 'İptal' : 'Geçerli', ({ bekliyor: 'Bekliyor', hata: 'Hata', gonderildi: 'İletildi', elle: 'Elle iletildi', yok: '' })[x.iletim.durum]]),
+          x.iptal ? 'İptal' : 'Geçerli', ({ bekliyor: 'Bekliyor', hata: 'Hata', gonderildi: 'İletildi', elle: 'Elle iletildi', yok: '' })[x.iletim.durum], x.paketNo ?? '', x.belge?.urun ?? '', x.ettn ?? '', x.belge ? 'Arşivde' : '',
+          x.belge?.zipSha256 ? 'Arşivde' : '', x.iadeIslemleri.map((i) => [i.yontem, i.belgeNo].filter(Boolean).join(' ')).join(', ')]),
     ] },
     { ad: 'Pazaryeri satışları', kod: 'pazaryeri', satirlar: [
       ['Kanal', 'Sipariş no', 'Paket no', 'Sipariş tarihi', 'Güncel durum', 'Ürünler', 'Adet', 'Paket tutarı (TL, müşterinin ödediği)', 'Satış sayılan (TL)', 'Not'],

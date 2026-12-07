@@ -20,7 +20,8 @@ function fontDosyasiOku(ad: string): Buffer {
   throw new Error('Belge yazı tipi bulunamadı: ' + ad);
 }
 
-function fontAl(kalin = false): opentype.Font {
+/** Gömülü DejaVu Sans (Türkçe karakterli); kargo etiketi PDF'i de aynı yazı tipini kullanır. */
+export function fontAl(kalin = false): opentype.Font {
   if (!fontOnbellek) {
     const coz = (b: Buffer) => opentype.parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
     fontOnbellek = {

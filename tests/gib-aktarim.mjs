@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const kok = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Eklenti dosyası tarayıcıdaki gibi (modül değil, düz betik) ayrı bir bağlamda çalıştırılır
-const baglamG = vm.createContext({ crypto: globalThis.crypto, URLSearchParams, Intl, Date, JSON, Math, Set, Error, TypeError, Object, Array, String, Number, Promise });
+const baglamG = vm.createContext({ crypto: globalThis.crypto, URLSearchParams, Intl, Date, JSON, Math, Set, Error, TypeError, Object, Array, String, Number, Promise, AbortSignal, TextDecoder, Uint8Array });
 vm.runInContext(fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/gib-cekirdek.js'), 'utf8'), baglamG);
 const G = baglamG.AlluluGib;
 
@@ -279,6 +279,25 @@ await test('GIB-TOPLU-02 Mükerrer araması: 11111111111 alıcılı çok belge v
   assert.equal(r.belgeNo, 'GIB2026000000155');
   assert.ok(!p.istekler.some((x) => x.cmd === 'EARSIV_PORTAL_FATURA_OLUSTUR'));
   assert.ok(p.istekler.filter((x) => x.cmd === 'EARSIV_PORTAL_FATURA_GOSTER').length <= 2, 'yalnız aynı adlı belge açıldı');
+});
+
+await test('Onaylı belge aynı GİB kökeninden ZIP olarak indirilir; HTML oturum yanıtı kaydedilmez', async () => {
+  const belge = { ettn: 'aaaaaaaa-0000-4000-8000-000000000001', no: 'GIB2026000000001' };
+  const bytes = new Uint8Array([80, 75, 3, 4, 1, 2]);
+  const r = await G.onayliBelgeyiIndir(baglam({ fetch: async (adres, init) => {
+    const url = new URL(adres);
+    assert.equal(url.origin, 'https://earsivportal.efatura.gov.tr');
+    assert.equal(url.pathname, '/earsiv-services/download');
+    assert.equal(url.searchParams.get('cmd'), 'EARSIV_PORTAL_BELGE_INDIR');
+    assert.equal(url.searchParams.get('ettn'), belge.ettn);
+    assert.equal(url.searchParams.get('onayDurumu'), 'Onaylandı');
+    assert.equal(init.redirect, 'error');
+    return new Response(bytes);
+  } }), belge);
+  assert.equal(r.uzanti, 'zip');
+  assert.deepEqual(r.veri, bytes);
+  await assert.rejects(G.onayliBelgeyiIndir(baglam({ fetch: async () => new Response('<html>Giriş</html>') }), belge), /döndürmedi/);
+  await assert.rejects(G.onayliBelgeyiIndir(baglam({ fetch: async () => { throw new Error('network'); } }, { kok: 'https://ornek.test' }), belge), /giriş yapın/);
 });
 
 console.log(`\n${gecen} geçti, ${kalan} kaldı`);

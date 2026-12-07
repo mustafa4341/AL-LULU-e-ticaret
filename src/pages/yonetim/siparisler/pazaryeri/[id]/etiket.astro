@@ -9,10 +9,9 @@
  */
 import { code128Svg } from '../../../../../lib/barkod';
 import { magazaOku } from '../../../../../lib/depo';
-import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../../../lib/pazaryeriApi';
 import { pazaryeriSiparisiOku } from '../../../../../lib/pazaryeriDepo';
-import { tyEtiketBilgisi, type TyEtiketBilgisi } from '../../../../../lib/trendyolApi';
-import { hbEtiketBilgisi, hbOrtakEtiketVar } from '../../../../../lib/hepsiburadaApi';
+import type { TyEtiketBilgisi } from '../../../../../lib/trendyolApi';
+import { canliEtiketKaynaklari, kargoEtiketleriHazirla, pazaryeriOnDenetim, type KargoEtiketi } from '../../../../../lib/kargoEtiket';
 
 const id = Astro.params.id ?? '';
 const geri = '/yonetim/siparisler?sec=' + encodeURIComponent(id);
@@ -27,57 +26,39 @@ Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 let hata: string | undefined;
 let bilgi: TyEtiketBilgisi | undefined;
 let onizlemeNotu: string | undefined;
+let orijinal: KargoEtiketi['orijinal'];
+const uyarilar: string[] = [];
 
 const hbMi = /^hepsiburada-\d{1,20}$/.test(id);
 const kanalAd = hbMi ? 'Hepsiburada' : 'Trendyol';
 const kayit = /^(trendyol|hepsiburada)-\d{1,20}$/.test(id) ? await pazaryeriSiparisiOku(id).catch(() => undefined) : undefined;
-if (hbMi && kayit) {
-  if (['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada'))) {
-    try {
-      bilgi = await hbEtiketBilgisi(kayit.siparisNo, kayit.paketNo, kayit.kargoTakip);
-    } catch (e) {
-      hata = e instanceof PazaryeriApiHatasi ? e.message : 'Sipariş bilgisi Hepsiburada’dan okunamadı. Biraz sonra tekrar deneyin.';
-    }
-  } else {
-    hata = 'Hepsiburada API bağlantısı bu ortamda tanımlı değil; etiketi canlı panel (alluluhome.com) üzerinden yazdırın.';
-  }
-} else if (!kayit?.paketNo) {
-  hata = 'Sipariş paketi bulunamadı.';
-} else if (['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'))) {
-  try {
-    bilgi = await tyEtiketBilgisi(kayit.siparisNo, kayit.paketNo);
-  } catch (e) {
-    hata = e instanceof PazaryeriApiHatasi ? e.message : 'Paket bilgisi Trendyol’dan okunamadı. Biraz sonra tekrar deneyin.';
-  }
-} else if (kayit.kargoTakip) {
-  /* Yerel test / geliştirme sunucusunda canlı API anahtarı yoksa veritabanındaki takip numarasıyla önizleme üretir */
-  onizlemeNotu = 'Yerel önizleme modu: Canlı alluluhome.com üzerinde açık adres bilgileri doğrudan Trendyol API’den anlık çekilir.';
+/*
+ * Ortak etiket servisi (lib/kargoEtiket.ts, 07.12.2026): Faturalar ve Hazırlık'taki toplu etiketle aynı kurallar —
+ * canlı paket, iptal/bölünme engeli, paket eşleşmesi ve gerçek kanal barkodu. Bu sayfa yalnız A4 / 10×15 / 10×10 görünümünü çizer.
+ */
+const kaynak = canliEtiketKaynaklari([], kayit ? [kayit] : []);
+const sonuc = await kargoEtiketleriHazirla([id], kaynak);
+const e = sonuc.etiketler[0];
+if (e) {
+  orijinal = e.orijinal;
+  uyarilar.push(...e.uyarilar, ...(sonuc.etiketler.length > 1 ? [`Sipariş ${sonuc.etiketler.length} pakete ayrılmış; bu sayfa ilk paketi gösterir. Hepsini 10×10 PDF ile basın.`] : []));
   bilgi = {
-    siparisNo: kayit.siparisNo,
-    paketNo: kayit.paketNo,
-    kargoFirma: kayit.kargoFirma,
-    kargoTakip: kayit.kargoTakip,
-    durum: kayit.hamDurum,
-    alici: {
-      ad: kayit.musteri,
-      adres: [kayit.ilce, kayit.il].filter(Boolean).join(' / ') || 'Teslimat adresi canlı sunucuda Trendyol’dan okunur',
-      ilce: kayit.ilce,
-      il: kayit.il,
-    },
+    siparisNo: e.siparisNo, paketNo: e.paketNo ?? '', kargoFirma: e.kargoFirma, kargoTakip: e.barkod,
+    alici: { ad: e.alici.ad, adres: e.alici.adres, ilce: e.alici.ilce, il: e.alici.il, postaKodu: e.alici.postaKodu },
+    kalemler: e.urunler.map((u) => ({ ad: u.ad, adet: u.adet })),
+  };
+} else if (kayit && !(hbMi ? kaynak.hb : kaynak.ty) && kayit.kargoTakip && !pazaryeriOnDenetim(kayit, id)) {
+  /* Yerel test / geliştirme sunucusunda canlı API anahtarı yoksa veritabanındaki takip numarasıyla önizleme üretir */
+  onizlemeNotu = 'Yerel önizleme modu: canlı alluluhome.com üzerinde açık adres bilgileri doğrudan ' + kanalAd + ' API’den anlık çekilir.';
+  bilgi = {
+    siparisNo: kayit.siparisNo, paketNo: kayit.paketNo ?? '', kargoFirma: kayit.kargoFirma, kargoTakip: kayit.kargoTakip, durum: kayit.hamDurum,
+    alici: { ad: kayit.musteri, adres: [kayit.ilce, kayit.il].filter(Boolean).join(' / ') || 'Teslimat adresi canlı sunucuda okunur', ilce: kayit.ilce, il: kayit.il },
     kalemler: kayit.kalemler.map((k) => ({ ad: k.ad, adet: k.adet, barkod: k.barkod, stokKodu: k.stokKodu })),
   };
 } else {
-  hata = 'Trendyol API bağlantısı bu ortamda tanımlı değil; etiketi canlı panel (alluluhome.com) üzerinden yazdırın.';
+  hata = sonuc.engeller[0]?.neden ?? 'Sipariş paketi bulunamadı.';
 }
-
-if (bilgi && !bilgi.kargoTakip) {
-  hata = hbMi
-    ? 'Kargo barkodu henüz oluşmadı. Önce siparişte “Hazırlamaya Başla”ya basın; birkaç dakika içinde barkod gelir.'
-    : 'Kargo takip barkodu henüz oluşmadı. Önce siparişte “Hazırlamaya Başla” düğmesine basın; birkaç saniye içinde barkod oluşur.';
-}
-if (bilgi && (['UnSupplied', 'UnPacked', 'Unpacked'].includes(bilgi.durum ?? '') || /^Cancel/i.test(bilgi.durum ?? ''))) {
-  hata = 'Bu paket iptal edilmiş veya bölünmüş durumda. Bu etiketi kullanmayın; siparişin güncel paketini kontrol edin.';
-}
+const pdfAdres = (boy: string) => '/yonetim/siparisler/kargo-etiketi?' + new URLSearchParams({ id, boy });
 
 const magaza = bilgi && !hata ? await magazaOku() : undefined;
 const satici = magaza?.site.satici;
@@ -91,7 +72,7 @@ try {
 
 const kargoTemizAd = (ad?: string) => (ad ?? kanalAd + ' Anlaşmalı Kargo').replace(/\s*Marketplace\s*/gi, '').trim();
 const texMi = !hbMi && /trendyol\s*express|^tex\b/i.test(kargoTemizAd(bilgi?.kargoFirma));
-const hbPdfVar = hbMi && hbOrtakEtiketVar(bilgi?.kargoFirma ?? kayit?.kargoFirma);
+const hbPdfVar = orijinal === 'hb-pdf';
 const urunler = bilgi?.kalemler ?? [];
 const tamAdres = [
   bilgi?.alici.adres,
@@ -424,10 +405,14 @@ const sayfaKenar = kagit === 'a4' ? '10mm' : '0';
           <a class="dugme" href="?kagit=a4" aria-current={kagit === 'a4' ? 'page' : undefined}>Standart Kargo Fişi (A4)</a>
           <a class="dugme" href="?kagit=10x15" aria-current={kagit === '10x15' ? 'page' : undefined}>Termal Etiket (10×15 cm)</a>
           <a class="dugme" href="?kagit=etiket" aria-current={kagit === 'etiket' ? 'page' : undefined}>Kare Etiket (10×10 cm)</a>
-          {hbPdfVar && <form method="post" action={'/yonetim/siparisler/pazaryeri/' + encodeURIComponent(id)} target="_blank" style="margin:0">
-            <button class="dugme" type="submit" name="eylem" value="hb-etiket" title="Hepsiburada’nın kendi ürettiği ortak barkodlu etiket (Aras / hepsiJET); yeni sekmede açılır">Hepsiburada’nın PDF etiketi</button>
-          </form>}
         </div>
+        {!onizlemeNotu && <div class="dugmeler">
+          <a class="dugme dugme--ana" href={pdfAdres('10x10')} target="_blank" rel="noopener" title="Gerçek 100×100 mm PDF; termal yazıcıda ölçek %100 / gerçek boyut ile basın">10×10 PDF</a>
+          <a class="dugme" href={pdfAdres('10x15')} target="_blank" rel="noopener">10×15 PDF</a>
+          {hbPdfVar && <a class="dugme" href={'/yonetim/siparisler/kargo-etiketi?bicim=hb&id=' + encodeURIComponent(id)} target="_blank" rel="noopener" title="Hepsiburada’nın kendi ürettiği ortak barkodlu etiket (Aras / hepsiJET)">Hepsiburada orijinal etiketi (PDF)</a>}
+          {orijinal === 'ty-zpl' && <a class="dugme" href={'/yonetim/siparisler/kargo-etiketi?bicim=zpl&id=' + encodeURIComponent(id)} title="Trendyol’un ortak etiketi (TEX / Aras); ZPL destekli termal yazıcıya gönderilir">Trendyol orijinal etiketi (ZPL)</a>}
+        </div>}
+        {uyarilar.map((u) => <div class="bilgi-not">{u}</div>)}
       </>
     )}
   </div>
