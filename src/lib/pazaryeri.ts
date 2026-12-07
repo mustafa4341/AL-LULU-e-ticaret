@@ -472,6 +472,8 @@ const KanalAyarSema = z.object({
     /** Oran değiştiyse önceki oran ve değişimin okunduğu an (özel komisyon fırsatı / artışı panelde görünür) */
     komisyonOncekiBp: z.number().int().min(0).max(6000).optional(),
     komisyonDegisim: z.string().optional(),
+    /** İş Merkezi komisyon değişim bildiriminin incelendiği / onaylandığı değişim zamanı */
+    komisyonGoruldu: z.string().optional(),
     /** Kanalda müşterinin gördüğü fiyat (Trendyol priceSeenByCustomer; kampanya/kupon dahil) ve okunduğu an */
     gorunenFiyat: z.number().nonnegative().optional(),
     gorunenFiyatTarih: z.string().optional(),
@@ -1270,11 +1272,14 @@ export function birlestir(
       if (degisti && e.dusulen > 0) throw new Error(`${g.siparisNo} numaralı siparişin ürün kodu değişti. Kanal kaydını kontrol edin.`);
       const eslesenUrunId = (!degisti ? e?.urunId : undefined) ?? k.setParca?.urunId ?? urunEsle(k, magaza, ayar, g.kanal, dizin)?.id;
       const kanalIlan = eslesenUrunId ? ayar.kanallar[g.kanal].ilanlar[eslesenUrunId] : undefined;
-      // Satış anı komisyonu (QA-01 P0-02): kanalın kalemde bildirdiği oran her zaman önce gelir; o yoksa yalnız
-      // sipariş ilk 72 saatte aktarılıyorsa ürünün o anki kanal oranı sabitlenir. Sabitlenen oran sonradan değişmez.
+      // Satış anı komisyonu (QA-01 P0-02 + STAB-01): kanalın kalemde bildirdiği oran her zaman önce gelir; o yoksa yalnız
+      // sipariş ilk 72 saatte aktarılıyorsa ve oran siparişten SONRA değişmediyse ürünün kanal oranı sabitlenir.
       const siparisAni = Date.parse(g.tarih);
       const taze = Number.isFinite(siparisAni) && Math.abs(Date.parse(simdi) - siparisAni) <= 72 * 3_600_000;
-      const urunOrani = taze && eslesenUrunId ? ayar.kanallar[g.kanal].urunler[eslesenUrunId]?.komisyonBp : undefined;
+      const urunKaydi = eslesenUrunId ? ayar.kanallar[g.kanal].urunler[eslesenUrunId] : undefined;
+      const degisimAni = urunKaydi?.komisyonDegisim ? Date.parse(urunKaydi.komisyonDegisim) : NaN;
+      const degisimSonrasi = Number.isFinite(degisimAni) && Number.isFinite(siparisAni) && siparisAni < degisimAni;
+      const urunOrani = taze && !degisimSonrasi ? urunKaydi?.komisyonBp : undefined;
       const komisyon = e?.komisyonBp !== undefined && (e.komisyonKaynagi === 'kanal' || k.komisyonBp === undefined)
         ? { komisyonBp: e.komisyonBp, komisyonKaynagi: e.komisyonKaynagi, komisyonAn: e.komisyonAn }
         : k.komisyonBp !== undefined

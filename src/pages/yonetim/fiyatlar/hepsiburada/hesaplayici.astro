@@ -63,14 +63,15 @@ const secili = urunParam === 'serbest'
     ?? urunler.find((u) => u.durum === 'yayinda' && finans.hbUrunler[u.id]?.maliyet !== undefined)
     ?? urunler.find((u) => u.durum === 'yayinda');
 const kayitli = secili ? finans.hbUrunler[secili.id] : undefined;
+const ortakHb = secili && envAyar ? kanalGirdisi(secili, 'hepsiburada', finans, envAyar, sonFirmalar) : undefined;
 const kategori = q.get('kategori') ?? kayitli?.kategori ?? (secili ? kategoriOnerisi(secili.kategoriler) : 'zuccaciye');
-const oranGirdi = q.get('oran') ?? (kayitli?.oranBp !== undefined ? String(kayitli.oranBp / 100).replace('.', ',') : '');
+const oranGirdi = q.get('oran') ?? (kayitli?.oranBp !== undefined ? String(kayitli.oranBp / 100).replace('.', ',') : ortakHb?.girdi.oranBp !== undefined ? String(ortakHb.girdi.oranBp / 100).replace('.', ',') : '');
 const oranBp = kategori === 'elle' ? yuzdeBp(oranGirdi) : hbKategori(kategori)?.oranBp;
-const varsayilanHedefTL = secili ? kanalHedefFiyati(secili, hbKanal).hedef : undefined;
+const varsayilanHedefTL = ortakHb?.fiyat !== undefined ? ortakHb.fiyat / 100 : (secili ? kanalHedefFiyati(secili, hbKanal).hedef : undefined);
 const fiyatGirdi = q.get('fiyat') ?? (varsayilanHedefTL !== undefined ? String(varsayilanHedefTL).replace('.', ',') : '');
-const desiVarsayilanKullanildi = !q.get('desi') && !kayitli && Boolean(secili);
-const desiGirdi = q.get('desi') ?? (kayitli ? String(kayitli.desi).replace('.', ',') : secili ? '3' : '');
-const kdv = Number(q.get('kdv') ?? kayitli?.kdv ?? 20);
+const desiVarsayilanKullanildi = !q.get('desi') && !kayitli && envAyar?.kanallar.trendyol.ilanlar[secili?.id ?? '']?.desi === undefined && Boolean(secili);
+const desiGirdi = q.get('desi') ?? (ortakHb ? String(ortakHb.girdi.desi).replace('.', ',') : kayitli ? String(kayitli.desi).replace('.', ',') : secili ? '3' : '');
+const kdv = Number(q.get('kdv') ?? ortakHb?.girdi.urunKdv ?? kayitli?.kdv ?? 20);
 const maliyetGirdi = q.get('maliyet') ?? (kayitli?.maliyet !== undefined ? (kayitli.maliyet / 100).toFixed(2).replace('.', ',') : '');
 const hedefGirdi = q.get('hedef') ?? '';
 let hesap: ReturnType<typeof satisHesabi> | undefined;

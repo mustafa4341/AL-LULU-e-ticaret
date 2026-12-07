@@ -225,7 +225,7 @@ export function kanalGirdisi(
   const bagli = Boolean(e?.kod && e.satista !== false);
   const tl = e?.ozelFiyat ?? (e?.kanalFiyat && e.kanalFiyat > 0 ? e.kanalFiyat : bagli ? kanalHedefFiyati(u, a.kanallar[kanal]).hedef : undefined);
   const girdi: Girdi = kanal === 'trendyol'
-    ? { ...ortak, oranBp: e?.komisyonBp, komisyonKdvDahil: true, islemBedeli: 0, hizmetBedeli: tyHizmetBedeli(), stopajBp: 100 }
+    ? { ...ortak, oranBp: degisiklik.oranBp ?? e?.komisyonBp, komisyonKdvDahil: true, islemBedeli: 0, hizmetBedeli: tyHizmetBedeli(), stopajBp: 100 }
     : {
       ...ortak, komisyonKdvDahil: false, islemBedeli: f.hbAyar.islemBedeli, hizmetBedeli: f.hbAyar.hizmetBedeli, stopajBp: f.hbAyar.stopajBp,
       oranBp: degisiklik.oranBp ?? (hb ? (hb.kategori === 'elle' ? hb.oranBp : hbKategori(hb.kategori)?.oranBp) : hbKategori(kategoriOnerisi(u.kategoriler))?.oranBp),

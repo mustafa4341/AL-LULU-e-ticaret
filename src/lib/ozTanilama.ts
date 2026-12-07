@@ -92,6 +92,58 @@ export function zarardakiUrunler(b: FiyatBaglami, urunler: Magaza['urunler']) {
   return { zarar, onayli };
 }
 
+/**
+ * 9b) Yalnızca hedef kâr marjının (varsayılan %10) altında kalan, ancak ZARARDA OLMAYAN (netKar >= 0) ürün-kanal çiftleri (STAB-01 §1).
+ * Alış maliyeti eksik olanlar (netKar === undefined) kesinlikle dahil edilmez.
+ */
+export function hedefAltiUrunler(b: FiyatBaglami, urunler: Magaza['urunler']) {
+  const hedefMarj = (b.finans.onMuhasebe.hedefMarjBp ?? 1000) / 10_000;
+  const liste: { urunId: string; ad: string; kanal: FiyatKanali; netKar: number; marj: number; fiyat: number }[] = [];
+  for (const u of urunler) {
+    if (u.durum !== 'yayinda') continue;
+    const kanallar: FiyatKanali[] = ['web', ...KANAL_LISTESI.filter((k) => {
+      const e = b.ayar.kanallar[k].urunler[u.id];
+      return Boolean(e?.kod && e.satista !== false);
+    })];
+    for (const kanal of kanallar) {
+      const h = urunKanalHesabi(b, u, kanal, { hedefMarj });
+      if (h.netKar === undefined || h.netKar < 0 || h.marj === undefined || h.marj >= hedefMarj || !h.fiyat) continue;
+      liste.push({ urunId: u.id, ad: `${u.marka} ${u.kisaAd}`, kanal, netKar: h.netKar, marj: h.marj, fiyat: h.fiyat });
+    }
+  }
+  return { hedefMarj, liste };
+}
+
+/**
+ * 9c) Pazaryeri komisyon oranı değişip henüz fiyatı güncellenmemiş veya incelendiği onaylanmamış aktif ürünler (STAB-01 §1).
+ */
+export function komisyonuDegisenUrunler(b: FiyatBaglami, urunler: Magaza['urunler'], simdi = Date.now()) {
+  const liste: {
+    urunId: string; ad: string; kanal: 'trendyol' | 'hepsiburada';
+    eskiBp: number; yeniBp: number; eskiKar?: number; yeniKar?: number; karKaybi?: number;
+  }[] = [];
+  for (const u of urunler) {
+    if (u.durum !== 'yayinda') continue;
+    for (const kanal of KANAL_LISTESI) {
+      const e = b.ayar.kanallar[kanal].urunler[u.id];
+      if (!e?.kod || e.satista === false) continue;
+      if (e.komisyonBp === undefined || e.komisyonOncekiBp === undefined || e.komisyonBp === e.komisyonOncekiBp || !e.komisyonDegisim) continue;
+      const degisimMs = Date.parse(e.komisyonDegisim);
+      if (!Number.isFinite(degisimMs) || simdi - degisimMs > 30 * GUN) continue;
+      if (e.komisyonGoruldu === e.komisyonDegisim) continue;
+      const yeniH = urunKanalHesabi(b, u, kanal);
+      const eskiH = urunKanalHesabi(b, u, kanal, { degisiklik: { oranBp: e.komisyonOncekiBp } });
+      const karKaybi = eskiH.netKar !== undefined && yeniH.netKar !== undefined ? eskiH.netKar - yeniH.netKar : undefined;
+      liste.push({
+        urunId: u.id, ad: `${u.marka} ${u.kisaAd}`, kanal,
+        eskiBp: e.komisyonOncekiBp, yeniBp: e.komisyonBp,
+        eskiKar: eskiH.netKar, yeniKar: yeniH.netKar, karKaybi,
+      });
+    }
+  }
+  return liste;
+}
+
 export function ozTanilama(g: TanilamaGirdisi): Tanilama[] {
   const simdi = g.simdi ?? Date.now();
   const f = g.finans;
@@ -220,7 +272,20 @@ export function ozTanilama(g: TanilamaGirdisi): Tanilama[] {
     sayi: eski.length, url: '/yonetim/fiyatlar/kurallar#kesintiler',
   });
 
-  // 9) Şu anki fiyatıyla zararına satışta olan ürün (fiyat asla kendiliğinden değişmez)
+  // 9) Komisyon değişimi, zararına satış ve hedef kâr altı (birbirinden ayrı; fiyat asla kendiliğinden değişmez)
+  const komDegisen = komisyonuDegisenUrunler(g.baglam, g.magaza.urunler, simdi);
+  const bpYaz = (bp: number) => '%' + (bp / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 });
+  const arttiMi = komDegisen.some((x) => x.yeniBp > x.eskiBp);
+  const zararaDusuren = komDegisen.some((x) => (x.yeniKar ?? 0) < 0);
+  ekle({
+    kod: 'komisyon-degisti', grup: 'zarar', kesinlik: 'kesin',
+    ton: zararaDusuren ? 'kirmizi' : arttiMi ? 'turuncu' : 'gri',
+    eylem: 'Komisyon ve Kârı İncele',
+    ad: arttiMi ? 'Pazaryeri komisyon oranı değişti (kâr marjını kontrol edin)' : 'Pazaryeri komisyon oranı güncellendi',
+    aciklama: `${ilkUc(komDegisen.map((x) => `${x.ad} (${KANALLAR[x.kanal]} ${bpYaz(x.eskiBp)} → ${bpYaz(x.yeniBp)}${x.karKaybi !== undefined && x.karKaybi !== 0 ? `, kâr ${x.karKaybi > 0 ? '−' : '+'}${tlYaz(Math.abs(x.karKaybi))}` : ''})`))}. Geçmiş siparişlerin komisyonu korunur; canlı fiyatlar onayınız olmadan değiştirilmez.`,
+    sayi: komDegisen.length, url: '/yonetim/fiyatlar?durum=komisyon',
+  });
+
   const { zarar, onayli } = zarardakiUrunler(g.baglam, g.magaza.urunler);
   ekle({
     kod: 'fiyat-zarar', grup: 'zarar', kesinlik: 'kesin', ton: 'kirmizi', eylem: 'Fiyatları Düzelt',
@@ -233,6 +298,13 @@ export function ozTanilama(g: TanilamaGirdisi): Tanilama[] {
     ad: 'Bilerek onaylanmış zararına fiyat (gerekçeli)',
     aciklama: `${ilkUc(onayli.map((x) => `${x.ad} (${x.kanal === 'web' ? 'Web' : KANALLAR[x.kanal]})`))}. Kampanya bittiyse fiyatı geri almayı unutmayın.`,
     sayi: onayli.length, url: '/yonetim/fiyatlar?durum=zarar',
+  });
+  const { hedefMarj, liste: hedefAlti } = hedefAltiUrunler(g.baglam, g.magaza.urunler);
+  ekle({
+    kod: 'fiyat-hedef-alti', grup: 'zarar', kesinlik: 'inceleme', ton: 'turuncu', eylem: 'Marjları İncele',
+    ad: `Hedef kâr marjının (%${(hedefMarj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}) altında kalan ürün (zararda değil)`,
+    aciklama: `${ilkUc(hedefAlti.map((x) => `${x.ad} (${x.kanal === 'web' ? 'Web' : KANALLAR[x.kanal]} +%${(x.marj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} · ${tlYaz(x.netKar)})`))}. Ürün kârdadır ancak hedef marjın altındadır; canlı fiyat kendiliğinden değişmez.`,
+    sayi: hedefAlti.length, url: '/yonetim/fiyatlar?durum=hedef-alti',
   });
 
   // 10) Vergi bilgisi: kanal KDV oranı çelişkisi (inceleme) ve gelir vergisi tarifesi

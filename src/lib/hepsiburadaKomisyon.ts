@@ -78,6 +78,10 @@ export async function hbKomisyonlariniGuncelle(sureMs = 30_000): Promise<Komisyo
     for (const [urunId, k] of yeniOranlar) {
       const e = hb.urunler[urunId];
       if (!e) continue;
+      if (e.komisyonBp !== undefined && e.komisyonBp !== k.oranBp) {
+        e.komisyonOncekiBp = e.komisyonBp;
+        e.komisyonDegisim = tarih;
+      }
       e.komisyonBp = k.oranBp;
       e.komisyonTarih = tarih;
       const fiyat = hbFiyatlari.get(urunId);

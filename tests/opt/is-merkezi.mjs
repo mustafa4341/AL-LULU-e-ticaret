@@ -153,4 +153,52 @@ await test('OPT06-TEKIL-01', 'Tekilleştirme: HB yükleme satırı ayrı değil,
   assert.ok(!sayfa.includes('<PIkon ad="grafik" /> Bu ay satış</h2>'), 'yan sütunda ikinci "Bu ay satış" kartı olmamalı');
 });
 
+await test('STAB01-TANI-01', 'Komisyon değişimi İş Merkezi’nde otomatik bildirilir; onaylanınca veya fiyat güncellenince kapanır', async () => {
+  const ayar = P.bosAyarlar();
+  ayar.kanallar.trendyol.urunler.u1 = {
+    kod: 'TY-1', satista: true, fiyatTakip: false, ozelFiyat: 2100,
+    komisyonBp: 1610, komisyonOncekiBp: 440, komisyonDegisim: '2026-12-06T08:01:13.805Z',
+  };
+  const l1 = T.ozTanilama(girdi({ ayar }));
+  const uyari = bul(l1, 'komisyon-degisti');
+  assert.ok(uyari, 'komisyon değişimi bildirimi üretilmeli');
+  assert.equal(uyari.sayi, 1);
+  assert.match(uyari.aciklama, /4,4.*16,1/);
+  assert.equal(uyari.url, '/yonetim/fiyatlar?durum=komisyon');
+
+  // Arka plan kanalFiyatiniYaz fiyatTarih'i ilerletse bile kullanıcı onaylamadan uyarı kaybolmaz (canlı 07.12 regresyon koruması)
+  ayar.kanallar.trendyol.urunler.u1.fiyatTarih = '2026-12-07T05:21:04.684Z';
+  assert.equal(bul(T.ozTanilama(girdi({ ayar })), 'komisyon-degisti')?.sayi, 1);
+
+  // Kullanıcı Fiyatlandırma'da fiyatı kaydedince veya "Komisyon değişimlerini inceledim" deyince komisyonGoruldu yazılır ve uyarı kapanır
+  ayar.kanallar.trendyol.urunler.u1.komisyonGoruldu = '2026-12-06T08:01:13.805Z';
+  assert.equal(bul(T.ozTanilama(girdi({ ayar })), 'komisyon-degisti'), undefined);
+});
+
+await test('STAB01-TANI-02', 'Zararına satılan ürünlerle yalnız hedef kârın (%10) altında kalan ürünler ayrıdır; maliyetsiz ürün ikisine de girmez', async () => {
+  const uZarar = urun('zarar', { fiyat: 1800 });
+  const uHedefAlti = urun('hedefAlti', { fiyat: 2050 });
+  const uMaliyetsiz = urun('maliyetsiz', { fiyat: 500 });
+  const f = finansYap({
+    hbUrunler: {
+      zarar: { kategori: 'elle', oranBp: 1200, desi: 3, kdv: 20, maliyet: 150000, paketleme: 6000 },
+      hedefAlti: { kategori: 'elle', oranBp: 1200, desi: 3, kdv: 20, maliyet: 150000, paketleme: 6000 },
+      maliyetsiz: { kategori: 'elle', oranBp: 1200, desi: 3, kdv: 20 },
+    },
+  });
+  const l = T.ozTanilama(girdi({ urunler: [uZarar, uHedefAlti, uMaliyetsiz], finans: f }));
+  const z = bul(l, 'fiyat-zarar');
+  const h = bul(l, 'fiyat-hedef-alti');
+  assert.ok(z, 'zarardaki ürün ayrı görev');
+  assert.ok(h, 'hedef kâr altındaki ürün ayrı görev');
+  assert.equal(z.ton, 'kirmizi');
+  assert.equal(h.ton, 'turuncu');
+  assert.equal(z.sayi, 1);
+  assert.equal(h.sayi, 1);
+  assert.match(z.aciklama, /zarar/);
+  assert.ok(!z.aciklama.includes('hedefAlti') && !z.aciklama.includes('maliyetsiz'));
+  assert.match(h.aciklama, /hedefAlti/);
+  assert.ok(!h.aciklama.includes('zarar') && !h.aciklama.includes('maliyetsiz'));
+});
+
 await bitir('opt06-is-merkezi');

@@ -309,4 +309,49 @@ await test('OPT01-HIZ-01', 'Hız: 1.000 ürün × 3 kanal (kâr + başabaş aral
   assert.ok(ms < 4000, `${Math.round(ms)} ms`);
 });
 
+await test('STAB01-KOM-01', 'Trendyol eski/yeni komisyon kâr farkı ortak motorla hesaplanır; geçmiş siparişe yeni komisyon geriye dönük basılmaz', async () => {
+  const b = baglam({ maliyet: 800000, desi: 10, tyOran: 1200, paketleme: 6000 });
+  const u = urun({ fiyat: 12999 });
+  b.ayar.kanallar.trendyol.urunler.u1.ozelFiyat = 12999;
+  b.ayar.kanallar.trendyol.urunler.u1.komisyonOncekiBp = 360;
+  b.ayar.kanallar.trendyol.urunler.u1.komisyonDegisim = '2026-12-06T08:01:13.805Z';
+  const yeni = M.urunKanalHesabi(b, u, 'trendyol', { hedefMarj: 0.10 });
+  const eski = M.urunKanalHesabi(b, u, 'trendyol', { degisiklik: { oranBp: 360 }, hedefMarj: 0.10 });
+  assert.ok(eski.netKar > yeni.netKar, `eski kâr (${eski.netKar}) > yeni kâr (${yeni.netKar}) olmalı`);
+  const dhl10 = (await yukle('/src/lib/kargoTarife.ts')).kargoTahmini({ kanal: 'trendyol', firma: 'dhl', desi: 10, tutar: 1299900 }).net;
+  const beklenenKayip = R((R((1299900 * 1200) / 10000) * 100) / 120) - R((R((1299900 * 360) / 10000) * 100) / 120);
+  assert.ok(dhl10 > 0);
+  assert.equal(eski.netKar - yeni.netKar, beklenenKayip, 'kâr kaybı bağımsız KDV hariç komisyon farkına eşit');
+
+  // Geçmiş sipariş koruması: komisyonDegisim'den ÖNCE verilmiş siparişe (kalemde komisyon gelmese bile) yeni %12 oran basılmaz
+  const magaza = { urunler: [{ ...u, id: 'u1', sku: 'TY-QA-1' }] };
+  b.ayar.eslesmeler['TYQA1'] = 'u1';
+  const gecmisSiparis = {
+    kanal: 'trendyol', anahtar: 'pkt-eski', siparisNo: '11910834961', paketNo: 'pkt-eski',
+    tarih: '2026-12-05T22:07:36.992Z', durum: 'yeni', hamDurum: 'Created', toplam: 1299900,
+    kalemler: [{ satirId: '1', stokKodu: 'TY-QA-1', ad: 'QA Tencere', adet: 1, tutar: 1299900, durum: 'yeni' }],
+  };
+  const r1 = P.birlestir([gecmisSiparis], new Map(), magaza, b.ayar, 'excel', '2026-12-06T10:00:00.000Z');
+  assert.equal(r1.kayitlar[0].kalemler[0].komisyonBp, undefined, 'komisyon değişiminden önceki siparişe yeni komisyon basılamaz');
+
+  // Zaten satış anında %3,60 ile kaydedilmiş sipariş sonraki senkronlarda asla %12 ile ezilmez
+  const kayitliEski = {
+    ...gecmisSiparis,
+    kalemler: [{ ...gecmisSiparis.kalemler[0], komisyonBp: 360 }],
+  };
+  const r2 = P.birlestir([kayitliEski], new Map(), magaza, b.ayar, 'api', '2026-12-05T22:08:00.000Z');
+  assert.equal(r2.kayitlar[0].kalemler[0].komisyonBp, 360);
+  const mevcutMap = new Map(r2.kayitlar.map((x) => [x.id, x]));
+  const r3 = P.birlestir([{ ...gecmisSiparis, durum: 'teslim-edildi', hamDurum: 'Delivered', kalemler: [{ ...gecmisSiparis.kalemler[0], durum: 'teslim-edildi', komisyonBp: 1200 }] }], mevcutMap, magaza, b.ayar, 'api', '2026-12-07T09:00:00.000Z');
+  assert.equal(r3.kayitlar[0].kalemler[0].komisyonBp, 360, 'kanal kaynağındaki satış anı komisyonu teslimde değişmez');
+});
+
+await test('STAB01-KOM-02', 'HB hesaplayıcı varsayılan fiyatı kanal özel/okunan fiyatından alır; Fiyatlandırma zarar ile hedef altı süzgecini ayırır', async () => {
+  const hesaplayici = fs.readFileSync(path.join(KOK, 'src/pages/yonetim/fiyatlar/hepsiburada/hesaplayici.astro'), 'utf8');
+  assert.ok(!/const varsayilanHedefTL = secili \? kanalHedefFiyati\(secili, hbKanal\)\.hedef/.test(hesaplayici), 'HB hesaplayıcı ozelFiyat/kanalFiyatı atlayıp web hedef fiyatına düşmemeli');
+  const fiyatlar = fs.readFileSync(path.join(KOK, 'src/pages/yonetim/fiyatlar.astro'), 'utf8');
+  assert.match(fiyatlar, /hedef-alti/, 'hedef altı süzgeci bulunmalı');
+  assert.match(fiyatlar, /'komisyon'/, 'komisyonu değişen süzgeci bulunmalı');
+});
+
 await bitir('opt01-fiyat-motoru');
