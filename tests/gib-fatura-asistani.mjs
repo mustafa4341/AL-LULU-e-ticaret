@@ -58,6 +58,16 @@ await test('GIB-ARSIV-03', 'BOM dahil orijinal XML ve ZIP saklanır, çift işle
   assert.equal(yanit.status, 200);
   assert.deepEqual(Buffer.from(await yanit.arrayBuffer()), xml);
   assert.match(yanit.headers.get('content-disposition'), /^attachment/);
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+  await FD.faturaDosyaKaydet(bir.id, new File([pdf], 'orijinal-ad.pdf', { type: 'application/pdf' }));
+  const pdfUrl = new URL('/yonetim/finans/fatura-dosya?indir=1&alici=1&id=' + bir.id, url);
+  const pdfCevap = await FF.GET({ url: pdfUrl, locals: { rol: 'yonetici' } });
+  const ad = decodeURIComponent(pdfCevap.headers.get('content-disposition'));
+  assert.match(ad, /^attachment;.*Ayşe_Yılmaz_Trendyol_Çelik_Tencere_12TL_111_GIB2026000000011_/);
+  assert.deepEqual(Buffer.from(await pdfCevap.arrayBuffer()), pdf);
+  pdfUrl.searchParams.delete('alici');
+  const alicisiz = await FF.GET({ url: pdfUrl, locals: { rol: 'yonetici' } });
+  assert.doesNotMatch(decodeURIComponent(alicisiz.headers.get('content-disposition')), /Ayşe|Yılmaz/);
 });
 
 Object.assign(process.env, {
