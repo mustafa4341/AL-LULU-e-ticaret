@@ -363,6 +363,22 @@ export function tySiparisDisiKesinti(f: Pick<Finans, 'trendyol' | 'tyKargoFatura
   }
   return t;
 }
+/**
+ * Dönemdeki Trendyol reklam kesintisi (KDV dahil kuruş): sipariş dışı kesinti faturalarından açıklaması reklam/sponsorlu olan
+ * parçalar (STAB-01 Paket 2 sınıflandırması). Ürüne dağıtılmaz (ürün bazlı reklam verisi yok); yalnız toplam olarak gösterilir.
+ */
+export function tyReklamKesintisi(f: Pick<Finans, 'trendyol'>, bas: string, son: string): number {
+  let t = 0;
+  for (const x of f.trendyol) {
+    if (!x.id.startsWith('TY-K-')) continue;
+    for (const p of Object.values(x.parcalar ?? {})) {
+      if (p.kaynak?.altTur !== 'reklam') continue;
+      const gun = finansGunu(p.tarih);
+      if (gun >= bas && gun <= son) t += p.diger;
+    }
+  }
+  return t;
+}
 /** Satış defterindeki Trendyol sipariş numaraları (pazaryeri listesi elde yokken; defter tüm dönemi kapsamalı) */
 export const tyBilinenDefterden = (defter: readonly Pick<DefterSatiri, 'kanal' | 'siparisNo'>[]) =>
   new Set(defter.filter((r) => r.kanal === 'trendyol').map((r) => r.siparisNo));
@@ -572,7 +588,9 @@ export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'uru
   if (belirsizIade.length) g.push({ kod: 'kart-iade', seviye: 'kirmizi', metin: `${belirsizIade.length} karta para iadesinin sonucu belirsiz; PayTR’den sorgulayın`, href: '/yonetim/siparisler/' + encodeURIComponent(belirsizIade[0]!.siparisNo) + '#kart-iadesi', sayi: belirsizIade.length });
   if (f.onMuhasebe.posOranBp === undefined && defter.some((r) => r.kanal === 'web' && r.durum === 'eksik')) g.push({ kod: 'pos', seviye: 'bilgi', metin: 'Kartlı web satışlarında PayTR komisyon oranını doğrulayın; eksik kesintiyle kâr gösterilmez', href: '/yonetim/fiyatlar/kurallar#kesintiler' });
   const dun = finansGunu(Date.now() - GUN_MS);
-  if (!f.kapaliGunler.some((k) => k.gun === dun) && defter.some((r) => r.gun === dun)) g.push({ kod: 'gun', seviye: 'bilgi', metin: 'Dünün günü kapatılmadı', href: '/yonetim/finans/cetele?gun=' + dun });
+  // Gün kapatma isteğe bağlıdır (STAB-01 §8): hiç gün kapatmamış işletmeye her sabah hatırlatma gösterilmez (canlıda 14 günde 0 kullanım).
+  // Özellik Günlük çetele ekranında aynen durur; bir kez kullanılınca hatırlatma kendiliğinden açılır.
+  if (f.kapaliGunler.length > 0 && !f.kapaliGunler.some((k) => k.gun === dun) && defter.some((r) => r.gun === dun)) g.push({ kod: 'gun', seviye: 'bilgi', metin: 'Dünün günü kapatılmadı', href: '/yonetim/finans/cetele?gun=' + dun });
   if (sonEkstre && Date.parse(sonEkstre) < Date.now() - 3 * GUN_MS) g.push({ kod: 'ekstre', seviye: 'turuncu', metin: 'Trendyol finans verisi 3 günden eski; hakedişler güncel olmayabilir', href: '/yonetim/finans/hakedis?kanal=trendyol' });
   return g;
 }

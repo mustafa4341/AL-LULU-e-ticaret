@@ -10,6 +10,7 @@ import { gelirVergisiTahmini } from '../../../lib/gelirVergisi';
 import { bekleyenHakedis, cariHesaplar, kdvTablosu } from '../../../lib/onMuhasebe';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { DEFTER_KANAL_ADLARI } from '../../../lib/satisDefteri';
+import { stokSermayesi } from '../../../lib/sermaye';
 
 /**
  * Finans özeti: yalnız genel durum. Kayıt, düzeltme, çekim ve indirme buradan yapılmaz; her satır asıl ekranına gider
@@ -27,6 +28,8 @@ const hakedis = bekleyenHakedis(finans, defter, bugun.slice(0, 7) + '-01', bugun
 const borc = cariHesaplar(finans, bugun);
 const tedarikciBorcu = borc.reduce((t, c) => t + c.kalan, 0);
 const vadesiGecen = borc.reduce((t, c) => t + c.vadesiGecen, 0);
+// Stokta bağlı sermaye (STAB-01 Paket 9): depo adedi × güncel alış maliyeti (KDV hariç); son 30 günde satışı olmayanlar ayrı
+const sermaye = stokSermayesi(v.magaza.urunler, finans, defter, bugun, 30);
 const aylar = [...new Set([...defter.map((r) => r.gun.slice(0, 7)), ...finans.giderler.map((g) => g.tarih.slice(0, 7)), ...finans.alisFaturalari.map((x) => x.tarih.slice(0, 7)), ay.ay])];
 const kdv = kdvTablosu(finans, defter, aylar).find((x) => x.ay === ay.ay);
 const son6 = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(+ay.ay.slice(0, 4), +ay.ay.slice(5, 7) - 1 - i, 1)).toISOString().slice(0, 7)).map((a) => {
@@ -77,9 +80,29 @@ const enCok = Math.max(1, ...son6.map((a) => Math.max((a.k.kanallar.web ?? 0) + 
         <ul class="y-is-listesi">
           {hakedis.kanallar.map((k) => <li><a href={YOL.hakedis + '?kanal=' + k.kanal}><span class="y-ikonlu"><KanalLogo kanal={k.kanal} /><span><strong>{DEFTER_KANAL_ADLARI[k.kanal]}</strong><br /><small class="muted">bekleyen ödeme</small></span></span><strong class="y-tutar y-tutar--yesil">{finansPara(k.tutar)}</strong></a></li>)}
           <li><a href={YOL.alis + '?sekme=cari'}><span class="y-ikonlu"><span class="y-harf"><PIkon ad="kargo" boyut={20} /></span><span><strong>Tedarikçi borcu</strong><br />{vadesiGecen > 0 ? <small class="y-yazi-kirmizi">{finansPara(vadesiGecen)} vadesi geçti</small> : <small class="muted">vadesi geçen yok</small>}</span></span><strong class="y-tutar y-tutar--kirmizi">{finansPara(tedarikciBorcu)}</strong></a></li>
+          <li><a href="#stok-sermayesi"><span class="y-ikonlu"><span class="y-harf"><PIkon ad="kutu" boyut={20} /></span><span><strong>Stokta bağlı sermaye</strong><br /><small class="muted">{sermaye.stokAdedi} adet · alış maliyetiyle, KDV hariç{sermaye.hareketsizSermaye > 0 && ` · ${finansPara(sermaye.hareketsizSermaye)} son ${sermaye.gun} günde satılmayan üründe`}</small></span></span><strong class="y-tutar">{finansPara(sermaye.bagli)}</strong></a></li>
           <li><a href={giderQ}><span class="y-ikonlu"><span class="y-harf"><PIkon ad="cuzdan" boyut={20} /></span><span><strong>{ay.ad} giderleri</strong><br /><small class="muted">KDV hariç</small></span></span><strong class="y-tutar">{finansPara(kar.faaliyetGideri)}</strong></a></li>
         </ul>
         <p class="y-help">Tahsilat kâr değildir; gelir satış anında yazılır.</p>
+        {sermaye.urunler.length > 0 && (
+          <details class="y-aciklama" id="stok-sermayesi">
+            <summary>Stok sermayesi ayrıntısı ({sermaye.urunler.length} ürün{sermaye.hareketsiz.length > 0 && `, ${sermaye.hareketsiz.length} tanesi son ${sermaye.gun} günde satılmadı`})</summary>
+            <table class="y-tablo">
+              <thead><tr><th>Ürün</th><th class="y-sayi">Stok</th><th class="y-sayi">Bağlı sermaye</th><th class="y-sayi">Son {sermaye.gun} gün satış</th></tr></thead>
+              <tbody>
+                {sermaye.urunler.map((u) => (
+                  <tr class:list={{ 'is-inceleme': u.satilan === 0 && u.sermaye !== undefined }}>
+                    <td><a class="y-link" href={YOL.fiyatlar + '#f-' + encodeURIComponent(u.id)}>{u.ad}</a></td>
+                    <td class="y-sayi">{u.stok}</td>
+                    <td class="y-sayi">{u.sermaye === undefined ? <span class="y-yazi-kirmizi">maliyet yok</span> : finansPara(u.sermaye)}</td>
+                    <td class="y-sayi">{u.satilan === 0 ? <span class="muted">satış yok</span> : u.satilan + ' adet'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p class="y-help">Depo stoğu × ürünün güncel alış maliyeti. Satış hızı yalnız son {sermaye.gun} günün gerçek satışıdır; sipariş/tedarik tahmini yapılmaz (en az 30 günlük veri birikmeden tahmin güvenilir değildir).{sermaye.maliyetsiz.length > 0 && ` Maliyeti girilmemiş ${sermaye.maliyetsiz.length} ürün toplama katılmadı.`}</p>
+          </details>
+        )}
       </section>
     </div>
   </div>

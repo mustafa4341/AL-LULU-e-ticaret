@@ -8,7 +8,7 @@ import { YOL } from '../../../lib/panelNavigasyon';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, finansRaporSecimi } from '../../../lib/finans';
 import { finansOku } from '../../../lib/finansDepo';
-import { tyBilinenSiparisler, tySiparisDisiKesinti, tyTopluKesintiKarPayi } from '../../../lib/onMuhasebe';
+import { tyBilinenSiparisler, tyReklamKesintisi, tySiparisDisiKesinti, tyTopluKesintiKarPayi } from '../../../lib/onMuhasebe';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import {
   DEFTER_DURUM_ADLARI, DEFTER_KANAL_ADLARI, faaliyetOzeti, karGosterilebilir, satisDefteri, urunKarliligi,
@@ -64,6 +64,10 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
     return finans.trendyol.filter((x) => x.id.startsWith('TY-K-') && x.tarih >= bas && x.tarih <= son).reduce((t, x) => t + tyTopluKesintiKarPayi(finans, x, bilinen, bilinen), 0);
   })()
   : 0;
+// Trendyol reklam kesintisi ve TACoS (reklam ÷ Trendyol satışı, ikisi de KDV hariç; STAB-01 Paket 9). Ürüne dağıtılmaz: ürün bazlı reklam verisi yok
+const tyReklam = aralikGecerli && (!kanal || kanal === 'trendyol') && finans ? tyReklamKesintisi(finans, bas, son) : 0;
+const tySatisKdvHaric = defter.filter((r) => r.kanal === 'trendyol' && r.tur === 'satis').reduce((t, r) => t + r.kdvHaricGelir, 0);
+const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) / tySatisKdvHaric : undefined;
 ---
 <Yonetim baslik="Satış ve Kârlılık" altBaslik="Satılan her ürünün adedi, maliyeti, kesintisi ve net kârı. Üç kanal tek ekranda." aktif="finans" genis {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
@@ -104,6 +108,7 @@ const tySiparisDisi = aralikGecerli && (!kanal || kanal === 'trendyol') && finan
     </p>
   )}
   {tySiparisDisi > 0 && <p class="y-help">Bu dönemde siparişe dağıtılamayan Trendyol kesintileri (reklam, ceza, sistemde satışı olmayan gönderilerin kargosu): {finansPara(tySiparisDisi)} (KDV dahil). {kanal ? 'Kanal seçiliyken faaliyet kârı hesaplanmaz; tüm kanallar görünümünde' : 'KDV hariç tutarı'} “Giderler” satırında faaliyet kârından düşülür (Günlük çetele ile aynı). Trendyol reklam bedelini ayrıca “Giderler”e elle girmeyin.</p>}
+  {tyReklam > 0 && <p class="y-help">Bu dönemin Trendyol reklam kesintisi: {finansPara(tyReklam)} (KDV dahil; KDV hariç {finansPara(Math.round(tyReklam / 1.2))}){tacos !== undefined && <> · Trendyol satışlarının (KDV hariç) {yuzde(tacos)}’i (TACoS)</>}. Yukarıdaki sipariş dışı kesintinin parçasıdır; ürün bazında reklam verisi olmadığı için ürünlere dağıtılmaz.</p>}
   {ozet.stopaj > 0 && <p class="y-help">Bu dönemde pazaryerlerinin kestiği %1 stopaj: {finansPara(ozet.stopaj)}. Stopaj gider değildir, gelir vergisinden mahsup edilir; kâra değil yalnız bankaya geçen paraya etki eder.</p>}
 
   <nav class="y-sekmeler" aria-label="Görünüm" style="margin:6px 0 12px">
