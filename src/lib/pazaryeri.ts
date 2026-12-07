@@ -612,10 +612,12 @@ export const EnvanterAyarSema = z.object({
   otomasyon: bosIseVarsayilan(z.object({
     /** Yeni Trendyol/Hepsiburada siparişinde mağazaya e-posta */
     yeniSiparisBildir: z.boolean().default(true),
-    /** Yeni Trendyol paketini hemen "toplanıyor" (Picking) yap: müşteri iptal edemez, kargo süreci başlar */
+    /** Yeni Trendyol paketini hemen "toplanıyor" (Picking) yap: müşteri iptali kapanır, kargo süreci başlar */
     otoToplama: z.boolean().default(false),
-    /** Kaydedilmiş ama Trendyol'a yüklenememiş / müşteriye gidememiş faturaları tekrar dene */
-    faturaYenidenDene: z.boolean().default(true),
+    /** Doğrulanmış faturaları otomatik ilet ve iletilemeyenleri tekrar dene — STAB-01 §5 gereği varsayılan KAPALI */
+    otomatikFaturaIlet: z.boolean().default(false),
+    /** Eski şema uyumluluğu (canlı JSONB okumalarında hata vermemesi için korunur; otomatik iletim yalnız otomatikFaturaIlet=true iken çalışır) */
+    faturaYenidenDene: z.boolean().default(false),
     /** Günde bir: Trendyol hakedişini çek, ilan onaylarını yenile */
     gunlukIsler: z.boolean().default(true),
     /** Günde bir: barkodu/stok kodu sitedeki ürünle aynı olan Trendyol ilanlarını bağla (stok ortak, fiyata dokunmaz) */

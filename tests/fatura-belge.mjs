@@ -210,6 +210,80 @@ try {
     assert.equal((await fd.finansOku()).faturaTaslaklari.find((x) => x.anahtar === a.anahtar).gib.durum, 'silindi');
     assert.equal((await fd.faturaTaslagiGibBaslat(a2.anahtar, a2.taslak.ozet, false)).tamam, true, 'portalda silindi kaydından sonra düzeltilmiş taslak aktarılabilir');
   });
+
+  await test('STAB01-GIB-01 Sonucu dönmemiş (gonderiliyor) aktarım 30 dk geçse bile kendiliğinden yeniden gönderilmez; turuncu uyarı verir ve fatura kaydı düşünce kapanır', async () => {
+    const ft = await vite.ssrLoadModule('/src/lib/faturaTaslak.ts');
+    const p = py({ id: 'trendyol-88', paketNo: '88', siparisNo: '11900000088' });
+    const a = adaylar(undefined, [p])[0];
+    await fd.faturaTaslagiOnayla(a.anahtar, { ozet: a.taslak.ozet, icerik: ft.taslakIcerigi(a), beklenenDuzeltme: '{}' });
+    assert.equal((await fd.faturaTaslagiGibBaslat(a.anahtar, a.taslak.ozet, false)).tamam, true);
+
+    // 48 saat önceki 'gonderiliyor' kaydı taklit edilir (04-05.12 canlı durumu)
+    const hamYol = path.join(process.env.VERI_KLASORU, 'finans', 'kayitlar.json');
+    const ham = JSON.parse(fs.readFileSync(hamYol, 'utf8'));
+    const tk = ham.faturaTaslaklari.find((x) => x.anahtar === a.anahtar);
+    tk.gib.tarih = '2026-11-08T08:00:00.000Z';
+    fs.writeFileSync(hamYol, JSON.stringify(ham));
+    const yeniZaman = new Date(Date.now() + 5000);
+    fs.utimesSync(hamYol, yeniZaman, yeniZaman);
+
+    const yeniden = await fd.faturaTaslagiGibBaslat(a.anahtar, a.taslak.ozet, false);
+    assert.equal(yeniden.tamam, false, '48 saat geçse bile belirsiz gonderiliyor kaydı zorla=false iken yeniden aktarılmamalı');
+
+    const aGuncel = adaylar(finansYap({ faturaTaslaklari: (await fd.finansOku()).faturaTaslaklari }), [p])[0];
+    const rozet = ft.taslakDurumBilgisi(aGuncel.taslak);
+    assert.equal(rozet.ton, 'turuncu', 'sonucu dönmemiş aktarım mavi Onaylandı yerine turuncu uyarı göstermeli');
+
+    // Siparişe TY- geçici faturası kaydedildiğinde askıdaki gonderiliyor taslağı kapatılmalı
+    await fd.faturaKaydet({
+      kanal: 'trendyol', kayit: 'trendyol-88', siparisNo: '11900000088', no: 'TY-88',
+      tarih: '2026-11-11', alici: 'Ayşe Yılmaz', matrah: a.toplam.matrah, kdv: a.toplam.kdv, toplam: a.toplam.genel,
+    });
+    const sonFinans = await fd.finansOku();
+    const sonTaslak = sonFinans.faturaTaslaklari.find((x) => x.anahtar === a.anahtar);
+    assert.notEqual(sonTaslak?.gib?.durum, 'gonderiliyor', 'faturası kaydedilmiş siparişte askıda gonderiliyor kalmamalı');
+  });
+
+  await test('STAB01-GIB-02 Toplu ZIP (XML+PDF) ayrıştırma, TY-/HB- geçici fatura yükseltme, ETTN/alıcı adı eşleştirme ve belirsiz eşleşme engeli', () => {
+    const sahtePdf = Buffer.from('%PDF-1.4\n1 0 obj << /Title (GIB2026000000801) >> endobj\n%%EOF');
+    const z = zip([
+      ['GIB2026000000801.xml', xml({ no: 'GIB2026000000801', ettn: '80100000-1111-4222-8333-444444444444', siparis: false, not: 'e-Arşiv' }), true],
+      ['GIB2026000000801.pdf', sahtePdf, false],
+      ['goruntu.html', '<html></html>', true],
+    ]);
+    const ayiklanan = fb.arsivDosyalariAyikla('toplu-arsiv.zip', z);
+    assert.equal(ayiklanan.xmller.length, 1);
+    assert.equal(ayiklanan.pdfler.length, 1);
+
+    // p1: TY-801 geçici fatura kaydı olan sipariş (Ayşe Yılmaz); p2: aynı tutar ve genel TCKN ama farklı alıcı (Mehmet Demir)
+    const p1 = py({ id: 'trendyol-801', paketNo: '801', siparisNo: '11900000801', musteri: 'Ayşe Yılmaz', fatura: { ad: 'Ayşe Yılmaz', adres: 'Moda 1', il: 'İstanbul', ilce: 'Kadıköy' } });
+    const p2 = py({ id: 'trendyol-802', paketNo: '802', siparisNo: '11900000802', musteri: 'Mehmet Demir', fatura: { ad: 'Mehmet Demir', adres: 'Bahariye 2', il: 'İstanbul', ilce: 'Kadıköy' } });
+    const geciciFatura = {
+      id: '88888888-8888-4888-8888-888888888801', kanal: 'trendyol', kayit: 'trendyol-801', siparisNo: '11900000801',
+      no: 'TY-801', tarih: '2026-11-11', alici: 'Ayşe Yılmaz', matrah: 1191583, kdv: 238317, toplam: 1429900,
+      olusturma: '2026-11-11T10:00:00Z', iletim: { durum: 'gonderildi' }, iptal: false, duzeltmeler: [], iadeIslemleri: [],
+    };
+    const liste = adaylar(finansYap({ faturalar: [geciciFatura] }), [p1, p2]);
+    const belge = fb.satisBelgesiOku(ayiklanan.xmller[0]);
+    const eslesme = fb.belgeEslestir(belge, liste);
+    assert.equal(eslesme.aday?.kayit, 'trendyol-801', 'TY- geçici kaydı olan sipariş alıcı adı + tutar + tarih ile güvenle eşleşmeli');
+
+    // Aynı alıcı adı + aynı tutar + aynı tarihte iki farklı sipariş varsa (sipariş no ve ETTN yokken) ASLA otomatik bağlanmaz
+    const p3 = py({ id: 'trendyol-803', paketNo: '803', siparisNo: '11900000803', musteri: 'Ayşe Yılmaz', fatura: { ad: 'Ayşe Yılmaz', adres: 'Moda 1', il: 'İstanbul', ilce: 'Kadıköy' } });
+    const belirsizListe = adaylar(finansYap({ faturalar: [geciciFatura] }), [p1, p3]);
+    assert.equal(fb.belgeEslestir(belge, belirsizListe).aday, undefined, 'iki aynı alıcılı aday varken otomatik bağlanmamalı');
+
+    // ETTN eklenti tarafından taslağa kaydedilmişse belirsizliği kesin olarak çözer
+    const ettnliListe = adaylar(finansYap({
+      faturaTaslaklari: [{ anahtar: 'trendyol:trendyol-803', gib: { durum: 'taslak', tarih: '2026-11-11T09:00:00Z', ozet: 'a'.repeat(64), ettn: '80100000-1111-4222-8333-444444444444', belgeNo: 'GIB2026000000801' } }],
+    }), [p1, p3]);
+    assert.equal(fb.belgeEslestir(belge, ettnliListe).aday?.kayit, 'trendyol-803', 'kayıtlı ETTN/belgeNo kesin eşleşmeli');
+
+    // PDF eşleştirme: fatura numarası dosya adında/içeriğinde varsa tekil faturaya bağlanır, eşleşmiyorsa reddeder
+    const guncelFaturalar = [{ ...geciciFatura, no: 'GIB2026000000801', ettn: '80100000-1111-4222-8333-444444444444' }];
+    assert.equal(fb.pdfFaturaEslestir('GIB2026000000801.pdf', sahtePdf, guncelFaturalar).fatura?.id, geciciFatura.id);
+    assert.equal(fb.pdfFaturaEslestir('rastgele-dosya.pdf', Buffer.from('%PDF-1.4\n%%EOF'), guncelFaturalar).fatura, undefined);
+  });
 } finally {
   await vite.close();
 }

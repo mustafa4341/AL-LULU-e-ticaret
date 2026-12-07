@@ -44,6 +44,9 @@ export function taslakDurumBilgisi(t: { durum: TaslakDurumu; kayit?: Pick<Fatura
     return { ad: 'GİB aktarımı belirsiz — imzalamayın', ton: 'kirmizi', is: 'Portalda “Düzenlenen Belgeler”i kontrol edin; taslak yoksa “taslak yok / sildim” kaydedin' };
   }
   if (t.durum === 'gib' && t.kayit?.gib?.durum === 'mevcut') return { ...TASLAK_DURUMLARI.gib, ad: 'Portalda belge var — kontrol edip imzalayın' };
+  if (t.durum === 'onayli' && t.kayit?.gib?.durum === 'gonderiliyor') {
+    return { ad: 'GİB aktarım sonucu bekleniyor', ton: 'turuncu', is: 'GİB portalında “Düzenlenen Belgeler”i kontrol edin; taslak oluşmadıysa “taslak yok / sildim” kaydedin' };
+  }
   return TASLAK_DURUMLARI[t.durum];
 }
 

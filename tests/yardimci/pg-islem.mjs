@@ -27,6 +27,14 @@ const islemler = {
   async iade() { const d = await ac('/src/lib/depo.ts'); await hazir(); return (await d.webKalemIadesi(veri)).kalemler[veri.kalem].iadeAdet; },
   /** Pazaryeri sipariş aktarımı (Excel yolu: canlı API gerektirmez, aynı birleştirme + pazaryeri_kaydet işlemini kullanır) */
   async pyAktar() { const p = await ac('/src/lib/pazaryeriDepo.ts'); await hazir(); const o = await p.pazaryeriAktar(veri.kanal, veri.siparisler, 'excel'); return { yeni: o.yeni, guncellenen: o.guncellenen, fazlaSatis: o.fazlaSatis }; },
+  /** Anlık webhook bildirimi kaydı (/api/kanal-bildirim/[kanal] ile aynı envanterAyarlariGuncelle + bildirimEkle yolu) */
+  async bildirim() {
+    const p = await ac('/src/lib/pazaryeriDepo.ts');
+    const b = await ac('/src/lib/kanalBildirim.ts');
+    await hazir();
+    const ayar = await p.envanterAyarlariGuncelle((a) => b.bildirimEkle(a.kanallar[veri.kanal ?? 'trendyol'].bildirim, veri.olay));
+    return ayar.kanallar[veri.kanal ?? 'trendyol'].bildirim.olaylar.length;
+  },
   /** Envanter ayarı: kanalların stok başlangıcı ve ürün ↔ ilan kodu eşleşmesi */
   async pyAyar() {
     const p = await ac('/src/lib/pazaryeriDepo.ts');

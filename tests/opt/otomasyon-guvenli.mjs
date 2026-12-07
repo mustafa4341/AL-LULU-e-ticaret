@@ -63,7 +63,7 @@ await test('OPT02-STOK-01', 'Stok değişince kanallara anında (arka planda) g�
     assert.match(oku(d), /stokDegisimiKuyrugaAl\(/, d);
   }
   const s = oku('src/lib/pazaryeriSenkron.ts');
-  assert.match(s, /arkaPlanda\(pazaryeriSenkron\('bildirim'\), sebep\)/);
+  assert.match(s, /arkaPlanda\(bildirimSenkronTetikle\(\), sebep\)/);
   assert.match(s, /pazaryeri_senkron_kilidi_birak/, 'eşzamanlı iki senkron aynı stoğu iki kez uygulamaz (veritabanı kilidi)');
 });
 
@@ -103,6 +103,25 @@ await test('OPT02-GUNLUK-01', 'Günlük komisyon ve kargo faturası kontrolü ko
   for (const d of ['src/lib/otomasyon.ts', 'src/lib/tyKargoFatura.ts', 'src/lib/hepsiburadaKomisyon.ts']) {
     assert.ok(!/hbUrunler\[[^\]]+\]\.desi\s*=/.test(oku(d)), `${d}: ürün desisi yazılmamalı`);
   }
+});
+
+await test('STAB01-OTO-FATURA-01', 'Otomatik fatura iletimi varsayılan olarak KAPALI kalır; eski faturaYenidenDene=true kaydı onu kendiliğinden açmaz', async () => {
+  const P = await yukle('/src/lib/pazaryeri.ts');
+  assert.equal(P.EnvanterAyarSema.parse({}).otomasyon.otomatikFaturaIlet, false, 'yeni kurulumda varsayılan kapalı');
+  assert.equal(
+    P.EnvanterAyarSema.parse({ otomasyon: { faturaYenidenDene: true } }).otomasyon.otomatikFaturaIlet,
+    false,
+    'canlı veritabanındaki eski faturaYenidenDene=true alanı otomatik iletimi kendiliğinden açmamalı',
+  );
+  assert.equal(
+    P.EnvanterAyarSema.parse({ otomasyon: { otomatikFaturaIlet: true } }).otomasyon.otomatikFaturaIlet,
+    true,
+    'yalnız açıkça aktif edildiğinde true olmalı',
+  );
+  assert.match(oku('src/lib/otomasyon.ts'), /ot\.otomatikFaturaIlet\b/);
+  assert.match(oku('src/pages/yonetim/finans/faturalar.astro'), /otomasyon\.otomatikFaturaIlet\b/);
+  assert.doesNotMatch(oku('src/lib/otomasyon.ts'), /ot\.faturaYenidenDene\b/);
+  assert.doesNotMatch(oku('src/pages/yonetim/finans/faturalar.astro'), /otomasyon\.faturaYenidenDene\b/);
 });
 
 await bitir('opt02-otomasyon-guvenli');

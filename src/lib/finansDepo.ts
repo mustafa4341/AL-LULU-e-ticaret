@@ -623,9 +623,10 @@ export function faturaKaydet(
     }
     f.faturalar.unshift(kayit);
     f.olaylar.push({ tarih: kayit.olusturma, islem: 'fatura-kaydedildi:' + kayit.kanal + ':' + kayit.siparisNo });
-    // Fatura kesildi: onaylanan taslağın içeriğine artık gerek yok (özeti ve onay izi kalır; kayıt büyümesin)
+    // Fatura kesildi: onaylanan taslağın içeriğine ve askıda kalmış gonderiliyor kilidine artık gerek yok
     const taslak = f.faturaTaslaklari.find((x) => x.anahtar === girdi.kanal + ':' + girdi.kayit);
     if (taslak?.onay?.icerik) delete taslak.onay.icerik;
+    if (taslak?.gib?.durum === 'gonderiliyor') delete taslak.gib;
     await kaydet(f);
     return { kayit, ek };
   });
@@ -1326,9 +1327,10 @@ export function faturaBelgesiKaydet(girdi: {
         matrah: girdi.matrah, kdv: girdi.kdv, toplam: girdi.toplam, olusturma: tarihIso, iletim: { durum: 'bekliyor', mesaj: 'GİB belgesi arşivlendi; iletim için fatura PDF’ini ekleyin.' },
       });
       f.faturalar.unshift(k);
-      const taslak = f.faturaTaslaklari.find((x) => x.anahtar === girdi.kanal + ':' + girdi.kayit);
-      if (taslak?.onay?.icerik) delete taslak.onay.icerik;
     }
+    const taslak = f.faturaTaslaklari.find((x) => x.anahtar === girdi.kanal + ':' + girdi.kayit);
+    if (taslak?.onay?.icerik) delete taslak.onay.icerik;
+    if (taslak?.gib?.durum === 'gonderiliyor') delete taslak.gib;
     await faturaKaynakYaz('xml', xmlSha256, veri);
     const arsivZipHash = k.belge?.zipSha256 ?? zipSha256;
     if (!k.belge?.zipSha256 && zipSha256 && girdi.zip) await faturaKaynakYaz('zip', zipSha256, girdi.zip);
@@ -1447,11 +1449,11 @@ export function faturaTaslagiGibBaslat(anahtar: string, ozet: string, zorla: boo
     const g = t.gib;
     // 07.12: onay sonradan değiştiyse (ör. alıcı adı düzeltildi) portalda ESKİ içerikli taslak hâlâ durur; eklentinin mükerrer araması
     // adı değişmiş belgeyi bulamayabilir. Bu yüzden önceki taslak/belge "portalda silindi" kaydedilmeden yenisi gönderilmez.
-    if (g && g.ozet !== ozet && !zorla && (g.durum === 'taslak' || g.durum === 'mevcut' || g.durum === 'belirsiz')) {
-      return { tamam: false, neden: `Bu sipariş için GİB’de önceki onaydan kalma bir taslak var (${g.belgeNo ?? g.ettn ?? '—'}). Önce portalda o taslağı silin, sonra Faturalar sayfasının üstündeki “Toplu GİB aktarımı” kutusunda “portalda silindi” olarak işaretleyin; ardından yeniden aktarın.` };
+    if (g && g.ozet !== ozet && !zorla && (g.durum === 'taslak' || g.durum === 'mevcut' || g.durum === 'belirsiz' || g.durum === 'gonderiliyor')) {
+      return { tamam: false, neden: `Bu sipariş için GİB’de önceki onaydan kalma veya sonucu dönmemiş bir taslak var (${g.belgeNo ?? g.ettn ?? '—'}). Önce portalda kontrol edip varsa eski taslağı silin, Faturalar sayfasında “portalda silindi” olarak işaretleyin; ardından yeniden aktarın.` };
     }
     if (g && g.ozet === ozet && !zorla) {
-      if (g.durum === 'gonderiliyor' && Date.now() - Date.parse(g.tarih) < 30 * 60_000) return { tamam: false, neden: `Bu sipariş ${new Date(g.tarih).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit' })}’te başka bir sekme ya da cihazdan GİB’e gönderildi. Portalda “Düzenlenen Belgeler”e bakın; taslak yoksa “yine de gönder” seçeneğini kullanın.` };
+      if (g.durum === 'gonderiliyor') return { tamam: false, neden: `Bu sipariş ${new Date(g.tarih).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' })}’te başka bir sekme ya da cihazdan GİB’e gönderildi ancak sonucu panele dönmedi. Portalda “Düzenlenen Belgeler”e bakın; taslak yoksa “portalda taslak yok / sildim” kaydedin ya da “yine de gönder” seçeneğini kullanın.` };
       if (g.durum === 'taslak' || g.durum === 'mevcut') return { tamam: false, neden: `Bu sipariş için GİB’de zaten belge var (${g.belgeNo ?? g.ettn ?? '—'}). Yeniden aktarılmadı.` };
       // QA-04: sonucu belirsiz aktarım (yanıt kopmuş ya da portaldaki değerler paketle uyuşmamış) portalda bakılmadan yeniden gönderilmez
       if (g.durum === 'belirsiz') return { tamam: false, neden: `Önceki aktarımın sonucu belirsiz${g.belgeNo ? ` (portalda ${g.belgeNo})` : ''}. GİB portalında “Düzenlenen Belgeler”e bakın; taslak yoksa ya da hatalı taslağı sildiyseniz Faturalar ekranında “Portalda taslak yok / sildim”i kaydedin.` };
