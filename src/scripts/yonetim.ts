@@ -168,6 +168,12 @@ for (const alan of document.querySelectorAll<HTMLElement>('[data-panel-secim]'))
       gecis.addEventListener('click', () => {
         const hedefId = gecis.dataset.panelGecis;
         if (!hedefId || !kaydiBirak()) return;
+        // Komşu siparişin paneli sayfada yoksa (yalnız seçili panel basılır, P2-1) o satırın adresine gidilir
+        if (!kayitlar.some((x) => x.id === hedefId)) {
+          const adres = dugmeler.find((x) => x.dataset.panelSec === hedefId && x instanceof HTMLAnchorElement) as HTMLAnchorElement | undefined;
+          if (adres) location.assign(adres.href);
+          return;
+        }
         sec(hedefId, true);
       });
     });
@@ -291,6 +297,21 @@ window.addEventListener('beforeunload', (e) => {
   if (!gonderiliyor && degisenler.size) e.preventDefault();
 });
 window.addEventListener('pageshow', () => { gonderiliyor = false; });
+/*
+ * Aynı sayfadaki ikinci bir form (ör. ürün sayfasında "Kargo ve paketlemeyi kaydet") gönderilirken ana düzenleme formunda
+ * kaydedilmemiş değişiklik varsa açık bir uyarı (P2-1): tarayıcının genel "sayfadan ayrıl" kutusu yerine ne kaybolacağı söylenir.
+ */
+document.addEventListener('submit', (e) => {
+  const form = e.target;
+  if (!(form instanceof HTMLFormElement) || form.matches('[data-editor]') || e.defaultPrevented) return;
+  const kirli = [...degisenler].filter((x) => x !== form && x.isConnected);
+  if (!kirli.length) return;
+  if (!confirm('Bu sayfada kaydedilmemiş değişiklikler var (ör. Genel Bilgiler / Satış İçeriği sekmeleri). Bu düğme yalnız kendi bölümünü kaydeder; diğer değişiklikler kaybolur.\n\nİptal’e basıp önce üstteki “Kaydet” ile kaydedin. Yine de devam edilsin mi?')) {
+    e.preventDefault();
+    return;
+  }
+  gonderiliyor = true;
+}, true);
 
 function alanOzeti(alan: ParentNode) {
   // Başka bir forma ait alanlar (form="…" özniteliği, ör. ürün sayfasındaki "Kargo ve paketleme") bu formun değişikliği sayılmaz

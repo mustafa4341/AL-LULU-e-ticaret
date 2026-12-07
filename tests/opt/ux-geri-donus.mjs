@@ -61,4 +61,41 @@ await test('OPT03-UX-03', 'Fiyat kilidi hatasında kullanıcının yazdığı de
   assert.match(k, /gonderilenForm = f;/);
 });
 
+await test('OPT03-P21-01', 'Sipariş listesi yalnız seçili siparişin çalışma panelini basar; komşu panel yoksa önceki/sonraki o satırın adresine gider', async () => {
+  const k = oku('src/pages/yonetim/siparisler/index.astro');
+  assert.match(k, /gorunen\.map\(\(s, i\) => i === acikIndeks && \(/);
+  const js = oku('src/scripts/yonetim.ts');
+  assert.match(js, /if \(!kayitlar\.some\(\(x\) => x\.id === hedefId\)\) \{/);
+  assert.match(js, /location\.assign\(adres\.href\)/);
+});
+
+await test('OPT03-P21-02', 'Fiyatlandırma: HB uyarısı tek bant; telefonda kompakt satır + "Tüm alanlar"; kaydet çubuğu yalnız değişiklik varken yapışkan', async () => {
+  const k = oku('src/pages/yonetim/fiyatlar.astro');
+  assert.equal((k.match(/HB canlı API henüz yok/g) ?? []).length, 1, 'satır başına tekrar yok');
+  assert.match(k, /class="y-veri-not fkm-hb-bant"/);
+  assert.match(k, /data-fkm-ac aria-expanded="false"/);
+  assert.match(k, /\.fkm-alt-cubuk\.is-kirli \{ position: sticky; \}/);
+  assert.match(k, /position: static;/);
+  assert.match(k, /altCubuk\?\.classList\.toggle\('is-kirli'/);
+  for (const eski of ['data-kargo-net=', 'data-ty-oran=', 'data-pos-oran=', 'data-hb-stopaj=']) assert.ok(!k.includes(eski), `${eski} (kullanılmayan öznitelik) kaldırılmalı`);
+  // Girdiler gizlenince formdan çıkmaz: kompakt görünüm yalnız CSS (display) ile, disabled/removal yok
+  assert.ok(!/fkm-acik[^\n]*disabled/.test(k));
+});
+
+await test('OPT03-P21-03', 'Ürün sayfası: ikinci form gönderilirken başka sekmedeki kaydedilmemiş değişiklik için açık uyarı', async () => {
+  const js = oku('src/scripts/yonetim.ts');
+  assert.match(js, /form\.matches\('\[data-editor\]'\)/);
+  assert.match(js, /Bu düğme yalnız kendi bölümünü kaydeder; diğer değişiklikler kaybolur/);
+  const urun = oku('src/pages/yonetim/urunler/[id].astro');
+  assert.match(urun, /<form method="post" id="kargo-paket-form" hidden><\/form>/, 'kargo formu ayrı kalır (alanları form= ile bağlı)');
+});
+
+await test('OPT03-P21-04', 'Kilitli alanların nedeni yazılır (Kurallar); telefonda süzgeç ve onay kutuları ≥ 44 px', async () => {
+  const k = oku('src/pages/yonetim/fiyatlar/kurallar.astro');
+  assert.match(k, /Bu alanlar kilitli: kanal kuralları veritabanında saklanır/);
+  assert.match(k, /Kilitli: PayTR mağaza bilgileri bu sunucuda tanımlı değil/);
+  const css = oku('src/styles/panel-tasarim.css');
+  assert.match(css, /\.y-panel \.y-suzgec__cipler :is\(a, button\) \{ min-height: 44px; \}/);
+});
+
 await bitir('opt03-ux-geri-donus');

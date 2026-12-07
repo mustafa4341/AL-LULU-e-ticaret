@@ -97,6 +97,8 @@ const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
       <div class="y-kart__bas"><div><h2><PIkon ad="etiket" /> Kanal fiyat kuralı</h2><p class="y-kart__alt">Ürüne özel fiyat girilmediyse kanal fiyatı, web fiyatına bu kural uygulanarak bulunur.</p></div></div>
       <form method="post" class="y-izgara">
         <input type="hidden" name="eylem" value="fiyat-kurali" />
+        {/* Kilitli alanların nedeni ve çözümü açıkça yazılır (P2-1) */}
+        {!depoHazir && <p class="y-uyari">Bu alanlar kilitli: kanal kuralları veritabanında saklanır ve bu sunucunun veritabanı bağlantısı yok. Değiştirmek için canlı panelde (alluluhome.com/yonetim) bu ekranı açın; bağlantıyı Servis Kontrolü’nden sınayabilirsiniz.</p>}
         {KANAL_LISTESI.map((k) => <fieldset class="fk-kural">
           <legend><KanalLogo kanal={k} boyut="kucuk" /> {KANALLAR[k]}</legend>
           <div class="y-izgara y-izgara--2">
@@ -148,14 +150,16 @@ const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
       </form>
       <form method="post" class="fk-paytr" data-tek-gonder>
         <span><strong>Gerçek PayTR kesintisi</strong><small class="y-table-note">{okunanKesinti.length ? `${okunanKesinti.length} siparişte okundu · ortalama %${yuzde(ortKesintiBp)}` : 'Henüz okunmadı. Yeni kartlı satışlarda kendiliğinden okunur.'}</small></span>
-        <button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="paytr-kesintiler" disabled={!paytrAyari()}>Geçmiş siparişler için PayTR’den oku</button>
+        <button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="paytr-kesintiler" disabled={!paytrAyari()} title={paytrAyari() ? undefined : 'PayTR mağaza bilgileri bu sunucuda tanımlı değil; canlı panelde çalışır'}>Geçmiş siparişler için PayTR’den oku</button>
+        {!paytrAyari() && <small class="y-table-note">Kilitli: PayTR mağaza bilgileri bu sunucuda tanımlı değil (canlı panelde çalışır).</small>}
       </form>
     </section>
   </div>
 
   <section class="y-kart" id="takip">
     <div class="y-kart__bas"><div><h2><PIkon ad="yenile" /> Otomatik fiyat takibi</h2><p class="y-kart__alt">Takibi açık ürünün kanal fiyatı hedefle aynı tutulur: ürüne özel fiyat, yoksa kanal kuralı, yoksa web fiyatı.</p></div>
-      <form method="post"><button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="fiyat-esitle" disabled={!depoHazir || !KANAL_LISTESI.some(kanalApiHazir)}>Takiptekileri şimdi gönder</button></form></div>
+      <form method="post"><button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="fiyat-esitle" disabled={!depoHazir || !KANAL_LISTESI.some(kanalApiHazir)} title={!depoHazir || !KANAL_LISTESI.some(kanalApiHazir) ? 'Kilitli: bu sunucuda kanal API bağlantısı ya da veritabanı yok; canlı panelde çalışır' : undefined}>Takiptekileri şimdi gönder</button></form></div>
+    {(!depoHazir || !KANAL_LISTESI.some(kanalApiHazir)) && <p class="y-help">Gönderim düğmeleri kilitli: bu sunucuda {!depoHazir ? 'veritabanı bağlantısı' : 'Trendyol/Hepsiburada API bağlantısı'} yok. Fiyatları canlı panelden gönderin; takip ayarları {depoHazir ? 'burada da kaydedilir' : 'canlıda kaydedilir'}.</p>}
     {KANAL_LISTESI.map((k) => {
       const liste = bagli(k);
       return <details class="y-aciklama" open={liste.some((u) => ayar.kanallar[k].urunler[u.id]?.fiyatTakip)}>
