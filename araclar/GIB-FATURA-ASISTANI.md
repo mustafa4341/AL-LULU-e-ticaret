@@ -38,7 +38,12 @@ Yerel geliştirme dalı `claude/fatura-etiket` (`codex/gib-fatura-asistani` + ST
 
 - `node tests/gib-fatura-asistani.mjs` arşiv ve kanal sözleşmelerini yalıtılmış verilerle sınar.
 - `node tests/gib-tarayici.mjs` Brave’de eklentiyi geçici profilde yükler. `QA_GIB_EKRAN` verilirse sentetik portal görünümünü kaydeder.
-- Geliştirme sırasında mevcut QA-04 koşusunda 31 paket geçti, üç paket başarısız oldu. Hakediş sınıflandırma hatası ve 567 Astro tip hatası taban dalında da görüldü. Performans eşikleri her iki dalda ayrı ölçümlerde aşıldı. PostgreSQL fatura ve uçtan uca sipariş zinciri paketleri geçti.
+- 08.12 son durum: geniş QA koşusu 451 testten 447'sini geçti; kalan dördü kapatıldı:
+  - `qa01-kabul` P0-06: test verisindeki komisyon faturası siparişli ve belge numarasızdı; STAB-01 Paket 2'deki belge doğrulaması bunu bilerek "inceleme bekler" sayıyor. Test gerçek biçime (siparişsiz, GİB serili) çekildi, doğrulanmayan durumlar için ayrı test eklendi (33/33).
+  - `qa03-kabul`: Hepsiburada etiket bilgisi ortak etiket servisine (`kargoEtiket.ts`) taşındığı için yapı denetimi güncellendi (18/18).
+  - `qa04-hiz-10bin`: yalnız paralel yük altında aşıldı; tek başına `siparisMerkeziOlustur` 1.123 ms (sınır 4.000 ms), 6/6.
+  - `qa04-guvenlik`: derleme çıktısı yoktu (NOT-RUN). `--derle` ile 10/10; istemci paketinde sır/sunucu anahtarı yok.
+- PostgreSQL fatura ve uçtan uca sipariş zinciri paketleri geçti; `kargo-etiket` 12/12 (barkod 203/300 dpi okunabilirlik dahil).
 
 ## Canlı pilot için gerekenler
 
