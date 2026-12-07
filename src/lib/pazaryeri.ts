@@ -487,6 +487,12 @@ const KanalAyarSema = z.object({
     fiyatOnay: z.string().optional(),
     /** Fiyat gönderilirken kanalda okunan (eski) fiyat: onaydan sonra gecikmeli gelen bu değer kanal tarafı değişiklik sayılmaz */
     fiyatOnceki: z.number().nonnegative().optional(),
+    /**
+     * Kanal satış limiti (STAB-01 §3, 07.12.2026): bu ilana en fazla bu kadar adet bildirilir; depo stoğu (urunler.stok) gerçek
+     * fiziksel adet olarak kalır. Örnek: depoda 20, tavan 3 → kanala 3; bir satıştan sonra depo 19, kanal yine 3'e tamamlanır.
+     * Tavanlı üründe kanal panelinde değişen adet depoya ALINMAZ (kanal adedi fiziksel stok değildir); sitedeki hedef geri yazılır.
+     */
+    stokTavani: z.number().int().min(1).max(20_000).optional(),
     /** Son stok gönderiminin kanalca onaylandığı an ve gönderim öncesi kanaldaki adet (gecikmeli okuma ayrımı) */
     stokGonderimTarih: z.string().optional(),
     stokOnceki: z.number().int().min(0).optional(),
@@ -1385,3 +1391,46 @@ export const ilanKodlari = (u: Pick<KanalAyari['urunler'][string], 'kod' | 'ekIl
 
 /** Pazaryerine yazılması gereken stok: gerçek stok − güvenlik payı (0'ın altına inmez) */
 export const kanalHedefStok = (stok: number, a: KanalAyari) => Math.max(0, stok - a.guvenlikPayi);
+
+/** Ürünün bu kanaldaki satış limiti (tavan); tanımsızsa undefined */
+export const kanalStokTavani = (a: Pick<KanalAyari, 'urunler'>, urunId: string): number | undefined => {
+  const t = a.urunler[urunId]?.stokTavani;
+  return t !== undefined && t > 0 ? t : undefined;
+};
+
+/**
+ * Ürün ilanına yazılacak adet (tek kaynak): satılabilir − güvenlik payı, ürüne kanal satış limiti verildiyse en fazla o kadar.
+ * Depodaki gerçek adet değişmez; limit yalnız kanala bildirilen adedi sınırlar (STAB-01 §3).
+ */
+export const kanalUrunHedefStok = (satilabilir: number, a: KanalAyari, urunId: string): number => {
+  const h = kanalHedefStok(satilabilir, a);
+  const t = kanalStokTavani(a, urunId);
+  return Math.min(20_000, t === undefined ? h : Math.min(h, t));
+};
+
+/**
+ * Stok ekranındaki "Kanal satış limiti" formunu ayar kopyasına uygular. Boş değer limiti kaldırır. Yalnız o kanalda ilanı bağlı
+ * ürüne limit verilir. Döner: değişen satır sayısı. Hatalı girdide hiçbir satır yazılmaz (DogrulamaHatasi yerine mesaj listesi).
+ */
+export function stokTavaniUygula(
+  a: Pick<EnvanterAyarlari, 'kanallar'>, girdiler: readonly { kanal: Kanal; urunId: string; deger: string }[],
+): { degisen: number; hatalar: string[] } {
+  const hatalar: string[] = [];
+  const yazilacak: { kanal: Kanal; urunId: string; tavan?: number }[] = [];
+  for (const g of girdiler) {
+    const e = a.kanallar[g.kanal]?.urunler[g.urunId];
+    const ham = g.deger.trim();
+    if (!ham) { if (e?.stokTavani !== undefined) yazilacak.push({ kanal: g.kanal, urunId: g.urunId }); continue; }
+    if (!/^\d{1,5}$/.test(ham) || Number(ham) < 1 || Number(ham) > 20_000) { hatalar.push(`${KANALLAR[g.kanal]} satış limiti 1 ile 20.000 arasında tam sayı olmalı (boş = limitsiz).`); continue; }
+    if (!e?.kod) { hatalar.push(`${KANALLAR[g.kanal]}’da ilanı bağlı olmayan ürüne limit verilemez.`); continue; }
+    if (e.stokTavani !== Number(ham)) yazilacak.push({ kanal: g.kanal, urunId: g.urunId, tavan: Number(ham) });
+  }
+  if (hatalar.length) return { degisen: 0, hatalar: [...new Set(hatalar)] };
+  for (const y of yazilacak) {
+    const e = a.kanallar[y.kanal].urunler[y.urunId]!;
+    if (y.tavan === undefined) delete e.stokTavani; else e.stokTavani = y.tavan;
+    // Önceki hedefe göre "kanalda doğal azalış" sayılmasın: yeni limit bir sonraki eşitlemede kanala yazılır
+    delete e.sonHedef;
+  }
+  return { degisen: yazilacak.length, hatalar };
+}

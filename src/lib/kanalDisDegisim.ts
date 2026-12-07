@@ -124,6 +124,10 @@ export function disStokPlani(
 export function disStokPolitikasiUygula(a: Pick<KanalAyari, 'urunler'> & Partial<Pick<KanalAyari, 'disStokPolitikasi'>>, plan: DisStokKarari[]): DisStokKarari[] {
   const politika = a.disStokPolitikasi ?? 'otomatik';
   return plan.flatMap((k): DisStokKarari[] => {
+    // Kanal satış limiti (tavan) olan üründe kanaldaki adet fiziksel stok değildir: satıştan sonraki 3 → 2 düşüşü depoyu
+    // 20'den 2'ye EZMEMELİ (STAB-01 §3). Bekleme süresi (aday/bekle) aynen korunur — aradaki siparişler aktarılsın diye —,
+    // süre dolunca fark depoya alınmaz, sitedeki hedef (en fazla tavan) kanala geri yazılır. Politika bu ürünleri etkilemez.
+    if (a.urunler[k.urunId]?.stokTavani) return [k.tur === 'al' ? { ...k, tur: 'yoksay' } : k];
     const karar = a.urunler[k.urunId]?.disStok?.karar;
     if (karar === 'yoksay' && (k.tur === 'al' || k.tur === 'bekle')) return [{ ...k, tur: 'yoksay' }];
     if (politika === 'kapali') return a.urunler[k.urunId]?.disStok ? [{ ...k, tur: 'temizle' }] : [];

@@ -6,16 +6,35 @@ import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
 import { sayi } from '../../../lib/form';
 import { YOL } from '../../../lib/panelNavigasyon';
-import { bosAyarlar, kritikEsik, rutinStokUyarisiVarMi } from '../../../lib/pazaryeri';
+import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalMi, kanalUrunHedefStok, kritikEsik, rutinStokUyarisiVarMi, stokTavaniUygula } from '../../../lib/pazaryeri';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, stokHareketleriOku } from '../../../lib/pazaryeriDepo';
+import { stokDegisimiKuyrugaAl } from '../../../lib/pazaryeriSenkron';
 import { stokSebebi, yTarih } from '../../../lib/yonetimRapor';
 
-/** Stok hareketleri: satış, iptal, iade ve elle düzeltmelerin defteri + stok uyarı ayarı. Adet Tüm ürünler ekranından değişir. */
+/**
+ * Stok hareketleri: satış, iptal, iade ve elle düzeltmelerin defteri + stok uyarı ayarı + kanal satış limiti (STAB-01 §3).
+ * Adet Tüm ürünler ekranından değişir; buradaki limit yalnız kanala bildirilen adedi sınırlar, depodaki gerçek adet aynı kalır.
+ */
 const q = Astro.url.searchParams;
 const hatalar: string[] = [];
 if (Astro.request.method === 'POST') {
   try {
     const f = await Astro.request.formData();
+    if (f.get('islem') === 'tavan') {
+      const girdiler = [...f.entries()].flatMap(([ad, deger]) => {
+        const [on, kanal, ...id] = ad.split(':');
+        return on === 'tavan' && kanalMi(kanal) && id.length ? [{ kanal, urunId: id.join(':'), deger: String(deger) }] : [];
+      });
+      let sonuc = { degisen: 0, hatalar: [] as string[] };
+      await envanterAyarlariGuncelle((a) => {
+        sonuc = stokTavaniUygula(a, girdiler);
+        if (sonuc.hatalar.length) throw new DogrulamaHatasi(sonuc.hatalar);
+      });
+      if (sonuc.degisen) stokDegisimiKuyrugaAl('kanal satış limiti değişikliği');
+      return Astro.redirect(YOL.stok + '?ok=' + encodeURIComponent(sonuc.degisen
+        ? `Kanal satış limiti kaydedildi (${sonuc.degisen} satır). Kanallara birkaç dakika içinde yeni adet yazılır.`
+        : 'Değişiklik yok.') + '#kanal-limit', 303);
+    }
     const esik = sayi(f, 'kritikVarsayilan', -1);
     if (esik < 0 || esik > 1000) throw new Error('Uyarı eşiği 0 ile 1.000 adet arasında olmalı.');
     await envanterAyarlariGuncelle((a) => { a.kritikVarsayilan = esik; });
@@ -36,6 +55,11 @@ const yayinda = m.urunler.filter((u) => u.durum === 'yayinda');
 const uyari = m.urunler.filter((u) => rutinStokUyarisiVarMi(u, envanter)).sort((a, b) => a.stok - b.stok);
 const ayrilanToplam = [...ayrilan.values()].reduce((t, n) => t + n, 0);
 const urunler = [...m.urunler].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
+/** Kanal satış limiti: yalnız en az bir kanalda ilanı bağlı ürünler; kanala giden adet tek kaynaktan (kanalUrunHedefStok) */
+const limitKanallari = KANAL_LISTESI.filter((k) => Object.values(envanter.kanallar[k].urunler).some((e) => e.kod));
+const limitUrunleri = urunler.filter((u) => limitKanallari.some((k) => envanter.kanallar[k].urunler[u.id]?.kod));
+const limitliSayi = limitUrunleri.filter((u) => limitKanallari.some((k) => envanter.kanallar[k].urunler[u.id]?.stokTavani)).length;
+const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.get(id) ?? 0));
 ---
 <Yonetim baslik="Stok Hareketleri" altBaslik="Depodaki adedin nasıl değiştiği. Stok ortaktır: satış hangi kanaldan gelirse gelsin aynı depodan düşer." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
   <Olculer etiket="Stok özeti" kutular={[
@@ -82,4 +106,29 @@ const urunler = [...m.urunler].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, '
       </section>
     </div>
   </div>
+
+  {limitUrunleri.length > 0 && <details class="y-kart" id="kanal-limit" open={limitliSayi > 0 || q.get('ok')?.startsWith('Kanal satış limiti')}>
+    <summary><PIkon ad="katman" /> Kanal satış limiti — pazaryerine en fazla kaç adet görünsün{limitliSayi ? ` (${limitliSayi} üründe açık)` : ''}</summary>
+    <p class="y-help">Depoya <strong>gerçek sayılan adedi</strong> girin; burada yazdığınız limit kadarı kanalda görünür. Örnek: depoda 20, Trendyol limiti 3 → Trendyol’da 3 görünür, satış olunca depo 19’a düşer ve Trendyol birkaç dakika içinde yine 3’e tamamlanır. Depo limitin altına inince kanala depodaki kadar gider; fazla satış olmaz. Limit açık üründe pazaryeri panelinden stok değiştirmeyin: oradaki adet depoya alınmaz, buradaki adet geri yazılır. Boş bırakılan kutu limitsiz demektir.</p>
+    <form method="post">
+      <input type="hidden" name="islem" value="tavan" />
+      <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+        <thead><tr><th>Ürün</th><th class="y-sayi">Depo</th>{limitKanallari.map((k) => <th>{KANALLAR[k]} limiti</th>)}</tr></thead>
+        <tbody>{limitUrunleri.map((u) => <tr>
+          <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk" /></td>
+          <td data-etiket="Depo" class="y-sayi y-nowrap"><strong>{u.stok}</strong>{(ayrilan.get(u.id) ?? 0) > 0 && <small class="y-table-note">{satilabilir(u.id, u.stok)} satılabilir</small>}</td>
+          {limitKanallari.map((k) => {
+            const e = envanter.kanallar[k].urunler[u.id];
+            if (!e?.kod) return <td data-etiket={KANALLAR[k]} class="muted">Bağlı değil</td>;
+            const giden = e.satista === false ? 0 : kanalUrunHedefStok(satilabilir(u.id, u.stok), envanter.kanallar[k], u.id);
+            return <td data-etiket={KANALLAR[k] + ' limiti'}>
+              <input name={`tavan:${k}:${u.id}`} type="number" min="1" max="20000" step="1" inputmode="numeric" value={e.stokTavani ?? ''} placeholder="Limitsiz" aria-label={`${u.marka} ${u.kisaAd} ${KANALLAR[k]} satış limiti`} style="max-width:7.5rem" />
+              <small class="y-table-note">{e.satista === false ? 'Satışa kapalı' : `Kanala giden ${giden}`}{e.bildirilen !== undefined ? ` · kanalda ${e.bildirilen}` : ''}</small>
+            </td>;
+          })}
+        </tr>)}</tbody>
+      </table></div>
+      <div class="y-toolbar"><button class="btn" type="submit">Limitleri kaydet</button></div>
+    </form>
+  </details>}
 </Yonetim>

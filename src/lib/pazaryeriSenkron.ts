@@ -2,7 +2,7 @@ import { SET_ON, setAnahtari, setSatilabilir } from './setKalem';
 import { randomUUID } from 'node:crypto';
 import { arkaPlanda } from './arkaPlan';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku, siparisleriOku, supabaseIstemci, webAyrilanAdetleri } from './depo';
-import { eslesmeyenVar, fazlaSatisVar, ilanKaydi, KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kanalHedefStok, testKaydiMi, type EnvanterAyarlari, type Kanal, type KanalAyari } from './pazaryeri';
+import { eslesmeyenVar, fazlaSatisVar, ilanKaydi, KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kanalHedefStok, kanalUrunHedefStok, testKaydiMi, type EnvanterAyarlari, type Kanal, type KanalAyari } from './pazaryeri';
 import {
   kanalSiparisAl, kanalStokGonder, kanalStokOku, kanalStokSonucu, otomatikStokYazmaAcik, pazaryeriApiDurumu, pazaryeriApiNedeni,
   PazaryeriApiHatasi, pazaryeriOrtam, type StokKalemi,
@@ -101,7 +101,8 @@ export function stokHedefleri(
       continue;
     }
     kodlar.add(kod);
-    const hedef = Math.min(20_000, kanalHedefStok(stok, a));
+    // Kanal satış limiti (tavan) varsa kanala en fazla o kadar gider; depodaki gerçek adet değişmez (STAB-01 §3)
+    const hedef = kanalUrunHedefStok(stok, a, urunId);
     hedefler.push({ urunId, kod, stok: listeleme.satista ? hedef : 0 });
     // Aynı ürünün ek ilanları: fiziksel stok tektir, kalan adet bütün ilanlara yazılır (QA02 EK-01)
     for (const ek of listeleme.ekIlanlar ?? []) {
@@ -203,6 +204,28 @@ async function stokHazirla(kanal: Kanal, a: KanalAyari, katalog: Awaited<ReturnT
 
 const OKUMA_DAMGA_KORUMA_MS = 15 * 60_000;
 
+/**
+ * Bu turda kanala gönderilecek ilan adetleri (saf karar; ağ yok). Azalış her zaman gider (fazla satışı önleyen yön).
+ * Artış yalnız açıkken ve hedef yükseldiyse ya da önceki hedef bilinmiyorsa gider: kanalda bir satışla doğal azalan adet, sipariş
+ * aktarılmadan eski hedefe geri çıkarılmaz. Tavanlı üründe (STAB-01 §3) satış sonrası tamamlama, dış değişiklik beklemesi dolup
+ * "yoksay" kararı önceki hedefi sildiğinde gider — aradaki siparişler o sürede aktarılmış olur.
+ */
+export function stokGonderilecekler(
+  a: Pick<KanalAyari, 'urunler' | 'setIlanlari'>, hedefler: readonly StokKalemi[], ilanlar: ReadonlyMap<string, { stok: number }>,
+  s: { artisAcik: boolean; artisiZorla?: boolean; bekletilen?: ReadonlySet<string> },
+): StokKalemi[] {
+  return hedefler.filter((k) => {
+    // Kanal panelinde elle değiştirilen adet doğrulanıyor: geri ezilmez (doğrulanınca ortak stoğa alınır)
+    if (s.bekletilen?.has(k.urunId)) return false;
+    const gercek = ilanlar.get(k.kod)?.stok;
+    if (gercek === undefined) return false;
+    const onceki = ilanKaydi(a, k.urunId, k.kod)?.sonHedef;
+    if (gercek > k.stok) return true;
+    // Kanalda doğal olarak azalan adedi her taramada eski hedefe geri çıkarmayız (panelden elle zorlanmadıkça).
+    return gercek < k.stok && s.artisAcik && (Boolean(s.artisiZorla) || onceki === undefined || k.stok > onceki);
+  }).slice(0, 1000);
+}
+
 async function stokYayimla(
   kanal: Kanal, a: KanalAyari, hazir: Awaited<ReturnType<typeof stokHazirla>>, artisEngeli: boolean, sinyal: AbortSignal,
   artisiZorla = false, bekletilen: ReadonlySet<string> = new Set(), ozet: string[] = [],
@@ -221,15 +244,7 @@ async function stokYayimla(
       : '',
   ].filter(Boolean).join(' ') || null;
   const artisAcik = !artisEngeli && (artisiZorla || pazaryeriOrtam('PAZARYERI_STOK_ARTIR') === '1');
-  const degisen = hedefler.filter((k) => {
-    // Kanal panelinde elle değiştirilen adet doğrulanıyor: geri ezilmez (doğrulanınca ortak stoğa alınır)
-    if (bekletilen.has(k.urunId)) return false;
-    const gercek = ilanlar.get(k.kod)!.stok;
-    const onceki = ilanKaydi(a, k.urunId, k.kod)?.sonHedef;
-    if (gercek > k.stok) return true;
-    // Kanalda doğal olarak azalan adedi her taramada eski hedefe geri çıkarmayız (panelden elle zorlanmadıkça).
-    return gercek < k.stok && artisAcik && (artisiZorla || onceki === undefined || k.stok > onceki);
-  }).slice(0, 1000);
+  const degisen = stokGonderilecekler(a, hedefler, ilanlar, { artisAcik, artisiZorla, bekletilen });
   const farkVar = !degisen.length && hedefler.some((k) => ilanlar.get(k.kod)!.stok < k.stok);
   // Kanal adedi hedefin altında kalıyorsa (artış bu turda engelli) bu bir hata değil, bilgi notudur
   const farkNotu = farkVar && !artisAcik ? 'Bazı ilanlarda kanal adedi depodan az; artış bir sonraki uygun eşitlemede gönderilecek.' : null;

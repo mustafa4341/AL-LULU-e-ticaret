@@ -597,7 +597,7 @@ try {
 
   await test('Faz 9.6: Senkron akışı: doğrulanan ilan geri ezilmemeli, stok kaydı şema ile uyumlu olmalı ve eşleşmemiş siparişte alma yapılmamalı', () => {
     const kaynak = fs.readFileSync(path.join(repoKoku, 'src', 'lib', 'pazaryeriSenkron.ts'), 'utf8');
-    assert(kaynak.includes('if (bekletilen.has(k.urunId)) return false;'), 'Doğrulanan ilana bu turda stok gönderilmemeli');
+    assert(kaynak.includes('if (s.bekletilen?.has(k.urunId)) return false;'), 'Doğrulanan ilana bu turda stok gönderilmemeli');
     assert(kaynak.includes('if (!siparisSorunu) {'), 'Eşleşmemiş/belirsiz siparişte kanal stoğu siteye alınmamalı');
     assert(kaynak.includes('if (m.surum !== katalog.surum)'), 'Okumadan sonra mağaza değiştiyse alma ertelenmeli');
     // Yeni alanlar şemadan geçmeli

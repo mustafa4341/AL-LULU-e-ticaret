@@ -6,7 +6,7 @@ import { setKoduMu } from './setKalem';
 import { bekleyenBildirimler } from './kanalBildirim';
 import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from './depo';
 import { fiyatOzeti, hepsiburadaIlanlariniEsle, pazaryeriFiyatlariEsitle, trendyolIlanlariniEsle } from './kanalFiyat';
-import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalHedefStok, kanalMi, kodNormal, tarihOku, testKaydiMi, type EnvanterAyarlari, type Kanal } from './pazaryeri';
+import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalMi, kanalUrunHedefStok, kodNormal, tarihOku, testKaydiMi, type EnvanterAyarlari, type Kanal } from './pazaryeri';
 import { BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, otomatikStokYazmaAcik, pazaryeriApiDurumu, pazaryeriApiNedeni, pazaryeriOrtam } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi, pazaryeriSiparisleriOku, stokHareketleriOku } from './pazaryeriDepo';
 import { pazaryeriSenkron } from './pazaryeriSenkron';
@@ -261,7 +261,7 @@ export async function kanalPanelVerisi(hatalar: string[], secenek: { stokKaydi?:
     const u = magaza.urunler.find((x) => x.id === urunId);
     const e = ayar.kanallar[kanal].urunler[urunId];
     if (!u || !e?.kod || !ayrilan) return undefined;
-    return e.satista ? kanalHedefStok(Math.max(0, u.stok - (ayrilan.get(urunId) ?? 0)), ayar.kanallar[kanal]) : 0;
+    return e.satista ? kanalUrunHedefStok(Math.max(0, u.stok - (ayrilan.get(urunId) ?? 0)), ayar.kanallar[kanal], urunId) : 0;
   };
   const durum = (kanal: Kanal) => {
     const k = ayar.kanallar[kanal];
