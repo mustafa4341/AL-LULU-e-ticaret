@@ -199,9 +199,16 @@ try {
     assert.match((await fd.faturaTaslagiGibBaslat(a.anahtar, a.taslak.ozet, false)).neden, /zaten belge var/);
     const f = await fd.finansOku();
     assert.equal(adaylar(finansYap({ faturaTaslaklari: f.faturaTaslaklari }), [p])[0].taslak.durum, 'gib');
+    // 07.12: onay sonradan değişirse (ör. alıcı adı düzeltildi) portalda ESKİ taslak durur → "silindi" kaydedilmeden yeniden aktarılmaz
+    await fd.faturaTaslagiDuzelt(a.anahtar, { duzeltme: { ad: 'Ayşe Yenice' }, degisenler: [{ alan: 'ad', eski: 'Ayşe Yenice Yenice', yeni: 'Ayşe Yenice' }], neden: 'Fatura adında soyadı iki kez yazılmış' });
+    const a2 = adaylar(finansYap({ faturaTaslaklari: (await fd.finansOku()).faturaTaslaklari }), [p])[0];
+    assert.notEqual(a2.taslak.ozet, a.taslak.ozet);
+    await fd.faturaTaslagiOnayla(a2.anahtar, { ozet: a2.taslak.ozet, icerik: ft.taslakIcerigi(a2), beklenenDuzeltme: JSON.stringify(a2.taslak.kayit.duzeltme) });
+    assert.match((await fd.faturaTaslagiGibBaslat(a2.anahtar, a2.taslak.ozet, false)).neden, /önceki onaydan kalma/);
     // Sipariş iptal edilirse GİB taslağı "sahipsiz" kalır; portalda silindiği kaydedilir
     await fd.faturaTaslagiGibSilindi(a.anahtar);
     assert.equal((await fd.finansOku()).faturaTaslaklari.find((x) => x.anahtar === a.anahtar).gib.durum, 'silindi');
+    assert.equal((await fd.faturaTaslagiGibBaslat(a2.anahtar, a2.taslak.ozet, false)).tamam, true, 'portalda silindi kaydından sonra düzeltilmiş taslak aktarılabilir');
   });
 } finally {
   await vite.close();

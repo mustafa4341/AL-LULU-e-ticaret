@@ -155,7 +155,8 @@ if (Astro.request.method === 'POST') {
       for (const anahtar of secilen) {
         const a = adaylar.find((x) => x.anahtar === anahtar);
         const g = a?.taslak.kayit?.gib;
-        if (!a || a.fatura || !g || (g.durum !== 'gonderiliyor' && g.durum !== 'belirsiz')) { atlanan.push(a?.siparisNo ?? anahtar); continue; }
+        const eski = !!g && (g.durum === 'taslak' || g.durum === 'mevcut') && g.ozet !== a?.taslak.ozet;
+        if (!a || a.fatura || !g || (g.durum !== 'gonderiliyor' && g.durum !== 'belirsiz' && !eski)) { atlanan.push(a?.siparisNo ?? anahtar); continue; }
         try { await faturaTaslagiGibSilindi(anahtar, Astro.locals.rol); tamam.push(a.siparisNo); } catch (e) { atlanan.push(`${a.siparisNo} (${e instanceof Error ? e.message : 'kaydedilemedi'})`); }
       }
       return don(tamam.length ? 'ok' : 'hata', `${tamam.length} taslak “portalda silindi” olarak kaydedildi; bunlar yeniden GİB’e aktarılabilir.${atlanan.length ? ` Atlanan: ${atlanan.join(', ')}.` : ''}`, `${yol}?durum=onayli`);
@@ -441,8 +442,10 @@ const gibTopluListe = adaylar.filter((a) => !a.fatura && a.taslak.durum === 'ona
 const gibTopluJson = yonetici && gibTopluListe.length
   ? JSON.stringify(gibTopluListe.map((a) => gibPaketi(a.anahtar, a.taslak.kayit!.onay!.ozet, a.taslak.kayit!.onay!.icerik!))).replace(/</g, '\\u003c')
   : undefined;
-/** Sonucu panele dönmemiş ya da belirsiz aktarımlar: portalda bakılır; hatalı taslak silinip burada toplu "silindi" kaydedilir */
-const gibAcikListe = adaylar.filter((a) => !a.fatura && (a.taslak.kayit?.gib?.durum === 'gonderiliyor' || a.taslak.kayit?.gib?.durum === 'belirsiz'));
+/** Sonucu panele dönmemiş ya da belirsiz aktarımlar + onayı sonradan değişmiş (portalda eski içerikli taslağı kalmış) siparişler:
+ *  portalda bakılır; hatalı/eski taslak silinip burada toplu "silindi" kaydedilir */
+const eskiGibTaslagi = (a: FaturaAdayi) => { const g = a.taslak.kayit?.gib; return !!g && (g.durum === 'taslak' || g.durum === 'mevcut') && g.ozet !== a.taslak.ozet; };
+const gibAcikListe = adaylar.filter((a) => !a.fatura && (a.taslak.kayit?.gib?.durum === 'gonderiliyor' || a.taslak.kayit?.gib?.durum === 'belirsiz' || eskiGibTaslagi(a)));
 /** Sipariş iptal edildiği için artık faturalanmayacak ama GİB'de imzasız taslağı kalmış kayıtlar */
 const sahipsizGib = finans.faturaTaslaklari.filter((t) => t.gib && t.gib.durum !== 'silindi' && t.gib.durum !== 'mevcut' && !adaylar.some((a) => a.anahtar === t.anahtar));
 const iadeSayisi = say('iade');
@@ -529,7 +532,7 @@ const bugun = finansGunu();
           <p><strong>Sonucu panele dönmemiş ya da belirsiz {gibAcikListe.length} aktarım — bunları imzalamayın.</strong> GİB portalında “Düzenlenen Belgeler”de bakın; hatalı (ör. KDV 0,00) taslakları portalda <strong>silin</strong>, sonra burada işaretleyip kaydedin: aktarım yeniden açılır ve “Hepsini GİB’e aktar” listesine girer.</p>
           <ul class="ft-gib-toplu-liste">
             {gibAcikListe.map((a) => { const g = a.taslak.kayit!.gib!; return (
-              <li><label class="y-secim"><input type="checkbox" name="sec" value={a.anahtar} /> {a.siparisNo} · {a.alici.firma || a.alici.ad} · {finansPara(a.toplam.genel)}{g.belgeNo ? ` · portalda ${g.belgeNo}` : ''} · {g.durum === 'belirsiz' ? 'belirsiz' : `gönderildi ${anYaz(g.tarih)}`}</label></li>
+              <li><label class="y-secim"><input type="checkbox" name="sec" value={a.anahtar} /> {a.siparisNo} · {a.alici.firma || a.alici.ad} · {finansPara(a.toplam.genel)}{g.belgeNo ? ` · portalda ${g.belgeNo}` : ''} · {eskiGibTaslagi(a) ? 'onay sonradan değişti — portaldaki ESKİ taslağı silin' : g.durum === 'belirsiz' ? 'belirsiz' : `gönderildi ${anYaz(g.tarih)}`}</label></li>
             ); })}
           </ul>
           <label class="y-secim"><input type="checkbox" name="onay" required /> İşaretlediğim siparişlerin taslaklarını GİB portalında sildim; bunlar için imzalanmış belge yok.</label>

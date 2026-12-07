@@ -1349,6 +1349,11 @@ export function faturaTaslagiGibBaslat(anahtar: string, ozet: string, zorla: boo
     const t = f.faturaTaslaklari.find((x) => x.anahtar === anahtar);
     if (!t?.onay || t.onay.ozet !== ozet || !t.onay.icerik) return { tamam: false, neden: 'Taslak onayı geçerli değil ya da onaydan sonra değişti. Sayfayı yenileyip taslağı yeniden onaylayın.' };
     const g = t.gib;
+    // 07.12: onay sonradan değiştiyse (ör. alıcı adı düzeltildi) portalda ESKİ içerikli taslak hâlâ durur; eklentinin mükerrer araması
+    // adı değişmiş belgeyi bulamayabilir. Bu yüzden önceki taslak/belge "portalda silindi" kaydedilmeden yenisi gönderilmez.
+    if (g && g.ozet !== ozet && !zorla && (g.durum === 'taslak' || g.durum === 'mevcut' || g.durum === 'belirsiz')) {
+      return { tamam: false, neden: `Bu sipariş için GİB’de önceki onaydan kalma bir taslak var (${g.belgeNo ?? g.ettn ?? '—'}). Önce portalda o taslağı silin, sonra Faturalar sayfasının üstündeki “Toplu GİB aktarımı” kutusunda “portalda silindi” olarak işaretleyin; ardından yeniden aktarın.` };
+    }
     if (g && g.ozet === ozet && !zorla) {
       if (g.durum === 'gonderiliyor' && Date.now() - Date.parse(g.tarih) < 30 * 60_000) return { tamam: false, neden: `Bu sipariş ${new Date(g.tarih).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit' })}’te başka bir sekme ya da cihazdan GİB’e gönderildi. Portalda “Düzenlenen Belgeler”e bakın; taslak yoksa “yine de gönder” seçeneğini kullanın.` };
       if (g.durum === 'taslak' || g.durum === 'mevcut') return { tamam: false, neden: `Bu sipariş için GİB’de zaten belge var (${g.belgeNo ?? g.ettn ?? '—'}). Yeniden aktarılmadı.` };
