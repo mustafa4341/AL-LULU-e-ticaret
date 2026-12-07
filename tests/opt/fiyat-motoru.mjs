@@ -41,10 +41,12 @@ function tyKar({ fiyat, kdv = 20, oranBp, hizmet, desi = 3, paketDahil = 6000, m
   const komNet = R((R((f * oranBp) / 10000) * 100) / 120);
   return kdvHaric - komNet - kargo - hizmet - R((paketDahil * 100) / 120) - maliyet;
 }
-/** Hepsiburada: +KDV komisyon, işlem + hizmet bedeli, kargo net */
-function hbKar({ fiyat, kdv = 20, oranBp, kargoNet, islem = 0, hizmet = 0, paketDahil = 6000, maliyet }) {
+/** Hepsiburada: +KDV komisyon, KDV hariç satış üzerinden %0,80 ödeme hizmet bedeli, işlem + hizmet bedeli, kargo net */
+function hbKar({ fiyat, kdv = 20, oranBp, kargoNet, islem = 0, hizmet = 0, odemeBp = 80, paketDahil = 6000, maliyet }) {
   const f = fiyat * 100;
-  return R((f * 100) / (100 + kdv)) - R((f * oranBp) / 10000) - kargoNet - islem - hizmet - R((paketDahil * 100) / 120) - maliyet;
+  const kdvHaric = R((f * 100) / (100 + kdv));
+  const odemeNet = R((kdvHaric * odemeBp) / 10000);
+  return kdvHaric - R((f * oranBp) / 10000) - kargoNet - islem - hizmet - odemeNet - R((paketDahil * 100) / 120) - maliyet;
 }
 /** Kaba kuvvet: [alt, üst] tam lira aralığında kâr ≥ 0 olan en düşük fiyat ve "bu fiyattan sonra hep kârlı" sınırı (TL) */
 function tara(kar, alt = 1, ust = 6000) {

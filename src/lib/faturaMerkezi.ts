@@ -154,11 +154,19 @@ type HamAday = Omit<FaturaAdayi, 'fatura' | 'taslak' | 'internet' | 'iade'> & { 
  */
 function iadeDurumu(h: HamAday, fatura: FaturaKaydi): FaturaAdayi['iade'] {
   let tur: 'tam' | 'kismi' | undefined; let aciklama = '';
+  let iadeTutari = 0;
   if (h.web) {
     const s = h.web;
     const adet = s.kalemler.reduce((t, k) => t + (k.iadeAdet ?? 0), 0);
-    if (s.durum === 'iptal' || iadeEdildi(s)) { tur = 'tam'; aciklama = s.durum === 'iptal' ? 'Sipariş fatura kesildikten sonra iptal edildi.' : 'Siparişin tamamı iade alındı.'; }
-    else if (adet > 0) { tur = 'kismi'; aciklama = `${adet} adet ürün iade alındı.`; }
+    if (s.durum === 'iptal' || iadeEdildi(s)) {
+      tur = 'tam';
+      iadeTutari = fatura.toplam;
+      aciklama = s.durum === 'iptal' ? 'Sipariş fatura kesildikten sonra iptal edildi.' : 'Siparişin tamamı iade alındı.';
+    } else if (adet > 0) {
+      tur = 'kismi';
+      iadeTutari = s.kalemler.reduce((t, k) => t + (k.iadeAdet ? Math.round((k.toplam * 100 * k.iadeAdet) / Math.max(1, k.adet)) : 0), 0);
+      aciklama = `${adet} adet ürün iade alındı.`;
+    }
   } else if (h.py) {
     const k = h.py.kalemler;
     // 06.12.2026: "teslim edilemedi" (müşteri kargoyu almadı, paket geri dönüyor) da satış değildir: kesilmiş faturaya belge gerekir
@@ -166,14 +174,24 @@ function iadeDurumu(h: HamAday, fatura: FaturaKaydi): FaturaAdayi['iade'] {
     const kismiAdet = k.reduce((t, x) => t + (x.iadeAdet ?? 0), 0);
     if (iptal.length === k.length) {
       tur = 'tam';
+      iadeTutari = fatura.toplam;
       aciklama = iptal.every((x) => x.durum === 'teslim-edilemedi')
         ? 'Müşteri kargoyu teslim almadı; paket size geri dönüyor, satış gerçekleşmedi. Bireysel alıcıya kesilen e-Arşiv fatura GİB portalında kısa süre içinde (genelde 7 gün) iptal edilebilir; süre geçtiyse muhasebecinizin önerdiği belgeyi düzenleyin.'
         : iptal.some((x) => x.durum === 'iade') ? 'Paketin tamamı iade edildi.' : 'Paket fatura kesildikten sonra iptal edildi.';
+    } else if (kismiAdet > 0 || (iptal.length > 0 && fatura.toplam > h.toplam.genel + KURUS_TOLERANSI)) {
+      // Fatura kesilmeden ÖNCE iptal edilmiş kalem zaten faturaya girmemiştir (fatura.toplam <= kalan satış): yanlış iade belgesi istenmez (STAB-01 §2)
+      tur = 'kismi';
+      const kalemIadeFarki = k.reduce((t, x) => t + (SATIS_DURUMLARI.has(x.durum) && x.iadeAdet ? Math.round((x.tutar * x.iadeAdet) / Math.max(1, x.adet)) : 0), 0);
+      iadeTutari = Math.max(0, fatura.toplam - (h.toplam.genel - kalemIadeFarki));
+      aciklama = `${iptal.length ? `${iptal.length} kalem iptal/iade` : ''}${iptal.length && kismiAdet ? ', ' : ''}${kismiAdet ? `${kismiAdet} adet kısmi iade` : ''}.`;
     }
-    else if (iptal.length || kismiAdet) { tur = 'kismi'; aciklama = `${iptal.length ? `${iptal.length} kalem iptal/iade` : ''}${iptal.length && kismiAdet ? ', ' : ''}${kismiAdet ? `${kismiAdet} adet kısmi iade` : ''}.`; }
   }
   if (!tur) return undefined;
-  const kayitli = fatura.iadeIslemleri.some((x) => x.tur === tur || x.tur === 'tam');
+  const tamKayitli = fatura.iadeIslemleri.some((x) => x.tur === 'tam');
+  const tutarliKayitlar = fatura.iadeIslemleri.filter((x) => x.tutar !== undefined);
+  const kayitli = tamKayitli || (tur === 'kismi' && fatura.iadeIslemleri.some((x) => x.tur === 'kismi') && (
+    !tutarliKayitlar.length || iadeTutari <= 0 || tutarliKayitlar.reduce((t, x) => t + (x.tutar ?? 0), 0) + KURUS_TOLERANSI >= iadeTutari
+  ));
   return { tur, aciklama, belgeGerekli: !kayitli };
 }
 

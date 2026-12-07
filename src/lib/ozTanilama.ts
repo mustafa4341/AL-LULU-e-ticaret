@@ -10,6 +10,7 @@ import { hakEdis, type Finans } from './finans';
 import { gelirVergisiTarifesi } from './gelirVergisi';
 import { KARGO_TABLO_TARIHI } from './hepsiburadaTarife';
 import { TY_TABLO_TARIHI } from './trendyolKargoTablosu';
+import { dogrulanmisKomisyonFaturasiMi } from './trendyolFinans';
 import { kargoTahmini } from './kargoTarife';
 import { gercekDesiler } from './tyKargoFatura';
 import { urunKanalHesabi, type FiyatBaglami, type FiyatKanali } from './fiyatMotoru';
@@ -212,7 +213,7 @@ export function ozTanilama(g: TanilamaGirdisi): Tanilama[] {
 
   // 5) Hakediş farkı: bankaya geçen ≠ hesaplanan hakediş (> 1 TL) ve türü tanınmayan Trendyol hareketi
   const farkli = f.trendyol.filter((x) => x.banka !== undefined && Math.abs(x.banka - hakEdis(x)) > 100);
-  const siniflanmamis = Object.values(f.trendyolBekleyen).filter((p) => p.kaynak?.durum === 'siniflandirilmadi');
+  const siniflanmamis = Object.values(f.trendyolBekleyen).filter((p) => p.kaynak?.durum === 'siniflandirilmadi' && !dogrulanmisKomisyonFaturasiMi(p.kaynak));
   ekle({
     kod: 'hakedis-farki', grup: 'finans', kesinlik: 'kesin', kanal: 'trendyol', ton: 'turuncu', eylem: 'Hakedişi Aç',
     ad: 'Trendyol’un ödediği tutar hesaplanan hakedişten farklı (> 1 TL)',

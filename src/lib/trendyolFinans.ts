@@ -41,14 +41,33 @@ const TR_TURLER: Record<string, string> = {
   'stopaj iadesi': 'StoppageRefund',
   'teslimat ücreti': 'DeliveryFee', 'teslimat ücreti iptal': 'DeliveryFeeCancel',
   'ödeme': 'PaymentOrder', 'stopaj': 'Stoppage', 'kesinti faturası': 'DeductionInvoices', 'kesinti faturaları': 'DeductionInvoices',
-  'komisyon mutabakat faturası': 'CommissionAgreementInvoice', 'iade faturası': 'ReturnInvoice',
+  'komisyon faturası': 'CommissionAgreementInvoice', 'komisyon mutabakat faturası': 'CommissionAgreementInvoice', 'iade faturası': 'ReturnInvoice',
 };
-/** Ham işlem türü → İngilizce kod adı ("Discount Cancel" → "DiscountCancel", "ManuelRefund" → "ManualRefund") */
+/**
+ * Ham işlem türü → İngilizce resmî kod adı ("Discount Cancel" → "DiscountCancel", "ManuelRefund" → "ManualRefund").
+ * Yalnız resmî sözlük eşleşmeleri kullanılır; gevşek alt-dize benzerliğiyle muhasebe sınıfı belirlenmez (STAB-01 §2).
+ */
 export function tyIslemTuru(ham: string): string {
   const tr = ham.toLocaleLowerCase('tr').replace(/\s+/g, ' ').trim();
-  const bulunan = TR_TURLER[tr]
-    ?? (tr.includes('stopaj') ? 'Stoppage' : tr.includes('kesinti') ? 'DeductionInvoices' : tr.includes('komisyon mutabakat') ? 'CommissionAgreementInvoice' : undefined);
+  const bulunan = TR_TURLER[tr];
   return (bulunan ?? ham.replace(/\s+/g, '')).replace(/^ManuelRefund/, 'ManualRefund');
+}
+
+/** GİB e-Fatura / e-Arşiv resmî 16 haneli belge seri-sıra biçimi (ör. DCA2026000582056) */
+const GIB_BELGE_NO = /^[A-Z0-9]{3}20\d{11}$/;
+
+/**
+ * Trendyol `otherfinancials` servisinden gelen Komisyon Faturası / Komisyon Mutabakat Faturası kaydının
+ * gerçekten siparişe bağlı olmayan dönemsel komisyon faturası özeti olduğunu doğrular (STAB-01 §2):
+ *  1) API servisi `otherfinancials` olmalı (settlements satırı değil),
+ *  2) İşlem türü tam olarak `CommissionAgreementInvoice` (`Komisyon Faturası` / `Komisyon Mutabakat Faturası`) olmalı,
+ *  3) Siparişe bağlı düzeltme olmamalı (`!siparisNo`) ve resmî fatura/belge numarası (`faturaNo` ya da GİB serili `id`) taşımalı.
+ */
+export function dogrulanmisKomisyonFaturasiMi(k?: NonNullable<Parca['kaynak']>): boolean {
+  if (!k || k.servis !== 'otherfinancials' || k.siparisNo) return false;
+  if (tyIslemTuru(k.hamTur) !== 'CommissionAgreementInvoice') return false;
+  const belgeNo = k.faturaNo ?? (GIB_BELGE_NO.test(k.id) ? k.id : undefined);
+  return Boolean(belgeNo);
 }
 const bosParca = (tarih: number, tur?: string): Parca => ({ tarih, tur, odenen: true, brut: 0, indirim: 0, iade: 0, komisyon: 0, hizmet: 0, kargo: 0, diger: 0, banka: 0, stopaj: 0 });
 
@@ -116,14 +135,15 @@ export function trendyolEkstreSatirlari(satislar: Ham[], diger: Ham[]): TyEkstre
     if (!Number.isSafeInteger(tarih) || tarih <= 0 || !Number.isFinite(new Date(tarih).getTime())) { atlanan++; return; }
     const siparisNo = yazi(x.orderNumber)?.slice(0, 100);
     const paketNo = yazi(x.shipmentPackageId)?.slice(0, 100);
-    const faturaNo = yazi(x.invoiceNumber ?? x.invoiceNo)?.slice(0, 100);
+    const acikFaturaNo = yazi(x.invoiceNumber ?? x.invoiceNo ?? x.commissionInvoiceSerialNumber ?? x.invoiceSerialNumber)?.slice(0, 100);
     const odemeEmriId = yazi(x.paymentOrderId)?.slice(0, 100);
     const paraBirimi = yazi(x.currency ?? x.currencyCode)?.slice(0, 12);
     const borc = kurus(sayi(x.debt));
     const alacak = kurus(sayi(x.credit));
     const net = borc - alacak;
     const id = (yazi(x.id) ?? yazi(x.receiptId) ?? 'kaynak-' + createHash('sha256')
-      .update(JSON.stringify([hamTur, tarih, siparisNo, paketNo, faturaNo, borc, alacak, x.description])).digest('hex')).slice(0, 120);
+      .update(JSON.stringify([hamTur, tarih, siparisNo, paketNo, acikFaturaNo, borc, alacak, x.description])).digest('hex')).slice(0, 120);
+    const faturaNo = acikFaturaNo ?? (!siparisNo && GIB_BELGE_NO.test(id) ? id : undefined);
     const p = bosParca(tarih, tur.slice(0, 60));
     p.odenen = Boolean(odemeEmriId);
     p.kaynak = {
@@ -165,14 +185,17 @@ export function trendyolEkstreSatirlari(satislar: Ham[], diger: Ham[]): TyEkstre
       p.stopaj = net;
     } else if (tur === 'DeductionInvoices') {
       const aciklama = (yazi(x.description) ?? '').toLocaleLowerCase('tr');
-      if (/kargo|desi|gönderi|lojistik/.test(aciklama)) p.kargo = net;
-      // Reklam/ceza "hizmet" kelimesi içerse de sipariş başı platform hizmet bedeli değildir: kâra ayrıca yazılır (03.12.2026)
-      else if (/reklam|ceza|tazmin|sponsor|kampanya/.test(aciklama)) p.diger = net;
-      else if (/hizmet|platform|işlem/.test(aciklama)) p.hizmet = net;
-      else p.diger = net;
+      if (/kargo|desi|gönderi|lojistik/.test(aciklama)) { p.kargo = net; p.kaynak.altTur = 'kargo'; }
+      // Reklam ve ceza birbirine karıştırılmaz (STAB-01 §2 / §9): ikisi de sipariş başı platform hizmet bedeli değildir
+      else if (/ceza|tazmin|gecikme|tedarik\s*edememe|kusurlu/.test(aciklama)) { p.diger = net; p.kaynak.altTur = 'ceza'; }
+      else if (/reklam|sponsor|influencer|tanıtım|tanitim/.test(aciklama)) { p.diger = net; p.kaynak.altTur = 'reklam'; }
+      else if (/hizmet|platform|işlem/.test(aciklama)) { p.hizmet = net; p.kaynak.altTur = 'hizmet'; }
+      else { p.diger = net; p.kaynak.altTur = 'diger'; }
     } else if (/^(Provision|SellerRevenue)(Positive|Negative)(Cancel)?$/.test(tur)) {
       p.diger = net;
-    } else if (['CommissionAgreementInvoice', 'ReturnInvoice', 'TyDiscount', 'TyDiscountCancel', 'TyCoupon', 'TyCouponCancel'].includes(tur)) {
+    } else if (tur === 'CommissionAgreementInvoice') {
+      p.kaynak.durum = dogrulanmisKomisyonFaturasiMi(p.kaynak) ? 'mutabakat' : 'siniflandirilmadi';
+    } else if (['ReturnInvoice', 'TyDiscount', 'TyDiscountCancel', 'TyCoupon', 'TyCouponCancel'].includes(tur)) {
       p.kaynak.durum = 'mutabakat';
     } else {
       p.kaynak.durum = 'siniflandirilmadi';

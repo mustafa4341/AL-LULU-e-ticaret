@@ -100,6 +100,7 @@ const trendyolParca = z.object({
     faturaNo: z.string().max(100).optional(), odemeEmriId: z.string().max(100).optional(),
     duzeltmeId: z.string().max(120).optional(), kalemId: z.string().max(100).optional(),
     adet: z.number().int().positive().optional(),
+    altTur: z.enum(['kargo', 'hizmet', 'reklam', 'ceza', 'diger']).optional(),
     durum: z.enum(['islendi', 'mutabakat', 'siniflandirilmadi']),
   }).optional(),
 });
@@ -293,6 +294,8 @@ export const HbAyarSema = z.object({
   kargoFirmasi: z.string().max(30).default(''),
   islemBedeli: k.default(0),
   hizmetBedeli: k.default(0),
+  /** Hepsiburada PaymentServiceCostReflection: KDV hariç satış üzerinden %0,80 (80 bp) + %20 hizmet KDV'si (canlı mpfinance doğrulaması, 07.12.2026) */
+  odemeHizmetBp: z.number().int().min(0).max(1000).default(80),
   stopajBp: z.number().int().min(0).max(1000).default(100),
 });
 export const HbUrunAyarSema = z.object({

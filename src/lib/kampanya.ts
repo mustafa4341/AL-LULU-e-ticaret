@@ -227,7 +227,7 @@ export function kanalGirdisi(
   const girdi: Girdi = kanal === 'trendyol'
     ? { ...ortak, oranBp: degisiklik.oranBp ?? e?.komisyonBp, komisyonKdvDahil: true, islemBedeli: 0, hizmetBedeli: tyHizmetBedeli(), stopajBp: 100 }
     : {
-      ...ortak, komisyonKdvDahil: false, islemBedeli: f.hbAyar.islemBedeli, hizmetBedeli: f.hbAyar.hizmetBedeli, stopajBp: f.hbAyar.stopajBp,
+      ...ortak, komisyonKdvDahil: false, islemBedeli: f.hbAyar.islemBedeli, hizmetBedeli: f.hbAyar.hizmetBedeli, odemeHizmetBp: f.hbAyar.odemeHizmetBp, stopajBp: f.hbAyar.stopajBp,
       oranBp: degisiklik.oranBp ?? (hb ? (hb.kategori === 'elle' ? hb.oranBp : hbKategori(hb.kategori)?.oranBp) : hbKategori(kategoriOnerisi(u.kategoriler))?.oranBp),
     };
   return { bagli, ...(tl ? { fiyat: Math.round(tl * 100) } : {}), girdi };
@@ -246,7 +246,7 @@ export function setGirdisi(set: Pick<UrunSeti, 'kalemler'>, kanal: Kanal, f: Fin
     urunKdv: Math.max(0, ...g.map((x) => x.girdi?.urunKdv ?? 20)), desi,
     ...kanalKargoGirdisi(kanal, desi, f, firmalar), paketleme: paketlemeNet(f, paket.tutar),
     komisyonKdvDahil: kanal === 'trendyol', islemBedeli: ilk?.islemBedeli ?? 0,
-    hizmetBedeli: ilk?.hizmetBedeli ?? 0, stopajBp: ilk?.stopajBp ?? 100,
+    hizmetBedeli: ilk?.hizmetBedeli ?? 0, ...(kanal === 'hepsiburada' ? { odemeHizmetBp: f.hbAyar.odemeHizmetBp } : {}), stopajBp: ilk?.stopajBp ?? 100,
     ...(tam && g.every((x) => x.girdi!.maliyet !== undefined) ? { maliyet: g.reduce((t, x) => t + x.girdi!.maliyet! * x.adet, 0) } : {}),
     ...(oranlar.length ? { oranBp: Math.max(...oranlar) } : {}),
   };

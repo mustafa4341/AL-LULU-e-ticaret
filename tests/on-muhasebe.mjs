@@ -476,6 +476,149 @@ try {
     assert.equal(ty.kategoriTahmini([{ id: 'x' }], 'Tava'), 'x', 'sitede olmayan kategori seçilmez');
   });
 
+  await test('STAB01-FIN-01: Hepsiburada %0,80 PaymentServiceCostReflection (KDV hariç matrah + %20 KDV) ve sıfır çift düşüm', async () => {
+    const kampanya = await vite.ssrLoadModule('/src/lib/kampanya.ts');
+    const hbUrun = { id: 'rondo', marka: 'Tefal', kisaAd: 'Rondo', ad: 'Tefal Rondo', kategoriler: ['mutfak-aletleri'], sku: 'K1330404', fiyat: 889, stok: 2, durum: 'yayinda' };
+    const mHb = { urunler: [hbUrun], setler: [] };
+    const envHb = { kanallar: { trendyol: { urunler: {}, ilanlar: {} }, hepsiburada: { urunler: { rondo: { kod: 'HBV00000BJGWD', satista: true, ozelFiyat: 889 } }, ilanlar: {} } } };
+    const fBaz = F.FinansSema.parse({
+      belgeler: [], giderler: [], trendyol: [], olaylar: [],
+      maliyetGecmisi: { rondo: [{ an: '2026-01-01T00:00:00Z', maliyet: 54167 }] },
+      hbUrunler: { rondo: { kategori: 'elle', oranBp: 900, desi: 2, kdv: 20, maliyet: 54167, paketleme: 2000 } },
+      hbAyar: { kargoFirmasi: 'hepsijet', stopajBp: 100, islemBedeli: 0, hizmetBedeli: 0 },
+    });
+    // 1) Fiyat motoru / tarife hesabı: 889 TL (KDV hariç 740,83 TL) → %0,80 = 5,93 TL net + 1,19 TL KDV = 7,12 TL; hakediş = 680,07 TL
+    const g889 = kampanya.kanalGirdisi(hbUrun, 'hepsiburada', fBaz, envHb, { hepsiburada: 'hepsiJET' }).girdi;
+    const h889 = tarife.satisHesabi({ ...g889, fiyat: 88900 });
+    const odemeKalemi889 = h889.kalemler.find((k) => k.ad === 'Ödeme hizmet bedeli');
+    assert.deepEqual(odemeKalemi889, { ad: 'Ödeme hizmet bedeli', net: 593, kdv: 119 }, '889 TL ödeme hizmet bedeli kuruşu kuruşuna canlı API ile aynı');
+    assert.equal(h889.hesabaYatan, 68007, '889 TL hakediş 680,07 TL');
+    // 2.399 TL (KDV hariç 1.999,17 TL, 4 desi hepsiJET = 107,99 + KDV = 129,59 TL) → %0,80 = 15,99 TL net + 3,20 TL KDV = 19,19 TL; hakediş = 1.971,14 TL
+    const h2399 = tarife.satisHesabi({ ...g889, desi: 4, kargoNet: 10799, fiyat: 239900 });
+    assert.deepEqual(h2399.kalemler.find((k) => k.ad === 'Ödeme hizmet bedeli'), { ad: 'Ödeme hizmet bedeli', net: 1599, kdv: 320 });
+    assert.equal(h2399.hesabaYatan, 197114, '2.399 TL hakediş 1.971,14 TL');
+
+    // 2) Sipariş / satış defteri 3 aşamada çift düşüm yapmaz: (a) ekstresiz tahmin, (b) kısmi ekstre (yalnız Payment+Stoppage), (c) tam ekstre
+    const hbSip = [{
+      id: 'hepsiburada-4880965881', kanal: 'hepsiburada', siparisNo: '4880965881', paketNo: '5552578304',
+      tarih: '2026-12-03T10:00:00Z', durum: 'teslim-edildi', hamDurum: 'Delivered', kargoFirma: 'hepsiJET', toplam: 88900,
+      kalemler: [{ anahtar: 'k0', urunId: 'rondo', ad: 'Tefal Rondo', adet: 1, tutar: 88900, desi: 2, kdvOrani: 20, komisyonBp: 900, komisyonTutari: 8001, komisyonKaynagi: 'kanal', durum: 'teslim-edildi', stok: 'dusuldu', dusulen: 1, eksik: 0 }],
+      kaynak: 'api', stokDisi: false, ilkAktarim: '2026-12-03T10:01:00Z', sonAktarim: '2026-12-03T10:01:00Z', gecmis: [],
+    }];
+    const rTahmin = D.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: hbSip, magaza: mHb, finans: fBaz, envanter: envHb, kanalDurumuBul: () => 'canli' })[0];
+    assert.equal(rTahmin.durum, 'tahmini');
+    assert.equal(rTahmin.hizmet, 712);
+    assert.equal(rTahmin.hakedis, 68007);
+
+    const fKismi = F.FinansSema.parse({
+      ...fBaz,
+      hepsiburada: [
+        { id: 'tx-pay', tur: 'Payment', durum: 'WillBePaid', gelir: true, tutar: 88900, kdv: 14817, net: 74083, siparisNo: '4880965881' },
+        { id: 'tx-stp', tur: 'Stoppage', durum: 'WillBePaid', gelir: false, tutar: 741, kdv: 0, net: 741, siparisNo: '4880965881' },
+      ],
+    });
+    const rKismi = D.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: hbSip, magaza: mHb, finans: fKismi, envanter: envHb, kanalDurumuBul: () => 'canli' })[0];
+    assert.equal(rKismi.durum, 'tahmini', 'kesinti faturaları gelmeden kesin sayılmaz');
+    assert.equal(rKismi.hizmet, 712, 'kısmi ekstrede tahmini %0,80 düşülür');
+    assert.equal(rKismi.netKar, rTahmin.netKar);
+
+    const fTam = F.FinansSema.parse({
+      ...fBaz,
+      hepsiburada: [
+        ...fKismi.hepsiburada,
+        { id: 'tx-com', tur: 'Commission', durum: 'Paid', gelir: false, tutar: 9601, kdv: 1600, net: 8001, siparisNo: '4880965881' },
+        { id: 'tx-shp', tur: 'ShipmentCostSharingExpense', durum: 'Paid', gelir: false, tutar: 9839, kdv: 1640, net: 8199, siparisNo: '4880965881' },
+        { id: 'tx-psc', tur: 'PaymentServiceCostReflection', durum: 'Paid', gelir: false, tutar: 712, kdv: 119, net: 593, siparisNo: '4880965881' },
+      ].map((x) => ({ ...x, durum: 'Paid' })),
+    });
+    const rTam = D.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: hbSip, magaza: mHb, finans: fTam, envanter: envHb, kanalDurumuBul: () => 'canli' })[0];
+    assert.equal(rTam.durum, 'kesin');
+    assert.equal(rTam.hizmet, 712, 'kesinleşen kayıtta tahmin ikinci kez düşülmez');
+    assert.equal(rTam.hakedis, 68007);
+    assert.equal(rTam.netKar, rTahmin.netKar, 'tahmin ile kesinleşen net kâr kuruşu kuruşuna aynı');
+  });
+
+  await test('STAB01-FIN-02: Trendyol Komisyon Faturası yalnız resmî servis + işlem türü + belge serisiyle mutabakat sayılır; reklam ve ceza ayrılır', async () => {
+    const ozT = await vite.ssrLoadModule('/src/lib/ozTanilama.ts');
+    const PY = await vite.ssrLoadModule('/src/lib/pazaryeri.ts');
+    const r = tyFinans.trendyolEkstreSatirlari(
+      [
+        // settlements içinde ya da siparişe bağlı gelen "Komisyon Faturası" metni gevşek eşleşmeyle mutabakat sayılamaz
+        { id: '991', transactionDate: 1795824000000, transactionType: 'Komisyon Faturası', orderNumber: '1190001', debt: 50, credit: 0, currency: 'TRY' },
+      ],
+      [
+        // Resmî otherfinancials + GİB belge serisi (DCA2026...) + siparişsiz → mutabakat
+        { id: 'DCA2026000582056', transactionDate: 1795824000000, transactionType: 'Komisyon Faturası', debt: 127.60, credit: 0, currency: 'TRY' },
+        // Belge serisi olmayan şüpheli kayıt → sınıflandırılmadı kalmalı
+        { id: 'belgesiz-123', transactionDate: 1795824000000, transactionType: 'Komisyon Faturası', debt: 127.60, credit: 0, currency: 'TRY' },
+        // Gevşek metin benzerliği ("Komisyon Mutabakat Kesintisi" gibi uydurma tür) → sınıflandırılmadı kalmalı
+        { id: 'DCA2026000599999', transactionDate: 1795824000000, transactionType: 'Komisyon Mutabakat Ek Kesinti', debt: 90, credit: 0, currency: 'TRY' },
+        // Reklam faturası ile ceza faturası altTür ile ayrışır
+        { id: 'TYR2026000000001', transactionDate: 1795824000000, transactionType: 'Kesinti Faturası', description: 'Sponsorlu Ürün Reklam Faturası', debt: 1200, credit: 0, currency: 'TRY' },
+        { id: 'TYC2026000000002', transactionDate: 1795824000000, transactionType: 'Kesinti Faturası', description: 'Tedarik Edememe Ceza Faturası', debt: 300, credit: 0, currency: 'TRY' },
+      ],
+    );
+    const bul = (id) => r.bekleyen.find((x) => x.kaynak?.id === id);
+    assert.equal(bul('DCA2026000582056')?.kaynak?.durum, 'mutabakat');
+    assert.equal(bul('DCA2026000582056')?.kaynak?.faturaNo, 'DCA2026000582056');
+    assert.equal(bul('991')?.kaynak?.durum, 'siniflandirilmadi', 'settlements/siparişli kayıt mutabakat sayılamaz');
+    assert.equal(bul('belgesiz-123')?.kaynak?.durum, 'siniflandirilmadi', 'belge serisi olmayan kayıt mutabakat sayılamaz');
+    assert.equal(bul('DCA2026000599999')?.kaynak?.durum, 'siniflandirilmadi', 'metin benzerliğiyle sınıf belirlenemez');
+
+    const reklamSatir = r.satirlar.find((x) => x.id === 'TY-K-TYR2026000000001');
+    const cezaSatir = r.satirlar.find((x) => x.id === 'TY-K-TYC2026000000002');
+    assert.equal(Object.values(reklamSatir.parcalar)[0].kaynak.altTur, 'reklam');
+    assert.equal(Object.values(cezaSatir.parcalar)[0].kaynak.altTur, 'ceza');
+
+    // Veritabanında önceki çekimden "siniflandirilmadi" kalmış doğrulanabilir DCA2026... kaydı da öz-tanılamada yanlış alarm üretmez
+    const fEski = finansYap({
+      trendyolBekleyen: {
+        DCA2026000582056: {
+          tarih: 1795824000000, tur: 'KomisyonFaturası', odenen: false, brut: 0, indirim: 0, iade: 0, komisyon: 0, hizmet: 0, kargo: 0, diger: 0, banka: 0, stopaj: 0,
+          kaynak: { id: 'DCA2026000582056', servis: 'otherfinancials', hamTur: 'Komisyon Faturası', borc: 12760, alacak: 0, paraBirimi: 'TRY', durum: 'siniflandirilmadi' },
+        },
+      },
+    });
+    const ayar = PY.bosAyarlar();
+    const tanilar = ozT.ozTanilama({ magaza, webSiparisleri: [], pazar: [], finans: fEski, baglam: { finans: fEski, ayar, firmalar: {}, webKargo: { ucret: 99, ucretsizEsik: 1999 } }, webAyrilan: new Map() });
+    assert.equal(tanilar.find((t) => t.kod === 'siniflanmamis'), undefined);
+  });
+
+  await test('STAB01-FIN-03: Teslim edilememe ve kısmi iptalde fatura/belge takibi yeşil "Fatura tamam" göstermez; fatura öncesi kısmi iptal yanlış alarm vermez', async () => {
+    const SM = await vite.ssrLoadModule('/src/lib/siparisMerkezi.ts');
+    const FM = await vite.ssrLoadModule('/src/lib/faturaMerkezi.ts');
+    const PY = await vite.ssrLoadModule('/src/lib/pazaryeri.ts');
+    const ayar = PY.bosAyarlar();
+    // 1) Canlı 11899558718 senaryosu: teslim-edilemedi + kesilmiş/iletilmiş fatura (stok geri alınmış olsa bile fatura belgesi kırmızı kalmalı)
+    const sUndelivered = ty('11899558718', '2026-12-01T10:00:00Z', [{ urunId: 'u1', ad: 'Zigon', adet: 1, tutar: 270000, durum: 'teslim-edilemedi', stok: 'geri-alindi', dusulen: 0 }], 'teslim-edilemedi', { paketNo: '4410407158' });
+    const f1 = finansYap({
+      faturalar: [{ id: U1, kanal: 'trendyol', kayit: sUndelivered.id, siparisNo: '11899558718', no: 'TY-4410407158', tarih: '2026-12-02', alici: 'Müşteri', matrah: 245455, kdv: 24545, toplam: 270000, iletim: { durum: 'elle' }, olusturma: '2026-12-02T10:00:00Z' }],
+    });
+    const sm1 = SM.siparisMerkeziOlustur({ webSiparisleri: [], pazaryeriSiparisleri: [sUndelivered], magaza, finans: f1, envanter: ayar, kanalDurumuBul: () => 'canli' })[0];
+    assert.equal(sm1.fatura.renk, 'kirmizi', 'teslim edilemeyen faturalı sipariş yeşil Fatura tamam olamaz');
+    assert.equal(sm1.kontrolGerekli, true);
+    assert.equal(sm1.islemBekliyorMu, true);
+
+    // 2) Kısmi iptal: 2 kalemli pakette 1 kalem fatura kesilmeden ÖNCE iptal edilmişse (fatura yalnız kalan 1.350 TL için kesildiyse) iade belgesi istenmez
+    const sKismi = ty('119002', '2026-12-02T10:00:00Z', [
+      { urunId: 'u1', ad: 'Tencere', adet: 1, tutar: 1350000, durum: 'teslim-edildi' },
+      { urunId: 'u2', ad: 'Tava', adet: 1, tutar: 150000, durum: 'iptal', stok: 'geri-alindi', dusulen: 0 },
+    ], 'teslim-edildi');
+    const fOnceIptal = finansYap({
+      faturalar: [{ id: U1, kanal: 'trendyol', kayit: sKismi.id, siparisNo: '119002', no: 'GIB2026000000010', tarih: '2026-12-02', alici: 'Müşteri', matrah: 1125000, kdv: 225000, toplam: 1350000, iletim: { durum: 'gonderildi' }, olusturma: '2026-12-02T12:00:00Z' }],
+    });
+    const adayOnce = FM.faturaAdaylari(fOnceIptal, [], [sKismi], ayar)[0];
+    assert.equal(adayOnce.iade, undefined, 'faturaya hiç girmemiş kısmi iptal için iade faturası istenmez');
+
+    // Aynı pakette fatura İKİ kalem için (1.500 TL) kesildikten SONRA 150 TL kalem iptal/iade olduysa kısmi iade belgesi zorunludur
+    const fSonraIptal = finansYap({
+      faturalar: [{ id: U2, kanal: 'trendyol', kayit: sKismi.id, siparisNo: '119002', no: 'GIB2026000000011', tarih: '2026-12-02', alici: 'Müşteri', matrah: 1250000, kdv: 250000, toplam: 1500000, iletim: { durum: 'gonderildi' }, olusturma: '2026-12-02T10:05:00Z' }],
+    });
+    const adaySonra = FM.faturaAdaylari(fSonraIptal, [], [sKismi], ayar)[0];
+    assert.equal(adaySonra.iade?.tur, 'kismi');
+    assert.equal(adaySonra.iade?.belgeGerekli, true);
+  });
+
   console.log(`\nSonuç: ${gecen} geçti, ${kalan} başarısız.`);
   if (kalan > 0) process.exitCode = 1;
 } finally {

@@ -125,6 +125,8 @@ export type HesapGirdisi = {
   kargoFirmasi: string;
   islemBedeli: number;    // sipariş başına, KDV hariç
   hizmetBedeli: number;   // ürün başına, KDV hariç
+  /** Hepsiburada PaymentServiceCostReflection: KDV hariç satış üzerinden baz puan (80 = %0,80) + %20 hizmet KDV'si */
+  odemeHizmetBp?: number;
   stopajBp: number;       // e-ticaret stopajı, KDV hariç satış üzerinden (100 = %1)
   maliyet?: number;       // ürün alış maliyeti, KDV hariç
   /** Kargo ücreti (KDV hariç) merkezi tarifeden (kargoTarife) verildiyse o kullanılır; yoksa HB belgesi tablosu */
@@ -160,11 +162,13 @@ export function satisHesabi(g: HesapGirdisi) {
   const kargo = g.kargoFn?.(g.fiyat) ?? g.kargoNet ?? kargoUcreti(g.kargoFirmasi, g.desi);
   const kargoNet = kargo ?? 0;
   const paketleme = g.paketleme ?? 0;
+  const odemeNet = g.odemeHizmetBp ? Math.round(kdvHaricSatis * g.odemeHizmetBp / 10_000) : 0;
   const kalemler = [
     { ad: 'Komisyon', net: komisyonNet, kdv: komisyonKdv },
     { ad: 'Kargo', net: kargoNet, kdv: kdvEkle(kargoNet) },
     { ad: 'İşlem bedeli', net: g.islemBedeli, kdv: kdvEkle(g.islemBedeli) },
     { ad: 'Hizmet bedeli', net: g.hizmetBedeli, kdv: kdvEkle(g.hizmetBedeli) },
+    ...(odemeNet > 0 ? [{ ad: 'Ödeme hizmet bedeli', net: odemeNet, kdv: kdvEkle(odemeNet) }] : []),
   ];
   const kesintiNet = kalemler.reduce((t, k) => t + k.net, 0);
   const kesintiKdv = kalemler.reduce((t, k) => t + k.kdv, 0);
