@@ -16,6 +16,7 @@ import { gercekDesiler } from './tyKargoFatura';
 import { urunKanalHesabi, type FiyatBaglami, type FiyatKanali } from './fiyatMotoru';
 import { mukerrerAlis } from './onMuhasebe';
 import { KANALLAR, KANAL_LISTESI, type PazaryeriSiparisi } from './pazaryeri';
+import { huniOzeti, webOdemeHunisi } from './paytrHata';
 import type { Magaza, Siparis } from './sema';
 
 /** İş Merkezi öncelik grubu (küçük önce): kargoya yetişme → süreli fatura/iade → stok → reddedilen işlem → finans farkı → zarar → eksik bilgi → diğer */
@@ -261,6 +262,18 @@ export function ozTanilama(g: TanilamaGirdisi): Tanilama[] {
     ad: 'Müşteriye gönderilemeyen e-posta (sipariş/fatura bildirimi)',
     aciklama: 'E-posta sağlayıcısı reddetti ya da adres hatalı. Servis Kontrolü’nde nedenini görün; gerekirse müşteriye telefonla ulaşın.',
     sayi: g.hataliEposta ?? 0, url: '/yonetim/servis-kontrol#eposta',
+  });
+  // Web ödeme hunisi (STAB-01 Paket 7): tamamlanmayan kartlı ödemeler hangi adımda kaldı. Hata değil, gözden geçirme;
+  // sipariş kendiliğinden iptal/yeniden açılmaz, müşteriye bir şey gönderilmez.
+  const huni = webOdemeHunisi(g.webSiparisleri, simdi, 14);
+  const kayip = huni.basarisiz + huni.bildirimsiz;
+  ekle({
+    kod: 'web-odeme-tamamlanmadi', grup: 'red', kesinlik: 'inceleme', kanal: 'web',
+    // Tek kişinin art arda denemeleri (çoğu zaman mağaza sahibinin kendi denemesi) turuncu alarm sayılmaz
+    ton: huni.kayipKisi >= 2 && kayip > huni.odendi ? 'turuncu' : 'gri', eylem: 'Siparişleri Gör',
+    ad: `Son 14 günde ${kayip} web ödemesi tamamlanmadı · ${huni.kayipKisi === 1 ? 'hepsi aynı kişiden' : `${huni.kayipKisi} farklı kişi`} (${huni.baslatilan} denemeden ${huni.odendi} ödendi)`,
+    aciklama: `${huniOzeti(huni)}. Sepet tutarı ${huni.kayipTutar.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} TL.${huni.kayipKisi === 1 ? ' Denemeler aynı telefon numarasından; kendi denemenizse dikkate almayın.' : ' Müşteriye ulaşıp yardım teklif edebilirsiniz.'} Sipariş kendiliğinden yeniden açılmaz.`,
+    sayi: kayip, url: '/yonetim/siparisler?durum=iptal&kanal=web',
   });
 
   // 8) Eski veri: kargo tarifeleri 90 günden eski (bilgi; gerçek tutar kargo faturasından gelir)

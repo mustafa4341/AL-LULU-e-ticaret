@@ -297,6 +297,9 @@ export const SiparisSema = z.object({
     beklemeBitis: z.number().int(),
     sonuc: z.enum(['bekliyor', 'odendi', 'basarisiz']),
     stokEksik: z.boolean().optional(),
+    /** PayTR'nin başarısız ödeme bildirimindeki neden (failed_reason_code / _msg; STAB-01 §7). Kart verisi içermez. */
+    hataKodu: z.string().regex(/^[0-9]{1,3}$/).optional(),
+    hataMesaji: metin.max(200).optional(),
   }).optional(),
   /** Onaylanan sözleşme sürümü (metin veri/sozlesmeler/ altında) */
   sozlesmeSurumu: metin.optional(),

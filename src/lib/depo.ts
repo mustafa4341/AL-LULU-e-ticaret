@@ -568,6 +568,11 @@ export function paytrSonuclandir(bildirim: NonNullable<ReturnType<typeof import(
       return SiparisSema.parse(s);
     };
     p.sonuc = bildirim.basarili ? 'odendi' : 'basarisiz';
+    // Ödemenin hangi adımda kaldığı (3D Secure, banka reddi, vazgeçme): panelde ve İş Merkezi'nde gösterilir (STAB-01 §7)
+    if (!bildirim.basarili) {
+      if (bildirim.hataKodu) p.hataKodu = bildirim.hataKodu;
+      if (bildirim.hataMesaji) p.hataMesaji = bildirim.hataMesaji;
+    }
     s.durum = bildirim.basarili ? 'odendi' : 'iptal';
     s.gecmis.push({ tarih: new Date().toISOString(), durum: s.durum });
 

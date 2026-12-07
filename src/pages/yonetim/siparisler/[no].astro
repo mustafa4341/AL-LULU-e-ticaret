@@ -27,6 +27,7 @@ import { SIPARIS_DURUM_ADLARI, faturaAdresMetni, type Siparis } from '../../../l
 import { EPOSTA_TUR_ADLARI, epostaKayitlari, epostaYenidenGonder } from '../../../lib/bildirim';
 import { EPOSTA_GIDEN_DURUMLAR } from '../../../lib/epostaSablon';
 import { epostaBagli } from '../../../lib/altyapi';
+import { paytrHataAciklamasi } from '../../../lib/paytrHata';
 
 const no = Astro.params.no ?? '';
 const s = await siparisOku(no); // tek satır (P0-3)
@@ -153,6 +154,8 @@ const simdikiAdim = adimlar.findIndex((a) => !a.tamam);
 
 /* Üç bağımsız durum: ödeme, kargo, belge */
 const odemeYazi = odemeEtiketi(s);
+/** PayTR başarısız ödeme nedeni (STAB-01 Paket 7): müşterinin hangi adımda kaldığı */
+const odemeNedeni = s.paytr?.sonuc === 'basarisiz' && s.paytr.hataKodu ? paytrHataAciklamasi(s.paytr.hataKodu) : undefined;
 const odemeRenk = s.paytr ? (s.paytr.sonuc === 'odendi' ? 'yesil' : s.paytr.sonuc === 'basarisiz' ? 'kirmizi' : 'turuncu')
   : iptal ? 'gri' : s.durum === 'odeme-bekliyor' ? 'turuncu' : 'yesil';
 const kargoYazi = iade ? 'İade tamamlandı' : iptal ? 'Gönderilmeyecek' : s.durum === 'kargoda' ? 'Kargoda' : s.durum === 'teslim-edildi' ? 'Teslim edildi'
@@ -205,7 +208,7 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
   <section class="y-kart y-durum-kart" id="kargo">
     <div class="y-kart__bas"><h2><PIkon ad="kargo" /> Sipariş Durumu</h2><a class="y-link" href="#urunler">Ürünler ve tutar</a></div>
     {iptal ? (
-      <p class="y-iptal-bant"><strong>{s.paytr?.sonuc === 'basarisiz' ? 'Ödeme tamamlanamadı' : 'Sipariş iptal edildi'}</strong>{s.iptalNotu && <span> · {s.iptalNotu}</span>}</p>
+      <p class="y-iptal-bant"><strong>{s.paytr?.sonuc === 'basarisiz' ? 'Ödeme tamamlanamadı' : 'Sipariş iptal edildi'}</strong>{odemeNedeni && <span> · {odemeNedeni.ad}: {odemeNedeni.aciklama}{s.paytr?.hataMesaji && ` (PayTR: ${s.paytr.hataMesaji})`}</span>}{s.iptalNotu && <span> · {s.iptalNotu}</span>}</p>
     ) : (
       <ol class="y-surec-hatti" aria-label="Sipariş adımları">
         {adimlar.map((a, i) => {

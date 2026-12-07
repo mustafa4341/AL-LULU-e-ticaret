@@ -25,6 +25,7 @@ import {
   testKaydiMi,
 } from './pazaryeri';
 import { pazaryeriApiDurumu } from './pazaryeriApi';
+import { paytrHataAciklamasi } from './paytrHata';
 import { SIPARIS_DURUM_ADLARI, type Magaza, type Siparis } from './sema';
 import { iadeEdildi, stokAyrilamadi } from './siparisAkisi';
 import { TAKSIT_ACIK } from './taksit';
@@ -1154,7 +1155,7 @@ export function siparisMerkeziOlustur(girdi: SiparisMerkeziGirdisi): SiparisMerk
     const odeme: SiparisMerkeziKaydi['odeme'] = testSiparisi
       ? { durum: 'test', etiket: 'PayTR Test', renk: 'gri' }
       : s.paytr?.sonuc === 'basarisiz'
-        ? { durum: 'basarisiz', etiket: 'Ödeme başarısız', renk: 'kirmizi' }
+        ? { durum: 'basarisiz', etiket: s.paytr.hataKodu ? `Ödeme başarısız: ${paytrHataAciklamasi(s.paytr.hataKodu).ad}` : 'Ödeme başarısız', renk: 'kirmizi' }
         : paytrGecikti
           ? { durum: 'gecikti', etiket: 'PayTR gecikti (>1 sa)', renk: 'kirmizi' }
           : s.durum === 'odeme-bekliyor'

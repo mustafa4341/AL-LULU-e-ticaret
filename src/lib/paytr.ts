@@ -148,6 +148,14 @@ export function paytrBildirimDogrula(a: PaytrAyari, form: FormData) {
   if (!timingSafeEqual(Buffer.from(hash), Buffer.from(beklenen))) return null;
   const test = alan('test_mode');
   if (form.has('test_mode') && test !== '0' && test !== '1') return null;
+  // Başarısızlık nedeni hash'e dahil değildir (PayTR belgesi): yalnız tanı amaçlı, biçimi sıkı süzülerek saklanır.
+  // Kod: PayTR tablosundaki 0-99 arası sayı. Mesaj: kontrol karakteri ve HTML açısı ayıklanır, 200 karakterle sınırlanır.
+  const kodHam = alan('failed_reason_code');
+  const hataKodu = durum === 'failed' && /^[0-9]{1,3}$/.test(kodHam) ? kodHam : undefined;
+  const hataMesaji = durum === 'failed'
+    ? alan('failed_reason_msg').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/[ \t]+/g, ' ').trim().slice(0, 200) || undefined
+    : undefined;
   return { ref, basarili: durum === 'success', kurus: Number(tutar), test: test === '1',
-    siparisTutari: alan('payment_amount'), tur: alan('payment_type'), paraBirimi: alan('currency') };
+    siparisTutari: alan('payment_amount'), tur: alan('payment_type'), paraBirimi: alan('currency'),
+    ...(hataKodu ? { hataKodu } : {}), ...(hataMesaji ? { hataMesaji } : {}) };
 }
