@@ -37,6 +37,19 @@ const KANAL_ADI = { web: 'Web', trendyol: 'Trendyol', hepsiburada: 'Hepsiburada'
 const hazirlanacak = liste.filter((x) => x.asama === 'hazirlanacak').length;
 const sorunlu = liste.filter((x) => x.sorun).length;
 const toplamAdet = liste.reduce((t, x) => t + x.kalemler.reduce((a, k) => a + k.adet, 0), 0);
+/**
+ * Bugün kargoya verilmesi gerekenler (OPT-02, tek dokunuşla seçim): pazaryerinde son kargolama anı bugün bitiyor ya da geçti;
+ * web'de bugün kesim saatinden önce (ya da önceki günlerde) ödendi. Seçim yalnız işaretler; hiçbir sipariş durumu değişmez.
+ */
+const gunSonu = Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(simdi) + 'T23:59:59+03:00');
+const bugunKesim = gunSonu - (24 - magaza.site.kargo.kesimSaati) * 3600_000 + 1000;
+const bugunGidecek = (s: (typeof liste)[number]) => {
+  if (s.sorun) return false;
+  if (s.kanal === 'web') return Date.parse(s.tarih) <= bugunKesim;
+  const z = Date.parse(s.sonKargo ?? '');
+  return Number.isFinite(z) && z <= gunSonu;
+};
+const bugunSayisi = liste.filter(bugunGidecek).length;
 ---
 <Yonetim baslik="Paketleme ve Kargo" altBaslik="Üç kanalın siparişleri ve hazır kargo etiketleri tek yerde. Etiketi yazdırın, koliye yapıştırın, kargoya verin." aktif="siparisler" basari={Astro.url.searchParams.get('ok')} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
@@ -57,6 +70,7 @@ const toplamAdet = liste.reduce((t, x) => t + x.kalemler.reduce((a, k) => a + k.
         <span class="y-help">Seçilenler için:</span>
         <button class="btn btn--sepet btn--kucuk" type="submit" formaction="/yonetim/siparisler/hazirlik/etiketler"><PIkon ad="yazici" boyut={16} />Kargo etiketlerini yazdır</button>
         <button class="btn btn--cizgi btn--kucuk" type="submit" formaction="/yonetim/siparisler/hazirlik/liste"><PIkon ad="liste" boyut={16} />Ürün toplama listesi</button>
+        <button class="btn btn--cizgi btn--kucuk" type="button" data-hz-bugun disabled={!bugunSayisi} title="Son kargo süresi bugün biten pazaryeri siparişleri ve bugün kesimden önce ödenen web siparişleri">Bugün gidecekleri seç ({bugunSayisi})</button>
         <button class="btn btn--cizgi btn--kucuk" type="button" data-hz-hepsi>Hepsini seç</button>
         <span class="y-help" data-hz-sayac>0 seçili</span>
       </form>
@@ -68,7 +82,7 @@ const toplamAdet = liste.reduce((t, x) => t + x.kalemler.reduce((a, k) => a + k.
         <tbody>{liste.map((s) => {
           const k = sure(s.sonKargo);
           return <tr class:list={{ 'is-sorun': !!s.sorun }}>
-            <td data-etiket="Seç"><input type="checkbox" name="id" value={s.anahtar} form="secim" aria-label={'Seç: ' + s.no} data-hz-secim /></td>
+            <td data-etiket="Seç"><input type="checkbox" name="id" value={s.anahtar} form="secim" aria-label={'Seç: ' + s.no} data-hz-secim data-hz-bugun-gidecek={bugunGidecek(s) ? '1' : undefined} /></td>
             <td data-etiket="Sipariş"><div class="hz-siparis"><KanalLogo kanal={s.kanal} boyut="kucuk" /><span><a class="y-link" href={s.href}><strong>{s.no}</strong></a><small class="y-table-note">{[KANAL_ADI[s.kanal], s.musteri, s.yer].filter(Boolean).join(' · ')}</small><small class="y-table-note">{yTarih.format(new Date(s.tarih))}</small></span></div></td>
             <td data-etiket="Ürünler" class="bolge--stok"><ul class="hz-urunler">{s.kalemler.map((x) => <li><UrunHucre ad={x.ad} gorsel={x.gorsel} href={null} adet={x.adet} boyut="kucuk" etiketler={[x.barkod ? `Barkod ${x.barkod}` : undefined, !x.kodlar.length && 'Barkodsuz']} /></li>)}</ul></td>
             <td data-etiket="Kargo barkodu" class="bolge--bilgi">{(() => { const kod = s.kanal === 'web' ? s.kargoTakip ?? s.no : s.kargoTakip; return kod
@@ -110,6 +124,11 @@ const toplamAdet = liste.reduce((t, x) => t + x.kalemler.reduce((a, k) => a + k.
     const hepsi = kutular.every((k) => k.checked);
     for (const k of kutular) k.checked = !hepsi;
     (e.currentTarget as HTMLButtonElement).textContent = hepsi ? 'Hepsini seç' : 'Seçimi kaldır';
+    guncelle();
+  });
+  // Bugün gidecekleri tek dokunuşla seç (yalnız işaretler; ardından "Kargo etiketlerini yazdır")
+  document.querySelector<HTMLButtonElement>('[data-hz-bugun]')?.addEventListener('click', () => {
+    for (const k of kutular) k.checked = k.dataset.hzBugunGidecek === '1';
     guncelle();
   });
   document.querySelector<HTMLFormElement>('#secim')?.addEventListener('submit', (e) => {

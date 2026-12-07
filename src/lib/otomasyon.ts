@@ -14,7 +14,7 @@ import { pazaryeriSiparisBildir } from './bildirim';
 import { finansGunu } from './finans';
 import { faturaEki, finansOku, trendyolKaydet } from './finansDepo';
 import { faturaAdaylari } from './faturaMerkezi';
-import { faturaIlet } from './faturaIlet';
+import { faturaIlet, otomatikIletilebilir } from './faturaIlet';
 import { BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, pazaryeriApiDurumu } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriGecmiseEkle, pazaryeriKanalIadesiIsle, pazaryeriSiparisiOku, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { trendyolEkstreCek, tyBuybox, tyIadeler, tyPaketDurumu, tySorular, tyWebhookAktif, tyWebhooklar } from './trendyolApi';
@@ -106,10 +106,9 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       const f = await finansOku();
       // Hepsiburada: API bağlıysa PDF faturanın bağlantısı sipariş paketlenince gönderilir (bkz. faturaIlet)
       const hbOtomatik = pazaryeriApiDurumu('hepsiburada') === 'canli';
-      const bekleyen = f.faturalar.filter((x) => !x.iptal && x.ek
-        && (x.kanal === 'trendyol' || x.kanal === 'web' || (x.kanal === 'hepsiburada' && hbOtomatik && x.ek.tur === 'application/pdf'))
-        && (x.iletim.durum === 'bekliyor' || x.iletim.durum === 'hata') && Date.now() - Date.parse(x.iletim.tarih ?? x.olusturma) > 30 * 60_000
-        && Date.now() - Date.parse(x.olusturma) < 14 * 86_400_000).slice(0, 3);
+      // Yalnız doğrulanmış (GİB XML) ya da iletilmesi istenmiş faturalar (otomatikIletilebilir); aynı fatura 30 dk içinde tekrar denenmez
+      const bekleyen = f.faturalar.filter((x) => otomatikIletilebilir(x, hbOtomatik)
+        && Date.now() - Date.parse(x.iletim.tarih ?? x.olusturma) > 30 * 60_000).slice(0, 3);
       if (bekleyen.length) {
         const [web, py] = await Promise.all([siparisleriOku(true), pazaryeriSiparisleriOku()]);
         const adaylar = faturaAdaylari(f, web, py, ayar);

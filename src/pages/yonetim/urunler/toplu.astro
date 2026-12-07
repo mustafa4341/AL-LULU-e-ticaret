@@ -8,6 +8,7 @@ import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../../lib/paza
 import { TopluDegisiklikSema, topluOnizle, type TopluOnizleme } from '../../../lib/topluGuncelleme';
 import { csvOku, excelOku } from '../../../lib/trendyolDosya';
 import { fiyatUygula } from '../../../lib/urunIslem';
+import { stokDegisimiKuyrugaAl } from '../../../lib/pazaryeriSenkron';
 import { z } from 'astro/zod';
 import ZararOnayAlani from '../../../components/yonetim/ZararOnayAlani.astro';
 import { fiyatBaglamiOku } from '../../../lib/fiyatBaglami';
@@ -102,6 +103,8 @@ if (Astro.request.method === 'POST') {
             urunSayisi++;
           }
         }, `Toplu güncelleme (Excel): ${magazaDegisimi.length} ürün`);
+        // OPT-02: stok değiştiyse kanallara hemen (arka planda) gönderilir; 5 dk zamanlayıcı yedek olarak kalır
+        if (liste.some((d) => d.stok)) stokDegisimiKuyrugaAl('Toplu güncelleme (Excel) stok değişikliği');
       }
       // 2) Kanal özel fiyatları (yalnız ilana bağlı ürünler)
       const kanalDegisimi = liste.filter((d) => d.trendyol || d.hepsiburada);
@@ -122,7 +125,7 @@ if (Astro.request.method === 'POST') {
         });
       }
       const parcalar = [
-        urunSayisi ? `${urunSayisi} ürünün site fiyatı/stoğu güncellendi (stok değişiklikleri 5 dakika içinde Trendyol/Hepsiburada’ya yansır).` : '',
+        urunSayisi ? `${urunSayisi} ürünün site fiyatı/stoğu güncellendi (stok değişiklikleri hemen Trendyol/Hepsiburada’ya gönderilir; bağlantı sorununda en geç 5 dakikada tekrar denenir).` : '',
         kanalSayisi ? `${kanalSayisi} kanal özel fiyatı kaydedildi (kanala göndermek için Satış kanalları › Ürün eşleştirme’de “Fiyatı gönder” ya da otomatik takip).` : '',
         atlanan.length ? `Atlanan ${atlanan.length}: ${atlanan.slice(0, 5).join(' · ')}${atlanan.length > 5 ? '…' : ''}` : '',
       ].filter(Boolean);

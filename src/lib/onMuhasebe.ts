@@ -127,6 +127,26 @@ export function urunEslestir(m: Pick<Magaza, 'urunler'>, kalem: { ad: string; ko
   return adaylar.length === 1 ? adaylar[0]!.id : undefined;
 }
 
+/**
+ * Tedarikçi hafızası (OPT-02): aynı tedarikçinin ONAYLI önceki faturalarında aynı ürün koduyla (kod yoksa birebir aynı kalem adıyla)
+ * eşleştirilmiş ürün. Geçmişte aynı kod iki farklı ürüne bağlandıysa öneri yapılmaz (rastgele eşleşme yok). Yalnız ön seçimdir:
+ * fatura taslak kalır, maliyet ve stok kullanıcı onaylayınca işlenir.
+ */
+export function tedarikciEslesmesi(f: Pick<Finans, 'alisFaturalari'>, tedarikciId: string, kalem: { ad: string; kod?: string }): string | undefined {
+  const onayli = f.alisFaturalari.filter((x) => x.tedarikciId === tedarikciId && x.durum === 'onayli');
+  const tek = (uyar: (k: Finans['alisFaturalari'][number]['kalemler'][number]) => boolean) => {
+    const idler = new Set(onayli.flatMap((x) => x.kalemler.filter((k) => k.urunId && uyar(k)).map((k) => k.urunId!)));
+    return idler.size === 1 ? [...idler][0] : undefined;
+  };
+  const kod = kalem.kod?.trim().toLocaleLowerCase('tr');
+  if (kod) {
+    const kodla = tek((k) => k.kod?.trim().toLocaleLowerCase('tr') === kod);
+    if (kodla) return kodla;
+  }
+  const ad = kalem.ad.trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr');
+  return ad.length > 3 ? tek((k) => k.ad.trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr') === ad) : undefined;
+}
+
 /* ─────────────────────────── Tedarikçi cari hesabı ─────────────────────────── */
 
 export type CariSatiri = {

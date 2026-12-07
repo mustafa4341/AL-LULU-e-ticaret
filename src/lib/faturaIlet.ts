@@ -13,8 +13,24 @@ import { testKaydiMi } from './pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from './pazaryeriApi';
 import { tyFaturaDosyasi } from './trendyolApi';
 
+/**
+ * Zamanlayıcının kendiliğinden iletebileceği fatura (OPT-02 güvenli otomasyon): dosyası var, iletilmedi, iptal değil, son 14 gün ve
+ *  - GİB XML'i taslakla doğrulanmış (imza alanı var; alıcı, tutar, KDV tuttu — belge kaydı) YA DA
+ *  - kullanıcı bu faturanın iletilmesini istemiş (istendi) ya da önceki deneme hata vermiş (tekrar deneme).
+ * Elle girilmiş, doğrulanmamış numaralı fatura kullanıcı "İlet" demeden müşteriye/kanala gönderilmez.
+ * Hepsiburada yalnız canlı API + PDF ile; aksi hâlde hiçbir zaman "gönderildi" yazılmaz (elle yüklenir).
+ */
+export function otomatikIletilebilir(x: FaturaKaydi, hbOtomatik: boolean, simdi = Date.now()): boolean {
+  if (x.iptal || !x.ek) return false;
+  if (!(x.kanal === 'trendyol' || x.kanal === 'web' || (x.kanal === 'hepsiburada' && hbOtomatik && x.ek.tur === 'application/pdf'))) return false;
+  if (x.iletim.durum !== 'bekliyor' && x.iletim.durum !== 'hata') return false;
+  if (!(x.belge?.imzali || x.iletim.istendi || x.iletim.durum === 'hata')) return false;
+  return simdi - Date.parse(x.olusturma) < 14 * 86_400_000;
+}
+
 export async function faturaIlet(
   a: FaturaAdayi, k: FaturaKaydi, ek: { veri: Buffer; tur: string; ad: string } | undefined, origin: string, zorla: boolean,
+  kullaniciIstedi = false,
 ): Promise<FaturaKaydi['iletim']> {
   const simdi = new Date().toISOString();
   const tyBagli = pazaryeriApiDurumu('trendyol') === 'canli' && !(a.py && testKaydiMi(a.py));
@@ -62,6 +78,8 @@ export async function faturaIlet(
       }
     }
   }
+  // Kullanıcının iletme isteği kalıcıdır: sonraki otomatik denemeler (ör. HB paketlenince) bunu bilir
+  if (kullaniciIstedi || k.iletim.istendi) iletim.istendi = true;
   await faturaGuncelle(k.id, (x) => { x.iletim = iletim; });
   return iletim;
 }

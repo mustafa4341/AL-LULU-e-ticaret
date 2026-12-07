@@ -142,6 +142,8 @@ const faturaKaydi = z.object({
     durum: z.enum(['bekliyor', 'gonderildi', 'elle', 'hata', 'yok']),
     mesaj: z.string().max(500).optional(),
     tarih: z.string().optional(),
+    /** Kullanıcı bu faturanın iletilmesini istedi (OPT-02): otomatik tekrar deneme yalnız bunlarda ya da GİB XML'i doğrulanmış faturada */
+    istendi: z.boolean().optional(),
   }).default({ durum: 'bekliyor' }),
   iptal: z.boolean().default(false),
   olusturma: z.string(),
@@ -343,6 +345,8 @@ export const TedarikciSema = z.object({
 });
 export const AlisKalemiSema = z.object({
   urunId: z.string().max(80).optional(), ad: z.string().trim().min(1).max(200),
+  /** Tedarikçinin ürün kodu (XML SellersItemIdentification); aynı tedarikçinin sonraki faturasında eşleşmeyi önermek için (OPT-02) */
+  kod: z.string().trim().max(100).optional(),
   adet: z.number().int().positive().max(1_000_000),
   /** KDV hariç birim fiyat (kuruş) */
   birimNet: k, kdvOrani: z.number().int().min(0).max(20), kdv: k, toplamNet: k,

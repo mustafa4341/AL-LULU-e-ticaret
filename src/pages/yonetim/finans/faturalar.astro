@@ -17,7 +17,8 @@ import { evet, liste as formListe, metin } from '../../../lib/form';
 import { yonetimGeriAdresi } from '../../../lib/istek';
 import { pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
-import { faturaIlet } from '../../../lib/faturaIlet';
+import { faturaIlet, otomatikIletilebilir } from '../../../lib/faturaIlet';
+import { arkaPlanda } from '../../../lib/arkaPlan';
 import { faturaKanalLinki, hepsiburadaFaturalariniIsaretle, trendyolFaturalariniAl } from '../../../lib/faturaKanaldan';
 import { urunBulucu } from '../../../lib/urunBul';
 import { yTarih } from '../../../lib/yonetimRapor';
@@ -43,7 +44,8 @@ const waFaturaLinki = (a: FaturaAdayi, faturaNo: string) => {
   return `https://wa.me/${tamTel}?text=${encodeURIComponent(mesaj)}`;
 };
 
-const ilet = (a: FaturaAdayi, k: FaturaKaydi, ek: { veri: Buffer; tur: string; ad: string } | undefined, zorla: boolean) => faturaIlet(a, k, ek, Astro.url.origin, zorla);
+// Bu ekrandaki her iletim kullanıcının isteğidir (istendi): sonraki otomatik tekrar denemeler buna göre yapılır
+const ilet = (a: FaturaAdayi, k: FaturaKaydi, ek: { veri: Buffer; tur: string; ad: string } | undefined, zorla: boolean) => faturaIlet(a, k, ek, Astro.url.origin, zorla, true);
 
 if (Astro.request.method === 'POST') {
   let geriHam = '';
@@ -61,6 +63,7 @@ if (Astro.request.method === 'POST') {
       const hedef = metin(f, 'anahtar') ? adaylar.find((x) => x.anahtar === metin(f, 'anahtar')) : undefined;
       if (metin(f, 'anahtar') && !hedef) throw new Error('Sipariş bulunamadı. Listeyi yenileyin.');
       const tamam: string[] = []; const hatalar: string[] = [];
+      const kaydedilen: FaturaAdayi[] = [];
       for (const d of dosyalar) {
         if (d.size > 6 * 1024 * 1024) { hatalar.push(`${d.name}: dosya 6 MB’tan büyük`); continue; }
         let xmller: string[];
@@ -81,12 +84,29 @@ if (Astro.request.method === 'POST') {
               matrah: a.toplam.matrah, kdv: a.toplam.kdv, toplam: a.toplam.genel, no: b.no!, ettn: b.ettn!, tarih: b.tarih!, profil: b.profil, xml, kaydeden: Astro.locals.rol,
             });
             tamam.push(`${b.no} → ${a.siparisNo}`);
+            kaydedilen.push(a);
           } catch (e) { hatalar.push(`${d.name}: ${e instanceof Error ? e.message : 'okunamadı'}`); }
         }
       }
       // QA-04: belge içeriği (alıcı, tutar, KDV, no, ETTN) taslakla karşılaştırılır; imza ALANININ varlığı aranır ama elektronik imzanın
       // kriptografik geçerliliği burada doğrulanmaz — bunu "doğrulandı" diye göstermeyiz.
-      const mesaj = (tamam.length ? `${tamam.length} GİB belgesi taslakla karşılaştırılıp siparişe bağlandı: ${tamam.join(', ')}. (Belgede imza alanı var; imzanın geçerliliğini portalda “Onaylandı” durumundan kontrol edin.) İletim için fatura PDF’ini ekleyin.` : 'Hiçbir belge kaydedilmedi.') + (hatalar.length ? ' Sorunlu: ' + hatalar.slice(0, 4).join(' · ') : '');
+      // OPT-02: doğrulanan faturanın dosyası zaten ekliyse ve otomatik iletim açıksa hemen (arka planda) iletilir; kanala/müşteriye
+      // çift gönderim olmaz (iletilmiş fatura atlanır, Trendyol 409 ve web e-posta kaydı tekrarı engeller). Kapalıysa elle "İlet".
+      let otoIletim = 0;
+      if (kaydedilen.length && (await envanterAyarlariOku().catch(() => undefined))?.otomasyon.faturaYenidenDene) {
+        const guncel = await finansOku();
+        const hbOto = pazaryeriApiDurumu('hepsiburada') === 'canli';
+        for (const a of kaydedilen) {
+          const k = guncel.faturalar.find((x) => x.kanal === a.kanal && x.kayit === a.kayit && !x.iptal);
+          if (!k || !otomatikIletilebilir(k, hbOto)) continue;
+          otoIletim++;
+          arkaPlanda((async () => {
+            const ek = await faturaEki(k.id);
+            if (ek?.kayit.ek) await faturaIlet(a, k, { veri: ek.veri, tur: ek.kayit.ek.tur, ad: ek.kayit.ek.ad }, Astro.url.origin, false);
+          })(), `Doğrulanan fatura iletimi ${k.no}`);
+        }
+      }
+      const mesaj = (tamam.length ? `${tamam.length} GİB belgesi taslakla karşılaştırılıp siparişe bağlandı: ${tamam.join(', ')}. (Belgede imza alanı var; imzanın geçerliliğini portalda “Onaylandı” durumundan kontrol edin.) ${otoIletim ? `${otoIletim} faturanın dosyası ekli olduğu için kanala/müşteriye arka planda iletiliyor.` : 'İletim için fatura PDF’ini ekleyin.'}` : 'Hiçbir belge kaydedilmedi.') + (hatalar.length ? ' Sorunlu: ' + hatalar.slice(0, 4).join(' · ') : '');
       return don(tamam.length && !hatalar.length ? 'ok' : 'hata', mesaj.slice(0, 1500), hedef ? `${yol}?sec=${encodeURIComponent(hedef.anahtar)}` : yol, hedef ? '#secili' : '');
     }
     if (eylem === 'gib-baslat') {
