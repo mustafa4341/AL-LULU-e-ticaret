@@ -244,12 +244,24 @@ try {
       tyHam('x1', 'YeniTurBilinmiyor', 50, 0),
       tyHam('p1', 'PaymentOrder', 0, 12769.5, 0, { paymentOrderId: 'PO-1' }),
       tyHam('p2', 'PaymentOrder', 0, 12769.5, 0, { paymentOrderId: 'PO-1', id: 'p1' }),
-      tyHam('c1', 'CommissionAgreementInvoice', 486, 0),
+      // Gerçek biçim: otherfinancials'ta siparişsiz, GİB serili belge numaralı dönem faturası (STAB-01 Paket 2 doğrulaması)
+      tyHam('DCA2026000582056', 'CommissionAgreementInvoice', 486, 0, 0, { orderNumber: undefined }),
       tyHam('fx', 'DeliveryFee', 10, 0, 0, { currency: 'EUR' }),
     ]);
     assert.equal(e.satirlar.length, 0);
     assert.deepEqual(e.bekleyen.map((p) => p.kaynak.durum).sort(), ['mutabakat', 'mutabakat', 'siniflandirilmadi', 'siniflandirilmadi']);
     assert.equal(e.odenen, 1276950);
+  });
+  await test('STAB-01 P2 Belge numarasız ya da siparişe bağlı komisyon faturası doğrulanmaz: inceleme bekler, toplama girmez', () => {
+    const e = TY.trendyolEkstreSatirlari([], [
+      tyHam('c-sip', 'CommissionAgreementInvoice', 486, 0),
+      tyHam('c-nosuz', 'Komisyon Faturası', 127.6, 0, 0, { orderNumber: undefined }),
+      tyHam('DCA2026000591897', 'Komisyon Faturası', 127.6, 0, 0, { orderNumber: undefined }),
+    ]);
+    assert.equal(e.satirlar.length, 0);
+    assert.deepEqual(e.bekleyen.map((p) => [p.kaynak.id, p.kaynak.durum]).sort(), [
+      ['DCA2026000591897', 'mutabakat'], ['c-nosuz', 'siniflandirilmadi'], ['c-sip', 'siniflandirilmadi'],
+    ]);
   });
   await test('P0-06 Kayıtta eski "TY-K-" kopyası silinir; bekleyen hareketler kanıt olarak saklanır', async () => {
     await depo.trendyolKaydet([{ id: 'TY-K-late2', tarih: '2026-11-30', brut: 0, indirim: 0, iade: 0, komisyon: 0, hizmet: 0, kargo: 12000, diger: 0 }]);
