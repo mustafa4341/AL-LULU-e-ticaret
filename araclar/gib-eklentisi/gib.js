@@ -81,7 +81,21 @@
         el('div', { textContent: `${alici} · ${tl(p.toplam)} · ${(f.malHizmetTable || []).length} satır` }),
       );
       if (token) k.append(dugme('Portalda taslak oluştur', () => tekAktarDugme(p.anahtar)));
-      k.append(dugme('Listeden çıkar', async () => { const { bekleyen: b = {} } = await oku(); delete b[p.anahtar]; await depo.set({ bekleyen: b }); ciz('Listeden çıkarıldı; portala bir şey gönderilmedi.'); }, true));
+      k.append(dugme('Listeden çıkar', async () => {
+        const { bekleyen: b = {}, sonuclar: s = {} } = await oku();
+        delete b[p.anahtar];
+        s[p.anahtar] = {
+          durum: 'iptal',
+          anahtar: p.anahtar,
+          ozet: p.ozet,
+          siparisNo: p.siparisNo,
+          mesaj: 'GİB aktarım kuyruğundan çıkarıldı; portala gönderilmedi.',
+          tarih: new Date().toISOString(),
+          test,
+        };
+        await depo.set({ bekleyen: b, sonuclar: s });
+        ciz('Listeden çıkarıldı; portala bir şey gönderilmedi. Panele döndüğünüzde kilit kapatılır.');
+      }, true));
       kutu.append(k);
     }
     kutu.append(el('p', { textContent: 'İmzalama (SMS onayı) portalda sizde kalır. Taslak oluştuktan sonra “Düzenlenen Belgeler”den kontrol edip imzalayın.' }));

@@ -100,8 +100,8 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
     } catch { /* günlük notu yazılamadı; sipariş zaten güncel */ }
   }
 
-  // 3. İletilemeyen faturalar (30 dakikada bir, en fazla 3)
-  if (ot.faturaYenidenDene && kaldi() > 6000) {
+  // 3. Doğrulanmış / iletilmesi istenmiş faturalar (yalnız otomatikFaturaIlet açıkça aktif edildiğinde; 30 dakikada bir, en fazla 3)
+  if (ot.otomatikFaturaIlet && kaldi() > 6000) {
     try {
       const f = await finansOku();
       // Hepsiburada: API bağlıysa PDF faturanın bağlantısı sipariş paketlenince gönderilir (bkz. faturaIlet)
