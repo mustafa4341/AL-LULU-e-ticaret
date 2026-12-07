@@ -22,7 +22,7 @@
 
 ## Kanala otomatik gönderim
 
-Eklentiyle oluşturulan, **bugün** imzalanan ve siparişle tutan fatura kendi satış kanalına gider. Bunun için iki ayar açık olmalı: Ayarlar → Otomasyon'daki **Doğrulanmış faturaları otomatik ilet** ve aynı yerdeki ilgili kanal kutusu (Trendyol / Hepsiburada / Web). Kanallar ilk kurulumda kapalıdır.
+Eklentiyle oluşturulan, son 7 gün içinde düzenlenip imzalanan ve siparişle tutan fatura kendi satış kanalına gider. Bunun için iki ayar açık olmalı: Ayarlar → Otomasyon'daki **Doğrulanmış faturaları otomatik ilet** ve aynı yerdeki ilgili kanal kutusu (Trendyol / Hepsiburada / Web). Kanallar ilk kurulumda kapalıdır.
 
 - GİB’in ZIP’i genelde fatura XML’i ile **HTML fatura görüntüsünü** içerir, PDF içermez. Panel bu görüntüyü arşivler. Trendyol’a ve Hepsiburada’ya bu görüntünün imzalı bağlantısını verir. ZIP’te PDF varsa PDF kullanılır.
 - Eski, elle yüklenen ya da siparişle tutmayan belgeler kendiliğinden gönderilmez. Ayrıntıdaki **İlet** düğmesiyle gönderebilirsiniz.

@@ -29,7 +29,10 @@ export function gibOnayliBelgeDogrula(dosya: { ad: string; veri: Buffer }, kimli
   const htmlMetni = htmlDosyasi && htmlDosyasi.veri.length <= 2 * 1024 * 1024 ? htmlDosyasi.veri.toString('utf8') : undefined;
   const html = htmlMetni && /<html[\s>]/i.test(htmlMetni) && (htmlMetni.includes(b.no!) || htmlMetni.toLowerCase().includes(b.ettn!)
     || [b.no, b.ettn?.toUpperCase()].includes(htmlDosyasi!.ad.split(/[\\/]/).at(-1)?.replace(/\.html?$/i, '').toUpperCase() ?? '')) ? htmlDosyasi!.veri : undefined;
-  const hemenIletilebilir = !!(pdf || html) && portalTaslagi && !!saticiVkn && b.tarih === bugun && !a.iade && !(a.py && testKaydiMi(a.py))
+  // Panelden oluşturulmuş taslak son 7 gün içinde düzenlendiyse (dün oluşturulup bugün imzalanan dahil) iletime hazırdır; daha eski
+  // belge yalnız arşivlenir. Kanalda zaten fatura varsa Trendyol 409 → inceleme, Hepsiburada hasInvoice → inceleme (çift gönderim yok).
+  const gunFarki = (Date.parse(bugun + 'T12:00:00Z') - Date.parse((b.tarih ?? '') + 'T12:00:00Z')) / 86_400_000;
+  const hemenIletilebilir = !!(pdf || html) && portalTaslagi && !!saticiVkn && gunFarki >= 0 && gunFarki <= 7 && !a.iade && !(a.py && testKaydiMi(a.py))
     && (a.kanal === 'hepsiburada' || (a.kanal === 'trendyol' && !!a.paketNo));
 
   return { a, girdi: {

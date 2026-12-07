@@ -89,7 +89,9 @@ await test('GIB-ARSIV-04', 'Portalın aynı belgeye ait XML ve PDF’i tek işle
   const oku = (d, t = gun) => gibOnayliBelgeDogrula(d, kimlik, [aday], vkn, t);
   assert.throws(() => gibOnayliBelgeDogrula(portal, { ...kimlik, no: 'GIB2026000000014' }, [aday], vkn), /uyuşmuyor/);
   assert.equal(oku(dosya('baska.pdf')).girdi.portalPdf, undefined);
-  assert.equal(oku(portal, '2026-12-07').girdi.arsivle, true);
+  assert.equal(oku(portal, '2026-12-07').girdi.arsivle, false, 'dün düzenlenip bugün indirilen panel taslağı iletime hazır');
+  assert.equal(oku(portal, '2026-12-14').girdi.arsivle, true, '7 günden eski belge yalnız arşivlenir');
+  assert.equal(oku(portal, '2026-12-05').girdi.arsivle, true, 'ileri tarihli belge iletilmez');
   assert.equal(gibOnayliBelgeDogrula(portal, kimlik, [aday], undefined, gun).girdi.arsivle, true);
   const donenTaslak = { ...aday, taslak: { ozet: 'gib-ozeti', kayit: { gib: { durum: 'gonderiliyor', ozet: 'gib-ozeti' } } } };
   assert.equal(gibOnayliBelgeDogrula(portal, kimlik, [donenTaslak], vkn, gun, { anahtar: 'yanlis', ozet: 'gib-ozeti' }).girdi.arsivle, true);

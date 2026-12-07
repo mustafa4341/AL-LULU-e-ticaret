@@ -14,7 +14,7 @@ Yerel geliştirme dalı `claude/fatura-etiket` (`codex/gib-fatura-asistani` + ST
 | Hepsiburada | Tek doğrulanabilir pakete PUT hazırlanır. Birden fazla pakette işlem durur. Sonraki okumada ilgili kalemlerin hasInvoice değeri ile görünürlük kontrol edilir. Gerçek mağaza yazma yetkisi sınanmadı. |
 | Web | Mevcut e-posta akışı kullanılır. SMTP kabulü alıcı teslimat kanıtı sayılmaz. Sipariş takip ekranına fatura ekleme ve teslimat bildirimi bekliyor. |
 | Muhasebe | Mevcut dönem ZIP’i satış XML’lerini, kaynak ZIP’leri ve PDF/görselleri içerebilir. Excel’e ETTN, paket, ürün, arşiv ve iade bilgileri eklendi. Eksik dosyalar ayrı listelenir. |
-| Otomatik iletim | Eklentiden gelen, bugün imzalanan, güncel GİB taslağına bağlı ve PDF ya da GİB görüntüsü olan belge kendi kanalına gider. Ana anahtar `otomatikFaturaIlet` + panelde kanal kanal (`faturaIletKanallari`) açılır; hepsi varsayılan kapalı. `FATURA_OTO_<KANAL>=0` acil durdurma, `=1` eski kurulum uyumu. Manuel arşiv ve geçmiş belgeler iletim başlatmaz. |
+| Otomatik iletim | Eklentiden gelen, son 7 günde düzenlenmiş, güncel GİB taslağına bağlı ve PDF ya da GİB görüntüsü olan belge kendi kanalına gider. Ana anahtar `otomatikFaturaIlet` + panelde kanal kanal (`faturaIletKanallari`) açılır; hepsi varsayılan kapalı. `FATURA_OTO_<KANAL>=0` acil durdurma, `=1` eski kurulum uyumu. Manuel arşiv ve geçmiş belgeler iletim başlatmaz. |
 
 | Kargo etiketi | Tek servis (`lib/kargoEtiket.ts`): Faturalar (tekil + seçilenler), Hazırlık (toplu, faturası kesilmiş ve basılmamışlar önceden işaretli) ve sipariş etiket sayfası aynı kuralları kullanır. Etiket basılmaması hiçbir fatura işlemini engellemez. |
 
