@@ -493,6 +493,19 @@ const KanalAyarSema = z.object({
      * Tavanlı üründe kanal panelinde değişen adet depoya ALINMAZ (kanal adedi fiziksel stok değildir); sitedeki hedef geri yazılır.
      */
     stokTavani: z.number().int().min(1).max(20_000).optional(),
+    /**
+     * Son buybox okuması (STAB-01 §6, yalnız okuma — fiyat kendiliğinden değişmez). sira: 1 = "sepete ekle" bizde.
+     * fiyatlar: kanalın bildirdiği ilk satıcı fiyatları (TL, 1. sıra önce; Trendyol yalnız lideri verir). Kampanyalı müşteri
+     * fiyatı (gorunenFiyat) ile karıştırılmaz.
+     */
+    buybox: z.object({
+      sira: z.number().int().min(1).max(10_000).optional(),
+      saticiSayisi: z.number().int().min(0).max(10_000).optional(),
+      cokSatici: z.boolean().optional(),
+      fiyatlar: z.array(z.number().nonnegative()).max(3).default([]),
+      bizimFiyat: z.number().nonnegative().optional(),
+      tarih: z.string(),
+    }).optional(),
     /** Son stok gönderiminin kanalca onaylandığı an ve gönderim öncesi kanaldaki adet (gecikmeli okuma ayrımı) */
     stokGonderimTarih: z.string().optional(),
     stokOnceki: z.number().int().min(0).optional(),

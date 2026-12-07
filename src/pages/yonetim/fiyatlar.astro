@@ -6,6 +6,7 @@ import PIkon from '../../components/yonetim/PIkon.astro';
 import KanalLogo from '../../components/yonetim/KanalLogo.astro';
 import KampanyaSatiri from '../../components/yonetim/KampanyaSatiri.astro';
 import ZararOnayAlani from '../../components/yonetim/ZararOnayAlani.astro';
+import BuyboxSatiri from '../../components/yonetim/BuyboxSatiri.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { finansPara, paraOku } from '../../lib/finans';
 import { finansOku, fiyatOnaylariniKaydet, hbUrunleriGuncelle } from '../../lib/finansDepo';
@@ -23,6 +24,7 @@ import { stokDegisimiKuyrugaAl } from '../../lib/pazaryeriSenkron';
 import { kanalFiyatiniKoru, tyKomisyonlariniGuncelle } from '../../lib/trendyolIceAktar';
 import { fiyatUygula } from '../../lib/urunIslem';
 import { ilanBekliyor } from '../../lib/trendyolIlanIslem';
+import { buyboxOnerisi, buyboxTazele, type BuyboxOnerisi } from '../../lib/buybox';
 
 const yol = '/yonetim/fiyatlar';
 const q = Astro.url.searchParams;
@@ -110,6 +112,14 @@ if (Astro.request.method === 'POST') {
     if (eylem.startsWith('fiyat-koru:')) {
       const fiyat = await kanalFiyatiniKoru(eylem.slice('fiyat-koru:'.length));
       return Astro.redirect(donus(`Trendyol’daki ${fiyat.toLocaleString('tr-TR')} TL bu ürünün Trendyol fiyatı olarak kaydedildi.`), 303);
+    }
+
+    if (eylem === 'buybox-yenile') {
+      // Yalnız okuma (STAB-01 §6): sıra ve rakip fiyatları kaydedilir, hiçbir fiyat değişmez
+      const sonuclar = await buyboxTazele();
+      if (!sonuclar.length) throw new DogrulamaHatasi(['Buybox yalnız canlı pazaryeri bağlantısı olan sunucuda okunur.']);
+      const parcalar = sonuclar.map((r) => r.hata ? `${KANALLAR[r.kanal]}: buybox okunamadı (${r.hata}).` : `${KANALLAR[r.kanal]}: ${r.yazilan} ilanın buybox durumu güncellendi.`);
+      return Astro.redirect(donus(parcalar.join(' ') + ' Fiyatlar değiştirilmedi; öneriler yalnız gösterilir.'), 303);
     }
 
     if (eylem === 'kanal-fiyat-cek') {
@@ -575,6 +585,17 @@ const satirlar = urunler.map((u) => {
   );
   const hbEskiKar = hbKomDegisti && hbFiyatTL ? urunKanalHesabi(fiyatBaglami, u, 'hepsiburada', { fiyatTL: hbFiyatTL, degisiklik: { oranBp: hbKayit!.komisyonOncekiBp } }).netKar : undefined;
   const hbKarKaybi = hbEskiKar !== undefined && hbHesap?.netKar !== undefined ? hbEskiKar - hbHesap.netKar : undefined;
+  // Buybox (STAB-01 §6): son okuma + kârı koruyan öneri. Yalnız gösterilir; fiyat kendiliğinden değişmez, kullanıcı kaydeder.
+  const buyboxHesap = (kanal: 'trendyol' | 'hepsiburada', kayit: KanalAyari['urunler'][string] | undefined, fiyatTL: number | undefined, h: typeof tyH): BuyboxOnerisi | undefined =>
+    kayit?.buybox ? buyboxOnerisi({
+      goruntu: kayit.buybox,
+      bizimTL: kayit.kanalFiyat && kayit.kanalFiyat > 0 ? kayit.kanalFiyat : fiyatTL,
+      karHesapla: (tl) => urunKanalHesabi(fiyatBaglami, u, kanal, { fiyatTL: tl }),
+      guvenliAltKurus: h.zararsiz.guvenliAlt,
+      hedefKurus: h.hedef,
+    }) : undefined;
+  const tyBuybox = tyBagli ? buyboxHesap('trendyol', tyKayit, tyFiyatTL, tyH) : undefined;
+  const hbBuybox = hbBagli ? buyboxHesap('hepsiburada', hbKayit, hbFiyatTL, hbH) : undefined;
   const webHedefAlti = u.durum === 'yayinda' && webNetKar !== undefined && webNetKar >= 0 && webMarj !== undefined && webMarj < hedefMarj;
   const tyHedefAlti = u.durum === 'yayinda' && tyBagli && tyHesap?.netKar !== undefined && tyHesap.netKar >= 0 && tyHesap.marj !== undefined && tyHesap.marj < hedefMarj;
   const hbHedefAlti = u.durum === 'yayinda' && hbBagli && hbHesap?.netKar !== undefined && hbHesap.netKar >= 0 && hbHesap.marj !== undefined && hbHesap.marj < hedefMarj;
@@ -605,6 +626,7 @@ const satirlar = urunler.map((u) => {
       fiyatIstek: tyKayit?.fiyatIstek, fiyatHata: tyKayit?.fiyatHata,
       oranBp: tyOranBp, oncekiBp: tyKayit?.komisyonOncekiBp, komDegisti: tyKomDegisti, eskiKar: tyEskiKar, karKaybi: tyKarKaybi, hedefAlti: tyHedefAlti,
       hesap: tyHesap, basaBas: tyBasaBas, hedef: tyH.hedef, farkVar: tyFarkVar, kanaldakiKar: tyKanaldakiKar,
+      buybox: tyBuybox, buyboxGoruntu: tyKayit?.buybox,
       // Eski "Trendyol Ürün Kârlılığı" ekranındaki birim döküm buraya taşındı (denetim F-02): marj, komisyon ve kargo tutarı
       marjYuzde: tyHesap?.marj === undefined ? undefined : Math.round(tyHesap.marj * 100),
       komisyonTutar: tyHesap ? tyHesap.kalemler[0]!.net + tyHesap.kalemler[0]!.kdv : undefined,
@@ -619,6 +641,7 @@ const satirlar = urunler.map((u) => {
       fiyatIstek: hbKayit?.fiyatIstek, fiyatHata: hbKayit?.fiyatHata,
       oranBp: hbOranBp, oncekiBp: hbKayit?.komisyonOncekiBp, komDegisti: hbKomDegisti, eskiKar: hbEskiKar, karKaybi: hbKarKaybi, hedefAlti: hbHedefAlti,
       oranKaynak: hbOranKaynak, hesap: hbHesap, basaBas: hbBasaBas, hedef: hbH.hedef, farkVar: hbFarkVar, kanaldakiKar: hbKanaldakiKar,
+      buybox: hbBuybox, buyboxGoruntu: hbKayit?.buybox,
       vadeGun: hbBilgi?.vadeGun, kanalFiyatTarih: hbKayit?.kanalFiyatTarih,
       not: hbApi === 'canli' ? fiyatNotu('Hepsiburada', hbKayit, hbFiyatTL, hbApi, hbBagli) : undefined,
     },
@@ -663,11 +686,12 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
       <div>
         {([
           ['kanal-fiyat-cek', 'Güncel fiyatları oku', tyApi === 'canli' || hbApi === 'canli'],
+          ['buybox-yenile', 'Buybox durumunu oku', tyApi === 'canli' || hbApi === 'canli'],
           ['ty-komisyon-yenile', 'Trendyol komisyonları', ['canli', 'test'].includes(tyApi)],
           ['hb-komisyon-yenile', 'Hepsiburada komisyonları', hbApi === 'canli'],
         ] as const).map(([eylem, ad, acik]) => <form method="post"><input type="hidden" name="gorunum" value={gorunum} />
           <button type="submit" name="eylem" value={eylem} class="btn btn--cizgi btn--kucuk" disabled={!acik} title={acik ? undefined : 'Canlı API bağlantısı olan sunucuda çalışır'}>{ad}</button></form>)}
-        <small class="muted">Fiyatlar 5 dakikada bir, komisyonlar günde bir kendiliğinden okunur.</small>
+        <small class="muted">Fiyatlar 5 dakikada bir, komisyonlar ve buybox günde bir kendiliğinden okunur.</small>
       </div>
     </details>
   </div>
@@ -925,6 +949,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                               </>
                             ) : ty.bagli ? <span class="muted">Komisyon/fiyat bekleniyor</span> : <span class="muted">İlan açılınca kullanılır</span>}
                           </div>
+                          {ty.bagli && <BuyboxSatiri oneri={ty.buybox} goruntu={ty.buyboxGoruntu} kanal="ty" bizimTL={ty.kanalFiyat && ty.kanalFiyat > 0 ? ty.kanalFiyat : ty.fiyatTL} />}
                           {ty.hesap && <details class="y-aciklama"><summary>Ayrıntı</summary><dl class="fkm-ayrinti">
                             {ty.komisyonTutar !== undefined && <div><dt>Komisyon</dt><dd>{para(ty.komisyonTutar)}</dd></div>}
                             {ty.komDegisti && ty.eskiKar !== undefined && ty.karKaybi !== undefined && (
@@ -1037,6 +1062,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                               </>
                             ) : <span class="muted">Fiyat girince hesaplanır</span>}
                           </div>
+                          {hb.bagli && <BuyboxSatiri oneri={hb.buybox} goruntu={hb.buyboxGoruntu} kanal="hb" bizimTL={hb.kanalFiyat && hb.kanalFiyat > 0 ? hb.kanalFiyat : hb.fiyatTL} />}
                           {hb.hesap && <details class="y-aciklama"><summary>Ayrıntı</summary><dl class="fkm-ayrinti">
                             <div><dt>Komisyon</dt><dd>{para(hb.hesap.kalemler[0]!.net + hb.hesap.kalemler[0]!.kdv)}</dd></div>
                             {hb.komDegisti && hb.eskiKar !== undefined && hb.karKaybi !== undefined && (
@@ -1232,6 +1258,17 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   };
   document.querySelector('[data-fkm-form]')?.addEventListener('input', degisenleriSay);
   document.querySelector('[data-fkm-form]')?.addEventListener('change', degisenleriSay);
+
+  /* Buybox önerisi (STAB-01 §6): yalnız fiyat kutusunu doldurur; canlı kâr yeniden hesaplanır, kayıt ve gönderim kullanıcıda */
+  document.addEventListener('click', (e) => {
+    const d = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-fkm-oneri-yaz]');
+    if (!d) return;
+    const kutu = d.closest('tr')?.querySelector<HTMLInputElement>(d.dataset.fkmOneriYaz === 'hb' ? '[data-fkm-hb]' : '[data-fkm-ty]');
+    if (!kutu || !d.dataset.deger) return;
+    kutu.value = d.dataset.deger;
+    kutu.dispatchEvent(new Event('input', { bubbles: true }));
+    kutu.focus();
+  });
 
   /* Karar desteğinden gelen öneri (OPT-04): ?doldur=kanal:urun:fiyat yalnız ilgili kutuyu doldurur; kaydetmez, kanala göndermez */
   const adres = new URL(location.href);

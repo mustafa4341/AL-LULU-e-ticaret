@@ -1,0 +1,42 @@
+---
+/**
+ * Fiyatlandırma hücresinde buybox özeti (STAB-01 §6). Yalnız gösterir: "Fiyat kutusuna yaz" önerilen fiyatı kutuya koyar,
+ * kayıt ve kanala gönderim yine kullanıcıdadır (mevcut zarar kilidiyle). Hesap: lib/buybox.ts → buyboxOnerisi.
+ */
+import { finansPara } from '../../lib/finans';
+import type { BuyboxGoruntusu, BuyboxOnerisi } from '../../lib/buybox';
+
+interface Props { oneri?: BuyboxOnerisi; goruntu?: BuyboxGoruntusu; kanal: 'ty' | 'hb'; bizimTL?: number }
+const { oneri, goruntu, kanal, bizimTL } = Astro.props;
+const tl = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
+const para = (k?: number) => k === undefined ? '—' : finansPara(k);
+const renk = !oneri || oneri.durum === 'veri-yok' ? 'gri'
+  : oneri.durum === 'bizde' || oneri.durum === 'bizde-artir' || oneri.durum === 'tek-satici' ? 'yesil'
+  : oneri.durum === 'zarar-siniri' ? 'kirmizi' : 'turuncu';
+const sira = goruntu?.sira;
+const etiket = !goruntu ? 'Buybox okunmadı'
+  : oneri?.durum === 'tek-satici' ? 'Tek satıcı'
+  : sira === undefined ? 'Buybox: sıra bilinmiyor'
+  : sira === 1 ? 'Buybox sizde' : `Buybox ${sira}. sıra${goruntu.saticiSayisi ? ` / ${goruntu.saticiSayisi}` : ''}`;
+const okuma = goruntu ? new Date(goruntu.tarih).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+const deger = oneri?.oneriTL !== undefined ? String(oneri.oneriTL).replace('.', ',') : '';
+---
+{goruntu && <div class="fkm-buybox">
+  <span class:list={['y-chip', 'y-chip--' + renk]} title={oneri?.not}>{etiket}</span>
+  {oneri?.oneriTL !== undefined && <small class="fkm-buybox-oneri">Öneri <strong>{tl(oneri.oneriTL)}</strong> · kâr <span class:list={{ 'y-yazi-turuncu': oneri.hedefAlti, 'y-yazi-kirmizi': (oneri.oneriKar ?? 0) < 0 }}>{para(oneri.oneriKar)}</span></small>}
+  <details class="y-aciklama"><summary>Buybox</summary>
+    <dl class="fkm-ayrinti">
+      {goruntu.fiyatlar.map((f, i) => <div><dt>{i + 1}. satıcı fiyatı</dt><dd>{tl(f)}</dd></div>)}
+      <div><dt>Bizim satış fiyatımız</dt><dd>{tl(bizimTL ?? goruntu.bizimFiyat)}</dd></div>
+      {oneri?.oneriTL !== undefined && <div><dt>Önerilen fiyat</dt><dd>{tl(oneri.oneriTL)}{oneri.oneriMarj !== undefined ? ` · %${Math.round(oneri.oneriMarj * 1000) / 10}` : ''}{oneri.hedefAlti ? ' · hedef altı' : ''}</dd></div>}
+      <div><dt>Son okuma</dt><dd>{okuma}</dd></div>
+    </dl>
+    {oneri && <p class="y-help">{oneri.not} Fiyat kendiliğinden değişmez.</p>}
+    {deger && <button type="button" class="btn btn--cizgi btn--kucuk" data-fkm-oneri-yaz={kanal} data-deger={deger}>Öneriyi fiyat kutusuna yaz</button>}
+  </details>
+</div>}
+<style>
+  .fkm-buybox { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
+  .fkm-buybox-oneri { font-size: .8rem; }
+  .fkm-buybox .y-aciklama { flex-basis: 100%; }
+</style>

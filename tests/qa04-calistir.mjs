@@ -63,6 +63,7 @@ const PAKETLER = [
   { ad: 'qa04-uc-kanal-son-urun', dosya: 'tests/qa04/uc-kanal-son-urun.mjs', gruplar: ['integration', 'stock', 'marketplace'], vt: true, qa: 'QA-04 Senaryo F' },
   { ad: 'stab01-webhook-409', dosya: 'tests/opt/webhook-409-eszamanlilik.mjs', gruplar: ['integration', 'stock', 'marketplace'], vt: true, qa: 'STAB-01 Paket 3' },
   { ad: 'stab01-stok-tavani', dosya: 'tests/opt/stok-tavani.mjs', gruplar: ['integration', 'stock', 'marketplace'], vt: true, qa: 'STAB-01 Paket 5' },
+  { ad: 'stab01-buybox', dosya: 'tests/opt/buybox.mjs', gruplar: ['unit', 'marketplace', 'finance'], qa: 'STAB-01 Paket 6' },
 ];
 const GRUPLAR = new Set(['unit', 'finance', 'invoice', 'marketplace', 'stock', 'security', 'integration', 'regression', 'qa04']);
 for (const g of gruplarIstenen) if (!GRUPLAR.has(g)) { console.error(`Bilinmeyen grup: ${g}. Gruplar: ${[...GRUPLAR].join(', ')}`); process.exit(2); }

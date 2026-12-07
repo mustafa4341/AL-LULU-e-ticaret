@@ -27,6 +27,7 @@ import { trendyolKargoFaturalariniCek } from './tyKargoFatura';
 import { hbKomisyonlariniGuncelle } from './hepsiburadaKomisyon';
 import { hbIlanDurumlariniYenile } from './hepsiburadaKatalog';
 import { HB_TALEP_ADLARI, hbBuybox, hbSoruSayisi, hbTalepleriTakipEt, hepsiburadaKatalogu } from './hepsiburadaIlanIslem';
+import { buyboxGoruntuleriniYaz, hbGoruntusu, tyGoruntusu } from './buybox';
 import { tyKomisyonlariniGuncelle, yeniTrendyolIlanlariniTaslakYap } from './trendyolIceAktar';
 
 const SITE = 'https://alluluhome.com';
@@ -297,9 +298,14 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
           if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
         }
         if (kaldi() > 10_000) {
-          const bb = await hbBuybox(satirlar.filter((x) => x.satista && x.durum === 'bagli').map((x) => x.hbSku));
+          const bagliHb = satirlar.filter((x) => x.satista && x.durum === 'bagli');
+          const bb = await hbBuybox(bagliHb.map((x) => x.hbSku));
+          // Okunan durum Fiyatlandırma ekranı için ürün bazında saklanır (STAB-01 §6; ek API çağrısı yok)
+          const skuUrun = new Map(bagliHb.filter((x) => x.urunId).map((x) => [x.hbSku, x.urunId!]));
+          const zaman = new Date().toISOString();
+          await buyboxGoruntuleriniYaz('hepsiburada', new Map([...bb].flatMap(([sku, b]) => skuUrun.has(sku) ? [[skuUrun.get(sku)!, hbGoruntusu(b, zaman)] as const] : []))).catch(() => undefined);
           const kayip = [...bb.values()].filter((b) => b.sira !== undefined && b.sira > 1);
-          if (kayip.length) ozet.push(`Hepsiburada buybox: ${kayip.length} üründe başka mağaza önde (${kayip.slice(0, 3).map((b) => `${b.hbSku} ${b.sira}. sıra${b.enIyiFiyat ? `, en iyi ${b.enIyiFiyat.toLocaleString('tr-TR')} TL` : ''}`).join('; ')}). Satış kanalları › Hepsiburada ilanları › Buybox`);
+          if (kayip.length) ozet.push(`Hepsiburada buybox: ${kayip.length} üründe başka mağaza önde (${kayip.slice(0, 3).map((b) => `${b.hbSku} ${b.sira}. sıra${b.enIyiFiyat ? `, en iyi ${b.enIyiFiyat.toLocaleString('tr-TR')} TL` : ''}`).join('; ')}). Ürünler › Fiyatlandırma (öneri ve kâr)`);
         }
       } catch (e) { ozet.push(`Hepsiburada ilan kontrolü: ${mesaj(e)}`); }
     }
@@ -375,10 +381,13 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
         const bagli = Object.entries(ayar.kanallar.trendyol.urunler).filter(([, e]) => e.kod && e.satista !== false);
         if (bagli.length) {
           const bb = await tyBuybox(bagli.map(([, e]) => e.kod!));
+          const barkodUrun = new Map(bagli.map(([id, e]) => [e.kod!, id]));
+          const zaman = new Date().toISOString();
+          await buyboxGoruntuleriniYaz('trendyol', new Map([...bb].flatMap(([kod, b]) => barkodUrun.has(kod) ? [[barkodUrun.get(kod)!, tyGoruntusu(b, zaman)] as const] : []))).catch(() => undefined);
           const kayip = [...bb.values()].filter((b) => b.cokSatici && b.sira !== undefined && b.sira > 1);
           if (kayip.length) {
             const para = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
-            ozet.push(`Trendyol buybox: ${kayip.length} üründe başka mağaza önde (${kayip.slice(0, 3).map((b) => `${b.barkod} ${b.sira}. sıra, en iyi ${para(b.fiyat)}`).join('; ')}). Satış kanalları › Trendyol ilanları › “Buybox durumunu getir”`);
+            ozet.push(`Trendyol buybox: ${kayip.length} üründe başka mağaza önde (${kayip.slice(0, 3).map((b) => `${b.barkod} ${b.sira}. sıra, en iyi ${para(b.fiyat)}`).join('; ')}). Ürünler › Fiyatlandırma (öneri ve kâr)`);
           }
         }
       } catch (e) { ozet.push(`Buybox kontrolü: ${mesaj(e)}`); }

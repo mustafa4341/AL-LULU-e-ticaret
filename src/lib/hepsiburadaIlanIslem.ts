@@ -2,7 +2,7 @@
  * Hepsiburada ilan ve talep (iade) işlemleri (01.12.2026) — Trendyol'daki karşılıklarıyla aynı işler:
  *  • İlan listesi + sitedeki karşılığı + çift ilan tespiti (aynı site ürününe düşen birden çok HB ilanı)
  *  • Buybox sırası: GET listing /buybox-orders/merchantid/{id}?skuList=… (belge: "Stok & Fiyat & Buybox Yönetimi";
- *    SIT'te 200 { variants: [] } döndü — alan adları belgede yok, savunmacı okunur)
+ *    SIT'te 200 { variants: [] } döndü; canlı biçim 07.12.2026'da görüldü → hbBuyboxAyristir)
  *  • İade/iptal talepleri: GET oms /claims/merchantId/{id}/status/{status} (belge: "Talep Listeleme & Aksiyonları";
  *    statüler NewRequest, AwaitingAction, AwaitingPreApproval, InDispute, Accepted, Rejected, Refunded, Cancelled; SIT'te [] döndü).
  *    Talep onayı/reddi ve müşteri sorusu cevabı: hepsiburadaTalep.ts + Hepsiburada iade ve sorular ekranı.
@@ -65,31 +65,61 @@ export async function hepsiburadaKatalogu(): Promise<HbIlanSatiri[]> {
 
 /* ---------------- Buybox ---------------- */
 
-export type HbBuybox = { hbSku: string; sira?: number; enIyiFiyat?: number; saticiSayisi?: number };
+export type HbBuybox = {
+  hbSku: string; sira?: number; enIyiFiyat?: number; saticiSayisi?: number;
+  /** İlk üç satıcının satış fiyatı (TL, 1. sıra önce). Liste fiyatı (originalPrice) DEĞİL: buybox satış fiyatıyla yarışır. */
+  fiyatlar: number[];
+  /** Listede bizim satırımızın fiyatı (mağaza adıyla bulunursa) */
+  bizimFiyat?: number;
+};
 
-/** Satıcının ilanlarının buybox sırası (1 = sepete ekle sizde). En fazla 200 SKU, 10'arlı sorgu. */
-export async function hbBuybox(hbSkular: string[]): Promise<Map<string, HbBuybox>> {
+/** Mağaza adı karşılaştırması: büyük/küçük harf, boşluk ve noktalama farkı yok sayılır (HB "AL LULU HOME" yazar) */
+const magazaAnahtari = (s: string) => s.toLocaleUpperCase('tr').replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Buybox yanıtını okur (saf). Canlı yanıt (07.12.2026 salt-okunur sorguyla görüldü):
+ *   { variants: [{ sku, buyboxOrders: [{ rank, merchantName, price, originalPrice, dispatchTime, merchantRating }] }] }
+ * Bizim sıramız listede mağaza adımızın geçtiği satırın `rank`'idir; ad bulunamazsa sıra BİLİNMİYOR kalır (tahmin edilmez).
+ * Eski/savunmacı biçimler (düz sıra alanı, merchants/offers listesi) de okunur.
+ */
+export function hbBuyboxAyristir(govde: unknown, magazaAdi?: string): HbBuybox[] {
+  const g = nesne(govde);
+  const kayitlar = Array.isArray(govde) ? dizi(govde) : dizi(ilk(g, 'variants', 'items', 'data'));
+  const bizim = magazaAdi ? magazaAnahtari(magazaAdi) : '';
+  const sonuc: HbBuybox[] = [];
+  for (const x of kayitlar) {
+    const hbSku = yazi(ilk(x, 'hepsiburadaSku', 'hbSku', 'sku'));
+    if (!hbSku) continue;
+    const teklifler = dizi(ilk(x, 'buyboxOrders', 'merchants', 'listings', 'offers'))
+      .map((t, i) => ({ sira: sayi(ilk(t, 'rank', 'buyboxOrder', 'order')) ?? i + 1, fiyat: sayi(ilk(t, 'price', 'salePrice')), ad: yazi(ilk(t, 'merchantName', 'name')) }))
+      .sort((a, b) => a.sira - b.sira);
+    const benim = bizim ? teklifler.find((t) => t.ad && magazaAnahtari(t.ad) === bizim) : undefined;
+    const fiyatlar = teklifler.map((t) => t.fiyat).filter((f): f is number => f !== undefined && f > 0).slice(0, 3).map((f) => Math.round(f * 100) / 100);
+    sonuc.push({
+      hbSku,
+      sira: benim?.sira ?? sayi(ilk(x, 'buyboxOrder', 'merchantBuyboxOrder')),
+      enIyiFiyat: fiyatlar[0] ?? sayi(ilk(x, 'buyboxPrice', 'winnerPrice', 'lowestPrice')),
+      saticiSayisi: sayi(ilk(x, 'merchantCount', 'sellerCount')) ?? (teklifler.length || undefined),
+      fiyatlar,
+      ...(benim?.fiyat !== undefined ? { bizimFiyat: Math.round(benim.fiyat * 100) / 100 } : {}),
+    });
+  }
+  return sonuc;
+}
+
+/** Satıcının ilanlarının buybox sırası (1 = sepete ekle sizde). En fazla 200 SKU, 10'arlı sorgu. Yalnız okuma. */
+export async function hbBuybox(hbSkular: string[], magazaAdi?: string): Promise<Map<string, HbBuybox>> {
   const sonuc = new Map<string, HbBuybox>();
   const liste = [...new Set(hbSkular.filter((s) => /^[A-Za-z0-9-]{3,40}$/.test(s)))].slice(0, 200);
+  if (!liste.length) return sonuc;
+  const ad = magazaAdi ?? (await magazaOku()).site.ad;
   const sinyal = AbortSignal.timeout(40_000);
   // SIT'te doğrulandı (01.12.2026): "maximum length of skuList is 10"
   for (let i = 0; i < liste.length; i += 10) {
     // 404 = bu SKU'lar için buybox kaydı yok (SIT'te tek satıcılı ilanlarda görüldü) → boş sayılır
     const { govde } = await hepsiburadaCagir('listing', `/buybox-orders/merchantid/{M}?skuList=${encodeURIComponent(liste.slice(i, i + 10).join(','))}`, 'Hepsiburada buybox', sinyal)
       .catch((e) => { if (e instanceof PazaryeriApiHatasi && e.status === 404) return { govde: {} }; throw e; });
-    const g = nesne(govde);
-    const kayitlar = Array.isArray(govde) ? dizi(govde) : dizi(ilk(g, 'variants', 'items', 'data', 'buyboxOrders'));
-    for (const x of kayitlar) {
-      const hbSku = yazi(ilk(x, 'hepsiburadaSku', 'hbSku', 'sku'));
-      if (!hbSku) continue;
-      const teklifler = dizi(ilk(x, 'merchants', 'listings', 'offers'));
-      sonuc.set(hbSku, {
-        hbSku,
-        sira: sayi(ilk(x, 'buyboxOrder', 'order', 'rank', 'merchantBuyboxOrder')),
-        enIyiFiyat: sayi(ilk(x, 'buyboxPrice', 'winnerPrice', 'lowestPrice')) ?? sayi(ilk(teklifler[0] ?? {}, 'price')),
-        saticiSayisi: sayi(ilk(x, 'merchantCount', 'sellerCount')) ?? (teklifler.length || undefined),
-      });
-    }
+    for (const b of hbBuyboxAyristir(govde, ad)) sonuc.set(b.hbSku, b);
   }
   return sonuc;
 }
