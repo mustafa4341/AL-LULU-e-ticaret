@@ -56,6 +56,11 @@ fs.writeFileSync(path.join(VERI, 'siparisler.json'), JSON.stringify([
     { fatura: { tip: 'kurumsal', firma: 'Örnek Ticaret Ltd. Şti.', vd: 'İzmit', vno: '1234567890' } }),
   web('AL-QA05-F', bugun, [{ id: 'fissler-buhar-aparati-22', ad: 'Fissler Buhar Aparatı 22 cm', adet: 1, birimFiyat: 1049, toplam: 1049 }],
     { fatura: { tip: 'bireysel', ad: 'Deneme Faturalı', adres: 'Fatura Mah. Örnek Sk. No:4 İzmit Kocaeli', il: 'Kocaeli', ilce: 'İzmit' } }),
+  // Kargo etiketi (07.12.2026): hazırlanan, sentetik takip numaralı ve takip numarasız iki sipariş
+  web('AL-QA-ETK1', bugun, [{ id: 'fissler-buhar-aparati-22', ad: 'Fissler Buhar Aparatı 22 cm', adet: 1, birimFiyat: 1049, toplam: 1049 }],
+    { durum: 'hazirlaniyor', kargoFirma: 'Yurtiçi Kargo', kargoTakip: '1234567890123', gecmis: [{ tarih: `${bugun}T09:05:00.000Z`, durum: 'odendi' }, { tarih: `${bugun}T10:00:00.000Z`, durum: 'hazirlaniyor' }] }),
+  web('AL-QA-ETK2', bugun, [{ id: 'fissler-buhar-aparati-22', ad: 'Fissler Buhar Aparatı 22 cm', adet: 1, birimFiyat: 1049, toplam: 1049 }],
+    { durum: 'odendi', kargoFirma: undefined, gecmis: [{ tarih: `${bugun}T09:05:00.000Z`, durum: 'odendi' }] }),
 ], null, 2));
 
 // Fatura durumu: uygulamanın kendi işlevleriyle (gerçek akış) hazırlanır

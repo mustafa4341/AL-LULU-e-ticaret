@@ -1,81 +1,48 @@
 ---
 /**
- * Toplu etiket: seçilen siparişlerin etiketleri tek sayfada, her biri ayrı kâğıt/etiket.
- *  • Trendyol (DHL eCommerce, Yurtiçi, Sürat, PTT…): kargo takip numarası barkodlu taşıma etiketi; alıcı adresi o an Trendyol'dan okunur.
- *  • Trendyol Express / Aras da aynı kargo takip barkoduyla basılır (sipariş sayfasındaki tekli etiketle aynı); ZPL isteyen sipariş sayfasından alır.
- *  • Web: sipariş numarası barkodlu, adresli hazırlık etiketi (kargo şubesi kendi fişini keser).
- *  • Hepsiburada: HB'nin o pakete verdiği kargo barkodu ve alıcı adresi o an Hepsiburada'dan okunur (tekli etiketle aynı).
- * ?id=…&id=… · ?kagit=etiket → 10×10 cm etiket yazıcısı, varsayılan A4.
+ * Toplu / tekil kargo etiketi (Faturalar, Hazırlık ve sipariş satırlarının ortak sayfası).
+ * Veri ve kurallar lib/kargoEtiket.ts'den (tek etiket sistemi); önizleme PDF'le aynı çizimdir (lib/etiketPdf.ts).
+ *  • 10×10 / 10×15 PDF: gerçek ölçülü vektörel PDF (/yonetim/siparisler/kargo-etiketi), basım kaydı orada tutulur.
+ *  • Orijinal etiket: Trendyol TEX/Aras ortak etiketi (ZPL) ve Hepsiburada Aras/hepsiJET PDF'i, yalnız destekleyen paketlerde.
+ *  • A4: aynı etiketler normal yazıcıda, kesip koli cebine koymak için.
+ * ?id=…&id=… (web:AL…, trendyol-…, hepsiburada-…, trendyol:trendyol-…) · ?kagit=a4 → A4 yazdırma görünümü
  */
-import { code128Svg } from '../../../../lib/barkod';
 import { magazaOku, siparisleriOku } from '../../../../lib/depo';
-import { hazirlikListesi } from '../../../../lib/hazirlik';
-import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../../lib/pazaryeriApi';
+import { etiketCiz, etiketSvg, gondericiBilgisi } from '../../../../lib/etiketPdf';
+import { ETIKET_KANAL_ADLARI, ETIKET_SINIRI, canliEtiketKaynaklari, etiketAnahtari, etiketBasimNotu, kargoEtiketleriHazirla } from '../../../../lib/kargoEtiket';
+import { finansOku, kargoEtiketiBasildi } from '../../../../lib/finansDepo';
 import { pazaryeriSiparisleriOku } from '../../../../lib/pazaryeriDepo';
-import { hbEtiketBilgisi } from '../../../../lib/hepsiburadaApi';
-import { tyEtiketBilgisi } from '../../../../lib/trendyolApi';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow');
 Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 const q = Astro.url.searchParams;
-const idler = [...new Set(q.getAll('id'))].slice(0, 25);
-const etiketKagidi = q.get('kagit') === 'etiket';
+const idler = [...new Set(q.getAll('id').map(etiketAnahtari).filter((x): x is string => !!x))];
+const fazla = idler.length > ETIKET_SINIRI;
+const a4 = q.get('kagit') === 'a4';
+const geri = q.get('geri')?.startsWith('/yonetim/') ? q.get('geri')! : '/yonetim/siparisler/hazirlik';
 /* Sipariş listesi okunamazsa boş liste basılmaz: depo "sipariş yok" sanmasın (QA02-003) */
 let okuma: Awaited<ReturnType<typeof oku>>;
-async function oku() { return Promise.all([magazaOku(), siparisleriOku(true), pazaryeriSiparisleriOku()]); }
+async function oku() { return Promise.all([magazaOku(), siparisleriOku(true), pazaryeriSiparisleriOku(), finansOku().catch(() => undefined)]); }
 try { okuma = await oku(); } catch {
   return new Response('Siparişler okunamadı (veritabanı bağlantısı). Bu sayfa “sipariş yok” anlamına gelmez; birkaç dakika sonra yeniden deneyin.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
 }
-const [magaza, web, py] = okuma;
-const secili = hazirlikListesi(web, py, magaza).filter((x) => idler.includes(x.anahtar));
-const webMap = new Map(web.map((s) => [s.no, s]));
-const pyMap = new Map(py.map((s) => [s.id, s]));
-const tyHazir = ['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'));
-const hbHazir = ['canli', 'test'].includes(pazaryeriApiDurumu('hepsiburada'));
-const satici = magaza.site.satici;
-const gonderen = [satici.unvan || magaza.site.ad, satici.adres, magaza.site.telefonGorunen].filter(Boolean).join(' · ');
-const buyuk = (s?: string) => s?.toLocaleUpperCase('tr');
-const tarih = new Date().toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul' });
-
-type Etiket = { tur: 'ty' | 'hb' | 'web'; no: string; barkod: string; ustSag: string; takip: string; alici: { ad?: string; adres?: string; il?: string; tel?: string }; alt: string[]; urunler: string[] };
-const etiketler: Etiket[] = [];
-const notlar: { no: string; metin: string }[] = [];
-for (const s of secili) {
-  if (s.kanal === 'web') {
-    const w = webMap.get(s.no);
-    if (!w) continue;
-    etiketler.push({
-      tur: 'web', no: w.no, barkod: code128Svg(w.no, 26), ustSag: 'Hazırlık etiketi', takip: w.no,
-      alici: { ad: `${w.musteri.ad} ${w.musteri.soyad}`, adres: w.teslimat.adres, il: [buyuk(w.teslimat.ilce), buyuk(w.teslimat.il)].filter(Boolean).join(' / '), tel: w.musteri.tel },
-      alt: [`Web siparişi ${w.no} · ${tarih}`, 'Kargo şubesi kendi gönderi fişini keser; bu etiket hazırlık içindir.'],
-      urunler: s.kalemler.map((k) => `${k.adet} × ${k.ad}`),
-    });
-    continue;
-  }
-  const hb = s.kanal === 'hepsiburada';
-  const kanalAd = hb ? 'Hepsiburada' : 'Trendyol';
-  const p = pyMap.get(s.anahtar);
-  if (!p || (!hb && !p.paketNo)) { notlar.push({ no: s.no, metin: kanalAd + ' paket numarası yok; siparişi yeniden eşitleyin.' }); continue; }
-  if (hb ? !hbHazir : !tyHazir) { notlar.push({ no: s.no, metin: `${kanalAd} etiketleri canlı sitede basılır (bu sunucuda ${kanalAd} bağlantısı yok).` }); continue; }
-  try {
-    const b = hb ? await hbEtiketBilgisi(p.siparisNo, p.paketNo, p.kargoTakip) : await tyEtiketBilgisi(p.siparisNo, p.paketNo!);
-    if (!b.kargoTakip) { notlar.push({ no: s.no, metin: 'Kargo barkodu henüz yok: önce “Hazırlamaya başla”ya basın, birkaç dakika içinde oluşur.' }); continue; }
-    if (['UnSupplied', 'UnPacked', 'Unpacked'].includes(b.durum ?? '') || /^Cancel/i.test(b.durum ?? '')) { notlar.push({ no: s.no, metin: 'Paket iptal edilmiş ya da bölünmüş; etiket basmayın.' }); continue; }
-    etiketler.push({
-      tur: hb ? 'hb' : 'ty', no: b.siparisNo, barkod: code128Svg(b.kargoTakip, 30), ustSag: (b.kargoFirma ?? p.kargoFirma ?? 'Kargo').replace(/\s*Marketplace\s*/i, ''), takip: b.kargoTakip.replace(/(\d{4})(?=\d)/g, '$1 '),
-      alici: {
-        ad: b.alici.ad ?? p.musteri, adres: [b.alici.adres, b.alici.mahalle && !b.alici.adres?.includes(b.alici.mahalle) ? b.alici.mahalle : undefined].filter(Boolean).join(' '),
-        il: [buyuk(b.alici.ilce), buyuk(b.alici.il)].filter(Boolean).join(' / ') + (b.alici.postaKodu ? ` · ${b.alici.postaKodu}` : ''),
-      },
-      alt: [`Sipariş ${b.siparisNo} · Paket ${b.paketNo} · ${tarih}`],
-      urunler: b.kalemler.map((k) => `${k.adet} × ${k.ad}`),
-    });
-  } catch (e) {
-    notlar.push({ no: s.no, metin: e instanceof PazaryeriApiHatasi ? e.message : kanalAd + ' paket bilgisi okunamadı.' });
-  }
-}
-const kagitSorgu = (k: string) => '?' + new URLSearchParams([...idler.map((id) => ['id', id] as [string, string]), ['kagit', k]]);
+const [magaza, web, py, finans] = okuma;
+const { etiketler, engeller } = await kargoEtiketleriHazirla(idler, canliEtiketKaynaklari(web, py));
+const basimlar = finans?.kargoEtiketleri ?? {};
+const gonderici = gondericiBilgisi(magaza);
+const cizimler = etiketler.map((e) => {
+  try { return { e, svg: etiketSvg(etiketCiz(e, gonderici, { basimNo: (basimlar[e.anahtar]?.sayi ?? 0) + 1 }), { genislik: '100mm' }) }; }
+  catch (x) { engeller.push({ anahtar: e.anahtar, kanal: e.kanal, siparisNo: e.siparisNo, neden: x instanceof Error ? x.message : 'Etiket çizilemedi.' }); return undefined; }
+}).filter((x): x is NonNullable<typeof x> => !!x);
+const basilabilir = [...new Set(cizimler.map((c) => c.e.anahtar))];
+const sorgu = (ek: Record<string, string>) => '?' + new URLSearchParams([...basilabilir.map((id) => ['id', id] as [string, string]), ...Object.entries(ek)]);
+const pdf = (boy: string) => '/yonetim/siparisler/kargo-etiketi' + sorgu({ boy });
+const zplVar = cizimler.filter((c) => c.e.orijinal === 'ty-zpl').length;
+const hbVar = cizimler.filter((c) => c.e.orijinal === 'hb-pdf').length;
+const tekrar = cizimler.filter((c) => basimlar[c.e.anahtar]).length;
+// A4 görünümü açılınca yazdırma penceresi kendiliğinden açılır: bu da bir basımdır (PDF'teki gibi kaydedilir)
+if (a4 && cizimler.length) await kargoEtiketiBasildi(cizimler.map((c) => ({ anahtar: c.e.anahtar, barkod: c.e.barkod })), Astro.locals.rol).catch(() => undefined);
 ---
 <!doctype html>
 <html lang="tr">
@@ -83,73 +50,65 @@ const kagitSorgu = (k: string) => '?' + new URLSearchParams([...idler.map((id) =
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
-  <title>Etiketler · {etiketler.length}</title>
+  <title>Kargo etiketleri · {cizimler.length}</title>
   <style is:inline set:html={`
-    @page { size: ${etiketKagidi ? '100mm 100mm' : 'A4'}; margin: ${etiketKagidi ? '0' : '10mm'}; }
+    @page { size: ${a4 ? 'A4' : '100mm 100mm'}; margin: ${a4 ? '8mm' : '0'}; }
     :root { color-scheme: light; }
     * { box-sizing: border-box; }
-    body { margin: 0; background: #f3efe6; color: #000; font: 14px/1.3 Arial, Helvetica, sans-serif; }
-    .arac { max-width: 760px; margin: 0 auto; padding: 16px; display: grid; gap: 10px; }
-    .arac h1 { font-size: 20px; margin: 0; }
+    body { margin: 0; background: #f3efe6; color: #1d160f; font: 15px/1.4 Arial, Helvetica, sans-serif; }
+    .arac { max-width: 820px; margin: 0 auto; padding: 16px; display: grid; gap: 10px; }
+    .arac h1 { font-size: 21px; margin: 0; }
     .dugmeler { display: flex; flex-wrap: wrap; gap: 8px; }
-    .dugme { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #30291f; background: #fff; color: #30291f; font: 600 15px Arial, sans-serif; text-decoration: none; cursor: pointer; }
+    .dugme { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 0 16px; border-radius: 10px; border: 1px solid #30291f; background: #fff; color: #30291f; font: 700 15px Arial, sans-serif; text-decoration: none; cursor: pointer; }
     .dugme--ana { background: #30291f; color: #fff; }
-    .dugme[aria-current="page"] { outline: 3px solid #aa812e; }
-    .not { background: #fff7e6; border: 1px solid #e9d5a4; border-radius: 10px; padding: 8px 12px; font-size: 14px; margin: 0; }
+    .dugme small { font-weight: 400; margin-left: 6px; opacity: .8; }
+    .not { background: #fff7e6; border: 1px solid #e9d5a4; border-radius: 10px; padding: 9px 12px; margin: 0; font-size: 14px; }
+    .not--hata { background: #fdf0ee; border-color: #efc2ba; }
+    .not--bilgi { background: #eef5ee; border-color: #bcd8bc; }
+    .not ul { margin: 4px 0 0; padding-left: 18px; }
     .sayfalar { display: grid; justify-items: center; gap: 16px; padding: 0 16px 24px; }
-    .etiket { width: 100mm; height: 100mm; background: #fff; border: 1px dashed #777; padding: 3.5mm; display: grid; grid-template-rows: auto auto auto 1fr auto; gap: 1.6mm; overflow: hidden; break-after: page; }
-    .ust { display: flex; justify-content: space-between; align-items: baseline; border-bottom: .5mm solid #000; padding-bottom: 1.2mm; }
-    .ust strong { font-size: 14pt; letter-spacing: .5pt; }
-    .ust span { font-size: 9.5pt; font-weight: 700; text-align: right; }
-    .barkod svg { display: block; width: 93mm; height: 19mm; }
-    .takip { text-align: center; font: 700 12.5pt/1 "Courier New", monospace; letter-spacing: 1pt; margin-top: .8mm; }
-    .kutu { border: .3mm solid #000; padding: 1.4mm 2mm; }
-    .kutu b { display: block; font-size: 7pt; letter-spacing: .6pt; }
-    .ad { font-size: 12pt; font-weight: 700; }
-    .adres { font-size: 9pt; }
-    .il { font-size: 11pt; font-weight: 700; }
-    .gonderici { font-size: 7.5pt; }
-    .alt { font-size: 7.3pt; border-top: .3mm solid #000; padding-top: 1mm; display: grid; gap: .4mm; }
-    .alt .urun { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .etiket { position: relative; width: 100mm; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.15); break-after: page; }
+    .etiket svg { display: block; width: 100mm; height: 100mm; }
+    .etiket figcaption { position: absolute; top: 4px; right: -8px; transform: translateX(100%); font-size: 12.5px; color: #5d5040; max-width: 180px; }
+    @media (max-width: 720px) { .etiket figcaption { position: static; transform: none; padding: 6px 8px; max-width: none; } }
     @media print {
       body { background: #fff; }
       .arac { display: none; }
-      .sayfalar { display: block; padding: 0; }
-      .etiket { border: ${etiketKagidi ? '0' : '.2mm dashed #999'}; margin: 0 0 ${etiketKagidi ? '0' : '6mm'}; }
+      .sayfalar { display: ${a4 ? 'grid' : 'block'}; grid-template-columns: repeat(2, 100mm); gap: ${a4 ? '6mm' : '0'}; padding: 0; justify-content: center; }
+      .etiket { box-shadow: none; outline: ${a4 ? '.2mm dashed #999' : '0'}; break-after: ${a4 ? 'auto' : 'page'}; break-inside: avoid; }
+      .etiket figcaption { display: none; }
     }
   `} />
 </head>
 <body>
   <div class="arac">
-    <h1>Etiketler ({etiketler.length})</h1>
-    {!secili.length && <p class="not">Seçilen siparişler artık hazırlanacaklar arasında değil. Listeyi yenileyip yeniden seçin.</p>}
-    {notlar.map((n) => <p class="not"><strong>{n.no}:</strong> {n.metin}</p>)}
-    {etiketler.length > 0 && <div class="dugmeler">
-      <button class="dugme dugme--ana" type="button" data-yazdir>Yazdır</button>
-      <a class="dugme" href={kagitSorgu('a4')} aria-current={etiketKagidi ? undefined : 'page'}>Normal yazıcı (A4)</a>
-      <a class="dugme" href={kagitSorgu('etiket')} aria-current={etiketKagidi ? 'page' : undefined}>Etiket yazıcısı (10×10 cm)</a>
-    </div>}
-    <p><a class="dugme" href="/yonetim/siparisler/hazirlik">← Hazırlık listesine dön</a></p>
+    <h1>Kargo etiketleri ({cizimler.length})</h1>
+    {fazla && <p class="not">Tek seferde en fazla {ETIKET_SINIRI} sipariş basılır; ilk {ETIKET_SINIRI} sipariş alındı.</p>}
+    {!idler.length && <p class="not not--hata">Sipariş seçilmedi. Listeden sipariş işaretleyip yeniden deneyin.</p>}
+    {engeller.length > 0 && <div class="not not--hata"><strong>{engeller.length} etiket basılmadı:</strong><ul>{engeller.map((n) => <li><strong>{n.kanal ? ETIKET_KANAL_ADLARI[n.kanal] + ' ' : ''}{n.siparisNo}:</strong> {n.neden}</li>)}</ul></div>}
+    {cizimler.length > 0 && <>
+      <div class="dugmeler">
+        <a class="dugme dugme--ana" href={pdf('10x10')} target="_blank" rel="noopener" data-pdf>10×10 PDF yazdır<small>{cizimler.length} etiket</small></a>
+        <a class="dugme" href={pdf('10x15')} target="_blank" rel="noopener" data-pdf>10×15 PDF</a>
+        <a class="dugme" href={sorgu({ kagit: 'a4' })} data-a4>A4 kâğıda yazdır</a>
+      </div>
+      {(zplVar > 0 || hbVar > 0) && <div class="dugmeler">
+        {zplVar > 0 && <a class="dugme" href={'/yonetim/siparisler/kargo-etiketi' + sorgu({ bicim: 'zpl' })} title="Trendyol’un kendi ortak etiketi; ZPL destekli termal yazıcıya gönderilir">Trendyol orijinal etiketi (ZPL, {zplVar})</a>}
+        {hbVar > 0 && <a class="dugme" href={'/yonetim/siparisler/kargo-etiketi' + sorgu({ bicim: 'hb' })} target="_blank" rel="noopener" title="Hepsiburada’nın kendi ortak barkodlu etiketi (Aras / hepsiJET)">Hepsiburada orijinal etiketi (PDF, {hbVar})</a>}
+      </div>}
+      <p class="not not--bilgi">PDF’i termal yazıcıda <strong>ölçek %100 / gerçek boyut</strong> ile basın (sayfaya sığdır kapalı). Barkod Trendyol, Hepsiburada ya da kargo firmasının verdiği gerçek gönderi numarasıdır.{(zplVar > 0 || hbVar > 0) && ' Orijinal etiketi olan paketlerde (Trendyol TEX/Aras, Hepsiburada Aras/hepsiJET) önce orijinal etiketi kullanın.'}{tekrar > 0 && ` ${tekrar} etiket daha önce basılmış; tekrar basım “basım” sayacını artırır.`}</p>
+    </>}
+    <p><a class="dugme" href={geri}>← Geri dön</a></p>
   </div>
   <main class="sayfalar">
-    {etiketler.map((e) => <section class="etiket" aria-label={'Etiket ' + e.no}>
-      <div class="ust"><strong>{e.tur === 'ty' ? 'TRENDYOL' : e.tur === 'hb' ? 'HEPSİBURADA' : buyuk(magaza.site.ad)}</strong><span>{e.ustSag}</span></div>
-      <div class="barkod"><Fragment set:html={e.barkod} /><div class="takip">{e.takip}</div></div>
-      <div class="kutu">
-        <b>ALICI</b>
-        <div class="ad">{e.alici.ad ?? '—'}</div>
-        {e.alici.adres && <div class="adres">{e.alici.adres}</div>}
-        <div class="il">{e.alici.il}</div>
-        {e.alici.tel && <div class="adres">Tel: {e.alici.tel}</div>}
-      </div>
-      <div class="kutu gonderici"><b>GÖNDERİCİ</b>{gonderen}</div>
-      <div class="alt">
-        {e.alt.map((x) => <div>{x}</div>)}
-        {e.urunler.slice(0, 3).map((u) => <div class="urun">{u}</div>)}
-        {e.urunler.length > 3 && <div>+ {e.urunler.length - 3} ürün daha</div>}
-      </div>
-    </section>)}
+    {cizimler.map((c) => <figure class="etiket" style="margin:0" aria-label={'Etiket ' + c.e.siparisNo}>
+      <Fragment set:html={c.svg} />
+      <figcaption>
+        {[ETIKET_KANAL_ADLARI[c.e.kanal] + ' ' + c.e.siparisNo, etiketBasimNotu(basimlar[c.e.anahtar])].filter(Boolean).join(' · ')}
+        {c.e.uyarilar.map((u) => <div>⚠ {u}</div>)}
+      </figcaption>
+    </figure>)}
   </main>
-  <script>document.querySelector('[data-yazdir]')?.addEventListener('click', () => window.print());</script>
+  {a4 && <script is:inline>window.addEventListener('load', () => setTimeout(() => window.print(), 300));</script>}
 </body>
 </html>

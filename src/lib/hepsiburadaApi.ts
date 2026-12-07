@@ -148,6 +148,11 @@ export type HbEtiketBilgisi = {
   siparisNo: string; paketNo: string; kargoFirma?: string; kargoTakip?: string; durum?: string;
   alici: { ad?: string; adres?: string; mahalle?: string; ilce?: string; il?: string; postaKodu?: string };
   kalemler: { ad: string; adet: number; barkod?: string; stokKodu?: string }[];
+  /**
+   * Siparişin iptal edilmemiş kalemlerinin HB'deki gerçek paketleri (kargo etiketi için, 07.12.2026). Paketlenmemiş kalemler
+   * `paketNo` boş grupta toplanır. İstenen paket bu listede yoksa paket bozulmuş/değişmiştir: etiket basılmaz.
+   */
+  paketler: { paketNo?: string; kargoFirma?: string; kargoTakip?: string; durum?: string; kalemler: { ad: string; adet: number }[] }[];
 };
 
 /**
@@ -174,5 +179,12 @@ export async function hbEtiketBilgisi(siparisNo: string, paketNo?: string, kayit
       il: yazi(adres.city), postaKodu: yazi(adres.postalCode),
     },
     kalemler: kalemler.map((k) => ({ ad: yazi(k.name) ?? 'Ürün', adet: Number(k.quantity) || 1, stokKodu: yazi(k.merchantSku), barkod: yazi(k.sku) })),
+    paketler: [...tum.filter((k) => !/^Cancel/i.test(yazi(k.status) ?? '')).reduce((m, k) => {
+      const no = yazi(k.packageNumber) ?? '';
+      const p = m.get(no) ?? { ...(no ? { paketNo: no } : {}), kargoFirma: yazi(k.cargoCompany) ?? yazi(nesne(k.cargoCompanyModel).name),
+        kargoTakip: yazi(k.barcode) ?? yazi(k.trackingInfoCode), durum: yazi(k.status), kalemler: [] as { ad: string; adet: number }[] };
+      p.kalemler.push({ ad: yazi(k.name) ?? 'Ürün', adet: Number(k.quantity) || 1 });
+      return m.set(no, p);
+    }, new Map<string, HbEtiketBilgisi['paketler'][number]>()).values()],
   };
 }

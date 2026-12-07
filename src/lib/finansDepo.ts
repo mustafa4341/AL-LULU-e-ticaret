@@ -800,6 +800,27 @@ export function faturaGuncelle(id: string, degistir: (k: FaturaKaydi) => void, m
   });
 }
 
+/**
+ * Kargo etiketi basım izi: her basımda sayaç artar, son 10 barkod tutulur. 400 günden eski kayıtlar budanır (kayıt büyümesin).
+ * Basımın kendisini engellemez: kayıt yazılamazsa çağıran yine PDF'i verir.
+ */
+export function kargoEtiketiBasildi(kayitlar: { anahtar: string; barkod?: string }[], kaydeden?: string) {
+  const temiz = kayitlar.filter((k) => /^(web:[A-Za-z0-9_-]{4,40}|(trendyol|hepsiburada)-\d{1,20})$/.test(k.anahtar));
+  if (!temiz.length) return Promise.resolve();
+  return sirala(async () => {
+    const f = await finansOku();
+    const an = simdi();
+    const sinir = Date.now() - 400 * 86_400_000;
+    for (const [a, k] of Object.entries(f.kargoEtiketleri)) if (Date.parse(k.son) < sinir) delete f.kargoEtiketleri[a];
+    for (const [anahtar, grup] of Map.groupBy(temiz, (k) => k.anahtar)) {
+      const eski = f.kargoEtiketleri[anahtar];
+      const barkodlar = [...new Set([...(eski?.barkodlar ?? []), ...grup.map((g) => g.barkod).filter((b): b is string => !!b)])].slice(-10);
+      f.kargoEtiketleri[anahtar] = { ilk: eski?.ilk ?? an, son: an, sayi: (eski?.sayi ?? 0) + 1, ...(barkodlar.length ? { barkodlar } : {}), ...(kaydeden ? { kaydeden: kaydeden.slice(0, 60) } : {}) };
+    }
+    await kaydet(f);
+  });
+}
+
 /** Kayıtlı bir faturaya sonradan PDF/görsel dosyası ekler veya mevcut dosyayı günceller. */
 export function faturaDosyaKaydet(id: string, dosya: File) {
   if (!idGecerli(id)) throw new Error('Fatura bulunamadı.');

@@ -44,6 +44,7 @@ const PAKETLER = [
   { ad: 'gib-aktarim', dosya: 'tests/gib-aktarim.mjs', gruplar: ['unit', 'invoice', 'security'], qa: 'QA-04 fatura' },
   { ad: 'gib-fatura-asistani', dosya: 'tests/gib-fatura-asistani.mjs', gruplar: ['invoice', 'marketplace', 'security'], qa: 'GİB Fatura Asistanı' },
   { ad: 'fatura-belge', dosya: 'tests/fatura-belge.mjs', gruplar: ['unit', 'invoice'], qa: 'QA-04 fatura' },
+  { ad: 'kargo-etiket', dosya: 'tests/kargo-etiket.mjs', gruplar: ['unit', 'marketplace'], qa: 'Kargo etiketi 07.12' },
   { ad: 'qa04-fatura-referans', dosya: 'tests/qa04/fatura-referans.mjs', gruplar: ['unit', 'invoice'], qa: 'QA-04 §8.5-8.6' },
   { ad: 'qa04-finans-ozellik', dosya: 'tests/qa04/finans-ozellik.mjs', gruplar: ['unit', 'finance'], qa: 'QA-04 §9.3' },
   { ad: 'qa04-pazaryeri-hata', dosya: 'tests/qa04/pazaryeri-hata.mjs', gruplar: ['marketplace'], qa: 'QA-04 §12' },

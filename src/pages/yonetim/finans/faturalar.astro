@@ -23,6 +23,7 @@ import { urunBulucu } from '../../../lib/urunBul';
 import { yTarih } from '../../../lib/yonetimRapor';
 import { gibOnayliBelgeDogrula } from '../../../lib/gibOnayliBelge';
 import { arkaPlanda } from '../../../lib/arkaPlan';
+import { etiketAnahtari, etiketBasimNotu } from '../../../lib/kargoEtiket';
 
 const yol = '/yonetim/finans/faturalar';
 const q = Astro.url.searchParams;
@@ -467,6 +468,14 @@ const anYaz = (t: string) => new Date(t).toLocaleString('tr-TR', { timeZone: 'Eu
 const rolAdi = (r?: string) => (r === 'yonetici' ? 'Yönetici' : r === 'muhasebeci' ? 'Muhasebeci' : r ?? '');
 const ilkMesaj = (a: FaturaAdayi) => [...a.taslak.kontroller].sort((x, y) => SEVIYE_SIRA[x.seviye] - SEVIYE_SIRA[y.seviye]).find((x) => x.seviye !== 'bilgi');
 const yonetici = Astro.locals.rol === 'yonetici';
+/* Kargo etiketi (ortak etiket sayfası /yonetim/siparisler/hazirlik/etiketler). Muhasebeci adres içeren etikete erişemez.
+   Etiket basılmaması hiçbir fatura işlemini engellemez; işaret yalnız bilgi içindir. */
+const etiketYetkisi = Astro.locals.rol !== 'muhasebeci';
+const etiketKaydi = (a: FaturaAdayi) => finans.kargoEtiketleri?.[etiketAnahtari(a.anahtar) ?? ''];
+const etiketAdresi = (anahtar: string) => '/yonetim/siparisler/hazirlik/etiketler?' + new URLSearchParams({ id: anahtar, geri: yol });
+const gonderilmedi = (a: FaturaAdayi) => (a.py ? ['onay-bekliyor', 'yeni', 'hazirlaniyor'].includes(a.py.durum) : a.web ? ['odendi', 'hazirlaniyor'].includes(a.web.durum) : false);
+/** Faturası kesilmiş, iade/iptali olmayan, henüz kargoya verilmemiş ve etiketi basılmamış sipariş toplu etikete önceden işaretli gelir */
+const etiketeHazir = (a: FaturaAdayi) => !!a.fatura && !a.iade && gonderilmedi(a) && !etiketKaydi(a);
 const seciliIndirim = secili ? indirimler(secili) : undefined;
 /** Tutar dökümü: indirimsiz tutar − satıcı indirimi − platform indirimi = fatura toplamı (satırlardan, kuruşu kuruşuna) */
 const seciliDokum = secili ? {
@@ -705,6 +714,7 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
           </div>
         </div>
         <div class="y-ust-aksiyonlar">
+          {etiketYetkisi && !secili.iade && etiketAnahtari(secili.anahtar) && <a class="btn btn--cizgi btn--kucuk" href={etiketAdresi(etiketAnahtari(secili.anahtar)!)} target="_blank" rel="noopener" title={etiketBasimNotu(etiketKaydi(secili)) ?? 'Kanalın kargo barkoduyla 10×10 etiket'}>{etiketKaydi(secili) ? 'Etiketi Tekrar Yazdır' : 'Kargo Etiketi Yazdır'}</a>}
           <a class="btn btn--cizgi btn--kucuk" href={GIB_PORTAL} target="_blank" rel="noopener noreferrer">GİB Portalını Aç ↗</a>
           <a class="btn btn--cizgi btn--kucuk" href={filtre({})}>Paneli Kapat ✕</a>
         </div>
@@ -1298,6 +1308,13 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
       </form>
     )}
 
+    {etiketYetkisi && liste.length > 0 && (
+      <form id="kargo-etiket-secim" method="get" action="/yonetim/siparisler/hazirlik/etiketler" target="_blank" class="ft-toplu">
+        <input type="hidden" name="geri" value={yol} />
+        <button class="btn btn--sepet btn--kucuk" type="submit"><PIkon ad="yazici" boyut={15} />Seçilenlerin Etiketlerini Yazdır</button>
+        <small class="muted" data-etiket-sayac>Faturası kesilen ve etiketi basılmamış siparişler önceden işaretli; taslaktakileri de elle seçebilirsiniz.</small>
+      </form>
+    )}
     {liste.some((a) => a.fatura) && (
       <form id="fatura-arsiv-satir-secim" method="get" action="/yonetim/finans/fatura-dosya" class="ft-toplu">
         <input type="hidden" name="arsiv" value="1" />
@@ -1342,6 +1359,13 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
                     </div>
                     <span class="fm-alici">{a.alici.firma || a.alici.ad || '—'}{a.adresFarkli && <b class="y-chip y-chip--turuncu fm-farkli" title={`Teslimat: ${[a.teslimat.ad, a.teslimat.yer].filter(Boolean).join(' · ')}`}>Fatura adresi farklı</b>}</span>
                     <small class="y-table-note">{FATURA_KANAL_ADLARI[a.kanal]} · {tarih(a.tarih)} · {a.durumAdi}</small>
+                    {etiketYetkisi && !a.iade && etiketAnahtari(a.anahtar) && (
+                      <span class="ft-etiket">
+                        <label class="ft-sec"><input type="checkbox" name="id" value={etiketAnahtari(a.anahtar)} form="kargo-etiket-secim" checked={etiketeHazir(a)} /> Etikete ekle</label>
+                        <a class="y-link" href={etiketAdresi(etiketAnahtari(a.anahtar)!)} target="_blank" rel="noopener">{etiketKaydi(a) ? 'Etiketi tekrar yazdır' : 'Tekil etiket yazdır'}</a>
+                        {etiketKaydi(a) && <small class="y-table-note">✓ {etiketBasimNotu(etiketKaydi(a))}</small>}
+                      </span>
+                    )}
                   </td>
 
                   <td data-etiket="Tutar" class="y-sayi y-nowrap bolge--satis">
@@ -1747,6 +1771,8 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
   .ft-elle { margin: 4px 0 12px; }
   .ft-elle summary { cursor: pointer; font-size: 14px; font-weight: 700; color: #4d3b2a; margin-bottom: 8px; }
   .ft-toplu { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: #f2f7fd; border: 1px solid #cde0f5; }
+  .ft-etiket { display: grid; gap: 2px; margin-top: 6px; }
+  .ft-etiket .ft-sec { margin-top: 0; }
   .ft-sec { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; font-weight: 600; color: #2b4a73; }
   .ft-tasiyicilar > summary { cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 800; }
   .ft-tasiyici-liste { display: grid; gap: 8px; }

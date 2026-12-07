@@ -522,6 +522,14 @@ export const FinansSema = z.looseObject({
   /** Kargo firmalarının fatura bilgileri (varsayılan listenin üstüne yazılır; bkz. lib/tasiyici.ts) */
   tasiyicilar: z.array(TasiyiciSema).default([]),
   faturaAyar: FaturaAyarSema.default({}),
+  /**
+   * Kargo etiketi basım izi (07.12.2026): sipariş anahtarı ("web:AL…", "trendyol-…", "hepsiburada-…") → ilk/son basım, kaç kez
+   * basıldığı ve basılan barkodlar. Liste ekranlarında “etiket basıldı” işareti buradan gelir; tekrar basım serbesttir.
+   */
+  kargoEtiketleri: z.record(z.string().max(60), z.object({
+    ilk: z.string(), son: z.string(), sayi: z.number().int().min(1),
+    barkodlar: z.array(z.string().max(40)).max(10).optional(), kaydeden: z.string().max(60).optional(),
+  })).default({}),
   ayarlar: bosIseVarsayilan(BelgeAyarSema),
   /** Belge türü ve yıla göre son verilen sıra numarası, ör. { "ozet-2026": 12 } */
   sayaclar: z.record(z.string(), z.number().int().nonnegative()).default({}),

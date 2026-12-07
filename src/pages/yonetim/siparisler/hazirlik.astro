@@ -10,18 +10,26 @@ import { pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import { pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { code128Svg } from '../../../lib/barkod';
 import { yTarih } from '../../../lib/yonetimRapor';
+import { finansOku } from '../../../lib/finansDepo';
+import { etiketBasimNotu } from '../../../lib/kargoEtiket';
 
 /**
  * Hazırlık ve paketleme: tüm kanallardan hazırlanacak siparişler tek listede.
  * Seç → toplama listesi / kargo etiketleri (toplu yazdırma) · sipariş satırından barkodla paketleme.
  */
 const hatalar: string[] = [];
-const [magaza, web, py] = await Promise.all([
+const [magaza, web, py, finans] = await Promise.all([
   magazaOku(),
   siparisleriOku().catch(() => { hatalar.push('Web siparişleri okunamadı.'); return []; }),
   pazaryeriSiparisleriOku().catch(() => { hatalar.push('Pazaryeri siparişleri okunamadı.'); return []; }),
+  finansOku().catch(() => undefined),
 ]);
 const liste = hazirlikListesi(web, py, magaza);
+/* Faturası kesilmiş ve etiketi henüz basılmamış siparişler toplu etikete hazır (önceden işaretli) gelir; seçim değiştirilebilir */
+const faturali = new Set((finans?.faturalar ?? []).filter((f) => !f.iptal).map((f) => (f.kanal === 'web' ? 'web:' + f.kayit : f.kayit)));
+const basimlar = finans?.kargoEtiketleri ?? {};
+const etiketeHazir = (s: (typeof liste)[number]) => !s.sorun && faturali.has(s.anahtar) && !basimlar[s.anahtar] && (s.kanal === 'web' || !!s.kargoTakip);
+const hazirSayisi = liste.filter(etiketeHazir).length;
 const simdi = Date.now();
 const sure = (t?: string) => {
   const z = Date.parse(t ?? '');
@@ -73,6 +81,7 @@ const bugunSayisi = liste.filter(bugunGidecek).length;
         <button class="btn btn--cizgi btn--kucuk" type="button" data-hz-bugun disabled={!bugunSayisi} title="Son kargo süresi bugün biten pazaryeri siparişleri ve bugün kesimden önce ödenen web siparişleri">Bugün gidecekleri seç ({bugunSayisi})</button>
         <button class="btn btn--cizgi btn--kucuk" type="button" data-hz-hepsi>Hepsini seç</button>
         <span class="y-help" data-hz-sayac>0 seçili</span>
+        {hazirSayisi > 0 && <small class="y-help">Faturası kesilen ve etiketi basılmamış {hazirSayisi} sipariş önceden işaretli.</small>}
       </form>
       <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo hz-tablo">
         <thead>
@@ -82,8 +91,8 @@ const bugunSayisi = liste.filter(bugunGidecek).length;
         <tbody>{liste.map((s) => {
           const k = sure(s.sonKargo);
           return <tr class:list={{ 'is-sorun': !!s.sorun }}>
-            <td data-etiket="Seç"><input type="checkbox" name="id" value={s.anahtar} form="secim" aria-label={'Seç: ' + s.no} data-hz-secim data-hz-bugun-gidecek={bugunGidecek(s) ? '1' : undefined} /></td>
-            <td data-etiket="Sipariş"><div class="hz-siparis"><KanalLogo kanal={s.kanal} boyut="kucuk" /><span><a class="y-link" href={s.href}><strong>{s.no}</strong></a><small class="y-table-note">{[KANAL_ADI[s.kanal], s.musteri, s.yer].filter(Boolean).join(' · ')}</small><small class="y-table-note">{yTarih.format(new Date(s.tarih))}</small></span></div></td>
+            <td data-etiket="Seç"><input type="checkbox" name="id" value={s.anahtar} form="secim" aria-label={'Seç: ' + s.no} data-hz-secim data-hz-bugun-gidecek={bugunGidecek(s) ? '1' : undefined} checked={etiketeHazir(s)} /></td>
+            <td data-etiket="Sipariş"><div class="hz-siparis"><KanalLogo kanal={s.kanal} boyut="kucuk" /><span><a class="y-link" href={s.href}><strong>{s.no}</strong></a><small class="y-table-note">{[KANAL_ADI[s.kanal], s.musteri, s.yer].filter(Boolean).join(' · ')}</small><small class="y-table-note">{yTarih.format(new Date(s.tarih))}</small>{faturali.has(s.anahtar) && <small class="y-chip y-chip--yesil" style="margin-top:4px">Faturası kesildi</small>}{basimlar[s.anahtar] && <small class="y-chip y-chip--mavi" style="margin-top:4px" title="Tekrar basabilirsiniz">{etiketBasimNotu(basimlar[s.anahtar])}</small>}</span></div></td>
             <td data-etiket="Ürünler" class="bolge--stok"><ul class="hz-urunler">{s.kalemler.map((x) => <li><UrunHucre ad={x.ad} gorsel={x.gorsel} href={null} adet={x.adet} boyut="kucuk" etiketler={[x.barkod ? `Barkod ${x.barkod}` : undefined, !x.kodlar.length && 'Barkodsuz']} /></li>)}</ul></td>
             <td data-etiket="Kargo barkodu" class="bolge--bilgi">{(() => { const kod = s.kanal === 'web' ? s.kargoTakip ?? s.no : s.kargoTakip; return kod
               ? <div class="hz-barkod"><Fragment set:html={code128Svg(kod, 18)} /><code>{kod}</code><small>{s.kanal === 'web' && !s.kargoTakip ? 'Sipariş barkodu (kargo fişini şube keser)' : s.kargoFirma?.replace(/\s*Marketplace\s*/i, '') ?? KANAL_ADI[s.kanal]}</small></div>
@@ -96,7 +105,7 @@ const bugunSayisi = liste.filter(bugunGidecek).length;
                   : <button class="btn btn--sepet btn--kucuk" type="submit" name="eylem" value={s.kanal === 'trendyol' ? 'ty-toplama' : 'hb-paketle'} title={s.kanal === 'trendyol' ? 'Trendyol’a “toplanıyor” bildirir; müşteri iptali kapanır, kargo barkodu oluşur' : 'Hepsiburada’da paketi oluşturur, kargo barkodu üretir'}>Hazırlamaya başla</button>}
               </form>}
               {(s.kanal === 'web' || s.kargoTakip) && <a class:list={['btn', 'btn--kucuk', s.asama === 'hazirlanacak' ? 'btn--cizgi' : 'btn--sepet']} target="_blank" rel="noopener"
-                href={s.kanal === 'web' ? '/yonetim/siparisler/hazirlik/etiketler?id=' + encodeURIComponent(s.anahtar) : s.href + '/etiket?kagit=a4'}><PIkon ad="yazici" boyut={16} />Etiketi yazdır</a>}
+                href={'/yonetim/siparisler/hazirlik/etiketler?id=' + encodeURIComponent(s.anahtar)}><PIkon ad="yazici" boyut={16} />{basimlar[s.anahtar] ? 'Etiketi tekrar yazdır' : 'Etiketi yazdır'}</a>}
               {s.sorun && <a class="btn btn--cizgi btn--kucuk" href={s.href}>Sorunu çöz</a>}
               <a class="hz-okuyucu" href={'/yonetim/siparisler/hazirlik/paketle?id=' + encodeURIComponent(s.anahtar)} title="Barkod okuyucu ya da telefon kamerasıyla ürünleri tek tek doğrulamak isterseniz">Barkod okuyucuyla kontrol</a>
             </td>
@@ -110,7 +119,7 @@ const bugunSayisi = liste.filter(bugunGidecek).length;
     <h2><PIkon ad="bilgi" /> Önerilen sıra</h2>
     <ol class="y-adim hz-sira">
       <li><strong>Hazırlamaya başla:</strong> siparişi sahiplenirsiniz. Trendyol ve Hepsiburada’ya bildirilir, kargo barkodu oluşur; Trendyol’da müşteri artık kendi iptal edemez. Web siparişinde müşteri “hazırlanıyor” görür.</li>
-      <li><strong>Etiketi yazdır:</strong> Trendyol ve Hepsiburada’nın o siparişe verdiği kargo barkodu, alıcı adresiyle hazır gelir (A4, 10×15, 10×10). Koliye yapıştırın.</li>
+      <li><strong>Etiketi yazdır:</strong> Trendyol ve Hepsiburada’nın o siparişe verdiği kargo barkodu, alıcı adresiyle hazır gelir (10×10 / 10×15 PDF ya da A4). Orijinal etiketi olan paketlerde (Trendyol TEX/Aras, Hepsiburada Aras/hepsiJET) orijinali de indirilebilir. Koliye yapıştırın.</li>
       <li><strong>Kargoya verin:</strong> pazaryerinde kargo okutunca durum kendiliğinden ilerler; web siparişinde takip numarasını girersiniz. Barkod okuyucu zorunlu değildir, isteyen ürünleri okutarak da kontrol eder.</li>
     </ol>
   </section>
@@ -120,6 +129,7 @@ const bugunSayisi = liste.filter(bugunGidecek).length;
   const sayac = document.querySelector<HTMLElement>('[data-hz-sayac]');
   const guncelle = () => { if (sayac) sayac.textContent = kutular.filter((k) => k.checked).length + ' seçili'; };
   for (const k of kutular) k.addEventListener('change', guncelle);
+  guncelle();
   document.querySelector<HTMLButtonElement>('[data-hz-hepsi]')?.addEventListener('click', (e) => {
     const hepsi = kutular.every((k) => k.checked);
     for (const k of kutular) k.checked = !hepsi;
