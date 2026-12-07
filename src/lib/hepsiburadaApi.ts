@@ -15,7 +15,7 @@ const yazi = (v: unknown) => typeof v === 'string' && v.trim() ? v.trim() : type
 const sinyal = (ms = 20_000) => AbortSignal.timeout(ms);
 const kod = (v: string) => encodeURIComponent(v);
 
-export type HbKalemDurumu = { id: string; adet: number; durum: string; paketNo?: string; kargo?: string; paketlenebilir: boolean; iptalEdilebilir: boolean; ad?: string };
+export type HbKalemDurumu = { id: string; adet: number; durum: string; paketNo?: string; kargo?: string; paketlenebilir: boolean; iptalEdilebilir: boolean; hasInvoice?: boolean; ad?: string };
 
 /** Siparişin kalemleri anlık (paket numaraları dahil). Kayıtlı veride paket numarası yalnız ilk kalem için tutulur. */
 export async function hbSiparisKalemleri(siparisNo: string): Promise<HbKalemDurumu[]> {
@@ -25,6 +25,7 @@ export async function hbSiparisKalemleri(siparisNo: string): Promise<HbKalemDuru
   return kalemler.map(nesne).map((k) => ({
     id: yazi(k.id) ?? '', adet: Number(k.quantity) || 0, durum: yazi(k.status) ?? '',
     paketNo: yazi(k.packageNumber), kargo: yazi(k.cargoCompany) ?? yazi(nesne(k.cargoCompanyModel).name),
+    hasInvoice: k.hasInvoice === true || k.hasInvoice === 'true' ? true : k.hasInvoice === false || k.hasInvoice === 'false' ? false : undefined,
     paketlenebilir: k.canCreatePackage === true, iptalEdilebilir: k.isCancellable === true, ad: yazi(k.name),
   })).filter((k) => k.id && k.adet > 0);
 }

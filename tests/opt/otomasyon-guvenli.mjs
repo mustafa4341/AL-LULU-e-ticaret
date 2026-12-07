@@ -54,7 +54,8 @@ await test('OPT02-FATURA-03', 'Panelden iletim isteği kalıcıdır (istendi); z
   assert.match(oku('src/lib/otomasyon.ts'), /otomatikIletilebilir\(x, hbOtomatik\)/);
   const sayfa = oku('src/pages/yonetim/finans/faturalar.astro');
   assert.match(sayfa, /faturaIlet\(a, k, ek, Astro\.url\.origin, zorla, true\)/, 'panel iletimleri kullanıcı isteği');
-  assert.match(sayfa, /otomatikIletilebilir\(k, hbOto\)/, 'XML doğrulanınca aynı kapıdan arka planda iletim');
+  assert.match(sayfa, /profil: b\.profil, xml, zip, arsivle: true/, 'GİB dosyası arşiv olarak işlenir');
+  assert.equal(FI.otomatikIletilebilir(fatura({ belge: { imzali: true, dogrulama: 'tam', xmlBoyut: 10 }, otomatikIletimKapali: true }), false, SIMDI), false, 'arşiv yüklemesi müşteri iletimini tetiklemez');
 });
 
 await test('OPT02-STOK-01', 'Stok değişince kanallara anında (arka planda) gönderim: Excel toplu ve alış faturası mal girişi dahil; kilitli senkron, 5 dk yedek', async () => {

@@ -5,6 +5,7 @@ import { ARSIV_SINIRI, ekDosyasiOku, ekUzantisi, finansOku, saticiBilgisi } from
 import { aylar, csvYaniti, dosyaYaniti, muhasebeTablolari, urunNetKarTablolari, xlsxOlustur } from '../../../lib/finansDisari';
 import { gelirVergisiTahmini } from '../../../lib/gelirVergisi';
 import { csvOlustur, zipOlustur } from '../../../lib/finansArsiv';
+import { faturaArsivDosyalari } from '../../../lib/faturaArsiv';
 import { A4, donemOzetiSvg, type OzetSatiri } from '../../../lib/belgeSablon';
 import { logoDataUri, svgdenPdf } from '../../../lib/finansPdf';
 import { TRENDYOL_BASLIK } from '../../../lib/trendyolDosya';
@@ -106,13 +107,10 @@ export const GET: APIRoute = async ({ url }) => {
     const sinirMb = Math.round(ARSIV_SINIRI / 1048576);
     const asildi = () => new Response(`Arşiv ${sinirMb} MB sınırını aştı. Tarih aralığını daraltın (ör. tek ay).`, { status: 413 });
     const temiz = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '_');
-    // Resmî satış faturaları (GİB e-Arşiv'den kesilip yüklenenler) — eskiden muhasebeci arşivinde hiç yoktu (denetim AUD-021)
-    for (const k of f.faturalar.filter((x) => x.ek && x.tarih >= bas && x.tarih <= son)) {
-      const veri = await ekDosyasiOku('fatura', k.id);
-      if (!veri) continue;
-      dosyalar.push({ ad: 'faturalar/' + temiz(`${k.tarih}_${k.no}_${k.kanal}_${k.siparisNo}${k.iptal ? '_IPTAL' : ''}`) + '.' + ekUzantisi(k.ek!.tur), veri });
-      if ((boyut += veri.length) > ARSIV_SINIRI) return asildi();
-    }
+    const satisArsivi = await faturaArsivDosyalari(f.faturalar.filter((k) => k.tarih >= bas && k.tarih <= son));
+    if (!satisArsivi) return asildi();
+    dosyalar.push(...satisArsivi.dosyalar);
+    boyut = satisArsivi.boyut;
     for (const b of r.belge.filter((x) => ['duzenlendi', 'gonderildi', 'iptal'].includes(x.durum))) {
       const veri = await ekDosyasiOku('belge', b.id);
       if (!veri) continue;
@@ -137,6 +135,7 @@ export const GET: APIRoute = async ({ url }) => {
     const faturali = new Set(f.faturalar.filter((x) => !x.iptal).map((x) => x.kanal + ':' + x.siparisNo));
     const eksikler: (string | number)[][] = [
       ['Tür', 'Tarih', 'Kayıt', 'Tutar (TL)', 'Eksik'],
+      ...satisArsivi.eksikler,
       ...r.giderler.filter((g) => !g.ek).map((g) => ['Gider', g.tarih, GIDER_KATEGORILERI[g.kategori] + ' · ' + g.not, g.tutar / 100, 'Fiş/fatura dosyası yok']),
       ...f.alisFaturalari.filter((a) => a.durum === 'onayli' && !a.ek && a.tarih >= bas && a.tarih <= son).map((a) => ['Alış faturası', a.tarih, (tedarikci.get(a.tedarikciId) ?? '') + ' · ' + a.no, a.toplam / 100, 'Fatura dosyası yok']),
       ...[...new Map(defter.filter((d) => d.tur === 'satis' && !faturali.has(d.kanal + ':' + d.siparisNo)).map((d) => [d.kanal + d.siparisNo, d] as const)).values()]

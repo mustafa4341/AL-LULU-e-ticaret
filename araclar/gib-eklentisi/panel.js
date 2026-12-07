@@ -37,10 +37,10 @@
     return 'acildi';
   }
 
-  async function kuyruga(paketler) {
+  async function kuyruga(paketler, test) {
     const { bekleyen = {} } = await depo.get('bekleyen');
     const simdi = new Date().toISOString();
-    for (const p of paketler) bekleyen[p.anahtar] = { ...p, kuyrukTarihi: simdi };
+    for (const p of paketler) bekleyen[test ? 'test:' + p.anahtar : p.anahtar] = { ...p, test, kuyrukTarihi: simdi };
     await depo.set({ bekleyen });
   }
 
@@ -51,6 +51,9 @@
     if (!tek && !toplu) return;
     e.preventDefault();
     const b = tek || toplu;
+    const adres = b.getAttribute('data-gib-adres') || 'https://earsivportal.efatura.gov.tr/intragiris.html';
+    if (!PORTAL.test(adres)) return;
+    const test = new URL(adres).hostname === 'earsivportaltest.efatura.gov.tr';
     const kaynak = document.getElementById(b.getAttribute(tek ? 'data-gib-aktar' : 'data-gib-toplu') || '');
     let veri;
     try { veri = JSON.parse((kaynak && kaynak.textContent) || ''); } catch { veri = undefined; }
@@ -62,15 +65,15 @@
       const zorla = !!(tek && document.querySelector('[data-gib-zorla]:checked'));
       const kabul = []; const red = [];
       for (const p of paketler) {
-        const k = await baslat(p, zorla);
+        const k = test ? { tamam: true } : await baslat(p, zorla);
         if (k && k.tamam) kabul.push(p); else red.push({ siparisNo: p.siparisNo, neden: (k && k.neden) || 'Aktarım başlatılamadı.' });
       }
       if (!kabul.length) {
         alert(red.map((r) => (paketler.length > 1 ? `Sipariş ${r.siparisNo}: ` : '') + r.neden).join('\n'));
         return;
       }
-      await kuyruga(kabul);
-      const portal = await portaliAc(b.getAttribute('data-gib-adres') || 'https://earsivportal.efatura.gov.tr/intragiris.html');
+      await kuyruga(kabul, test);
+      const portal = await portaliAc(adres);
       document.dispatchEvent(new CustomEvent('allulu-gib-kuyrukta', { detail: JSON.stringify({ anahtarlar: kabul.map((p) => String(p.anahtar)), red, portal }) }));
     } finally {
       b.disabled = false;

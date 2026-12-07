@@ -14,7 +14,7 @@ import { pazaryeriSiparisBildir } from './bildirim';
 import { finansGunu } from './finans';
 import { faturaEki, finansOku, trendyolKaydet } from './finansDepo';
 import { faturaAdaylari } from './faturaMerkezi';
-import { faturaIlet, otomatikIletilebilir } from './faturaIlet';
+import { faturaIlet, otomatikFaturaKanaliAcik, otomatikIletilebilir } from './faturaIlet';
 import { BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, pazaryeriApiDurumu } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriGecmiseEkle, pazaryeriKanalIadesiIsle, pazaryeriSiparisiOku, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { trendyolEkstreCek, tyBuybox, tyIadeler, tyPaketDurumu, tySorular, tyWebhookAktif, tyWebhooklar } from './trendyolApi';
@@ -108,6 +108,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       const hbOtomatik = pazaryeriApiDurumu('hepsiburada') === 'canli';
       // Yalnız doğrulanmış (GİB XML) ya da iletilmesi istenmiş faturalar (otomatikIletilebilir); aynı fatura 30 dk içinde tekrar denenmez
       const bekleyen = f.faturalar.filter((x) => otomatikIletilebilir(x, hbOtomatik)
+        && otomatikFaturaKanaliAcik(x.kanal)
         && Date.now() - Date.parse(x.iletim.tarih ?? x.olusturma) > 30 * 60_000).slice(0, 3);
       if (bekleyen.length) {
         const [web, py] = await Promise.all([siparisleriOku(true), pazaryeriSiparisleriOku()]);

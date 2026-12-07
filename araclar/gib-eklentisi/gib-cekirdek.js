@@ -57,6 +57,39 @@
     });
     return Array.isArray(data) ? data : [];
   }
+
+  /** Onaylı liste yalnız okuma amaçlıdır. Taslak durumu ya da belge numarası tek başına yeterli değildir. */
+  async function imzaliBelgeler(c, bitis) {
+    const son = new Date(bitis + 'T09:00:00.000Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(bitis) || !Number.isFinite(son.getTime()) || son.toISOString().slice(0, 10) !== bitis) {
+      throw new GibHatasi('Geçerli bir arama tarihi seçin.');
+    }
+    if (!c.token) throw new GibHatasi('Önce GİB portalına giriş yapın.');
+    const bas = new Date(son.getTime() - 6 * 86400000);
+    const data = await gonder(c, 'EARSIV_PORTAL_TASLAKLARI_GETIR', 'RG_TASLAKLAR', {
+      baslangic: trTarih(bas), bitis: trTarih(son), hangiTip: c.test ? 'Buyuk' : '5000/30000',
+    });
+    if (!Array.isArray(data) || data.some((b) => !b || typeof b.onayDurumu !== 'string')) {
+      throw new GibHatasi('Portalın belge durumu okunamadı. Düzenlenen Belgeler ekranından kontrol edin.');
+    }
+    const kimlikler = new Map();
+    const cakismalar = new Set();
+    let imzaBekleyen = 0;
+    for (const b of data) {
+      const durum = b.onayDurumu.trim().normalize('NFC').toLocaleLowerCase('tr-TR');
+      if (durum === 'onaylanmadı') imzaBekleyen++;
+      if (durum !== 'onaylandı') continue;
+      const ettn = String(b.ettn || '').toLowerCase();
+      const no = String(b.belgeNumarasi || '').toUpperCase();
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ettn) || !/^[A-Z0-9]{3}20\d{11}$/.test(no)) {
+        throw new GibHatasi('Onaylı belgenin numarası veya ETTN bilgisi okunamadı. Portal listesini kontrol edin.');
+      }
+      if (kimlikler.has(ettn) && kimlikler.get(ettn) !== no) cakismalar.add(ettn);
+      kimlikler.set(ettn, no);
+    }
+    if (cakismalar.size) throw new GibHatasi('Portal listesinde çelişkili belge kimliği var. Portal listesini kontrol edin.');
+    return { imzaBekleyen, belgeler: [...kimlikler].map(([ettn, no]) => ({ ettn, no })) };
+  }
   /**
    * Gerçek portal (04.12.2026'da görüldü): "Göster" düğmesi EARSIV_PORTAL_FATURA_GOSTER (sayfa RG_BASITTASLAKLAR, jp {ettn, onayDurumu})
    * çağırır ve faturanın HTML'ini döner. Değerler HTML'deki QR verisinden (avkntckn, odenecek, hesaplanankdv(..), kdvmatrah(..)),
@@ -240,7 +273,7 @@
     return { sonuclar, durdu: false, kalan: 0 };
   }
 
-  const api = { GibHatasi, trTarih, trSaat, govde, gonder, belgeler, mevcutBelge, aktar, aktarToplu, dogrula, tutarOku };
+  const api = { GibHatasi, trTarih, trSaat, govde, gonder, belgeler, mevcutBelge, aktar, aktarToplu, dogrula, tutarOku, imzaliBelgeler };
   kok.AlluluGib = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

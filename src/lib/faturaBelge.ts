@@ -11,12 +11,16 @@
 import { inflateRawSync } from 'node:zlib';
 import type { FaturaAdayi } from './faturaMerkezi';
 import { GENEL_TCKN } from './faturaTaslak';
+import { gecerliGun } from './finans';
+import { crc32 } from './finansArsiv';
 
 export type SatisBelgesi = {
   no?: string; ettn?: string; tarih?: string; profil?: string; tip?: string;
   saticiVkn?: string; aliciKimlik?: string; aliciAd?: string;
   siparisNo?: string; notlar: string[];
   matrah?: number; kdv?: number; toplam?: number;
+  satirlar: { ad?: string; adet?: number; matrah?: number; kdv?: number; oran?: number }[];
+  paraBirimi?: string;
   /**
    * Belgede dolu bir imza alanı (SignatureValue) VAR mı. Bu, elektronik imzanın kriptografik doğrulaması DEĞİLDİR (sertifika zinciri,
    * özet ve XAdES kontrolü yapılmaz); yalnız imzalanmamış portal taslağının "kesilmiş fatura" diye kaydedilmesini engeller.
@@ -25,37 +29,75 @@ export type SatisBelgesi = {
 };
 
 /* ───── Küçük ZIP okuyucu: GİB portalının "İndir" çıktısı (XML + HTML) için; yalnız depolanmış/deflate kayıtlar ───── */
-export function zipCoz(buf: Buffer, enFazla = 20): { ad: string; veri: Buffer }[] {
-  const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-  if (eocd < 0) throw new Error('ZIP dosyası okunamadı.');
+export function zipCoz(buf: Buffer, enFazla = 20, arsiv = false): { ad: string; veri: Buffer }[] {
+  const sinir = 5 * 1024 * 1024;
+  if (buf.length < 22) throw new Error('ZIP dosyası okunamadı.');
+  const sonImza = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+  let eocd = buf.lastIndexOf(sonImza, buf.length - 22);
+  while (eocd >= 0 && eocd + 22 + buf.readUInt16LE(eocd + 20) !== buf.length) eocd = eocd ? buf.lastIndexOf(sonImza, eocd - 1) : -1;
+  if (eocd < 0 || buf.readUInt32LE(eocd + 4) !== 0) throw new Error('ZIP dosyası okunamadı.');
   const adet = buf.readUInt16LE(eocd + 10);
   let p = buf.readUInt32LE(eocd + 16);
+  const veriSonu = p;
+  if (adet !== buf.readUInt16LE(eocd + 8) || adet > 100 || p + buf.readUInt32LE(eocd + 12) !== eocd) {
+    throw new Error('ZIP dizini bozuk ya da çok fazla dosya içeriyor.');
+  }
   const sonuc: { ad: string; veri: Buffer }[] = [];
-  for (let i = 0; i < adet && sonuc.length < enFazla; i++) {
-    if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error('ZIP dizini bozuk.');
+  let acilan = 0;
+  for (let i = 0; i < adet; i++) {
+    if (p + 46 > eocd || buf.readUInt32LE(p) !== 0x02014b50) throw new Error('ZIP dizini bozuk.');
+    const bayrak = buf.readUInt16LE(p + 8);
     const yontem = buf.readUInt16LE(p + 10);
+    const crc = buf.readUInt32LE(p + 16);
+    const unixTipi = (buf.readUInt32LE(p + 38) >>> 16) & 0xf000;
     const sikisik = buf.readUInt32LE(p + 20);
     const acik = buf.readUInt32LE(p + 24);
     const adUz = buf.readUInt16LE(p + 28), ekUz = buf.readUInt16LE(p + 30), yorumUz = buf.readUInt16LE(p + 32);
     const yerel = buf.readUInt32LE(p + 42);
     const ad = buf.subarray(p + 46, p + 46 + adUz).toString('utf8');
     p += 46 + adUz + ekUz + yorumUz;
-    if (acik > 5 * 1024 * 1024) continue; // aşırı büyük kayıt (sıkıştırma bombası) atlanır
+    if (p > eocd || yerel + 30 > veriSonu || buf.readUInt32LE(yerel) !== 0x04034b50
+      || buf.readUInt16LE(yerel + 8) !== yontem || (bayrak & 1) || (buf.readUInt16LE(yerel + 6) & 1)) throw new Error('ZIP kaydı bozuk ya da şifreli.');
     const veriBas = yerel + 30 + buf.readUInt16LE(yerel + 26) + buf.readUInt16LE(yerel + 28);
+    if (veriBas + sikisik > veriSonu || ad !== buf.subarray(yerel + 30, yerel + 30 + buf.readUInt16LE(yerel + 26)).toString('utf8')) throw new Error('ZIP kaydı bozuk.');
+    if (arsiv && (unixTipi === 0xa000 || /^(?:[\\/]|[a-z]:)|(^|[\\/])\.\.([\\/]|$)|[\x00-\x1f]/i.test(ad))) throw new Error('ZIP arşivinde güvensiz dosya adı var.');
+    if (acik > sinir) {
+      if (arsiv) throw new Error('ZIP kaydı izin verilen açık boyuttan büyük.');
+      continue;
+    }
+    if (sonuc.length >= enFazla || acilan + acik > 2 * sinir) throw new Error('ZIP arşivi izin verilen açık boyuttan veya dosya sayısından büyük.');
     const ham = buf.subarray(veriBas, veriBas + sikisik);
-    if (yontem === 0) sonuc.push({ ad, veri: Buffer.from(ham) });
-    else if (yontem === 8) sonuc.push({ ad, veri: inflateRawSync(ham, { maxOutputLength: 5 * 1024 * 1024 }) });
+    if (yontem !== 0 && yontem !== 8) throw new Error('ZIP sıkıştırma biçimi desteklenmiyor.');
+    const veri = yontem === 0 ? Buffer.from(ham) : inflateRawSync(ham, { maxOutputLength: Math.max(acik, 1) });
+    if (veri.length !== acik || (arsiv && crc32(veri) !== crc)) throw new Error('ZIP kaydının bütünlüğü doğrulanamadı.');
+    acilan += veri.length;
+    sonuc.push({ ad, veri });
   }
+  if (p !== eocd) throw new Error('ZIP dizini bozuk.');
   return sonuc;
 }
 
 /** Yüklenen dosyadan XML metinleri: .xml doğrudan, .zip içindeki .xml'ler */
 export function belgeXmlleri(ad: string, veri: Buffer): string[] {
-  const zipMi = veri.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
-  if (zipMi) return zipCoz(veri).filter((x) => /\.xml$/i.test(x.ad)).map((x) => x.veri.toString('utf8'));
-  const metin = veri.toString('utf8').replace(/^﻿/, '');
+  return belgeKaynaklari(ad, veri, false).xmller.map((x) => xmlMetni(x));
+}
+
+export function xmlMetni(veri: Buffer): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(veri);
+  } catch {
+    throw new Error('XML UTF-8 olarak okunamadı. Orijinal GİB çıktısını yükleyin.');
+  }
+}
+
+export function belgeKaynaklari(ad: string, veri: Buffer, arsiv = true): { xmller: Buffer[]; zip?: Buffer } {
+  if (veri.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) {
+    const kayitlar = zipCoz(veri, 20, arsiv);
+    return { xmller: kayitlar.filter((x) => /\.xml$/i.test(x.ad)).map((x) => x.veri), zip: veri };
+  }
+  const metin = xmlMetni(veri);
   if (!/^\s*</.test(metin)) throw new Error(`${ad}: XML ya da ZIP değil. GİB portalından “İndir” ile aldığınız dosyayı yükleyin (PDF’i ayrıca ekleyebilirsiniz).`);
-  return [metin];
+  return { xmller: [veri] };
 }
 
 /* ───── UBL-TR satış faturası okuyucu (ad alanı önekleri isteğe bağlı) ───── */
@@ -103,9 +145,17 @@ export function satisBelgesiOku(xml: string): SatisBelgesi {
   const toplamlar = ilk(govde, 'LegalMonetaryTotal');
   const satirsiz = blokSil(govde, 'InvoiceLine');
   const tarih = metin(ilk(govde, 'IssueDate'));
+  const satirlar = tumu(govde, 'InvoiceLine').map((s) => {
+    const item = ilk(s, 'Item');
+    const vergi = ilk(s, 'TaxTotal');
+    const adet = Number(metin(ilk(s, 'InvoicedQuantity')));
+    const oran = Number(metin(ilk(vergi, 'Percent')));
+    return { ad: metin(ilk(item, 'Name')) ?? metin(ilk(item, 'Description')), adet: Number.isFinite(adet) ? adet : undefined,
+      matrah: kurus(ilk(s, 'LineExtensionAmount')), kdv: kurus(ilk(vergi, 'TaxAmount')), oran: Number.isFinite(oran) ? oran : undefined };
+  });
   return {
     no: metin(ilk(govde, 'ID'))?.toUpperCase().slice(0, 40), ettn: metin(ilk(govde, 'UUID'))?.toLowerCase().slice(0, 40),
-    tarih: tarih && /^\d{4}-\d{2}-\d{2}$/.test(tarih) ? tarih : undefined,
+    tarih: tarih && gecerliGun(tarih) ? tarih : undefined,
     profil: metin(ilk(govde, 'ProfileID')), tip: metin(ilk(govde, 'InvoiceTypeCode')),
     saticiVkn: kimlik(satici), aliciKimlik: kimlik(alici), aliciAd: aliciAd?.slice(0, 200),
     siparisNo: metin(ilk(ilk(govde, 'OrderReference'), 'ID')),
@@ -113,13 +163,62 @@ export function satisBelgesiOku(xml: string): SatisBelgesi {
     matrah: kurus(ilk(toplamlar, 'TaxExclusiveAmount')),
     kdv: kurus(ilk(ilk(satirsiz, 'TaxTotal'), 'TaxAmount')),
     toplam: kurus(ilk(toplamlar, 'PayableAmount')) ?? kurus(ilk(toplamlar, 'TaxInclusiveAmount')),
-    imzali,
+    imzali, satirlar, paraBirimi: metin(ilk(govde, 'DocumentCurrencyCode')),
   };
 }
 
 /** Kimlik numarasını son 4 hane dışında gizler (11111111111 genel numara olduğu için açık kalır) */
 export const maskele = (k?: string) => (!k || k === GENEL_TCKN || k.length <= 4 ? k : '•'.repeat(k.length - 4) + k.slice(-4));
 const aliciKimligi = (a: FaturaAdayi) => (a.alici.tip === 'kurumsal' ? (a.alici.vergiNo ?? '') : (a.alici.tckn || GENEL_TCKN));
+const adSadeles = (s?: string) => (s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleUpperCase('tr-TR');
+
+/** Arşive bağlamak için GİB kimliği veya açık bir sipariş/paket referansı gerekir. */
+export function belgeArsivHedefi(b: SatisBelgesi, adaylar: FaturaAdayi[], hedef?: FaturaAdayi): FaturaAdayi {
+  const not = b.notlar.join(' ');
+  const siparisler = [...new Set([b.siparisNo, ...[...not.matchAll(/(?:(Trendyol|Hepsiburada|alluluhome\.com|Web)\s+)?sipariş(?:i|\s*(?:no|numarası))?\s*:\s*([\p{L}\d_-]+)/giu)].map((m) => m[2])].filter(Boolean))];
+  const kanalNotu = [...not.matchAll(/(Trendyol|Hepsiburada|alluluhome\.com|Web)\s+sipariş/giu)].map((m) => m[1]!.toLowerCase());
+  const paketler = [...new Set([...not.matchAll(/paket\s*(?:no|numarası)\s*:\s*([\p{L}\d_-]+)/giu)].map((m) => m[1]))];
+  const eslesir = (a: FaturaAdayi) => {
+    const portal = a.taslak.kayit?.gib;
+    const ettn = a.fatura?.ettn ?? (portal?.durum !== 'silindi' ? portal?.ettn : undefined);
+    return ((!ettn || ettn.toLowerCase() === b.ettn) &&
+      (!siparisler.length || siparisler.every((no) => no === a.siparisNo)) &&
+      (!paketler.length || paketler.every((no) => no === a.paketNo)) &&
+      (!kanalNotu.length || kanalNotu.every((k) => a.kanal === (k === 'alluluhome.com' ? 'web' : k))));
+  };
+  const kimlik = adaylar.filter((a) => (b.ettn && (a.fatura?.ettn?.toLowerCase() === b.ettn
+    || (a.taslak.kayit?.gib?.durum !== 'silindi' && a.taslak.kayit?.gib?.ettn?.toLowerCase() === b.ettn))) ||
+    (b.no && a.fatura?.no.toUpperCase() === b.no));
+  if (kimlik.length > 1 || (kimlik[0] && !eslesir(kimlik[0]))) throw new Error('Belge kimliği sipariş veya paket bilgisiyle çelişiyor.');
+  const kesinAdaylar = kimlik.length ? kimlik : siparisler.length || paketler.length ? adaylar.filter(eslesir) : [];
+  if (hedef) {
+    if (!eslesir(hedef) || (kimlik.length && kimlik[0]?.anahtar !== hedef.anahtar)) throw new Error('Belge bu sipariş veya pakete ait değil.');
+    if (kesinAdaylar.length > 1 && !paketler.length) throw new Error('Belge birden fazla pakete uyuyor. GİB kimliğini veya paket referansını kontrol edin.');
+    return hedef;
+  }
+  if (kesinAdaylar.length !== 1) throw new Error(kesinAdaylar.length ? 'Belgenin referansı birden fazla pakete uyuyor.' : 'Sipariş veya paket referansı bulunamadı. Doğru siparişin içinden yükleyin.');
+  return kesinAdaylar[0]!;
+}
+
+export function belgeArsivKontrolu(b: SatisBelgesi, a: FaturaAdayi, saticiVkn?: string): string[] {
+  const { engeller } = belgeDogrula(b, a, { saticiVkn });
+  if (b.profil === 'EARSIVFATURA' && a.taslak.kontroller?.some((x) => x.kod === 'efatura-gerekli')) engeller.push('Bu alıcı için e-Fatura gerekiyor. Belge türünü kontrol edin.');
+  if (b.paraBirimi && b.paraBirimi !== 'TRY') engeller.push('Belge para birimi siparişle aynı değil.');
+  if (aliciKimligi(a) === GENEL_TCKN && adSadeles(b.aliciAd) !== adSadeles(a.alici.ad)) engeller.push('Belgedeki alıcının adı siparişle uyuşmuyor.');
+  if (b.matrah !== undefined && Math.abs(b.matrah - a.toplam.matrah) > 1) engeller.push('Belgedeki matrah siparişle uyuşmuyor.');
+  if (b.satirlar.length && b.satirlar.every((s) => s.ad && s.adet !== undefined)) {
+    const kalan = [...a.satirlar];
+    for (const s of b.satirlar) {
+      const i = kalan.findIndex((t) => adSadeles(s.ad) === adSadeles(t.ad) && s.adet === t.adet
+        && (s.matrah === undefined || Math.abs(s.matrah - t.haric) <= 1)
+        && (s.kdv === undefined || Math.abs(s.kdv - t.kdv) <= 1) && (s.oran === undefined || s.oran === t.kdvOrani));
+      if (i < 0) { engeller.push('Belgedeki ürün, adet veya satır vergileri siparişle uyuşmuyor.'); return engeller; }
+      kalan.splice(i, 1);
+    }
+    if (kalan.length) engeller.push('Faturada siparişe ait satırlar eksik.');
+  }
+  return engeller;
+}
 
 /**
  * Belgenin ait olduğu sipariş: önce belgedeki sipariş numarası (OrderReference ya da notta geçen sipariş/paket no), yoksa

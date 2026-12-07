@@ -23,6 +23,7 @@ const bulutGiderEki = (id: string) => `_finans/gider-ekleri/${id}`;
 const bulutFatura = (id: string) => `_finans/faturalar/${id}`;
 /** GİB'den yüklenen resmî fatura XML'i (müşteri kişisel verisi içerir: yalnız panelden, yetkili kullanıcıya açılır) */
 const bulutFaturaXml = (id: string) => `_finans/fatura-xml/${id}`;
+const faturaKaynakKlasoru = (tur: 'xml' | 'zip') => `fatura-kaynak/${tur}`;
 const bulutAlis = (id: string) => `_finans/alis-faturalari/${id}`;
 const faturaDosyalari = path.join(kok, 'faturalar');
 const alisDosyalari = path.join(kok, 'alis-faturalari');
@@ -736,6 +737,43 @@ export async function ekDosyasiOku(tur: 'belge' | 'gider' | 'fatura' | 'alis', i
 export const ARSIV_SINIRI = process.env.VERCEL ? 4 * 1024 * 1024 : 45 * 1024 * 1024;
 export const ekUzantisi = (tur: string) => (tur === 'application/pdf' ? 'pdf' : tur === 'image/png' ? 'png' : tur === 'application/xml' ? 'xml' : 'jpg');
 
+export function faturaIletimBaslat(id: string, kullaniciIstedi: boolean, webTekrar: boolean) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const k = f.faturalar.find((x) => x.id === id && !x.iptal);
+    if (!k) throw new Error('Aktif fatura kaydı bulunamadı.');
+    const onceki = k.iletim;
+    const simdiMs = Date.now();
+    if (onceki.sonuc === 'isleniyor') {
+      if (simdiMs - Date.parse(onceki.tarih ?? '') >= 120_000) {
+        k.iletim = { ...onceki, durum: 'hata', sonuc: 'inceleme', denemeId: undefined, mesaj: 'Önceki iletimin sonucu belirsiz. Kanalı kontrol edin.' };
+        await kaydet(f);
+      }
+      return { kayit: k };
+    }
+    if (onceki.sonuc === 'inceleme' || (onceki.tekrarZamani && Date.parse(onceki.tekrarZamani) > simdiMs)) return { kayit: k };
+    if (['gonderildi', 'elle'].includes(onceki.durum) && !(k.kanal === 'web' && kullaniciIstedi && webTekrar)) return { kayit: k };
+    if (!kullaniciIstedi && ((k.otomatikIletimKapali && !onceki.istendi) || onceki.sonuc === 'kalici' || (onceki.sonuc === 'gecici' && (onceki.denemeSayisi ?? 0) >= 5))) return { kayit: k };
+    const denemeId = randomUUID();
+    k.iletim = { durum: 'bekliyor', sonuc: 'isleniyor', tarih: new Date(simdiMs).toISOString(), denemeId,
+      denemeSayisi: (onceki.denemeSayisi ?? 0) + 1, istendi: kullaniciIstedi || onceki.istendi, mesaj: 'İletim işleniyor.' };
+    await kaydet(f);
+    return { kayit: k, denemeId };
+  });
+}
+
+export function faturaIletimBitir(id: string, denemeId: string, sonuc: FaturaKaydi['iletim']) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const k = f.faturalar.find((x) => x.id === id);
+    if (!k || k.iptal || k.iletim.denemeId !== denemeId) return k?.iletim ?? sonuc;
+    k.iletim = { ...sonuc, denemeSayisi: k.iletim.denemeSayisi, istendi: k.iletim.istendi };
+    f.olaylar.push({ tarih: simdi(), islem: 'fatura-iletim:' + k.id + ':' + (sonuc.sonuc ?? sonuc.durum) });
+    await kaydet(f);
+    return k.iletim;
+  });
+}
+
 export function faturaGuncelle(id: string, degistir: (k: FaturaKaydi) => void, meta?: { neden?: string; kaydeden?: string }) {
   if (!idGecerli(id)) throw new Error('Fatura bulunamadı.');
   return sirala(async () => {
@@ -749,6 +787,8 @@ export function faturaGuncelle(id: string, degistir: (k: FaturaKaydi) => void, m
     const simdiIso = simdi();
     const neden = meta?.neden?.trim().slice(0, 300) ?? '';
     // Belge düzeltmeleri önceki değer, neden ve kullanıcı iziyle saklanır (QA-01 P2-03)
+    if (k.no !== eskiNo && k.belge) throw new Error('Fatura numarası arşivdeki GİB belgesinden alınır.');
+    if (k.iletim.sonuc === 'isleniyor' && !eskiIptal && k.iptal) throw new Error('İptal işleminden önce devam eden iletimin sonucunu kontrol edin.');
     if (k.no !== eskiNo && k.duzeltmeler.length === eskiSayi) {
       if (!/^(TY|HB)-/.test(eskiNo) && neden.length < 3) throw new Error('Kayıtlı fatura numarasını değiştirmenin nedenini yazın.');
       k.duzeltmeler.push({ tarih: simdiIso, alan: 'no', eski: eskiNo, yeni: k.no, neden: neden || 'İlk gerçek numara girildi', ...(meta?.kaydeden ? { kaydeden: meta.kaydeden } : {}) });
@@ -1249,16 +1289,28 @@ export function tasiyiciKaydet(girdi: Omit<Tasiyici, 'dogrulama' | 'guncelleme'>
  */
 export function faturaBelgesiKaydet(girdi: {
   kanal: FaturaKaydi['kanal']; kayit: string; siparisNo: string; alici: string; matrah: number; kdv: number; toplam: number;
-  no: string; ettn: string; tarih: string; profil?: string; xml: string; kaydeden?: string;
+  no: string; ettn: string; tarih: string; profil?: string; xml: string | Buffer; zip?: Buffer; kaydeden?: string;
+  paketNo?: string; arsivle?: boolean; urun?: string; ekUrunSayisi?: number; zipBelgeSayisi?: number;
 }) {
+  const veri = Buffer.isBuffer(girdi.xml) ? girdi.xml : Buffer.from(girdi.xml, 'utf8');
+  const xmlSha256 = createHash('sha256').update(veri).digest('hex');
+  const zipSha256 = girdi.zip && createHash('sha256').update(girdi.zip).digest('hex');
   return sirala(async () => {
     const f = await finansOku();
     const no = girdi.no.toUpperCase();
     const ettn = girdi.ettn.toLowerCase();
-    const baska = f.faturalar.find((x) => !x.iptal && (x.no.toUpperCase() === no || x.ettn?.toLowerCase() === ettn) && !(x.kanal === girdi.kanal && x.kayit === girdi.kayit));
+    const baska = f.faturalar.find((x) => (x.no.toUpperCase() === no || x.ettn?.toLowerCase() === ettn) && (x.iptal || x.kanal !== girdi.kanal || x.kayit !== girdi.kayit));
     if (baska) throw new Error(`Bu belge (${no}) başka bir siparişin (${baska.siparisNo}) faturası olarak kayıtlı.`);
     let k = f.faturalar.find((x) => !x.iptal && x.kanal === girdi.kanal && x.kayit === girdi.kayit);
     const tarihIso = simdi();
+    if (k?.ettn && k.ettn.toLowerCase() !== ettn) throw new Error('Bu siparişin kayıtlı ETTN bilgisi farklı.');
+    if (k?.belge) {
+      const eskiHash = k.belge.xmlSha256;
+      const eskiXml = eskiHash ? undefined : await faturaXmlOku(k.id, k);
+      const eskiIleAyni = !eskiXml || eskiXml.equals(veri) || (veri.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) && eskiXml.equals(veri.subarray(3)));
+      if ((eskiHash && eskiHash !== xmlSha256) || !eskiIleAyni) throw new Error('Aynı fatura için farklı XML içeriği kayıtlı.');
+      if (eskiHash === xmlSha256 && (!zipSha256 || k.belge.zipSha256)) return k;
+    }
     if (k && k.no.toUpperCase() !== no) {
       if (!/^(TY|HB)-/.test(k.no)) throw new Error(`Bu siparişte başka numaralı fatura (${k.no}) kayıtlı.`);
       k.duzeltmeler.push({ tarih: tarihIso, alan: 'no', eski: k.no, yeni: no, neden: 'GİB belgesi (XML) yüklendi', ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) });
@@ -1267,17 +1319,26 @@ export function faturaBelgesiKaydet(girdi: {
     if (!k) {
       k = faturaKaydiSema.parse({
         id: randomUUID(), kanal: girdi.kanal, kayit: girdi.kayit, siparisNo: girdi.siparisNo, no, tarih: girdi.tarih, alici: girdi.alici.slice(0, 200),
-        matrah: girdi.matrah, kdv: girdi.kdv, toplam: girdi.toplam, olusturma: tarihIso, iletim: { durum: 'bekliyor', mesaj: 'GİB belgesi doğrulandı; iletim için fatura PDF’ini ekleyin.' },
+        matrah: girdi.matrah, kdv: girdi.kdv, toplam: girdi.toplam, olusturma: tarihIso, iletim: { durum: 'bekliyor', mesaj: 'GİB belgesi arşivlendi; iletim için fatura PDF’ini ekleyin.' },
       });
       f.faturalar.unshift(k);
       const taslak = f.faturaTaslaklari.find((x) => x.anahtar === girdi.kanal + ':' + girdi.kayit);
       if (taslak?.onay?.icerik) delete taslak.onay.icerik;
     }
-    const veri = Buffer.from(girdi.xml, 'utf8');
-    await bulutYaz(bulutFaturaXml(k.id), veri, 'application/xml');
-    if (!supabaseIstemci() || !process.env.VERCEL) await yaz(yol(path.join(kok, 'fatura-xml'), k.id), veri).catch(() => undefined);
+    await faturaKaynakYaz('xml', xmlSha256, veri);
+    const arsivZipHash = k.belge?.zipSha256 ?? zipSha256;
+    if (!k.belge?.zipSha256 && zipSha256 && girdi.zip) await faturaKaynakYaz('zip', zipSha256, girdi.zip);
     k.ettn = ettn;
-    k.belge = { ...(girdi.profil ? { profil: girdi.profil.slice(0, 40) } : {}), imzali: true, dogrulama: tarihIso, xmlBoyut: veri.length, ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) };
+    if (girdi.paketNo) k.paketNo = girdi.paketNo;
+    k.tarih = girdi.tarih;
+    k.matrah = girdi.matrah;
+    k.kdv = girdi.kdv;
+    k.toplam = girdi.toplam;
+    if (girdi.arsivle && !k.iletim.istendi) k.otomatikIletimKapali = true;
+    k.belge = { ...(girdi.profil ? { profil: girdi.profil.slice(0, 40) } : {}), imzali: true,
+      dogrulama: k.belge?.dogrulama ?? tarihIso, xmlBoyut: veri.length, xmlSha256,
+      urun: girdi.urun?.slice(0, 180) ?? k.belge?.urun, ekUrunSayisi: girdi.ekUrunSayisi ?? k.belge?.ekUrunSayisi,
+      ...(arsivZipHash ? { zipSha256: arsivZipHash, zipBelgeSayisi: k.belge?.zipBelgeSayisi ?? girdi.zipBelgeSayisi ?? 1 } : {}), ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) };
     f.olaylar.push({ tarih: tarihIso, islem: 'fatura-gib-belgesi:' + k.kanal + ':' + k.siparisNo + ':' + no });
     await kaydet(f);
     return k;
@@ -1285,9 +1346,29 @@ export function faturaBelgesiKaydet(girdi: {
 }
 
 /** Kayıtlı GİB XML'i (yalnız panelden, oturum açmış kullanıcıya) */
-export async function faturaXmlOku(id: string): Promise<Buffer | undefined> {
+async function faturaKaynakYaz(tur: 'xml' | 'zip', hash: string, veri: Buffer) {
+  const klasor = faturaKaynakKlasoru(tur);
+  if (supabaseIstemci()) await bulutYaz(`_finans/${klasor}/${hash}`, veri, tur === 'xml' ? 'application/xml' : 'application/zip');
+  else await yaz(path.join(kok, klasor, hash), veri);
+}
+
+async function faturaKaynakOku(tur: 'xml' | 'zip', hash: string) {
+  const klasor = faturaKaynakKlasoru(tur);
+  const veri = supabaseIstemci() ? await bulutOku(`_finans/${klasor}/${hash}`) : await fs.readFile(path.join(kok, klasor, hash)).catch(() => undefined);
+  if (veri && createHash('sha256').update(veri).digest('hex') !== hash) throw new Error('Arşiv dosyası bütünlük kontrolünden geçemedi.');
+  return veri;
+}
+
+export async function faturaXmlOku(id: string, kayit?: FaturaKaydi): Promise<Buffer | undefined> {
   if (!idGecerli(id)) return undefined;
+  const k = kayit ?? (await finansOku()).faturalar.find((x) => x.id === id);
+  if (!k?.belge) return undefined;
+  if (k.belge.xmlSha256) return faturaKaynakOku('xml', k.belge.xmlSha256);
   return (await fs.readFile(yol(path.join(kok, 'fatura-xml'), id)).catch(() => undefined)) ?? bulutOku(bulutFaturaXml(id));
+}
+
+export async function faturaOrijinalZipOku(k: FaturaKaydi): Promise<Buffer | undefined> {
+  if (k.belge?.zipSha256) return faturaKaynakOku('zip', k.belge.zipSha256);
 }
 
 export function faturaAyarKaydet(ayar: { efaturaKullanicisi?: boolean; saticiVkn?: string; saticiUnvan?: string; saticiVergiDairesi?: string }) {

@@ -22,7 +22,7 @@ export function faturaImzasi(id: string): string | undefined {
 
 export function faturaImzasiGecerli(id: string, imza: string): boolean {
   const beklenen = faturaImzasi(id);
-  if (!beklenen || imza.length !== beklenen.length) return false;
+  if (!beklenen || !/^[A-Za-z0-9_-]{43}$/.test(imza)) return false;
   return timingSafeEqual(Buffer.from(imza), Buffer.from(beklenen));
 }
 

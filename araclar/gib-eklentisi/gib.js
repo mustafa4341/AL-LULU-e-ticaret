@@ -16,6 +16,9 @@
   const test = /earsivportaltest/.test(location.hostname);
   const KILIT_MS = 120000;
   let calisiyor = false;
+  let belgeSorgusu = false;
+  let sonTarama;
+  let sorguTarihi = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul' }).format();
 
   // Giriş yapılmış sekme "buradayım" der (10 sn'de bir). Panel son 40 sn içinde sinyal görürse yeni GİB sekmesi açmaz.
   if (token) {
@@ -27,7 +30,7 @@
   const kutu = document.createElement('div');
   kutu.id = 'allulu-gib-kutu';
   kutu.setAttribute('role', 'region');
-  kutu.setAttribute('aria-label', 'Al Lulu Home fatura aktarımı');
+  kutu.setAttribute('aria-label', 'Al Lulu Home Fatura Asistanı');
   kutu.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;width:min(380px,calc(100vw - 32px));max-height:70vh;overflow:auto;'
     + 'background:#fffdfa;color:#22180f;border:2px solid #9c6b30;border-radius:14px;box-shadow:0 10px 30px #0003;font:14px/1.45 system-ui,sans-serif;padding:12px 14px';
   document.body.appendChild(kutu);
@@ -48,12 +51,43 @@
   };
 
   async function oku() { return depo.get(['bekleyen', 'sonuclar', 'kilit']); }
-  const sirali = (bekleyen) => Object.values(bekleyen).sort((a, b) => String(a.kuyrukTarihi || '').localeCompare(String(b.kuyrukTarihi || '')) || String(a.siparisNo).localeCompare(String(b.siparisNo)));
+  const depoAnahtari = (a) => test ? 'test:' + a : a;
+  const sirali = (bekleyen) => Object.values(bekleyen).filter((p) => p.test === test).sort((a, b) => String(a.kuyrukTarihi || '').localeCompare(String(b.kuyrukTarihi || '')) || String(a.siparisNo).localeCompare(String(b.siparisNo)));
 
   async function ciz(mesaj, hata) {
     const { bekleyen = {}, sonuclar = {} } = await oku();
     const liste = sirali(bekleyen);
-    kutu.replaceChildren(el('strong', { textContent: 'Al Lulu Home · fatura aktarımı' + (test ? ' (TEST portalı)' : '') }));
+    const eskiPaketVar = Object.values(bekleyen).some((p) => typeof p.test !== 'boolean');
+    const surum = globalThis.chrome?.runtime?.getManifest().version;
+    kutu.replaceChildren(el('strong', { textContent: 'Al Lulu Home · Fatura Asistanı' + (test ? ' (TEST)' : '') + (surum ? ' · ' + surum : '') }));
+    if (token) {
+      const kontrol = el('section');
+      kontrol.style.cssText = 'margin-top:10px;border-bottom:1px solid #e6dccf;padding-bottom:10px';
+      const tarih = el('input', { type: 'date', value: sorguTarihi, max: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul' }).format() });
+      tarih.disabled = belgeSorgusu;
+      tarih.setAttribute('aria-label', 'GİB araması bitiş tarihi');
+      tarih.addEventListener('change', () => { sorguTarihi = tarih.value; });
+      const tara = dugme('İmzalananları kontrol et', imzalilariAra, true);
+      tara.disabled ||= belgeSorgusu;
+      kontrol.append(el('label', {}, '7 günlük arama bitişi ', tarih), ' ', tara);
+      const bilgi = el('p', { textContent: belgeSorgusu ? 'Portal listesi okunuyor…' : '' });
+      bilgi.setAttribute('role', 'status');
+      if (!belgeSorgusu && sonTarama) {
+        bilgi.textContent = sonTarama.hata ?? (sonTarama.tarih + ' ile biten 7 gün: ' + sonTarama.belgeler.length + ' onaylı, ' + sonTarama.imzaBekleyen + ' imza bekliyor.');
+        if (sonTarama.hata) bilgi.setAttribute('role', 'alert');
+      }
+      if (bilgi.textContent) kontrol.append(bilgi);
+      if (sonTarama?.belgeler?.length && !belgeSorgusu) {
+        const liste = el('ul');
+        for (const b of sonTarama.belgeler.slice(0, 50)) liste.append(el('li', { textContent: b.no }));
+        const ayrinti = el('details', {}, el('summary', { textContent: 'Onaylı fatura numaraları' }), liste);
+        if (sonTarama.belgeler.length > 50) ayrinti.append(el('p', { textContent: 'İlk 50 belge gösteriliyor. Tümünü GİB’den görüntüleyin.' }));
+        kontrol.append(ayrinti);
+      }
+      if (!test) kontrol.append(el('p', {}, 'GİB’de Düzenlenen Belgeler’den XML veya ZIP’i indirin. ',
+        el('a', { textContent: 'Belgeleri Faturalar’da arşivle', href: 'https://alluluhome.com/yonetim/finans/faturalar#gib-arsiv', target: '_blank', rel: 'noopener noreferrer' })));
+      kutu.append(kontrol);
+    }
     if (mesaj) {
       const m = el('div');
       m.setAttribute('role', hata ? 'alert' : 'status');
@@ -63,6 +97,7 @@
       kutu.append(m);
     }
     if (!token) kutu.append(el('p', { textContent: 'Önce GİB portalına kendi kullanıcı adınızla giriş yapın. Giriş sonrası bu kutu aktarılmayı bekleyen taslakları gösterir.' }));
+    if (eskiPaketVar) kutu.append(el('p', { textContent: 'Önceki sürümden bekleyen taslak var. Ortamını doğrulamak için Faturalar’dan yeniden sıraya alın.' }));
     if (!liste.length) {
       kutu.append(el('p', { textContent: Object.keys(sonuclar).length ? 'Sonuçlar panele dönünce işlenecek. Bekleyen taslak yok.' : 'Aktarılmayı bekleyen taslak yok. Panelde onaylı taslakta “GİB’e Aktar”a basın.' }));
       return;
@@ -81,7 +116,7 @@
         el('div', { textContent: `${alici} · ${tl(p.toplam)} · ${(f.malHizmetTable || []).length} satır` }),
       );
       if (token) k.append(dugme('Portalda taslak oluştur', () => tekAktarDugme(p.anahtar)));
-      k.append(dugme('Listeden çıkar', async () => { const { bekleyen: b = {} } = await oku(); delete b[p.anahtar]; await depo.set({ bekleyen: b }); ciz('Listeden çıkarıldı; portala bir şey gönderilmedi.'); }, true));
+      k.append(dugme('Listeden çıkar', async () => { const { bekleyen: b = {} } = await oku(); delete b[depoAnahtari(p.anahtar)]; await depo.set({ bekleyen: b }); ciz('Listeden çıkarıldı; portala bir şey gönderilmedi.'); }, true));
       kutu.append(k);
     }
     kutu.append(el('p', { textContent: 'İmzalama (SMS onayı) portalda sizde kalır. Taslak oluştuktan sonra “Düzenlenen Belgeler”den kontrol edip imzalayın.' }));
@@ -90,32 +125,48 @@
   /** Paket geçerli mi (süresi, kilidi)? Geçerliyse kilitler ve paketi döner; değilse hata metni fırlatır. */
   async function hazirla(anahtar) {
     const { bekleyen = {}, kilit = {} } = await oku();
-    const paket = bekleyen[anahtar];
-    if (!paket) throw new Error('Bu taslak artık listede değil.');
+    const anahtarDepo = depoAnahtari(anahtar);
+    const paket = bekleyen[anahtarDepo];
+    if (!paket || paket.test !== test) throw new Error('Bu taslak artık listede değil.');
     if (!paket.kuyrukTarihi || Date.now() - Date.parse(paket.kuyrukTarihi) > PAKET_OMRU_MS) {
-      delete bekleyen[anahtar];
+      delete bekleyen[anahtarDepo];
       await depo.set({ bekleyen });
       throw new Error(`Sipariş ${paket.siparisNo}: aktarım paketi 2 saatten eski; onay arada değişmiş olabilir. Panelde yeniden “GİB’e Aktar”a basın.`);
     }
-    if (kilit[anahtar] && Date.now() - kilit[anahtar] < KILIT_MS) throw new Error(`Sipariş ${paket.siparisNo} başka bir sekmede aktarılıyor; bekleyin.`);
-    kilit[anahtar] = Date.now();
+    if (kilit[anahtarDepo] && Date.now() - kilit[anahtarDepo] < KILIT_MS) throw new Error(`Sipariş ${paket.siparisNo} başka bir sekmede aktarılıyor; bekleyin.`);
+    kilit[anahtarDepo] = Date.now();
     await depo.set({ kilit });
     return paket;
   }
   async function kilidiAc(anahtar) {
     const { kilit: k = {} } = await oku();
-    delete k[anahtar];
+    delete k[depoAnahtari(anahtar)];
     await depo.set({ kilit: k });
   }
   async function sonucuSakla(paket, sonuc) {
     const { bekleyen = {}, sonuclar = {} } = await oku();
     if (sonuc.durum !== 'hata') {
-      sonuclar[paket.anahtar] = { ...sonuc, anahtar: paket.anahtar, ozet: paket.ozet, siparisNo: paket.siparisNo, tarih: new Date().toISOString(), test };
-      delete bekleyen[paket.anahtar];
+      if (!test) sonuclar[paket.anahtar] = { ...sonuc, anahtar: paket.anahtar, ozet: paket.ozet, siparisNo: paket.siparisNo, tarih: new Date().toISOString(), test };
+      delete bekleyen[depoAnahtari(paket.anahtar)];
     }
     await depo.set({ sonuclar, bekleyen });
   }
   const baglam = () => ({ fetch: globalThis.fetch.bind(globalThis), kok: location.origin, token, test });
+
+  async function imzalilariAra() {
+    if (belgeSorgusu || calisiyor) return;
+    belgeSorgusu = true;
+    const tarih = sorguTarihi;
+    try {
+      await ciz();
+      sonTarama = { tarih, ...await C.imzaliBelgeler(baglam(), tarih) };
+    } catch {
+      sonTarama = { hata: 'Portal listesi okunamadı. Oturumunuzu ve GİB’deki Düzenlenen Belgeler ekranını kontrol edin.' };
+    } finally {
+      belgeSorgusu = false;
+      await ciz();
+    }
+  }
 
   async function tekAktarDugme(anahtar) {
     if (calisiyor) return;

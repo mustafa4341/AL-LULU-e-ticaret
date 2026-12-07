@@ -1,0 +1,128 @@
+import { test, bitir, yukle, assert, disIstekler } from './qa04/_ortam.mjs';
+
+const FB = await yukle('/src/lib/faturaBelge.ts');
+const FD = await yukle('/src/lib/finansDepo.ts');
+const FI = await yukle('/src/lib/faturaIlet.ts');
+const FA = await yukle('/src/lib/faturaArsiv.ts');
+const FF = await yukle('/src/pages/yonetim/finans/fatura-dosya.ts');
+const { zipOlustur } = await yukle('/src/lib/finansArsiv.ts');
+const { faturaImzasiGecerli } = await yukle('/src/lib/faturaBaglantisi.ts');
+const ettn = 'aaaaaaaa-0000-4000-8000-000000000001';
+const b = { no: 'GIB2026000000011', ettn, tarih: '2026-12-06', notlar: [], imzali: true, satirlar: [], kdv: 200, toplam: 1200, matrah: 1000, aliciKimlik: '11111111111', aliciAd: 'Ayşe Yılmaz' };
+const a = { anahtar: 'trendyol:1', kanal: 'trendyol', siparisNo: '111', paketNo: '101', tarih: '2026-12-05',
+  alici: { tip: 'bireysel', ad: 'Ayşe Yılmaz' }, toplam: { matrah: 1000, kdv: 200, genel: 1200 }, satirlar: [{ ad: 'Tencere', adet: 1, haric: 1000, kdv: 200, kdvOrani: 20 }], taslak: {} };
+
+await test('GIB-ARSIV-01', 'Belge kimliği ve kesin referanslar çelişirse ya da aynı sipariş birden fazla pakete ayrılmışsa durur', async () => {
+  const ayni = { ...a, anahtar: 'trendyol:2', paketNo: '102' };
+  assert.throws(() => FB.belgeArsivHedefi(b, [a, ayni]), /referansı bulunamadı/);
+  assert.throws(() => FB.belgeArsivHedefi({ ...b, siparisNo: '111' }, [a, ayni]), /birden fazla/);
+  assert.equal(FB.belgeArsivHedefi({ ...b, notlar: ['Trendyol siparişi: 111 · Paket no: 102'] }, [a, ayni]), ayni);
+  assert.throws(() => FB.belgeArsivHedefi({ ...b, notlar: ['Trendyol siparişi: 1111'] }, [a], a), /bu sipariş/);
+  assert.throws(() => FB.belgeArsivHedefi({ ...b, notlar: ['Hepsiburada siparişi: 111'] }, [a], a), /bu sipariş/);
+  const gib = { ...a, taslak: { kayit: { gib: { ettn, durum: 'taslak' } } } };
+  assert.equal(FB.belgeArsivHedefi(b, [gib, ayni]), gib);
+  assert.throws(() => FB.belgeArsivHedefi({ ...b, siparisNo: '1111' }, [gib, ayni]), /çelişiyor/);
+});
+
+await test('GIB-ARSIV-02', 'Genel TCKN, ürün, KDV ve imza alanı hataları ayrı ayrı yakalanır', async () => {
+  const dogru = { ...b, satirlar: [{ ad: 'Tencere', adet: 1, matrah: 1000, kdv: 200, oran: 20 }] };
+  assert.deepEqual(FB.belgeArsivKontrolu(dogru, a), []);
+  assert.match(FB.belgeArsivKontrolu({ ...dogru, aliciAd: 'Başka Alıcı' }, a).join(' '), /alıcının adı/);
+  assert.match(FB.belgeArsivKontrolu({ ...dogru, kdv: 120 }, a).join(' '), /KDV/);
+  assert.match(FB.belgeArsivKontrolu({ ...dogru, imzali: false }, a).join(' '), /imza yok/);
+  assert.match(FB.belgeArsivKontrolu({ ...dogru, satirlar: [{ ...dogru.satirlar[0], adet: 2 }] }, a).join(' '), /satır vergileri/);
+});
+
+await test('GIB-ARSIV-03', 'BOM dahil orijinal XML ve ZIP saklanır, çift işlem tek kayıt üreterek farklı baytları reddeder', async () => {
+  const xml = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('<Invoice>Türkçe</Invoice>')]);
+  const zip = zipOlustur([{ ad: 'fatura.xml', veri: xml }, { ad: 'fatura.html', veri: Buffer.from('<html>Görüntü</html>') }], true);
+  assert.deepEqual(FB.belgeKaynaklari('belgeler.zip', zip).xmller, [xml]);
+  assert.throws(() => FB.belgeKaynaklari('bozuk.zip', zip.subarray(0, zip.length - 1)), /ZIP/);
+  assert.throws(() => FB.belgeKaynaklari('gecis.zip', zipOlustur([{ ad: '../fatura.xml', veri: xml }])), /güvensiz/);
+  const g = { ...b, kanal: 'trendyol', kayit: '1', siparisNo: '111', paketNo: '101', alici: 'Ayşe Yılmaz', xml, zip, arsivle: true, urun: 'Çelik Tencere' };
+  const [bir, iki] = await Promise.all([FD.faturaBelgesiKaydet(g), FD.faturaBelgesiKaydet(g)]);
+  assert.equal(bir.id, iki.id);
+  assert.equal(bir.otomatikIletimKapali, true);
+  assert.equal((await FD.finansOku()).olaylar.filter((o) => o.islem.startsWith('fatura-gib-belgesi:')).length, 1);
+  assert.deepEqual(await FD.faturaXmlOku(bir.id), xml);
+  assert.deepEqual(await FD.faturaOrijinalZipOku(bir), zip);
+  await assert.rejects(() => FD.faturaBelgesiKaydet({ ...g, xml: Buffer.from('<Invoice/>') }), /farklı XML/);
+  await assert.rejects(() => FD.faturaBelgesiKaydet({ ...g, kayit: '2' }), /başka bir sipariş/);
+  const arsiv = await FA.faturaArsivDosyalari([bir]);
+  assert.equal(arsiv.dosyalar.length, 2);
+  assert.ok(arsiv.dosyalar.every((d) => /2026\/12 - Aralık\/Trendyol/.test(d.ad) && !d.ad.includes('Ayşe')));
+  assert.match(FA.faturaDosyaAdi(bir, 'xml', true), /^Ayşe_Yılmaz_.*Çelik_Tencere/);
+  const url = new URL('https://alluluhome.com/yonetim/finans/fatura-dosya?xml=1&id=' + bir.id);
+  assert.equal((await FF.GET({ url, locals: {} })).status, 403);
+  const yanit = await FF.GET({ url, locals: { rol: 'muhasebeci' } });
+  assert.equal(yanit.status, 200);
+  assert.deepEqual(Buffer.from(await yanit.arrayBuffer()), xml);
+  assert.match(yanit.headers.get('content-disposition'), /^attachment/);
+});
+
+Object.assign(process.env, {
+  TRENDYOL_ORTAM: 'canli', TRENDYOL_API_KEY: 'sentetik', TRENDYOL_API_SECRET: 'sentetik', TRENDYOL_SATICI_ID: '12345',
+  HEPSIBURADA_ORTAM: 'canli', HEPSIBURADA_MERCHANT_ID: '12345678-1234-4321-8234-123456789abc', HEPSIBURADA_PAROLA: 'sentetik', HEPSIBURADA_KULLANICI: 'sentetik',
+  HEPSIBURADA_USER_AGENT: 'AL-LULU-QA', FATURA_BAGLANTI_ANAHTARI: 'a'.repeat(36),
+});
+const ek = { veri: Buffer.from('%PDF-1.5'), tur: 'application/pdf', ad: 'fatura.pdf' };
+const origin = 'https://alluluhome.com';
+const kayitOlustur = async (kanal, i) => (await FD.faturaKaydet({ kanal, kayit: 'test-' + i, siparisNo: String(i),
+  alici: 'Deneme Müşterisi', no: 'TST2026' + String(i).padStart(9, '0'), tarih: '2026-12-06', matrah: 1000, kdv: 200, toplam: 1200 })).kayit;
+const asillFetch = globalThis.fetch;
+
+await test('GIB-ILETIM-01', 'Trendyol 201 kabul, 409 inceleme ve 429 Retry-After kaydı; aynı fatura eşzamanlı iki kez gitmez', async () => {
+  let i = 200;
+  for (const [http, sonuc] of [[201, 'kabul'], [409, 'inceleme'], [429, 'gecici'], [503, 'inceleme']]) {
+    const k = await kayitOlustur('trendyol', ++i);
+    let yazma = 0;
+    globalThis.fetch = async (g, init) => {
+      const u = new URL(g);
+      if (u.hostname !== 'apigw.trendyol.com') return asillFetch(g, init);
+      if (init.method === 'GET') { assert.match(u.pathname, /v2\/orders$/); return Response.json({ content: [] }); }
+      assert.equal(init.body.get('shipmentPackageId'), '2001');
+      assert.equal(init.body.get('invoiceNumber'), k.no);
+      yazma++;
+      return new Response(null, { status: http, headers: { 'Retry-After': '1800' } });
+    };
+    const aday = { ...a, paketNo: '2001', siparisNo: k.siparisNo };
+    try {
+      const rs = await Promise.all([FI.faturaIlet(aday, k, ek, origin, false, true), FI.faturaIlet(aday, k, ek, origin, false, true)]);
+      assert.equal(yazma, 1);
+      const iletim = rs.find((r) => r.sonuc === sonuc);
+      assert.ok(iletim, JSON.stringify(rs));
+      if (http === 429) assert.ok(Date.parse(iletim.tekrarZamani) > Date.now() + 1_790_000);
+      await FI.faturaIlet(aday, k, ek, origin, true, true);
+      assert.equal(yazma, 1);
+    } finally { globalThis.fetch = asillFetch; }
+  }
+});
+
+await test('GIB-ILETIM-02', 'HB 401/403 kalıcı, 429 geçici. Paket çoksa yazma yapılmaz, teyit yalnız ilgili kalemlerden gelir', async () => {
+  let i = 400;
+  for (const [http, sonuc] of [[200, 'kanal'], [401, 'kalici'], [403, 'kalici'], [429, 'gecici'], [0, 'inceleme']]) {
+    const k = await kayitOlustur('hepsiburada', ++i);
+    let yazma = 0;
+    globalThis.fetch = async (g, init) => {
+      const u = new URL(g);
+      if (u.hostname !== 'oms-external.hepsiburada.com') return asillFetch(g, init);
+      if (init.method === 'GET') return Response.json({ items: [
+        { id: '1', status: 'Packaged', quantity: 1, packageNumber: 'HB-1', hasInvoice: yazma > 0 },
+        { id: '2', status: 'Packaged', quantity: 1, packageNumber: http ? 'HB-1' : 'HB-2', hasInvoice: yazma > 0 },
+      ] });
+      assert.match(u.pathname, /packagenumber\/HB-1\/invoice$/);
+      assert.match(JSON.parse(init.body).invoiceLink, /alluluhome\.com\/fatura\//);
+      yazma++;
+      return new Response(null, { status: http });
+    };
+    try {
+      const r = await FI.faturaIlet({ ...a, kanal: 'hepsiburada', paketNo: 'HB-1', siparisNo: k.siparisNo }, k, ek, origin, false, true);
+      assert.equal(r.sonuc, sonuc, JSON.stringify(r));
+      assert.equal(yazma, http ? 1 : 0);
+    } finally { globalThis.fetch = asillFetch; }
+  }
+  assert.equal(faturaImzasiGecerli('12345678-1234-4321-8234-123456789abc', 'ş'.repeat(43)), false);
+  assert.deepEqual(disIstekler, []);
+});
+
+await bitir('gib-fatura-asistani');
