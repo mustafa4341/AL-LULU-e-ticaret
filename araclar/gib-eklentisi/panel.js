@@ -95,43 +95,63 @@
   chrome.storage.onChanged.addListener((d) => { if (d.sonuclar) ilet(); });
   ilet();
 
+  // Faturalar sekmesi açık: GİB sekmesi indirdiği belgeyi buraya yönlendirebileceğini bilir (0.8.0)
+  const nabiz = () => depo.set({ panelSekmesi: { zaman: Date.now() } }).catch(() => {});
+  nabiz();
+  setInterval(nabiz, 10000);
+
+  /**
+   * Arşiv sırası (0.8.0): GİB sekmesinin indirdiği imzalı belgeler sırayla panele yüklenir. Başarılı ya da kalıcı olarak reddedilen (422)
+   * belge sıradan çıkar; ağ/sunucu hatasında sıra korunur ve sonra yeniden denenir. Eski sürümün tek belgelik alanı da okunur.
+   */
   let belgeAktariliyor = false;
   async function arsiveAktar() {
     const hedef = document.querySelector('[data-gib-belge-koprusu]');
     if (!hedef || belgeAktariliyor) return;
     belgeAktariliyor = true;
+    const satirlar = [];
     try {
-      const { gibAktarimDosyasi: dosya, sonuclar = {} } = await depo.get(['gibAktarimDosyasi', 'sonuclar']);
-      if (!dosya) return;
-      if (Date.now() - dosya.zaman > 20 * 60000) { await depo.remove('gibAktarimDosyasi'); return; }
-      if (typeof dosya.base64 !== 'string' || dosya.base64.length > 6 * 1024 * 1024) return;
-      hedef.textContent = dosya.no + ' arşive aktarılıyor…';
-      hedef.hidden = false;
-      const xmlZip = Uint8Array.from(atob(dosya.base64), (b) => b.charCodeAt(0));
-      const f = new FormData();
-      f.set('eylem', 'gib-belge-asistan');
-      f.set('ettn', dosya.ettn);
-      f.set('no', dosya.no);
-      const taslakSonucu = Object.values(sonuclar).find((x) => x.durum === 'taslak' && x.test === false && x.ettn?.toLowerCase() === dosya.ettn);
-      if (taslakSonucu) {
-        f.set('taslakAnahtar', taslakSonucu.anahtar);
-        f.set('taslakOzet', taslakSonucu.ozet);
+      for (let tur = 0; tur < 20; tur++) {
+        const { gibAktarimKuyrugu: kuyruk = [], gibAktarimDosyasi: eski, sonuclar = {} } = await depo.get(['gibAktarimKuyrugu', 'gibAktarimDosyasi', 'sonuclar']);
+        const gecerli = (x) => x && typeof x.base64 === 'string' && x.base64.length <= 6 * 1024 * 1024 && Date.now() - Number(x.zaman || 0) < 86400000;
+        const dosya = [...(eski ? [eski] : []), ...kuyruk].find(gecerli);
+        if (!dosya) {
+          if (eski && !gecerli(eski)) await depo.remove('gibAktarimDosyasi');
+          if (kuyruk.some((x) => !gecerli(x))) await depo.set({ gibAktarimKuyrugu: kuyruk.filter(gecerli) });
+          break;
+        }
+        hedef.hidden = false;
+        hedef.textContent = [...satirlar, dosya.no + ' arşive aktarılıyor…'].join(' · ');
+        const xmlZip = Uint8Array.from(atob(dosya.base64), (c) => c.charCodeAt(0));
+        const f = new FormData();
+        f.set('eylem', 'gib-belge-asistan');
+        f.set('ettn', dosya.ettn);
+        f.set('no', dosya.no);
+        const taslakSonucu = dosya.taslakAnahtar ? { anahtar: dosya.taslakAnahtar, ozet: dosya.taslakOzet }
+          : Object.values(sonuclar).find((x) => x.durum === 'taslak' && x.test === false && x.ettn?.toLowerCase() === dosya.ettn);
+        if (taslakSonucu) {
+          f.set('taslakAnahtar', taslakSonucu.anahtar);
+          f.set('taslakOzet', taslakSonucu.ozet);
+        }
+        f.set('belge', new File([xmlZip], dosya.ad, { type: dosya.tur }));
+        let r; let s;
+        try {
+          r = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(45_000), body: f });
+          s = await r.json();
+        } catch { satirlar.push(dosya.no + ': şimdilik arşivlenemedi, sonra yeniden denenecek'); break; }
+        const mesaj = typeof s.mesaj === 'string' ? s.mesaj : 'Arşiv yanıtı okunamadı.';
+        satirlar.push(dosya.no + ' · ' + mesaj);
+        if ((r.ok && s.tamam) || r.status === 422) {
+          const g = await depo.get(['gibAktarimKuyrugu', 'gibAktarimDosyasi']);
+          if (g.gibAktarimDosyasi?.id === dosya.id) await depo.remove('gibAktarimDosyasi');
+          await depo.set({ gibAktarimKuyrugu: (g.gibAktarimKuyrugu || []).filter((x) => x.id !== dosya.id), gibAktarimSonucu: { mesaj: satirlar.at(-1), zaman: Date.now() } });
+        } else break;
       }
-      f.set('belge', new File([xmlZip], dosya.ad, { type: dosya.tur }));
-      const r = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(45_000), body: f });
-      const s = await r.json();
-      const mesaj = typeof s.mesaj === 'string' ? s.mesaj : 'Arşiv yanıtı okunamadı.';
-      hedef.textContent = dosya.no + ' · ' + mesaj;
-      if ((r.ok && s.tamam) || r.status === 422) {
-        const { gibAktarimDosyasi } = await depo.get('gibAktarimDosyasi');
-        if (gibAktarimDosyasi?.id === dosya.id) await depo.remove('gibAktarimDosyasi');
-        await depo.set({ gibAktarimSonucu: { mesaj: hedef.textContent, zaman: Date.now() } });
-      }
-    } catch {
-      hedef.hidden = false;
-      hedef.textContent = 'Belge şimdilik arşivlenemedi. Faturalar sekmesini yenileyin veya indirdiğiniz dosyayı ekleyin.';
-    } finally { belgeAktariliyor = false; }
+    } finally {
+      if (satirlar.length) { hedef.hidden = false; hedef.textContent = satirlar.join(' · '); }
+      belgeAktariliyor = false;
+    }
   }
-  chrome.storage.onChanged.addListener((d) => { if (d.gibAktarimDosyasi?.newValue) arsiveAktar(); });
+  chrome.storage.onChanged.addListener((d) => { if (d.gibAktarimDosyasi?.newValue || d.gibAktarimKuyrugu?.newValue?.length) arsiveAktar(); });
   arsiveAktar();
 })();

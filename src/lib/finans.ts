@@ -171,6 +171,11 @@ const faturaKaydi = z.object({
     xmlSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     zipSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     portalPdfSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    /**
+     * GİB portalının "İndir" ZIP'indeki fatura görüntüsü (HTML, GİB'in kendi XSLT çıktısı; 07.12.2026). PDF yoksa kanala bu
+     * görüntünün imzalı bağlantısı verilir (Hepsiburada invoiceLink text/html kabul eder; Trendyol seller-invoice-links).
+     */
+    portalHtmlSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     urun: z.string().max(180).optional(),
     ekUrunSayisi: z.number().int().nonnegative().optional(),
     zipBelgeSayisi: z.number().int().positive().optional(),

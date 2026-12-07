@@ -108,7 +108,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       const hbOtomatik = pazaryeriApiDurumu('hepsiburada') === 'canli';
       // Yalnız doğrulanmış (GİB XML) ya da iletilmesi istenmiş faturalar (otomatikIletilebilir); aynı fatura 30 dk içinde tekrar denenmez
       const bekleyen = f.faturalar.filter((x) => otomatikIletilebilir(x, hbOtomatik)
-        && otomatikFaturaKanaliAcik(x.kanal)
+        && otomatikFaturaKanaliAcik(x.kanal, ayar)
         && Date.now() - Date.parse(x.iletim.tarih ?? x.olusturma) > 30 * 60_000).slice(0, 3);
       if (bekleyen.length) {
         const [web, py] = await Promise.all([siparisleriOku(true), pazaryeriSiparisleriOku()]);
@@ -116,9 +116,10 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
         for (const k of bekleyen) {
           if (kaldi() < 4000) break;
           const a = adaylar.find((x) => x.kanal === k.kanal && x.kayit === k.kayit);
-          const ek = await faturaEki(k.id);
-          if (!a || !ek?.kayit.ek) continue;
-          const r = await faturaIlet(a, k, { veri: ek.veri, tur: ek.kayit.ek.tur, ad: ek.kayit.ek.ad }, SITE, false);
+          const ek = k.ek ? await faturaEki(k.id) : undefined;
+          // PDF yoksa GİB'in fatura görüntüsü (HTML) faturaIlet içinde kullanılır
+          if (!a || (!ek?.kayit.ek && !k.belge?.portalHtmlSha256)) continue;
+          const r = await faturaIlet(a, k, ek?.kayit.ek ? { veri: ek.veri, tur: ek.kayit.ek.tur, ad: ek.kayit.ek.ad } : undefined, SITE, false);
           ozet.push(`Fatura ${k.no}: ${r.mesaj ?? r.durum}`);
         }
       }

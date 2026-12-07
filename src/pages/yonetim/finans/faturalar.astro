@@ -17,7 +17,7 @@ import { evet, liste as formListe, metin } from '../../../lib/form';
 import { yonetimGeriAdresi } from '../../../lib/istek';
 import { pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
-import { faturaIlet, faturaIletiminiSorgula, otomatikFaturaKanaliAcik, otomatikIletilebilir } from '../../../lib/faturaIlet';
+import { faturaIlet, faturaIletiminiSorgula, gibGorunumuVar, otomatikFaturaKanaliAcik, otomatikIletilebilir } from '../../../lib/faturaIlet';
 import { faturaKanalLinki, hepsiburadaFaturalariniIsaretle, trendyolFaturalariniAl } from '../../../lib/faturaKanaldan';
 import { urunBulucu } from '../../../lib/urunBul';
 import { yTarih } from '../../../lib/yonetimRapor';
@@ -75,16 +75,18 @@ if (Astro.request.method === 'POST') {
       catch { return yanit(false, 'Belge kaydedilemedi. Faturalar ekranından belge durumunu kontrol edin.', 503); }
       const kanal = k.kanal;
       const apiHazir = kanal !== 'web' && pazaryeriApiDurumu(kanal) === 'canli';
-      const iletimHazir = !belge.girdi.arsivle && k.belge?.portalPdfSha256 && ayar?.otomasyon.otomatikFaturaIlet && apiHazir
-        && otomatikFaturaKanaliAcik(kanal) && otomatikIletilebilir(k, hbBagli) && Astro.url.origin === 'https://alluluhome.com';
+      const iletimHazir = !belge.girdi.arsivle && (k.belge?.portalPdfSha256 || k.belge?.portalHtmlSha256) && ayar?.otomasyon.otomatikFaturaIlet && apiHazir
+        && otomatikFaturaKanaliAcik(kanal, ayar) && otomatikIletilebilir(k, hbBagli) && Astro.url.origin === 'https://alluluhome.com';
       if (iletimHazir) {
         arkaPlanda((async () => {
-          const ek = await faturaEki(k.id);
-          if (ek?.kayit.ek) await faturaIlet(belge.a, k, { veri: ek.veri, ...ek.kayit.ek }, 'https://alluluhome.com', false);
+          const ek = k.ek ? await faturaEki(k.id) : undefined;
+          await faturaIlet(belge.a, k, ek?.kayit.ek ? { veri: ek.veri, ...ek.kayit.ek } : undefined, 'https://alluluhome.com', false);
         })(), 'GİB faturası kanal iletimi');
       }
+      const neden = iletimHazir ? '' : belge.girdi.arsivle ? ' Otomatik iletim yok: belge bugünün, panelden oluşturulmuş ve siparişle tutan bir fatura değil.'
+        : !ayar?.otomasyon.otomatikFaturaIlet || !otomatikFaturaKanaliAcik(kanal, ayar) ? ' Otomatik iletim bu kanal için kapalı (Ayarlar → Otomasyon).' : '';
       return yanit(true, iletimHazir ? 'Belge arşivde. İlgili satış kanalına iletim işleniyor.' :
-        k.belge?.portalPdfSha256 ? 'XML ve PDF arşivde. İletim durumunu Faturalar’dan kontrol edin.' : 'XML arşivde. Kanal iletimi için PDF gerekiyor.');
+        (k.belge?.portalPdfSha256 ? 'XML ve PDF arşivde.' : k.belge?.portalHtmlSha256 ? 'XML ve GİB fatura görüntüsü arşivde.' : 'XML arşivde; fatura görüntüsü bulunamadı.') + neden);
     }
     if (eylem === 'gib-belge') {
       if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
@@ -1039,16 +1041,16 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
               )}
 
               <div class="y-ust-aksiyonlar" style="margin-top:6px">
-                {secili.kanal === 'trendyol' && secili.fatura.ek && secili.fatura.iletim.durum !== 'gonderildi' && secili.fatura.iletim.sonuc !== 'inceleme' && (
+                {secili.kanal === 'trendyol' && (secili.fatura.ek || gibGorunumuVar(secili.fatura)) && secili.fatura.iletim.durum !== 'gonderildi' && secili.fatura.iletim.sonuc !== 'inceleme' && (
                   <form method="post"><input type="hidden" name="id" value={secili.fatura.id} /><button class="btn btn--sepet" name="eylem" value="ilet" type="submit" disabled={!tyBagli}><PIkon ad="gonder" boyut={16} />Trendyol’a Yükle</button></form>
                 )}
-                {secili.kanal === 'web' && secili.fatura.ek && smtpAcik && secili.fatura.iletim.sonuc !== 'inceleme' && (
+                {secili.kanal === 'web' && (secili.fatura.ek || gibGorunumuVar(secili.fatura)) && smtpAcik && secili.fatura.iletim.sonuc !== 'inceleme' && (
                   <form method="post"><input type="hidden" name="id" value={secili.fatura.id} /><button class="btn btn--sepet" name="eylem" value="ilet" type="submit"><PIkon ad="gonder" boyut={16} />{secili.fatura.iletim.durum === 'gonderildi' ? 'E-postayı Tekrar Gönder' : 'Müşteriye E-posta Gönder'}</button></form>
                 )}
                 {secili.kanal === 'web' && waFaturaLinki(secili, secili.fatura.no) && (
                   <a class="btn btn--cizgi" href={waFaturaLinki(secili, secili.fatura.no)} target="_blank" rel="noopener"><PIkon ad="whatsapp" boyut={16} />WhatsApp ile Bildir ↗</a>
                 )}
-                {secili.kanal === 'hepsiburada' && hbBagli && secili.fatura.ek?.tur === 'application/pdf' && secili.fatura.iletim.durum !== 'gonderildi' && secili.fatura.iletim.sonuc !== 'inceleme' && (
+                {secili.kanal === 'hepsiburada' && hbBagli && (secili.fatura.ek?.tur === 'application/pdf' || gibGorunumuVar(secili.fatura)) && secili.fatura.iletim.durum !== 'gonderildi' && secili.fatura.iletim.sonuc !== 'inceleme' && (
                   <form method="post"><input type="hidden" name="id" value={secili.fatura.id} /><button class="btn btn--sepet" name="eylem" value="ilet" type="submit">Hepsiburada’ya Gönder</button></form>
                 )}
                 {secili.kanal === 'hepsiburada' && (
@@ -1119,7 +1121,7 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
                     </ol>
                   </div>
                   <div class="y-uyari ft-eklenti-kur" data-gib-eklenti-eski hidden>
-                    <p><strong>Eklentinizin yeni sürümü var (0.5.0) — lütfen güncelleyin.</strong> Yeni sürümle toplu aktarım yapılır ve GİB sekmeniz açıkken her aktarımda yeniden giriş istenmez.</p>
+                    <p><strong>Eklentinizin yeni sürümü var (0.8.0) — lütfen güncelleyin.</strong> Yeni sürüm portalda imzaladığınız faturayı kendiliğinden indirir, dosyayı alıcı/kanal/tutar adıyla kaydeder ve birden çok belgeyi sırayla Faturalar’a arşivler.</p>
                     <ol>
                       <li><a class="y-link" href="/yonetim/finans/gib-eklentisi.zip" download>Yeni eklentiyi indirin (ZIP)</a>, sağ tıklayıp <strong>Tümünü ayıkla</strong> deyin.</li>
                       <li><code>brave://extensions</code> sayfasında eski “Al Lulu Home · GİB Fatura Aktarımı”nı <strong>Kaldır</strong>ın.</li>
@@ -1381,7 +1383,7 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
                           <span class:list={['y-chip', 'y-chip--' + ILETIM[a.fatura.iletim.durum][1]]}>{ILETIM[a.fatura.iletim.durum][0]}</span>
                           {/^(TY|HB)-/.test(a.fatura.no) && !a.fatura.belge?.imzali && <span class="y-chip y-chip--turuncu" title="Kanal kaydından açılan geçici numara; GİB XML yükleyince resmî numarayla güncellenir">Geçici no</span>}
                         </div>
-                        <small class="y-table-note">{a.fatura.belge?.imzali ? 'GİB XML’i arşivde' : 'XML bekleniyor'} · {a.fatura.ek ? (a.fatura.ek.tur === 'application/pdf' ? 'PDF arşivde' : 'Görüntü eklendi') : 'PDF bekleniyor'}</small>
+                        <small class="y-table-note">{a.fatura.belge?.imzali ? 'GİB XML’i arşivde' : 'XML bekleniyor'} · {a.fatura.ek ? (a.fatura.ek.tur === 'application/pdf' ? 'PDF arşivde' : 'Görüntü eklendi') : gibGorunumuVar(a.fatura) ? 'GİB görüntüsü arşivde' : 'PDF bekleniyor'}</small>
                         <label class="ft-sec"><input type="checkbox" name="sec" value={a.fatura.id} form="fatura-arsiv-satir-secim" /> Arşiv için seç</label>
                         {a.fatura.iletim.mesaj && <small class="y-table-note fm-durum-notu">{a.fatura.iletim.mesaj}</small>}
                       </div>
@@ -1398,15 +1400,15 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
 
                   <td data-etiket="İşlem" class="y-sayi bolge--islem">
                     <div class="fm-satir-butonlar">
-                      {a.fatura && (a.fatura.ek || (faturaKanalLinki(a.fatura) && !a.fatura.kanalDeneme)) && <a class="btn btn--cizgi btn--kucuk" href={'/yonetim/finans/fatura-dosya?id=' + a.fatura.id} target="_blank" rel="noopener">PDF ↗</a>}
+                      {a.fatura && (a.fatura.ek || gibGorunumuVar(a.fatura) || (faturaKanalLinki(a.fatura) && !a.fatura.kanalDeneme)) && <a class="btn btn--cizgi btn--kucuk" href={'/yonetim/finans/fatura-dosya?id=' + a.fatura.id} target="_blank" rel="noopener">{!a.fatura.ek && gibGorunumuVar(a.fatura) ? 'Fatura ↗' : 'PDF ↗'}</a>}
                       {a.fatura && !a.fatura.ek && faturaKanalLinki(a.fatura) && a.fatura.kanalDeneme && <span class="y-chip y-chip--yesil">✓ Trendyol’da</span>}
-                      {bekliyorMu && a.fatura && !a.fatura.ek && (
+                      {bekliyorMu && a.fatura && !a.fatura.ek && !gibGorunumuVar(a.fatura) && (
                         <a class="btn btn--sepet btn--kucuk" href={filtre({ sec: a.anahtar }) + '#secili'}>PDF Ekle</a>
                       )}
-                      {bekliyorMu && gonderilebilir && a.fatura?.ek && a.kanal === 'trendyol' && tyBagli && (
+                      {bekliyorMu && gonderilebilir && a.fatura && (a.fatura.ek || gibGorunumuVar(a.fatura)) && a.kanal === 'trendyol' && tyBagli && (
                         <form method="post" style="display:inline"><input type="hidden" name="id" value={a.fatura.id} /><button class="btn btn--sepet btn--kucuk" name="eylem" value="ilet" type="submit">Trendyol’a Yükle</button></form>
                       )}
-                      {bekliyorMu && gonderilebilir && a.fatura?.ek && a.kanal === 'web' && smtpAcik && (
+                      {bekliyorMu && gonderilebilir && a.fatura && (a.fatura.ek || gibGorunumuVar(a.fatura)) && a.kanal === 'web' && smtpAcik && (
                         <form method="post" style="display:inline"><input type="hidden" name="id" value={a.fatura.id} /><button class="btn btn--sepet btn--kucuk" name="eylem" value="ilet" type="submit">E-posta Gönder</button></form>
                       )}
                       {bekliyorMu && waLink && (
@@ -1596,7 +1598,9 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
     if (!surum) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-yok]').forEach((x) => { x.hidden = false; });
     // 0.5.0: toplu aktarım + açık GİB sekmesinde yeniden giriş istemeyen sürüm. Daha eskisi güncelleme ister.
     const [a = 0, b = 0] = (surum ?? '').split('.').map(Number);
-    if (surum && a < 1 && b < 5) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-eski], [data-gib-toplu-eski]').forEach((x) => { x.hidden = false; });
+    if (surum && a < 1 && b < 5) document.querySelectorAll<HTMLElement>('[data-gib-toplu-eski]').forEach((x) => { x.hidden = false; });
+    // 0.8.0: imza sonrası kendiliğinden indirme + çok belgeli arşiv sırası
+    if (surum && a < 1 && b < 8) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-eski]').forEach((x) => { x.hidden = false; });
     if (!surum) document.querySelectorAll<HTMLElement>('[data-gib-toplu-eski]').forEach((x) => { x.hidden = false; });
   }, 800);
 </script>

@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { ekUzantisi, faturaEki, faturaOrijinalZipOku, faturaXmlOku, finansOku } from '../../../lib/finansDepo';
+import { ekUzantisi, faturaEki, faturaGibHtmlOku, faturaOrijinalZipOku, faturaXmlOku, finansOku } from '../../../lib/finansDepo';
 import { dosyaYaniti } from '../../../lib/finansDisari';
 import { finansGunu, gecerliGun } from '../../../lib/finans';
 import { faturaArsivDosyalari, faturaDosyaAdi } from '../../../lib/faturaArsiv';
@@ -54,6 +54,13 @@ export const GET: APIRoute = async ({ url, locals }) => {
     const kayit = (await finansOku()).faturalar.find((x) => x.id === id);
     if (!kayit) return bilgiSayfasi('Fatura kaydı bulunamadı', 'Aradığınız fatura kaydı silinmiş veya bulunamıyor.', '/yonetim/finans/faturalar', 404);
     const secUrl = `/yonetim/finans/faturalar?sec=${encodeURIComponent(kayit.kanal + ':' + kayit.kayit)}#secili`;
+    // PDF yoksa GİB'in kendi fatura görüntüsü (HTML): sitenin kökeninden yalıtılmış (sandbox), ağ erişimi kapalı
+    const html = kayit.belge?.portalHtmlSha256 ? await faturaGibHtmlOku(kayit).catch(() => undefined) : undefined;
+    if (html) return new Response(new Uint8Array(html), { headers: {
+      'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': (url.searchParams.get('indir') === '1' ? 'attachment' : 'inline') + "; filename*=UTF-8''" + encodeURIComponent(faturaDosyaAdi(kayit, 'html', aliciDahil)),
+      'Content-Security-Policy': "sandbox allow-scripts allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'",
+    } });
     if (!faturaKanalLinki(kayit)) {
       return bilgiSayfasi('Fatura PDF dosyası henüz eklenmemiş', `${kayit.siparisNo} numaralı siparişin fatura numarası kayıtlı ancak PDF dosyası yüklenmemiş. Faturalar ekranından PDF dosyasını ekleyebilirsiniz.`, secUrl, 404);
     }

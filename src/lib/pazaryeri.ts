@@ -616,6 +616,13 @@ export const EnvanterAyarSema = z.object({
     otoToplama: z.boolean().default(false),
     /** Doğrulanmış faturaları otomatik ilet ve iletilemeyenleri tekrar dene — STAB-01 §5 gereği varsayılan KAPALI */
     otomatikFaturaIlet: z.boolean().default(false),
+    /**
+     * Kanal bazında otomatik iletim (07.12.2026, hepsi varsayılan KAPALI): eklentinin "İndir ve arşivle" ile gelen, bugünkü, panelden
+     * oluşturulmuş ve doğrulanmış faturalar yalnız açık kanala gider. Sunucu ayarı FATURA_OTO_<KANAL>=0 acil durdurmadır.
+     */
+    faturaIletKanallari: z.object({
+      trendyol: z.boolean().default(false), hepsiburada: z.boolean().default(false), web: z.boolean().default(false),
+    }).default({ trendyol: false, hepsiburada: false, web: false }),
     /** Eski şema uyumluluğu (canlı JSONB okumalarında hata vermemesi için korunur; otomatik iletim yalnız otomatikFaturaIlet=true iken çalışır) */
     faturaYenidenDene: z.boolean().default(false),
     /** Günde bir: Trendyol hakedişini çek, ilan onaylarını yenile */

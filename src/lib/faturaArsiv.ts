@@ -1,5 +1,5 @@
 import type { FaturaKaydi } from './finans';
-import { ARSIV_SINIRI, ekDosyasiOku, ekUzantisi, faturaOrijinalZipOku, faturaXmlOku } from './finansDepo';
+import { ARSIV_SINIRI, ekDosyasiOku, ekUzantisi, faturaGibHtmlOku, faturaOrijinalZipOku, faturaXmlOku } from './finansDepo';
 
 const KANAL = { web: 'Web', trendyol: 'Trendyol', hepsiburada: 'Hepsiburada' };
 const ayAdi = new Intl.DateTimeFormat('tr-TR', { timeZone: 'UTC', month: 'long' });
@@ -28,6 +28,7 @@ export async function faturaArsivDosyalari(kayitlar: FaturaKaydi[], aliciDahil =
     const klasor = 'AL LULU HOME - Faturalar/' + ay.slice(0, 4) + '/' + ay.slice(5) + ' - ' + ayAdi.format(new Date(ay + '-01T12:00:00Z')) + '/' + KANAL[k.kanal] + '/';
     const xml = await faturaXmlOku(k.id, k);
     const gorsel = k.ek && await ekDosyasiOku('fatura', k.id, k);
+    const gibGorunumu = !gorsel && k.belge?.portalHtmlSha256 ? await faturaGibHtmlOku(k).catch(() => undefined) : undefined;
     const zipHash = k.belge?.zipSha256;
     const zipVardi = !!zipHash && eklenenZipler.has(zipHash);
     const zipEksikSecim = zipHash && (seciliZipler.get(zipHash) ?? 0) < (k.belge?.zipBelgeSayisi ?? 1);
@@ -37,6 +38,7 @@ export async function faturaArsivDosyalari(kayitlar: FaturaKaydi[], aliciDahil =
       { veri: xml, tur: 'XML', uzanti: 'xml' },
       { veri: gorsel, tur: k.ek?.tur === 'application/pdf' ? 'PDF' : 'Görseller', uzanti: k.ek ? ekUzantisi(k.ek.tur) : 'pdf' },
       { veri: zip, tur: 'Orijinal GİB Belgeleri', uzanti: 'zip' },
+      { veri: gibGorunumu, tur: 'GİB Görüntüsü (HTML)', uzanti: 'html' },
     ];
     for (const ek of ekler) {
       if (!ek.veri) continue;
@@ -44,7 +46,7 @@ export async function faturaArsivDosyalari(kayitlar: FaturaKaydi[], aliciDahil =
       if (boyut > ARSIV_SINIRI) return undefined;
       dosyalar.push({ ad: klasor + ek.tur + '/' + faturaDosyaAdi(k, ek.uzanti, aliciDahil), veri: ek.veri });
     }
-    const eksik = [!xml && 'XML eksik', k.ek?.tur !== 'application/pdf' || !gorsel ? 'PDF eksik' : '', zipEksikSecim ? 'Toplu GİB ZIP’i seçim dışındaki faturaları da içeriyor' : zipHash && !zip && !zipVardi && 'Orijinal ZIP okunamadı'].filter(Boolean);
+    const eksik = [!xml && 'XML eksik', (k.ek?.tur !== 'application/pdf' || !gorsel) && !gibGorunumu ? 'PDF eksik' : '', zipEksikSecim ? 'Toplu GİB ZIP’i seçim dışındaki faturaları da içeriyor' : zipHash && !zip && !zipVardi && 'Orijinal ZIP okunamadı'].filter(Boolean);
     if (eksik.length) eksikler.push(['Satış faturası', k.tarih, k.no, k.toplam / 100, eksik.join(', ')]);
   }
   return { dosyalar, eksikler, boyut };

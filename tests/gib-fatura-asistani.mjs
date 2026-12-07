@@ -171,4 +171,78 @@ await test('GIB-ILETIM-02', 'HB 401/403 kalıcı, 429 geçici. Paket çoksa yazm
   assert.deepEqual(disIstekler, []);
 });
 
+await test('GIB-GORUNUM-01', 'PDF’siz GİB ZIP’i: HTML görüntüsü belgeye aitse arşivlenir, otomatik iletime girer ve imzalı bağlantıdan sandbox içinde sunulur', async () => {
+  const FR = await yukle('/src/pages/fatura/[id].ts');
+  const kimlik = { no: 'GIB2026000000021', ettn: 'cccccccc-0000-4000-8000-000000000021' };
+  const gun = '2026-12-07';
+  const vkn = '1234567890';
+  const aday = { ...a, kayit: 'gorunum', anahtar: 'trendyol:gorunum', siparisNo: '0021', paketNo: '2101',
+    taslak: { ozet: 'gib-ozeti', kayit: { gib: { durum: 'taslak', ettn: kimlik.ettn, ozet: 'gib-ozeti' } } } };
+  const xml = Buffer.from('<Invoice><ID>' + kimlik.no + '</ID><UUID>' + kimlik.ettn + '</UUID><IssueDate>' + gun + '</IssueDate>'
+    + '<AccountingSupplierParty><ID schemeID="VKN">' + vkn + '</ID></AccountingSupplierParty>'
+    + '<AccountingCustomerParty><ID schemeID="TCKN">11111111111</ID><FirstName>Ayşe</FirstName><FamilyName>Yılmaz</FamilyName></AccountingCustomerParty>'
+    + '<Note>Trendyol siparişi: 0021</Note><TaxTotal><TaxAmount>2</TaxAmount></TaxTotal>'
+    + '<LegalMonetaryTotal><TaxExclusiveAmount>10</TaxExclusiveAmount><PayableAmount>12</PayableAmount></LegalMonetaryTotal>'
+    + '<Signature><SignatureValue>' + 'A'.repeat(64) + '</SignatureValue></Signature></Invoice>');
+  const html = Buffer.from('<!doctype html><html><body><h1>e-Arşiv Fatura</h1><p>Fatura No: ' + kimlik.no + '</p><p>ETTN: ' + kimlik.ettn.toUpperCase() + '</p></body></html>');
+  const zip = (h, ad = kimlik.ettn + '.html') => ({ ad: 'portal.zip', veri: zipOlustur([{ ad: kimlik.ettn + '.xml', veri: xml }, { ad, veri: h }]) });
+  // Başka faturanın görüntüsü (numara/ETTN geçmiyor) alınmaz
+  assert.equal(gibOnayliBelgeDogrula(zip(Buffer.from('<html><body>GIB2026000000099</body></html>'), 'baska.html'), kimlik, [aday], vkn, gun).girdi.portalHtml, undefined);
+  const { a: hedef, girdi } = gibOnayliBelgeDogrula(zip(html), kimlik, [aday], vkn, gun);
+  assert.ok(girdi.portalHtml?.equals(html));
+  assert.equal(girdi.portalPdf, undefined);
+  assert.equal(girdi.arsivle, false, 'bugünkü, panelden oluşturulmuş ve tutan belge otomatik iletime hazır');
+  const k = await FD.faturaBelgesiKaydet(girdi);
+  assert.ok(k.belge.portalHtmlSha256);
+  assert.equal(k.ek, undefined);
+  assert.equal(k.otomatikIletimKapali, undefined);
+  assert.equal(FI.gibGorunumuVar(k), true);
+  assert.equal(FI.otomatikIletilebilir(k, false, Date.parse(gun + 'T12:00:00Z')), true);
+  assert.equal(FI.otomatikIletilebilir({ ...k, kanal: 'hepsiburada' }, true, Date.parse(gun + 'T12:00:00Z')), true);
+  assert.deepEqual(await FD.faturaGibHtmlOku(k), html);
+  // Kanal anahtarları: panelden kanal kanal; FATURA_OTO_<KANAL>=0 acil durdurma
+  const ayar = (o) => ({ otomasyon: { faturaIletKanallari: { trendyol: false, hepsiburada: false, web: false, ...o } } });
+  assert.equal(FI.otomatikFaturaKanaliAcik('trendyol', ayar({})), false);
+  assert.equal(FI.otomatikFaturaKanaliAcik('trendyol', ayar({ trendyol: true })), true);
+  process.env.FATURA_OTO_TRENDYOL = '0';
+  assert.equal(FI.otomatikFaturaKanaliAcik('trendyol', ayar({ trendyol: true })), false);
+  delete process.env.FATURA_OTO_TRENDYOL;
+  // İmzalı herkese açık bağlantı: HTML sandbox içinde, ağ erişimi kapalı; imzasız istek 404
+  const link = new URL((await yukle('/src/lib/faturaBaglantisi.ts')).faturaHerkeseAcikAdres(origin, k.id));
+  const r = await FR.GET({ params: { id: k.id }, url: link });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-type'), /^text\/html/);
+  assert.match(r.headers.get('content-security-policy'), /^sandbox allow-scripts allow-modals;.*connect-src 'none'/);
+  assert.doesNotMatch(r.headers.get('content-security-policy'), /allow-same-origin/);
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()), html);
+  link.searchParams.set('i', 'x'.repeat(43));
+  assert.equal((await FR.GET({ params: { id: k.id }, url: link })).status, 404);
+  const panel = await FF.GET({ url: new URL('https://alluluhome.com/yonetim/finans/fatura-dosya?id=' + k.id), locals: { rol: 'yonetici' } });
+  assert.match(panel.headers.get('content-security-policy'), /^sandbox/);
+  const arsiv = await FA.faturaArsivDosyalari([k]);
+  assert.ok(arsiv.dosyalar.some((x) => x.ad.includes('GİB Görüntüsü (HTML)') && x.veri.equals(html)));
+  assert.equal(arsiv.eksikler.length, 0);
+
+  // Trendyol: dosya değil, GİB görüntüsünün imzalı bağlantısı (seller-invoice-links); pakette görünürse "kanal"
+  let linkIstegi; let dosyaIstegi = 0;
+  globalThis.fetch = async (g, init) => {
+    const u = new URL(g);
+    if (u.hostname !== 'apigw.trendyol.com') return asillFetch(g, init);
+    if (init.method === 'GET') return Response.json({ content: [{ shipmentPackageId: 2101, invoiceLink: linkIstegi?.invoiceLink }] });
+    if (/seller-invoice-file$/.test(u.pathname)) { dosyaIstegi++; return new Response(null, { status: 201 }); }
+    assert.match(u.pathname, /\/sellers\/12345\/seller-invoice-links$/);
+    linkIstegi = JSON.parse(init.body);
+    return new Response(null, { status: 201 });
+  };
+  try {
+    const iletim = await FI.faturaIlet(hedef, k, undefined, origin, false, false);
+    assert.equal(iletim.durum, 'gonderildi', JSON.stringify(iletim));
+    assert.equal(iletim.sonuc, 'kanal');
+    assert.equal(dosyaIstegi, 0);
+    assert.equal(linkIstegi.shipmentPackageId, 2101);
+    assert.equal(linkIstegi.invoiceNumber, kimlik.no);
+    assert.ok(linkIstegi.invoiceLink.startsWith('https://alluluhome.com/fatura/' + k.id + '?i='), linkIstegi.invoiceLink);
+  } finally { globalThis.fetch = asillFetch; }
+});
+
 await bitir('gib-fatura-asistani');

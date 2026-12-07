@@ -23,7 +23,7 @@ const bulutGiderEki = (id: string) => `_finans/gider-ekleri/${id}`;
 const bulutFatura = (id: string) => `_finans/faturalar/${id}`;
 /** GİB'den yüklenen resmî fatura XML'i (müşteri kişisel verisi içerir: yalnız panelden, yetkili kullanıcıya açılır) */
 const bulutFaturaXml = (id: string) => `_finans/fatura-xml/${id}`;
-const faturaKaynakKlasoru = (tur: 'xml' | 'zip' | 'pdf') => `fatura-kaynak/${tur}`;
+const faturaKaynakKlasoru = (tur: 'xml' | 'zip' | 'pdf' | 'html') => `fatura-kaynak/${tur}`;
 const bulutAlis = (id: string) => `_finans/alis-faturalari/${id}`;
 const faturaDosyalari = path.join(kok, 'faturalar');
 const alisDosyalari = path.join(kok, 'alis-faturalari');
@@ -1315,7 +1315,7 @@ export function tasiyiciKaydet(girdi: Omit<Tasiyici, 'dogrulama' | 'guncelleme'>
 export function faturaBelgesiKaydet(girdi: {
   kanal: FaturaKaydi['kanal']; kayit: string; siparisNo: string; alici: string; matrah: number; kdv: number; toplam: number;
   no: string; ettn: string; tarih: string; profil?: string; xml: string | Buffer; zip?: Buffer; kaydeden?: string;
-  paketNo?: string; arsivle?: boolean; urun?: string; ekUrunSayisi?: number; zipBelgeSayisi?: number; portalPdf?: Buffer;
+  paketNo?: string; arsivle?: boolean; urun?: string; ekUrunSayisi?: number; zipBelgeSayisi?: number; portalPdf?: Buffer; portalHtml?: Buffer;
 }) {
   const veri = Buffer.isBuffer(girdi.xml) ? girdi.xml : Buffer.from(girdi.xml, 'utf8');
   const xmlSha256 = createHash('sha256').update(veri).digest('hex');
@@ -1335,7 +1335,7 @@ export function faturaBelgesiKaydet(girdi: {
       const eskiXml = eskiHash ? undefined : await faturaXmlOku(k.id, k);
       const eskiIleAyni = !eskiXml || eskiXml.equals(veri) || (veri.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) && eskiXml.equals(veri.subarray(3)));
       if ((eskiHash && eskiHash !== xmlSha256) || !eskiIleAyni) throw new Error('Aynı fatura için farklı XML içeriği kayıtlı.');
-      if (eskiHash === xmlSha256 && (!zipSha256 || k.belge.zipSha256) && !pdf) return k;
+      if (eskiHash === xmlSha256 && (!zipSha256 || k.belge.zipSha256) && !pdf && (!girdi.portalHtml || k.belge.portalHtmlSha256)) return k;
     }
     if (k && k.no.toUpperCase() !== no) {
       if (!/^(TY|HB)-/.test(k.no)) throw new Error(`Bu siparişte başka numaralı fatura (${k.no}) kayıtlı.`);
@@ -1371,11 +1371,21 @@ export function faturaBelgesiKaydet(girdi: {
         if (girdi.arsivle === false) delete k.otomatikIletimKapali;
       }
     }
-    if (girdi.arsivle !== undefined && (girdi.arsivle || !portalPdfSha256) && !k.iletim.istendi) k.otomatikIletimKapali = true;
+    let portalHtmlSha256 = k.belge?.portalHtmlSha256;
+    if (!portalHtmlSha256 && girdi.portalHtml) {
+      portalHtmlSha256 = createHash('sha256').update(girdi.portalHtml).digest('hex');
+      await faturaKaynakYaz('html', portalHtmlSha256, girdi.portalHtml);
+      if (!pdf && !k.ek && k.iletim.durum === 'bekliyor') {
+        k.iletim.mesaj = 'GİB XML’i ve fatura görüntüsü arşivde.';
+        if (girdi.arsivle === false) delete k.otomatikIletimKapali;
+      }
+    }
+    if (girdi.arsivle !== undefined && (girdi.arsivle || !(portalPdfSha256 || portalHtmlSha256)) && !k.iletim.istendi) k.otomatikIletimKapali = true;
     k.belge = { ...(girdi.profil ? { profil: girdi.profil.slice(0, 40) } : {}), imzali: true,
       dogrulama: k.belge?.dogrulama ?? tarihIso, xmlBoyut: veri.length, xmlSha256,
       urun: girdi.urun?.slice(0, 180) ?? k.belge?.urun, ekUrunSayisi: girdi.ekUrunSayisi ?? k.belge?.ekUrunSayisi,
       ...(portalPdfSha256 ? { portalPdfSha256 } : {}),
+      ...(portalHtmlSha256 ? { portalHtmlSha256 } : {}),
       ...(arsivZipHash ? { zipSha256: arsivZipHash, zipBelgeSayisi: k.belge?.zipBelgeSayisi ?? girdi.zipBelgeSayisi ?? 1 } : {}), ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) };
     f.olaylar.push({ tarih: tarihIso, islem: 'fatura-gib-belgesi:' + k.kanal + ':' + k.siparisNo + ':' + no });
     await kaydet(f);
@@ -1384,13 +1394,13 @@ export function faturaBelgesiKaydet(girdi: {
 }
 
 /** Kayıtlı GİB XML'i (yalnız panelden, oturum açmış kullanıcıya) */
-async function faturaKaynakYaz(tur: 'xml' | 'zip' | 'pdf', hash: string, veri: Buffer) {
+async function faturaKaynakYaz(tur: 'xml' | 'zip' | 'pdf' | 'html', hash: string, veri: Buffer) {
   const klasor = faturaKaynakKlasoru(tur);
-  if (supabaseIstemci()) await bulutYaz(`_finans/${klasor}/${hash}`, veri, tur === 'xml' ? 'application/xml' : 'application/' + tur);
+  if (supabaseIstemci()) await bulutYaz(`_finans/${klasor}/${hash}`, veri, tur === 'xml' ? 'application/xml' : tur === 'html' ? 'text/html' : 'application/' + tur);
   else await yaz(path.join(kok, klasor, hash), veri);
 }
 
-async function faturaKaynakOku(tur: 'xml' | 'zip' | 'pdf', hash: string) {
+async function faturaKaynakOku(tur: 'xml' | 'zip' | 'pdf' | 'html', hash: string) {
   const klasor = faturaKaynakKlasoru(tur);
   const veri = supabaseIstemci() ? await bulutOku(`_finans/${klasor}/${hash}`) : await fs.readFile(path.join(kok, klasor, hash)).catch(() => undefined);
   if (veri && createHash('sha256').update(veri).digest('hex') !== hash) throw new Error('Arşiv dosyası bütünlük kontrolünden geçemedi.');
@@ -1407,6 +1417,11 @@ export async function faturaXmlOku(id: string, kayit?: FaturaKaydi): Promise<Buf
 
 export async function faturaOrijinalZipOku(k: FaturaKaydi): Promise<Buffer | undefined> {
   if (k.belge?.zipSha256) return faturaKaynakOku('zip', k.belge.zipSha256);
+}
+
+/** GİB'in fatura görüntüsü (HTML). Yalnız arşivlenmiş, bütünlüğü doğrulanan dosya döner. */
+export async function faturaGibHtmlOku(k: FaturaKaydi): Promise<Buffer | undefined> {
+  if (k.belge?.portalHtmlSha256) return faturaKaynakOku('html', k.belge.portalHtmlSha256);
 }
 
 export function faturaAyarKaydet(ayar: { efaturaKullanicisi?: boolean; saticiVkn?: string; saticiUnvan?: string; saticiVergiDairesi?: string }) {

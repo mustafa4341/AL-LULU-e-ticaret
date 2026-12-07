@@ -33,6 +33,7 @@ const panel = 'https://alluluhome.com/yonetim/finans/faturalar';
 const yerelPanel = process.env.QA_GIB_PANEL_URL && new URL(process.env.QA_GIB_PANEL_URL);
 if (yerelPanel && (yerelPanel.hostname !== '127.0.0.1' || yerelPanel.protocol !== 'http:')) throw new Error('Panel testi yalnız yerel QA sunucusuna bağlanabilir.');
 const islemler = [];
+const arsivIstekleri = [];
 const belgeler = [{ ettn: 'bbbbbbbb-0000-4000-8000-000000000009', belgeNumarasi: 'GIB2026000000009', onayDurumu: 'Onaylandı' }];
 const ayrintilar = new Map();
 let oturumDustu = false;
@@ -50,6 +51,7 @@ function yanit(url, istek) {
     if (istek.method === 'POST') {
       if (Object.values(istek.headers).some((v) => String(v).startsWith('multipart/form-data'))) {
         assert.ok(!istek.postData?.includes('izole-sentetik'), 'GİB belirteci panele gitmemeli');
+        arsivIstekleri.push(/name="no"\r?\n\r?\n([A-Z0-9]+)/.exec(istek.postData ?? '')?.[1]);
         return { tur: 'application/json', veri: JSON.stringify({ tamam: true, mesaj: 'Belge arşivde.' }) };
       }
       assert.equal(new URLSearchParams(istek.postData).get('eylem'), 'gib-baslat');
@@ -59,7 +61,7 @@ function yanit(url, istek) {
   }
   if (url.origin !== portal) return undefined;
   if (url.pathname === '/earsiv-services/download') {
-    assert.equal(url.searchParams.get('ettn'), belgeler[0].ettn);
+    assert.ok(belgeler.some((b) => b.ettn === url.searchParams.get('ettn') && b.onayDurumu === 'Onaylandı'), 'yalnız onaylı belge indirilir');
     assert.equal(url.searchParams.get('onayDurumu'), 'Onaylandı');
     islemler.push('INDIR');
     return { tur: 'application/zip', veri: Buffer.from([80, 75, 3, 4, 10, 20]) };
@@ -148,7 +150,7 @@ try {
   await kosul(() => g.oku('!!document.querySelector("#allulu-gib-kutu")'), 'Eklenti GİB sayfasına yüklenemedi.');
   const p = await tabAc();
   await p.komut('Page.navigate', { url: panel });
-  await kosul(() => p.oku('document.documentElement.dataset.alluluGibEklenti === "0.7.0"'), 'Panel köprüsü yüklenmedi.');
+  await kosul(() => p.oku('document.documentElement.dataset.alluluGibEklenti === "0.8.0"'), 'Panel köprüsü yüklenmedi.');
   await p.oku('window.sonuclar = {}; document.addEventListener("allulu-gib-sonuclar",e=>window.sonuclar=JSON.parse(e.detail)); true');
   await p.tikla('Tek aktar');
   const durum = (aranan) => g.oku('document.querySelector("#allulu-gib-kutu")?.textContent.includes(' + JSON.stringify(aranan) + ')');
@@ -179,6 +181,26 @@ try {
   await kosul(() => p.oku('document.querySelector("[data-gib-belge-koprusu]").textContent.includes("Belge arşivde")'), 'Belge Faturalar köprüsüne ulaşmadı.');
   assert.equal(islemler.filter((k) => k === 'INDIR').length, 1);
   console.log('PASS Brave: onaylı belge tek tıkla indirildi ve Faturalar köprüsüne aktarıldı');
+  // 0.8.0: panelden oluşturulan iki taslak portalda imzalanınca eklenti kendiliğinden indirir, adlandırır ve ikisini sırayla arşive aktarır
+  await g.oku('window.adlar = []; document.addEventListener("click", e => { if (e.target instanceof HTMLAnchorElement && e.target.download) window.adlar.push(e.target.download); }, true); true');
+  belgeler[1].onayDurumu = 'Onaylandı';
+  belgeler[2].onayDurumu = 'Onaylandı';
+  const indirOnce = islemler.filter((k) => k === 'INDIR').length;
+  const arsivOnce = arsivIstekleri.length;
+  await g.oku('window.dispatchEvent(new Event("focus")), true');
+  await kosul(() => g.oku('window.adlar.length === 2'), 'İmzalanan iki belge kendiliğinden indirilmedi.');
+  const adlar = await g.oku('window.adlar');
+  assert.deepEqual(adlar.sort(), ['Deneme_Kişi_Web_12TL_AL-1_GIB2026000000001.zip', 'Deneme_Kişi_Web_12TL_AL-2_GIB2026000000002.zip']);
+  await kosul(async () => arsivIstekleri.length === arsivOnce + 2, 'İki belge sırayla Faturalar köprüsüne aktarılmadı.');
+  assert.deepEqual(arsivIstekleri.slice(arsivOnce), ['GIB2026000000001', 'GIB2026000000002']);
+  assert.equal(islemler.filter((k) => k === 'INDIR').length, indirOnce + 2);
+  console.log('PASS Brave: imzalanan iki fatura kendiliğinden indirildi, alıcı/kanal/tutar adıyla kaydedildi ve sırayla arşive aktarıldı');
+  await bekle(10_500);
+  await g.oku('window.dispatchEvent(new Event("focus")), true');
+  await bekle(1500);
+  assert.equal(islemler.filter((k) => k === 'INDIR').length, indirOnce + 2, 'indirilen belge yeniden indirilmemeli');
+  assert.equal(await g.oku('window.adlar.length'), 2);
+  console.log('PASS Brave: indirilen belge tekrar indirilmedi (imza bekleyen taslak için yalnız liste okundu)');
   oturumDustu = true;
   await g.tikla('İmzalananları kontrol et');
   await kosul(() => durum('Portal listesi okunamadı'), 'Kapanan portal oturumu bildirilmedi.');

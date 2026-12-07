@@ -6,23 +6,25 @@
 import { faturaGonder } from './bildirim';
 import { faturaHerkeseAcikAdres } from './faturaBaglantisi';
 import type { FaturaKaydi } from './finans';
-import { faturaGuncelle, faturaIletimBaslat, faturaIletimBitir } from './finansDepo';
+import { faturaGibHtmlOku, faturaGuncelle, faturaIletimBaslat, faturaIletimBitir } from './finansDepo';
 import type { FaturaAdayi } from './faturaMerkezi';
 import { hbFaturaLinki, hbSiparisKalemleri } from './hepsiburadaApi';
 import { testKaydiMi } from './pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu, pazaryeriOrtam } from './pazaryeriApi';
-import { tyFaturaDosyasi, tyPaketFaturaLinkleri } from './trendyolApi';
+import { tyFaturaDosyasi, tyFaturaLinki, tyPaketFaturaLinkleri } from './trendyolApi';
+import type { EnvanterAyarlari } from './pazaryeri';
 
 /**
  * Zamanlayıcının kendiliğinden iletebileceği fatura (OPT-02 güvenli otomasyon): dosyası var, iletilmedi, iptal değil, son 14 gün ve
  *  - GİB XML'i taslakla doğrulanmış (imza alanı var; alıcı, tutar, KDV tuttu — belge kaydı) YA DA
  *  - kullanıcı bu faturanın iletilmesini istemiş (istendi) ya da önceki deneme hata vermiş (tekrar deneme).
  * Elle girilmiş, doğrulanmamış numaralı fatura kullanıcı "İlet" demeden müşteriye/kanala gönderilmez.
- * Hepsiburada yalnız canlı API + PDF ile; aksi hâlde hiçbir zaman "gönderildi" yazılmaz (elle yüklenir).
+ * Hepsiburada yalnız canlı API + PDF (ya da GİB'in HTML görüntüsü) ile; aksi hâlde hiçbir zaman "gönderildi" yazılmaz (elle yüklenir).
  */
+export const gibGorunumuVar = (x: FaturaKaydi) => !x.ek && !!x.belge?.portalHtmlSha256;
 export function otomatikIletilebilir(x: FaturaKaydi, hbOtomatik: boolean, simdi = Date.now()): boolean {
-  if (x.iptal || !x.ek || (x.otomatikIletimKapali && !x.iletim.istendi)) return false;
-  if (!(x.kanal === 'trendyol' || x.kanal === 'web' || (x.kanal === 'hepsiburada' && hbOtomatik && x.ek.tur === 'application/pdf'))) return false;
+  if (x.iptal || !(x.ek || gibGorunumuVar(x)) || (x.otomatikIletimKapali && !x.iletim.istendi)) return false;
+  if (!(x.kanal === 'trendyol' || x.kanal === 'web' || (x.kanal === 'hepsiburada' && hbOtomatik && (x.ek?.tur === 'application/pdf' || gibGorunumuVar(x))))) return false;
   if (x.iletim.durum !== 'bekliyor' && x.iletim.durum !== 'hata') return false;
   if (x.iletim.sonuc === 'kalici' || x.iletim.sonuc === 'inceleme') return false;
   if (x.iletim.sonuc === 'isleniyor') return simdi - Date.parse(x.iletim.tarih ?? '') >= 120_000;
@@ -33,7 +35,17 @@ export function otomatikIletilebilir(x: FaturaKaydi, hbOtomatik: boolean, simdi 
 }
 
 const OTO_ANAHTAR = { trendyol: 'FATURA_OTO_TRENDYOL', hepsiburada: 'FATURA_OTO_HEPSIBURADA', web: 'FATURA_OTO_WEB' };
-export const otomatikFaturaKanaliAcik = (kanal: FaturaKaydi['kanal']) => pazaryeriOrtam(OTO_ANAHTAR[kanal]) === '1';
+/**
+ * Kanal bazında otomatik fatura iletimi (07.12.2026): panelde Ayarlar → Otomasyon'dan kanal kanal açılır (varsayılan kapalı).
+ * Sunucu ayarı FATURA_OTO_<KANAL>=0 acil durdurmadır (panel açık olsa da iletmez); =1 eski kurulumla uyum için açık sayılır.
+ * Ana anahtar otomasyon.otomatikFaturaIlet ayrıca açık olmalıdır (çağıran yer kontrol eder).
+ */
+export function otomatikFaturaKanaliAcik(kanal: FaturaKaydi['kanal'], ayar?: Pick<EnvanterAyarlari, 'otomasyon'>): boolean {
+  const ortam = pazaryeriOrtam(OTO_ANAHTAR[kanal]);
+  if (ortam === '0') return false;
+  if (ortam === '1') return true;
+  return ayar?.otomasyon.faturaIletKanallari?.[kanal] === true;
+}
 
 type Iletim = FaturaKaydi['iletim'];
 
@@ -51,6 +63,9 @@ function apiHatasi(e: unknown, kanal: string, tarih: string, deneme: number): Il
 
 async function kanalaIlet(a: FaturaAdayi, k: FaturaKaydi, ek: { veri: Buffer; tur: string; ad: string } | undefined, origin: string, zorla: boolean): Promise<Iletim> {
   const tarih = new Date().toISOString();
+  // PDF/görsel yoksa GİB'in kendi fatura görüntüsü (HTML) kullanılır: pazaryerine imzalı bağlantısı, web müşterisine e-posta eki
+  const gorunum = !ek && k.belge?.portalHtmlSha256 ? await faturaGibHtmlOku(k).catch(() => undefined) : undefined;
+  if (!ek && gorunum) ek = { veri: gorunum, tur: 'text/html', ad: 'Fatura-' + k.no + '.html' };
   if (!ek) return { durum: 'bekliyor', mesaj: 'İletim için fatura dosyasını ekleyin.', tarih };
   if (a.iade) return { durum: 'hata', sonuc: 'inceleme', mesaj: 'Siparişte iade veya iptal var. İletimden önce belge ve paket durumunu kontrol edin.', tarih };
   if (a.py && testKaydiMi(a.py)) return { durum: 'bekliyor', mesaj: 'Bu sipariş deneme ortamına ait.', tarih };
@@ -58,7 +73,12 @@ async function kanalaIlet(a: FaturaAdayi, k: FaturaKaydi, ek: { veri: Buffer; tu
   if (a.kanal === 'trendyol') {
     if (pazaryeriApiDurumu('trendyol') !== 'canli' || !a.paketNo) return { durum: 'bekliyor', mesaj: 'Trendyol canlı bağlantısı veya gönderi paketi hazır değil.', tarih };
     try {
-      await tyFaturaDosyasi(a.paketNo, new File([new Uint8Array(ek.veri)], ek.ad, { type: ek.tur }), k);
+      if (ek.tur === 'text/html') {
+        // Trendyol dosya olarak yalnız PDF/JPEG/PNG alır: GİB görüntüsü seller-invoice-links ile imzalı bağlantı olarak verilir
+        const link = origin === 'https://alluluhome.com' ? faturaHerkeseAcikAdres(origin, k.id) : undefined;
+        if (!link) return { durum: 'bekliyor', mesaj: 'Fatura görüntüsünün bağlantısı yalnız canlı sitede üretilir.', tarih };
+        await tyFaturaLinki(a.paketNo, link, k.no, Date.parse(k.tarih + 'T00:00:00+03:00'));
+      } else await tyFaturaDosyasi(a.paketNo, new File([new Uint8Array(ek.veri)], ek.ad, { type: ek.tur }), k);
       const linkler = await tyPaketFaturaLinkleri(a.siparisNo).catch(() => undefined);
       const gorunuyor = linkler?.has(a.paketNo);
       return { durum: 'gonderildi', sonuc: gorunuyor ? 'kanal' : 'kabul', paketNo: a.paketNo, mesaj: gorunuyor ? 'Trendyol paketi fatura bağlantısını gösteriyor.' : 'Trendyol dosyayı kabul etti. Pakette görünmesi bekleniyor.', tarih };
@@ -76,7 +96,7 @@ async function kanalaIlet(a: FaturaAdayi, k: FaturaKaydi, ek: { veri: Buffer; tu
   const link = origin === 'https://alluluhome.com' ? faturaHerkeseAcikAdres(origin, k.id) : undefined;
   const elle = 'Faturayı Hepsiburada satıcı panelinden yükleyebilir ve panele işleyebilirsiniz.';
   if (pazaryeriApiDurumu('hepsiburada') !== 'canli' || !link) return { durum: 'bekliyor', mesaj: elle, tarih };
-  if (ek.tur !== 'application/pdf') return { durum: 'bekliyor', mesaj: 'Hepsiburada’ya iletim için PDF ekleyin.', tarih };
+  if (ek.tur !== 'application/pdf' && ek.tur !== 'text/html') return { durum: 'bekliyor', mesaj: 'Hepsiburada’ya iletim için PDF ekleyin.', tarih };
   try {
     const kalemler = (await hbSiparisKalemleri(a.siparisNo)).filter((x) => !/^(cancelled|canceled)$/i.test(x.durum));
     const paketler = new Set(kalemler.map((x) => x.paketNo).filter(Boolean));
