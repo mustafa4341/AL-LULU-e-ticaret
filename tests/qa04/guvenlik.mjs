@@ -111,7 +111,9 @@ await test('QA04-GUV-EKLENTI-01', 'GİB eklentisi: yalnız storage izni; içerik
   assert.ok(eslesmeler.every((x) => /^https:\/\/(earsivportal(test)?\.efatura\.gov\.tr\/\*|alluluhome\.com\/yonetim\/finans\/faturalar\*)$/.test(x)), eslesmeler.join(','));
   const panel = fs.readFileSync(path.join(KOK, 'araclar/gib-eklentisi/panel.js'), 'utf8');
   assert.match(panel, /location\.origin !== 'https:\/\/alluluhome\.com'/);
-  const cekirdek = fs.readFileSync(path.join(KOK, 'araclar/gib-eklentisi/gib-cekirdek.js'), 'utf8') + fs.readFileSync(path.join(KOK, 'araclar/gib-eklentisi/gib.js'), 'utf8');
+  const cekirdek = fs.readFileSync(path.join(KOK, 'araclar/gib-eklentisi/gib-cekirdek.js'), 'utf8')
+    + fs.readFileSync(path.join(KOK, 'araclar/gib-eklentisi/gib-dosya.js'), 'utf8')
+    + fs.readFileSync(path.join(KOK, 'araclar/gib-eklentisi/gib.js'), 'utf8');
   assert.ok(!/document\.cookie|localStorage\.getItem\(['"]token|XMLHttpRequest|sendBeacon|navigator\.credentials/.test(cekirdek), 'çerez/kimlik okuma veya dışarı veri gönderme olmamalı');
   assert.ok(!/https?:\/\/(?!earsivportal(test)?\.efatura\.gov\.tr)[a-z0-9.-]+\.[a-z]{2,}/i.test(cekirdek.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'eklenti GİB dışında bir adrese istek atmamalı');
 });

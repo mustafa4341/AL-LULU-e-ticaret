@@ -95,7 +95,7 @@ if (kip === 'sonra') {
     assert.equal(yanit.headers()['content-type'], 'application/zip');
     const govde = await yanit.body();
     assert.equal(govde.readUInt32LE(0), 0x04034b50, 'ZIP imzası');
-    for (const ad of ['manifest.json', 'gib-cekirdek.js', 'gib.js', 'panel.js']) assert.ok(govde.includes(Buffer.from('al-lulu-gib-eklentisi/' + ad)), ad);
+    for (const ad of ['manifest.json', 'gib-cekirdek.js', 'gib-dosya.js', 'gib.js', 'gib.css', 'panel.js', 'BENIOKU.md']) assert.ok(govde.includes(Buffer.from('al-lulu-gib-eklentisi/' + ad)), ad);
   });
   await test('Bireysel siparişte kurumsal alana yazılan satıcı bilgisi (unvan/VD) kaydedilmez', async () => {
     await ac('AL-QA04-2');

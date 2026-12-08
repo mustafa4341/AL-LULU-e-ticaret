@@ -1,4 +1,4 @@
-# Al Lulu Home · GİB Fatura Asistanı 0.8.0
+# Al Lulu Home · GİB Fatura Asistanı 0.9.0
 
 ## Brave veya Chrome’a kurulum
 
@@ -13,12 +13,12 @@
 2. GİB’e kendi hesabınızla giriş yapın. Asistan kutusunda **Portalda taslak oluştur** veya **Hepsini sırayla oluştur** düğmesini kullanın.
 3. GİB’de **Düzenlenen Belgeler** bölümünden taslağı kontrol edin ve SMS imzasını tamamlayın. Eklenti sıra dışı sonuç bildirdiğinde önce taslağı portalda inceleyin.
 
-## İmzadan sonra (0.8.0)
+## İmzadan sonra ve tarih aralığıyla indirme
 
-1. **Kendiliğinden indirme:** Bu eklentiyle oluşturduğunuz bir taslağı portalda imzaladığınızda, GİB sekmesi açıkken en geç 45 saniye içinde (sekmeye döndüğünüzde hemen) eklenti bunu fark eder. Faturayı bilgisayarınıza indirir. Dosya adı `Ad_Soyad_Kanal_Tutar_SiparişNo_FaturaNo.zip` biçimindedir. Ayarı asistan kutusundaki **…kendiliğinden indir ve arşivle** kutusundan kapatabilirsiniz.
-2. **Arşiv sırası:** İndirilen belgeler sıraya girer. Yönetici oturumu açık **Faturalar** sekmesi açıldığında sırayla arşive aktarılır. Sıra en fazla 15 belge tutar ve 24 saat bekler. Faturalar sekmesi kapalıyken düğmeyle indirdiğinizde eklenti Faturalar sekmesini bir kez açar.
-3. **Toplu ve eski belgeler:** **İmzalananları kontrol et** seçtiğiniz bitiş gününe kadar yedi günü okur. **Yeni imzalananları indir ve arşivle (N)** listede henüz inmemiş bütün belgeleri sırayla indirir. Tek tek **İndir ve arşivle** de kullanılabilir. Daha önce inen belge ✓ ile gösterilir ve kendiliğinden yeniden inmez.
-4. Chrome/Brave ilk kendiliğinden indirmede **birden çok dosya indirme** izni sorabilir. GİB sitesi için **İzin ver** deyin.
+1. **Kendiliğinden indirme:** Bu eklentiyle oluşturduğunuz bir taslağı portalda imzaladığınızda, GİB sekmesi açıkken en geç 45 saniye içinde (sekmeye döndüğünüzde hemen) eklenti bunu fark eder ve faturayı bilgisayarınıza indirir. Dosya adı `Ad_Soyad_Kanal_Tutar_TL.zip` (içindeki dosyalar `.xml` ve `.html`/`.pdf`) biçimindedir. Ayarı **Panel taslağı imzalanınca otomatik indir ve arşivle** kutusundan kapatabilirsiniz.
+2. **Tarih aralığı ve toplu ZIP:** **Başlangıç** ve **Bitiş** tarihlerini seçin veya **Bugün / Son 7 gün / Bu ay** kısayollarını kullanın. **Listele** seçili aralıktaki tüm sonuçları gösterir. **Aralığı ZIP indir** bu sonuçları `Faturalar_YYYY-MM-DD_YYYY-MM-DD.zip` içine `Ad_Soyad_Kanal_Tutar_TL` adıyla toplar. Alınamayan belgeler için **Alınamayanları yeniden dene** yalnız eksik belgeleri indirir.
+3. **Asıl belge bütünlüğü ve merkezi arşiv:** Yeniden adlandırılan ZIP’lerde XML, HTML ve PDF içeriklerinin baytları değiştirilmez. Alıcı, kanal veya tutar XML’den kesin doğrulanamazsa uydurulmaz; eksik alan etiketlenir ve fatura numarası dosya adına eklenir, uyumsuz/bozuk ZIP’ler ham GİB dosyası (`GIB2026….zip`) olarak korunur. Tekil veya otomatik indirmelerde **Faturalar** arşivine her zaman GİB’in ham paketi aktarılır (sıra en fazla 15 belge tutar ve 24 saat bekler).
+4. Chrome/Brave ilk toplu indirmede **birden çok dosya indirme** izni sorabilir. GİB sitesi için **İzin ver** deyin.
 
 ## Kanala otomatik gönderim
 

@@ -98,7 +98,6 @@
   // Faturalar sekmesi açık: GİB sekmesi indirdiği belgeyi buraya yönlendirebileceğini bilir (0.8.0)
   const nabiz = () => depo.set({ panelSekmesi: { zaman: Date.now() } }).catch(() => {});
   nabiz();
-  setInterval(nabiz, 10000);
 
   /**
    * Arşiv sırası (0.8.0): GİB sekmesinin indirdiği imzalı belgeler sırayla panele yüklenir. Başarılı ya da kalıcı olarak reddedilen (422)
@@ -153,5 +152,9 @@
     }
   }
   chrome.storage.onChanged.addListener((d) => { if (d.gibAktarimDosyasi?.newValue || d.gibAktarimKuyrugu?.newValue?.length) arsiveAktar(); });
+  setInterval(() => {
+    nabiz();
+    arsiveAktar();
+  }, 10_000);
   arsiveAktar();
 })();

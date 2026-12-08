@@ -41,8 +41,9 @@ function portal(o = {}) {
         if (o.agKoptu) throw new TypeError('Failed to fetch');
         const adet = o.yeniTaslakSayisi ?? 1;
         for (let i = 0; i < adet; i++) {
-          const ettn = `aaaaaaaa-0000-4000-8000-00000000000${belgeler.length}`;
-          belgeler.push({ ettn, belgeNumarasi: `GIB202600000000${belgeler.length}`, aliciVknTckn: o.farkliAlici ? '99999999999' : jp.vknTckn, onayDurumu: 'Onaylanmadı' });
+          const sira = String(belgeler.length);
+          const ettn = `aaaaaaaa-0000-4000-8000-${sira.padStart(12, '0')}`;
+          belgeler.push({ ettn, belgeNumarasi: `GIB2026${sira.padStart(9, '0')}`, aliciVknTckn: o.farkliAlici ? '99999999999' : jp.vknTckn, onayDurumu: 'Onaylanmadı' });
           // Portal oluşturduğu taslağı, gönderilen veriyle (gerçekçi: string tutarlar) geri verir; ayrintiBoz ile portal değişikliği taklit edilir
           let d = { vknTckn: jp.vknTckn, siparisNumarasi: jp.siparisNumarasi, not: jp.not, malHizmetTable: jp.malHizmetTable,
             aliciAdi: jp.aliciAdi, aliciSoyadi: jp.aliciSoyadi, aliciUnvan: jp.aliciUnvan,
@@ -67,6 +68,30 @@ const paket = (o = {}) => ({
 });
 const SIMDI = new Date('2026-12-03T09:30:00Z');
 const baglam = (p, ek = {}) => ({ fetch: p.fetch, kok: 'https://earsivportal.efatura.gov.tr', token: 'tkn', simdi: SIMDI, bekle: async () => {}, ...ek });
+
+for (const adet of [1, 5, 10, 20, 50, 100]) {
+  await test(`QA06-GIB-TOPLU-${adet}: karma kanal grubu sırayla aktarılır, yeniden başlatmada taslak çoğalmaz`, async () => {
+    const p = portal();
+    const kanallar = ['trendyol', 'hepsiburada', 'web'];
+    const bekle = async () => {};
+    const secim = Array.from({ length: adet }, (_, i) => {
+      const kanal = kanallar[i % kanallar.length];
+      const siparisNo = `QA06-${i + 1000}`;
+      const vknTckn = String(1234567000 + i);
+      return paket({ kanal, anahtar: `${kanal}:${siparisNo}`, siparisNo, vknTckn,
+        fatura: { ...paket().fatura, siparisNumarasi: siparisNo, not: '', vknTckn } });
+    });
+    const ilk = await G.aktarToplu(secim, baglam(p), { bekle });
+    assert.equal(ilk.durdu, false);
+    assert.deepEqual(Array.from(ilk.sonuclar, (r) => r.anahtar), secim.map((r) => r.anahtar));
+    assert.ok(ilk.sonuclar.every((r) => r.durum === 'taslak'));
+    assert.equal(new Set(ilk.sonuclar.map((r) => r.ettn)).size, adet);
+    const ikinci = await G.aktarToplu(secim, baglam(p), { bekle });
+    assert.equal(ikinci.kalan, 0);
+    assert.ok(ikinci.sonuclar.every((r) => r.durum === 'mevcut'));
+    assert.equal(p.istekler.filter((x) => x.cmd.endsWith('_OLUSTUR')).length, adet);
+  });
+}
 
 await test('Taslak oluşur: önce liste, sonra oluştur, sonra yeni ETTN tek anlamlı bulunur; tarih/saat aktarım anında yazılır', async () => {
   const p = portal();
@@ -147,7 +172,10 @@ await test('Eklenti izinleri: yalnız GİB portalı ve panelin Faturalar sayfas�
   assert.equal(m.manifest_version, 3);
   assert.deepEqual(m.permissions, ['storage']);
   assert.ok(m.host_permissions.every((h) => /^https:\/\/earsivportal(test)?\.efatura\.gov\.tr\/\*$/.test(h)));
-  const tum = JSON.stringify(m) + fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/gib.js'), 'utf8') + fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/gib-cekirdek.js'), 'utf8');
+  const tum = JSON.stringify(m)
+    + fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/gib.js'), 'utf8')
+    + fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/gib-dosya.js'), 'utf8')
+    + fs.readFileSync(path.join(kok, 'araclar/gib-eklentisi/gib-cekirdek.js'), 'utf8');
   for (const yasak of ['cookies', 'webRequest', 'sifre', 'password', 'SMSSIFRE', 'assos-login', '0lhozfib5410mp']) assert.ok(!tum.includes(yasak), 'eklentide olmamalı: ' + yasak);
 });
 
@@ -298,6 +326,63 @@ await test('Onaylı belge aynı GİB kökeninden ZIP olarak indirilir; HTML otur
   assert.deepEqual(r.veri, bytes);
   await assert.rejects(G.onayliBelgeyiIndir(baglam({ fetch: async () => new Response('<html>Giriş</html>') }), belge), /döndürmedi/);
   await assert.rejects(G.onayliBelgeyiIndir(baglam({ fetch: async () => { throw new Error('network'); } }, { kok: 'https://ornek.test' }), belge), /giriş yapın/);
+});
+
+await test('QA06-GIB-090 imzaliBelgeler: aralığı 7 günlük pencerelere böler, iki sınırı kapsar ve 59+ onaylı belgeyi kırpmaz', async () => {
+  const pencereler = [];
+  const gunBelgeleri = new Map();
+  const ekle = (trGun, idx, onay = 'Onaylandı') => {
+    const liste = gunBelgeleri.get(trGun) ?? [];
+    liste.push({
+      ettn: `eeeeeeee-0000-4000-8000-${String(idx).padStart(12, '0')}`,
+      belgeNumarasi: `GIB2026000000${String(100 + idx).padStart(3, '0')}`,
+      onayDurumu: onay,
+      aliciUnvanAdSoyad: `Müşteri ${idx}`,
+      belgeTarihi: trGun,
+    });
+    gunBelgeleri.set(trGun, liste);
+  };
+  ekle('17/11/2026', 1); // aralık dışı (öncesi)
+  ekle('18/11/2026', 2); // alt sınır
+  for (let i = 3; i <= 62; i++) ekle('25/11/2026', i); // ortada 60 onaylı belge
+  ekle('07/12/2026', 63); // üst sınır
+  ekle('07/12/2026', 2);  // aynı ETTN ikinci pencerede gelse bile tekilleştirilir
+  ekle('07/12/2026', 90, 'Onaylanmadı'); // imza bekleyen taslak
+  ekle('08/12/2026', 99); // aralık dışı (sonrası)
+
+  const trToMs = (s) => { const [g, a, y] = s.split('/'); return Date.parse(`${y}-${a}-${g}T09:00:00.000Z`); };
+  const sahte = {
+    fetch: async (_url, init) => {
+      const f = new URLSearchParams(init.body);
+      const jp = JSON.parse(f.get('jp'));
+      pencereler.push([jp.baslangic, jp.bitis]);
+      const b0 = trToMs(jp.baslangic); const b1 = trToMs(jp.bitis);
+      const donen = [];
+      for (const [gun, arr] of gunBelgeleri) {
+        const ms = trToMs(gun);
+        if (ms >= b0 && ms <= b1) donen.push(...arr);
+      }
+      return new Response(JSON.stringify({ data: donen }));
+    },
+  };
+  const sonuc = await G.imzaliBelgeler(baglam(sahte), '2026-11-18', '2026-12-07');
+  assert.deepEqual(pencereler, [
+    ['18/11/2026', '24/11/2026'],
+    ['25/11/2026', '01/12/2026'],
+    ['02/12/2026', '07/12/2026'],
+  ]);
+  assert.equal(sonuc.belgeler.length, 62, '50 satır kısıtı olmadan 62 onaylı belgenin tamamı dönmeli');
+  assert.equal(sonuc.imzaBekleyen, 1);
+  assert.ok(sonuc.belgeler.some((b) => b.no === 'GIB2026000000102'), 'alt sınır dahil');
+  assert.ok(sonuc.belgeler.some((b) => b.no === 'GIB2026000000163'), 'üst sınır dahil');
+  assert.ok(!sonuc.belgeler.some((b) => b.no === 'GIB2026000000101' || b.no === 'GIB2026000000199'), 'aralık dışı günler hariç');
+  await assert.rejects(G.imzaliBelgeler(baglam(sahte), '2026-12-07', '2026-12-01'), /sonra olamaz/);
+  pencereler.length = 0;
+  const yillik = await G.imzaliBelgeler(baglam(sahte), '2025-12-01', '2026-12-07');
+  assert.deepEqual(pencereler[0], ['01/12/2025', '07/12/2025']);
+  assert.equal(pencereler.at(-1)[1], '07/12/2026');
+  assert.ok(pencereler.length > 52);
+  assert.ok(yillik.belgeler.some((b) => b.no === 'GIB2026000000163'));
 });
 
 console.log(`\n${gecen} geçti, ${kalan} kaldı`);

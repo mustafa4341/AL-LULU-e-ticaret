@@ -1,13 +1,14 @@
 /*
  * GİB e-Arşiv Portalı sayfasında çalışan küçük panel: panelden gönderilen ONAYLI taslakları listeler, kullanıcı "Taslak oluştur"a
  * (ya da "Hepsini sırayla oluştur"a) basınca çekirdeğin aktar() işlevini çalıştırır, sonucu saklar (panel sonra işler).
- * Kendiliğinden GİB'e hiçbir istek yapmaz. Giriş yapılmış portal sekmesi açıkken bunu depoya yazar ("portalSekmesi"):
+ * İmza bekleyen kayıtlar için isteğe bağlı otomatik belge kontrolü yapar. Giriş yapılmış sekme bunu depoya yazar ("portalSekmesi"):
  * panel o zaman yeni sekme açmaz, böylece her aktarımda yeniden giriş yapılmaz.
  */
 (function () {
   'use strict';
   const C = globalThis.AlluluGib;
-  if (!C || document.getElementById('allulu-gib-kutu') || location.protocol !== 'https:') return;
+  const D = globalThis.AlluluGibDosya;
+  if (!C || !D || document.getElementById('allulu-gib-kutu') || location.protocol !== 'https:') return;
   /** Panelde kuyruğa alındıktan sonra bu süreyi geçen paket aktarılmaz (onay arada değişmiş olabilir): panelden yeniden gönderilir */
   const PAKET_OMRU_MS = 2 * 3600 * 1000;
   const depo = (globalThis.chrome && chrome.storage && chrome.storage.local) || globalThis.__alluluDepo;
@@ -18,23 +19,24 @@
   let calisiyor = false;
   let belgeSorgusu = false;
   let indirmeAktif = false;
+  let topluIndirme = false;
   let belgeMesaji = '';
+  let belgeHatasi = false;
+  let ilerleme;
+  let kucuk = false;
+  let listeAcik = false;
   let sonTarama;
-  let sorguTarihi = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul' }).format();
   const GUN = 86400000;
   /** Arşiv sırası (0.8.0): birden çok imzalı belge Faturalar sekmesi açılana kadar burada bekler (24 saat, en çok 15 belge) */
   const KUYRUK_OMRU_MS = GUN;
   const KUYRUK_SINIRI = 15;
   const bugun = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul' }).format();
+  let baslangicTarihi = bugun();
+  let bitisTarihi = bugun();
   const KANAL_ADI = { web: 'Web', trendyol: 'Trendyol', hepsiburada: 'Hepsiburada' };
-  const temizAd = (v, n) => Array.from(String(v || '').normalize('NFC').replace(/[^\p{L}\p{N}+,-]+/gu, '_').replace(/^_+|_+$/g, '')).slice(0, n).join('');
-  /** İndirilen dosyanın adı: Ad_Soyad_Kanal_Tutar_SiparişNo_FaturaNo (panelden oluşturulan faturalarda); diğerlerinde fatura numarası */
-  function dosyaAdi(belge, uzanti, bilgi) {
-    if (!bilgi) return belge.no + '.' + uzanti;
-    const tutar = Number.isFinite(bilgi.toplam) ? (bilgi.toplam / 100).toFixed(2).replace(/\.00$/, '').replace('.', ',') + 'TL' : '';
-    return [temizAd(bilgi.alici, 32), KANAL_ADI[bilgi.kanal] || '', tutar, temizAd(bilgi.siparisNo, 34), belge.no].filter(Boolean).join('_') + '.' + uzanti;
-  }
   let otoZaman = 0;
+  let otoZamanlayici;
+  let otoKontrolSuruyor = false;
   let panelAcik = false;
 
   // Giriş yapılmış sekme "buradayım" der (10 sn'de bir). Panel son 40 sn içinde sinyal görürse yeni GİB sekmesi açmaz.
@@ -48,8 +50,6 @@
   kutu.id = 'allulu-gib-kutu';
   kutu.setAttribute('role', 'region');
   kutu.setAttribute('aria-label', 'Al Lulu Home Fatura Asistanı');
-  kutu.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;width:min(380px,calc(100vw - 32px));max-height:70vh;overflow:auto;'
-    + 'background:#fffdfa;color:#22180f;border:2px solid #9c6b30;border-radius:14px;box-shadow:0 10px 30px #0003;font:14px/1.45 system-ui,sans-serif;padding:12px 14px';
   document.body.appendChild(kutu);
 
   const tl = (k) => (k / 100).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' TL';
@@ -60,10 +60,9 @@
     return e;
   };
   const dugme = (yazi, fn, ikincil) => {
-    const b = el('button', { type: 'button', textContent: yazi });
-    b.style.cssText = `margin-top:6px;padding:7px 12px;border-radius:9px;border:1px solid #9c6b30;cursor:pointer;font-weight:700;${ikincil ? 'background:#fff;color:#4d3b2a' : 'background:#3b281b;color:#fff'}`;
+    const b = el('button', { type: 'button', textContent: yazi, className: 'gib-button' + (ikincil ? ' gib-secondary' : '') });
     b.addEventListener('click', fn);
-    if (calisiyor) b.disabled = true;
+    if (calisiyor || topluIndirme) b.disabled = true;
     return b;
   };
 
@@ -77,59 +76,99 @@
     const liste = sirali(bekleyen);
     const eskiPaketVar = Object.values(bekleyen).some((p) => typeof p.test !== 'boolean');
     const surum = globalThis.chrome?.runtime?.getManifest().version;
-    kutu.replaceChildren(el('strong', { textContent: 'Al Lulu Home · Fatura Asistanı' + (test ? ' (TEST)' : '') + (surum ? ' · ' + surum : '') }));
+    const simge = el('span', { className: 'gib-symbol' });
+    simge.setAttribute('aria-hidden', 'true');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    const cizgi = document.createElementNS(svg.namespaceURI, 'path');
+    cizgi.setAttribute('d', 'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8m-8 4h8');
+    cizgi.setAttribute('fill', 'none');
+    cizgi.setAttribute('stroke', 'currentColor');
+    cizgi.setAttribute('stroke-width', '1.5');
+    svg.append(cizgi);
+    simge.append(svg);
+    const katla = dugme(kucuk ? 'Aç' : 'Küçült', () => { kucuk = !kucuk; ciz(); }, true);
+    katla.className = 'gib-button gib-toggle';
+    katla.disabled = false;
+    katla.setAttribute('aria-expanded', String(!kucuk));
+    const baslik = el('h2', { className: 'gib-title' }, 'Fatura Asistanı',
+      el('span', { className: 'gib-version', textContent: 'Al Lulu Home' + (surum ? ' · ' + surum : '') + (test ? ' · Test' : '') }));
+    kutu.replaceChildren(el('header', { className: 'gib-header' }, simge, baslik, katla));
+    if (kucuk) return;
     if (token) {
-      const kontrol = el('section');
-      kontrol.style.cssText = 'margin-top:10px;border-bottom:1px solid #e6dccf;padding-bottom:10px';
-      const tarih = el('input', { type: 'date', value: sorguTarihi, max: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul' }).format() });
-      tarih.disabled = belgeSorgusu;
-      tarih.setAttribute('aria-label', 'GİB araması bitiş tarihi');
-      tarih.addEventListener('change', () => { sorguTarihi = tarih.value; });
-      const tara = dugme('İmzalananları kontrol et', imzalilariAra, true);
-      tara.disabled ||= belgeSorgusu || indirmeAktif;
-      kontrol.append(el('label', {}, '7 günlük arama bitişi ', tarih), ' ', tara);
-      const bilgi = el('p', { textContent: belgeSorgusu ? 'Portal listesi okunuyor…' : '' });
+      const kontrol = el('section', { className: 'gib-control' });
+      const kilitli = belgeSorgusu || indirmeAktif || topluIndirme || calisiyor;
+      const bas = el('input', { type: 'date', value: baslangicTarihi, max: bugun(), disabled: kilitli });
+      const son = el('input', { type: 'date', value: bitisTarihi, max: bugun(), disabled: kilitli });
+      bas.addEventListener('input', () => { baslangicTarihi = bas.value; });
+      son.addEventListener('input', () => { bitisTarihi = son.value; });
+      const hizliAralik = (etiket, fn) => {
+        const b = el('button', { type: 'button', textContent: etiket, className: 'gib-chip', disabled: kilitli });
+        b.addEventListener('click', () => { const [a, z] = fn(); baslangicTarihi = a; bitisTarihi = z; ciz(); });
+        return b;
+      };
+      const simdiGun = bugun();
+      const kisayollar = el('div', { className: 'gib-presets' },
+        hizliAralik('Bugün', () => [simdiGun, simdiGun]),
+        hizliAralik('Son 7 gün', () => [C.sonYediGun(simdiGun), simdiGun]),
+        hizliAralik('Bu ay', () => [simdiGun.slice(0, 8) + '01', simdiGun]));
+      const tara = dugme('Listele', () => aralikIsle(false), true);
+      const indirAralik = dugme('Aralığı ZIP indir', () => aralikIsle(true));
+      tara.disabled = indirAralik.disabled = kilitli;
+      const eylemler = el('div', { className: 'gib-actions' }, indirAralik, tara);
+      if (sonTarama?.alinamayanlar?.length && !kilitli) {
+        eylemler.append(dugme(`Alınamayanları yeniden dene (${sonTarama.alinamayanlar.length})`, () => yenidenDene(), true));
+      }
+      kontrol.append(el('h3', { textContent: 'İmzalı faturalar' }), kisayollar,
+        el('div', { className: 'gib-date-row' }, el('label', {}, 'Başlangıç', bas), el('label', {}, 'Bitiş', son)),
+        eylemler);
+      const bilgi = el('p', { className: 'gib-summary', textContent: belgeSorgusu ? 'Portal listesi okunuyor…' : '' });
       bilgi.setAttribute('role', 'status');
       if (!belgeSorgusu && sonTarama) {
-        bilgi.textContent = sonTarama.hata ?? (sonTarama.tarih + ' ile biten 7 gün: ' + sonTarama.belgeler.length + ' onaylı, ' + sonTarama.imzaBekleyen + ' imza bekliyor.');
-        if (sonTarama.hata) bilgi.setAttribute('role', 'alert');
+        bilgi.textContent = sonTarama.hata ?? (sonTarama.baslangic + ' – ' + sonTarama.bitis + ' · ' + sonTarama.belgeler.length + ' onaylı, ' + sonTarama.imzaBekleyen + ' imza bekliyor.');
+        if (sonTarama.hata) { bilgi.classList.add('gib-error'); bilgi.setAttribute('role', 'alert'); }
       }
       if (bilgi.textContent) kontrol.append(bilgi);
       const { ayar = {}, indirilenler = {}, gibAktarimKuyrugu = [] } = await depo.get(['ayar', 'indirilenler', 'gibAktarimKuyrugu']);
-      const oto = el('input', { type: 'checkbox', checked: ayar.otomatikIndir !== false });
+      const oto = el('input', { type: 'checkbox', checked: ayar.otomatikIndir !== false, disabled: kilitli });
       oto.addEventListener('change', async () => { const { ayar: a = {} } = await depo.get('ayar'); await depo.set({ ayar: { ...a, otomatikIndir: oto.checked } }); ciz(); });
-      kontrol.append(el('label', { style: 'display:block;margin-top:8px' }, oto, ' Panelden oluşturduğum faturalar imzalanınca kendiliğinden indir' + (test ? '' : ' ve arşivle')));
-      const yeniler = (sonTarama?.belgeler ?? []).filter((b) => !indirilenler[b.ettn]);
-      if (yeniler.length > 1 && !belgeSorgusu) {
-        const toplu = dugme(`Yeni imzalananları indir${test ? '' : ' ve arşivle'} (${yeniler.length})`, () => hepsiniIndir(yeniler));
-        toplu.disabled ||= indirmeAktif;
-        kontrol.append(toplu);
-      }
+      const aliciAdi = el('input', { type: 'checkbox', checked: ayar.dosyaAdindaAlici !== false, disabled: kilitli });
+      aliciAdi.addEventListener('change', async () => {
+        const { ayar: a = {} } = await depo.get('ayar');
+        await depo.set({ ayar: { ...a, dosyaAdindaAlici: aliciAdi.checked } });
+      });
+      kontrol.append(el('div', { className: 'gib-options' },
+        el('label', {}, oto, 'Panel taslağı imzalanınca otomatik indir' + (test ? '' : ' ve arşivle')),
+        el('label', {}, aliciAdi, 'Dosya adına alıcı adını ekle'),
+        el('p', { className: 'gib-hint', textContent: 'İndirilen ZIP’te resmî XML/HTML/PDF baytları değiştirilmeden Ad_Soyad_Kanal_Tutar_TL adıyla saklanır; Faturalar arşivine GİB’in ham paketi gönderilir.' })));
       const sirada = gibAktarimKuyrugu.filter((x) => Date.now() - x.zaman < KUYRUK_OMRU_MS).length;
       if (!test && sirada) kontrol.append(el('p', { textContent: `${sirada} belge Faturalar’a aktarılmayı bekliyor${panelAcik ? '.' : ': Faturalar sekmesini açın.'}` }));
       if (sonTarama?.belgeler?.length && !belgeSorgusu) {
-        const liste = el('ul');
-        for (const b of sonTarama.belgeler.slice(0, 50)) {
-          const indir = dugme((indirilenler[b.ettn] ? 'Yeniden indir' : 'İndir') + (test ? '' : ' ve arşivle'), () => belgeyiAl(b), true);
-          indir.disabled ||= indirmeAktif;
-          liste.append(el('li', {}, b.no, indirilenler[b.ettn] ? ' ✓ ' : ' ', indir));
+        const liste = el('ul', { className: 'gib-list' });
+        for (const b of sonTarama.belgeler) {
+          const indirDugmesi = dugme((indirilenler[b.ettn] ? 'Yeniden indir' : 'İndir') + (test ? '' : ' ve arşivle'), () => belgeyiAl(b), true);
+          indirDugmesi.disabled = kilitli;
+          const meta = el('div', { className: 'gib-doc' }, el('strong', { textContent: b.no }));
+          if (b.alici || b.tarih) meta.append(el('span', { textContent: [b.alici, b.tarih].filter(Boolean).join(' · ') }));
+          if (indirilenler[b.ettn]) meta.append(el('span', { className: 'gib-badge', textContent: 'İndirildi' }));
+          liste.append(el('li', {}, meta, indirDugmesi));
         }
-        const ayrinti = el('details', { open: !!belgeMesaji }, el('summary', { textContent: 'Onaylı fatura numaraları' }), liste);
-        if (sonTarama.belgeler.length > 50) ayrinti.append(el('p', { textContent: 'İlk 50 belge gösteriliyor. Tümünü GİB’den görüntüleyin.' }));
+        const ayrinti = el('details', { className: 'gib-results', open: listeAcik }, el('summary', { textContent: `Bulunan faturalar (${sonTarama.belgeler.length})` }), liste);
+        ayrinti.addEventListener('toggle', () => { listeAcik = ayrinti.open; });
         kontrol.append(ayrinti);
       }
       if (belgeMesaji) {
-        const indirmeDurumu = el('p', { textContent: belgeMesaji });
-        indirmeDurumu.setAttribute('role', 'status');
+        const indirmeDurumu = el('p', { className: 'gib-status' + (belgeHatasi ? ' gib-error' : ''), textContent: belgeMesaji });
+        indirmeDurumu.setAttribute('role', belgeHatasi ? 'alert' : 'status');
         kontrol.append(indirmeDurumu);
       }
+      if (ilerleme) kontrol.append(el('progress', { value: ilerleme.gecen, max: ilerleme.toplam, ariaLabel: 'İndirilen faturalar' }));
       if (!test && gibAktarimSonucu?.mesaj && Date.now() - gibAktarimSonucu.zaman < 20 * 60000) {
         const aktarim = el('p', { textContent: gibAktarimSonucu.mesaj });
         aktarim.setAttribute('role', 'status');
         kontrol.append(aktarim);
       }
-      if (!test) kontrol.append(el('p', {}, 'Arşivleme için Faturalar sekmesini açık tutun. ',
-        el('a', { textContent: 'Belgeleri Faturalar’da arşivle', href: 'https://alluluhome.com/yonetim/finans/faturalar#gib-arsiv', target: '_blank', rel: 'noopener noreferrer' })));
+      if (!test && sirada) kontrol.append(el('p', {}, el('a', { textContent: 'Faturalar arşivini aç', href: 'https://alluluhome.com/yonetim/finans/faturalar#gib-arsiv', target: '_blank', rel: 'noopener noreferrer' })));
       kutu.append(kontrol);
     }
     if (mesaj) {
@@ -140,23 +179,23 @@
       m.append(document.createTextNode(mesaj));
       kutu.append(m);
     }
-    if (!token) kutu.append(el('p', { textContent: 'Önce GİB portalına kendi kullanıcı adınızla giriş yapın. Giriş sonrası bu kutu aktarılmayı bekleyen taslakları gösterir.' }));
-    if (eskiPaketVar) kutu.append(el('p', { textContent: 'Önceki sürümden bekleyen taslak var. Ortamını doğrulamak için Faturalar’dan yeniden sıraya alın.' }));
+    const taslaklar = el('section', { className: 'gib-drafts' }, el('h3', { textContent: 'Fatura taslakları' }));
+    kutu.append(taslaklar);
+    if (!token) taslaklar.append(el('p', { textContent: 'Faturalarınızı görmek için GİB portalına giriş yapın.' }));
+    if (eskiPaketVar) taslaklar.append(el('p', { textContent: 'Önceki sürümden bekleyen taslak var. Faturalar’dan yeniden sıraya alın.' }));
     if (!liste.length) {
-      kutu.append(el('p', { textContent: Object.keys(sonuclar).length ? 'Sonuçlar panele dönünce işlenecek. Bekleyen taslak yok.' : 'Aktarılmayı bekleyen taslak yok. Panelde onaylı taslakta “GİB’e Aktar”a basın.' }));
+      taslaklar.append(el('p', { className: 'gib-hint', textContent: Object.keys(sonuclar).length ? 'Taslak sonuçları panelde işlenecek.' : 'Bekleyen taslak yok.' }));
       return;
     }
     if (token && liste.length > 1) {
-      kutu.append(el('p', { textContent: `${liste.length} taslak bekliyor.` }), dugme(`Hepsini sırayla oluştur (${liste.length})`, () => hepsini()));
-      kutu.append(el('p', { textContent: 'Sırayla tek tek oluşturulur; bir taslakta sorun çıkarsa durur ve size gösterir.' }));
+      taslaklar.append(dugme(`Hepsini sırayla oluştur (${liste.length})`, () => hepsini()));
     }
     for (const p of liste) {
-      const k = el('div');
-      k.style.cssText = 'margin-top:10px;padding:10px;border:1px solid #e6dccf;border-radius:10px;background:#fff';
+      const k = el('div', { className: 'gib-draft' });
       const f = p.fatura || {};
       const alici = f.aliciUnvan || `${f.aliciAdi || ''} ${f.aliciSoyadi || ''}`.trim();
       k.append(
-        el('div', { textContent: `${p.kanal} · Sipariş ${p.siparisNo}` }),
+        el('strong', { textContent: `${KANAL_ADI[p.kanal] || p.kanal} · Sipariş ${p.siparisNo}` }),
         el('div', { textContent: `${alici} · ${tl(p.toplam)} · ${(f.malHizmetTable || []).length} satır` }),
       );
       if (token) k.append(dugme('Portalda taslak oluştur', () => tekAktarDugme(p.anahtar)));
@@ -178,9 +217,9 @@
         await depo.set({ bekleyen: b, sonuclar: s });
         ciz('Listeden çıkarıldı; portala bir şey gönderilmedi.' + (test ? '' : ' Panele döndüğünüzde kilit kapatılır.'));
       }, true));
-      kutu.append(k);
+      taslaklar.append(k);
     }
-    kutu.append(el('p', { textContent: 'İmzalama (SMS onayı) portalda sizde kalır. Taslak oluştuktan sonra “Düzenlenen Belgeler”den kontrol edip imzalayın.' }));
+    taslaklar.append(el('p', { className: 'gib-hint', textContent: 'SMS onayını GİB’in Düzenlenen Belgeler ekranından verin.' }));
   }
 
   /** Paket geçerli mi (süresi, kilidi)? Geçerliyse kilitler ve paketi döner; değilse hata metni fırlatır. */
@@ -223,29 +262,48 @@
   }
   const baglam = () => ({ fetch: globalThis.fetch.bind(globalThis), kok: location.origin, token, test });
 
-  async function belgeyiAl(belge, otomatik) {
-    if (indirmeAktif || belgeSorgusu || calisiyor) return false;
-    indirmeAktif = true;
-    belgeMesaji = belge.no + ' indiriliyor…';
-    let tamam = false;
+  function indir(blob, ad) {
+    let adres;
     try {
-      await ciz();
-      const { olusturulanlar = {} } = await depo.get('olusturulanlar');
-      const bilgi = olusturulanlar[belge.ettn] && !!olusturulanlar[belge.ettn].test === test ? olusturulanlar[belge.ettn] : undefined;
-      const { veri, tur, uzanti } = await C.onayliBelgeyiIndir(baglam(), belge);
-      const ad = dosyaAdi(belge, uzanti, bilgi);
-      const adres = URL.createObjectURL(new Blob([veri], { type: tur }));
+      adres = URL.createObjectURL(blob);
       const a = el('a', { href: adres, download: ad, hidden: true, referrerPolicy: 'no-referrer' });
       document.body.append(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(adres), 30_000);
+    } catch {
+      if (adres) URL.revokeObjectURL(adres);
+      throw new C.GibHatasi('Tarayıcı dosya indirmeyi engelledi. Adres çubuğundan GİB sitesi için dosya indirme iznini açıp yeniden deneyin.');
+    }
+  }
+
+  async function belgeyiAl(belge, otomatik) {
+    if (indirmeAktif || topluIndirme || belgeSorgusu || calisiyor) return false;
+    indirmeAktif = true;
+    belgeHatasi = false;
+    belgeMesaji = belge.no + ' indiriliyor…';
+    let tamam = false;
+    try {
+      await ciz();
+      const { ayar = {}, olusturulanlar = {} } = await depo.get(['ayar', 'olusturulanlar']);
+      const bilgi = olusturulanlar[belge.ettn] && !!olusturulanlar[belge.ettn].test === test ? olusturulanlar[belge.ettn] : undefined;
+      const kaynak = await C.onayliBelgeyiIndir(baglam(), belge);
+      const { veri, tur, uzanti } = kaynak;
+      const adlandirma = await D.belgeninDosyalari(kaynak, belge, bilgi, ayar.dosyaAdindaAlici !== false);
+      const ad = adlandirma.ad + '.' + uzanti;
+      const yenidenAdli = uzanti === 'zip' && adlandirma.dosyalar[0] !== kaynak;
+      const blob = yenidenAdli
+        ? D.zipOlustur(D.adlandir(adlandirma, belge, new Set()))
+        : new Blob([veri], { type: tur });
+      indir(blob, ad);
       tamam = true;
       const { indirilenler: ind = {} } = await depo.get('indirilenler');
       for (const [e, z] of Object.entries(ind)) if (Date.now() - Number(z) > 45 * GUN) delete ind[e];
       ind[belge.ettn] = Date.now();
       await depo.set({ indirilenler: ind });
-      belgeMesaji = (otomatik ? 'İmzalandı, kendiliğinden indirildi: ' : '') + ad + (otomatik ? '.' : ' için tarayıcı indirmesi başlatıldı.');
+      belgeMesaji = ad + (otomatik ? ' · Otomatik indirme başlatıldı.' : ' · İndirme başlatıldı.')
+        + (yenidenAdli ? ' (orijinal baytlar korundu)' : ' (ham GİB dosyası)');
+      if (adlandirma.eksik) belgeMesaji += ' Bazı dosya adı bilgileri doğrulanamadı.';
       if (!test && uzanti !== 'pdf') {
         if (veri.length > 4 * 1024 * 1024) { belgeMesaji += ' Arşiv yükleme sınırı 4 MB.'; return tamam; }
         const { gibAktarimKuyrugu: kuyruk = [] } = await depo.get('gibAktarimKuyrugu');
@@ -261,6 +319,7 @@
         if (!otomatik && !panelAcik) window.open('https://alluluhome.com/yonetim/finans/faturalar#gib-arsiv', '_blank', 'noopener');
       } else if (!test) belgeMesaji += ' Merkezi arşiv ve otomatik iletim için imzalı XML veya ZIP gerekiyor.';
     } catch (e) {
+      belgeHatasi = true;
       belgeMesaji = (e instanceof C.GibHatasi && e.message) || (tamam ? belgeMesaji + ' Panele aktarılamadı.' : 'Belge indirilemedi. GİB’in İndir düğmesini kullanın.');
     } finally {
       indirmeAktif = false;
@@ -269,11 +328,66 @@
     return tamam;
   }
 
-  async function hepsiniIndir(liste) {
-    let n = 0;
-    for (const b of liste) if (await belgeyiAl(b)) n++;
-    belgeMesaji = `${n}/${liste.length} belge indirildi.` + (test ? '' : panelAcik ? ' Faturalar’a aktarılıyor.' : ' Faturalar sekmesi açılınca arşive aktarılır.');
-    await ciz();
+  async function aralikZip(tarama, hedefBelgeler = tarama.belgeler, ekAd = '') {
+    const { ayar = {}, olusturulanlar = {} } = await depo.get(['ayar', 'olusturulanlar']);
+    const dosyalar = [];
+    const kullanilan = new Set();
+    const hatalar = [];
+    const alinamayanlar = [];
+    let eksik = 0, asli = 0, indirilen = 0, boyut = 0, bolum = 0;
+    const zipAdi = `Faturalar_${tarama.baslangic}_${tarama.bitis}${ekAd}`;
+    const yaz = (ek = '') => {
+      indir(D.zipOlustur(dosyalar), zipAdi + ek + '.zip');
+      dosyalar.length = 0;
+      boyut = 0;
+    };
+    ilerleme = { gecen: 0, toplam: hedefBelgeler.length };
+    for (const b of hedefBelgeler) {
+      belgeMesaji = `${ilerleme.gecen}/${ilerleme.toplam} işlendi · ${b.no}`;
+      await ciz();
+      try {
+        const kaynak = await C.onayliBelgeyiIndir(baglam(), b);
+        const kayit = olusturulanlar[b.ettn];
+        const a = await D.belgeninDosyalari(kaynak, b, kayit && !!kayit.test === test ? kayit : undefined, ayar.dosyaAdindaAlici !== false);
+        const girdiler = D.adlandir(a, b, kullanilan);
+        const sonrakiBoyut = girdiler.reduce((t, d) => t + d.veri.byteLength, 0);
+        if (dosyalar.length && (boyut + sonrakiBoyut > 96 * 1024 * 1024 || dosyalar.length + girdiler.length > 60_000)) yaz('_' + ++bolum);
+        dosyalar.push(...girdiler);
+        boyut += sonrakiBoyut;
+        indirilen++;
+        if (a.eksik) eksik++;
+        if (a.asliKopya) asli++;
+      } catch {
+        hatalar.push(b.no);
+        alinamayanlar.push(b);
+      }
+      ilerleme.gecen++;
+    }
+    tarama.alinamayanlar = alinamayanlar;
+    if (hatalar.length && indirilen) dosyalar.push({ ad: 'Indirilemeyenler.txt', veri: new TextEncoder().encode(hatalar.join('\n')) });
+    if (dosyalar.length) yaz(bolum ? '_' + ++bolum : '');
+    belgeHatasi = hatalar.length > 0 || indirilen === 0;
+    belgeMesaji = `${indirilen}/${hedefBelgeler.length} belge ZIP’e alındı (resmî baytlar korundu).`
+      + (eksik ? ` ${eksik} belgenin alıcı, kanal veya tutar bilgisi eksik.` : '')
+      + (asli ? ` ${asli} belge ham GİB ZIP’i olarak korundu.` : '')
+      + (hatalar.length ? ` ${hatalar.length} belge alınamadı.` : '')
+      + (bolum ? ` Arşiv ${bolum} parçaya ayrıldı.` : '');
+  }
+
+  async function yenidenDene() {
+    if (!sonTarama?.alinamayanlar?.length || belgeSorgusu || calisiyor || topluIndirme || indirmeAktif) return;
+    topluIndirme = true;
+    belgeHatasi = false;
+    try {
+      await aralikZip(sonTarama, [...sonTarama.alinamayanlar], '_Tekrar');
+    } catch (e) {
+      belgeHatasi = true;
+      belgeMesaji = e instanceof C.GibHatasi ? e.message : 'Yeniden indirme tamamlanamadı.';
+    } finally {
+      topluIndirme = false;
+      ilerleme = undefined;
+      await ciz();
+    }
   }
 
   /**
@@ -281,32 +395,73 @@
    * varken; sekme görünürken 45 sn'de bir ya da sekmeye dönülünce GİB listesi bir kez okunur. Bekleyen taslak yoksa portala istek atılmaz.
    */
   async function otomatikKontrol(zorla) {
-    if (!token || calisiyor || belgeSorgusu || indirmeAktif) return;
-    if (Date.now() - otoZaman < (zorla ? 10_000 : 40_000)) return;
-    const { ayar = {}, olusturulanlar = {}, indirilenler = {} } = await depo.get(['ayar', 'olusturulanlar', 'indirilenler']);
-    if (ayar.otomatikIndir === false) return;
-    const bekleyen = Object.entries(olusturulanlar).filter(([e, x]) => !!x.test === test && !indirilenler[e] && Date.now() - Number(x.zaman || 0) < 3 * GUN);
-    if (!bekleyen.length) return;
-    otoZaman = Date.now();
-    let liste;
-    try { liste = await C.imzaliBelgeler(baglam(), bugun()); } catch { return; }
-    sonTarama = { tarih: bugun(), ...liste };
-    const yeni = liste.belgeler.filter((b) => olusturulanlar[b.ettn] && !!olusturulanlar[b.ettn].test === test && !indirilenler[b.ettn]);
-    for (const b of yeni) await belgeyiAl(b, true);
-    if (!yeni.length) await ciz();
+    if (!token) return;
+    const kalan = (zorla ? 10_000 : 40_000) - (Date.now() - otoZaman);
+    if (otoKontrolSuruyor || calisiyor || belgeSorgusu || topluIndirme || indirmeAktif || kalan > 0) {
+      if (zorla && otoZamanlayici === undefined) {
+        otoZamanlayici = setTimeout(() => {
+          otoZamanlayici = undefined;
+          if (document.visibilityState === 'visible') otomatikKontrol(true);
+        }, Math.max(kalan, 1000));
+      }
+      return;
+    }
+    otoKontrolSuruyor = true;
+    try {
+      const { ayar = {}, olusturulanlar = {}, indirilenler = {} } = await depo.get(['ayar', 'olusturulanlar', 'indirilenler']);
+      if (ayar.otomatikIndir === false) return;
+      const bekleyen = new Set(Object.entries(olusturulanlar)
+        .filter(([e, x]) => !!x.test === test && !indirilenler[e] && Date.now() - Number(x.zaman || 0) < 3 * GUN)
+        .map(([e]) => e));
+      if (!bekleyen.size) return;
+      otoZaman = Date.now();
+      const tarih = bugun();
+      const { belgeler } = await C.imzaliBelgeler(baglam(), C.sonYediGun(tarih), tarih);
+      const yeni = belgeler.filter((b) => bekleyen.has(b.ettn));
+      for (const b of yeni) await belgeyiAl(b, true);
+      if (!yeni.length) await ciz();
+    } catch {
+      // Portal oturumu veya ağ kısa süreli kesilirse sonraki kontrol tekrar dener.
+    } finally {
+      otoKontrolSuruyor = false;
+    }
   }
 
-  async function imzalilariAra() {
-    if (belgeSorgusu || calisiyor || indirmeAktif) return;
+  async function aralikIsle(indirilecek) {
+    if (belgeSorgusu || calisiyor || topluIndirme || indirmeAktif) return;
     belgeSorgusu = true;
-    const tarih = sorguTarihi;
+    const baslangic = baslangicTarihi;
+    const bitis = bitisTarihi;
+    belgeMesaji = '';
+    belgeHatasi = false;
     try {
       await ciz();
-      sonTarama = { tarih, ...await C.imzaliBelgeler(baglam(), tarih) };
-    } catch {
-      sonTarama = { hata: 'Portal listesi okunamadı. Oturumunuzu ve GİB’deki Düzenlenen Belgeler ekranını kontrol edin.' };
+      try {
+        sonTarama = { baslangic, bitis, alinamayanlar: [], ...await C.imzaliBelgeler(baglam(), baslangic, bitis, (a, b) => {
+          const durum = kutu.querySelector('.gib-summary');
+          if (durum) durum.textContent = `GİB sorgulanıyor · ${a} – ${b}`;
+        }) };
+      } catch (e) {
+        sonTarama = { hata: e instanceof C.GibHatasi ? e.message : 'Portal listesi okunamadı. GİB oturumunuzu kontrol edin.' };
+        return;
+      }
+      listeAcik = !indirilecek;
+      belgeSorgusu = false;
+      if (indirilecek && sonTarama.belgeler.length) {
+        topluIndirme = true;
+        try {
+          await aralikZip(sonTarama);
+        } catch (e) {
+          belgeHatasi = true;
+          belgeMesaji = e instanceof C.GibHatasi ? e.message : 'Toplu ZIP indirmesi tamamlanamadı.';
+        }
+      } else if (indirilecek) {
+        belgeMesaji = 'Seçilen tarih aralığında onaylı fatura bulunamadı.';
+      }
     } finally {
       belgeSorgusu = false;
+      topluIndirme = false;
+      ilerleme = undefined;
       await ciz();
     }
   }

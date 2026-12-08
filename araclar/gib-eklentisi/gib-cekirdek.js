@@ -58,38 +58,55 @@
     return Array.isArray(data) ? data : [];
   }
 
-  /** Onaylı liste yalnız okuma amaçlıdır. Taslak durumu ya da belge numarası tek başına yeterli değildir. */
-  async function imzaliBelgeler(c, bitis) {
-    const son = new Date(bitis + 'T09:00:00.000Z');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(bitis) || !Number.isFinite(son.getTime()) || son.toISOString().slice(0, 10) !== bitis) {
+  const GUN = 86_400_000;
+  const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+  function tarihMs(tarih) {
+    const ms = Date.parse(tarih + 'T09:00:00.000Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tarih) || !Number.isFinite(ms) || iso(ms) !== tarih) {
       throw new GibHatasi('Geçerli bir arama tarihi seçin.');
     }
-    if (!c.token) throw new GibHatasi('Önce GİB portalına giriş yapın.');
-    const bas = new Date(son.getTime() - 6 * 86400000);
-    const data = await gonder(c, 'EARSIV_PORTAL_TASLAKLARI_GETIR', 'RG_TASLAKLAR', {
-      baslangic: trTarih(bas), bitis: trTarih(son), hangiTip: c.test ? 'Buyuk' : '5000/30000',
-    });
-    if (!Array.isArray(data) || data.some((b) => !b || typeof b.onayDurumu !== 'string')) {
-      throw new GibHatasi('Portalın belge durumu okunamadı. Düzenlenen Belgeler ekranından kontrol edin.');
-    }
-    const kimlikler = new Map();
-    const cakismalar = new Set();
-    let imzaBekleyen = 0;
-    for (const b of data) {
-      const durum = b.onayDurumu.trim().normalize('NFC').toLocaleLowerCase('tr-TR');
-      if (durum === 'onaylanmadı') imzaBekleyen++;
-      if (durum !== 'onaylandı') continue;
-      const ettn = String(b.ettn || '').toLowerCase();
-      const no = String(b.belgeNumarasi || '').toUpperCase();
-      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ettn) || !/^[A-Z0-9]{3}20\d{11}$/.test(no)) {
-        throw new GibHatasi('Onaylı belgenin numarası veya ETTN bilgisi okunamadı. Portal listesini kontrol edin.');
-      }
-      if (kimlikler.has(ettn) && kimlikler.get(ettn) !== no) cakismalar.add(ettn);
-      kimlikler.set(ettn, no);
-    }
-    if (cakismalar.size) throw new GibHatasi('Portal listesinde çelişkili belge kimliği var. Portal listesini kontrol edin.');
-    return { imzaBekleyen, belgeler: [...kimlikler].map(([ettn, no]) => ({ ettn, no })) };
+    return ms;
   }
+
+  function sonYediGun(bitis) {
+    return iso(tarihMs(bitis) - 6 * GUN);
+  }
+
+  /** Tarih aralığı GİB'in yedi günlük sorgularına bölünür. Her ETTN aralıkta bir kez gösterilir. */
+  async function imzaliBelgeler(c, baslangic, bitis, ilerleme = () => {}) {
+    if (!c.token) throw new GibHatasi('Önce GİB portalına giriş yapın.');
+    const bas = tarihMs(baslangic);
+    const son = tarihMs(bitis);
+    if (bas > son) throw new GibHatasi('Başlangıç tarihi bitiş tarihinden sonra olamaz.');
+    const kimlikler = new Map();
+    const taslaklar = new Set();
+    for (let gun = bas; gun <= son; gun += 7 * GUN) {
+      const bitisGun = Math.min(gun + 6 * GUN, son);
+      ilerleme(iso(gun), iso(bitisGun));
+      const data = await gonder(c, 'EARSIV_PORTAL_TASLAKLARI_GETIR', 'RG_TASLAKLAR', {
+        baslangic: trTarih(new Date(gun)), bitis: trTarih(new Date(bitisGun)), hangiTip: c.test ? 'Buyuk' : '5000/30000',
+      });
+      if (!Array.isArray(data) || data.some((b) => !b || typeof b.onayDurumu !== 'string')) {
+        throw new GibHatasi('Portalın belge durumu okunamadı. Düzenlenen Belgeler ekranından kontrol edin.');
+      }
+      for (const b of data) {
+        const durum = b.onayDurumu.trim().normalize('NFC').toLocaleLowerCase('tr-TR');
+        const ettn = String(b.ettn || '').toLowerCase();
+        const no = String(b.belgeNumarasi || '').toUpperCase();
+        if (durum === 'onaylanmadı') taslaklar.add(ettn || no || Symbol());
+        if (durum !== 'onaylandı') continue;
+        if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ettn) || !/^[A-Z0-9]{3}20\d{11}$/.test(no)) {
+          throw new GibHatasi('Onaylı belgenin numarası veya ETTN bilgisi okunamadı. Portal listesini kontrol edin.');
+        }
+        const onceki = kimlikler.get(ettn);
+        if (onceki && onceki.no !== no) throw new GibHatasi('Portal listesinde çelişkili belge kimliği var.');
+        kimlikler.set(ettn, { ettn, no, alici: metinDegeri(b.aliciUnvanAdSoyad), tarih: metinDegeri(b.belgeTarihi ?? b.duzenlenmeTarihi) });
+      }
+    }
+    return { imzaBekleyen: [...taslaklar].filter((x) => !kimlikler.has(x)).length, belgeler: [...kimlikler.values()].sort((a, b) => b.no.localeCompare(a.no)) };
+  }
+  const metinDegeri = (v) => typeof v === 'string' ? v.trim() : '';
   /**
    * Gerçek portal (04.12.2026'da görüldü): "Göster" düğmesi EARSIV_PORTAL_FATURA_GOSTER (sayfa RG_BASITTASLAKLAR, jp {ettn, onayDurumu})
    * çağırır ve faturanın HTML'ini döner. Değerler HTML'deki QR verisinden (avkntckn, odenecek, hesaplanankdv(..), kdvmatrah(..)),
@@ -311,11 +328,11 @@
     const ilk = new TextDecoder().decode(veri.subarray(0, 768));
     if (veri[0] === 80 && veri[1] === 75 && veri[2] === 3 && veri[3] === 4) return { veri, tur: 'application/zip', uzanti: 'zip' };
     if (ilk.startsWith('%PDF-')) return { veri, tur: 'application/pdf', uzanti: 'pdf' };
-    if (/^\s*(?:<\?xml[^>]*>\s*)?<(?:[\w-]+:)?Invoice\/i.test(ilk)) return { veri, tur: 'application/xml', uzanti: 'xml' };
+    if (/^\s*(?:<\?xml[^>]*>\s*)?<(?:[\w-]+:)?Invoice\b/i.test(ilk)) return { veri, tur: 'application/xml', uzanti: 'xml' };
     throw new GibHatasi('Portal ZIP, PDF veya fatura XML’i döndürmedi. Oturumu kontrol edin.');
   }
 
-  const api = { GibHatasi, trTarih, trSaat, govde, gonder, belgeler, mevcutBelge, aktar, aktarToplu, dogrula, tutarOku, imzaliBelgeler, onayliBelgeyiIndir };
+  const api = { GibHatasi, trTarih, trSaat, govde, gonder, belgeler, mevcutBelge, aktar, aktarToplu, dogrula, tutarOku, sonYediGun, imzaliBelgeler, onayliBelgeyiIndir };
   kok.AlluluGib = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
