@@ -192,10 +192,13 @@ export function ozTanilama(g: TanilamaGirdisi): Tanilama[] {
   const faturali = new Set(f.faturalar.filter((x) => !x.iptal).map((x) => `${x.kanal}:${x.kayit}`));
   const gibAcik = (d?: string) => d === 'taslak' || d === 'mevcut' || d === 'belirsiz' || d === 'gonderiliyor';
   const ikinciTaslak = f.faturaTaslaklari.filter((t) => gibAcik(t.gib?.durum) && faturali.has(t.anahtar));
+  // 08.12 canlı geri bildirim: bunların büyük çoğunluğu kullanıcının imzaladığı (kesinleşmiş) ama XML'i panele alınmamış faturalar.
+  // Panel imzayı XML gelmeden bilemez; bu yüzden "mükerrer" diye kırmızı değil, önce XML alınmasını isteyen turuncu iş. İmzasız kalan
+  // taslak XML alımından sonra da listede kalır; o zaman kullanıcı onu portalda siler.
   ekle({
-    kod: 'gib-taslak-faturali', grup: 'sureli', kesinlik: 'kesin', ton: 'kirmizi', eylem: 'Faturaları Kontrol Et',
-    ad: 'Faturası kayıtlı siparişin GİB’de açık taslağı var (mükerrer fatura riski)',
-    aciklama: `${ilkUc(ikinciTaslak.map((t) => (t.gib?.belgeNo ?? '') + ' ' + t.anahtar.replace(/^[a-z]+:[a-z]+-/, '')))}. Bu taslak kanala yüklenen faturanın kendisiyse XML’ini Faturalar’a yükleyin (geçici numara GİB numarasına yükselir); değilse GİB portalında İMZALAMADAN silin.`,
+    kod: 'gib-taslak-faturali', grup: 'sureli', kesinlik: 'inceleme', ton: 'turuncu', eylem: 'XML’leri Al',
+    ad: 'İmzalanan faturaların GİB XML’i panele alınmadı',
+    aciklama: `${ilkUc(ikinciTaslak.map((t) => t.gib?.belgeNo ?? t.anahtar.replace(/^[a-z]+:[a-z]+-/, '')))}. GİB portalındaki eklentide tarih aralığını seçip “Aralığı ZIP indir”e basın, inen ZIP’i Faturalar › “İmzalı GİB belgelerini arşivleyin” alanına bırakın; geçici numaralar GİB numarasına yükselir. Sonra burada kalan taslak imzalanmamıştır: kanalda başka fatura olduğu için onu portalda imzalamadan silin.`,
     sayi: ikinciTaslak.length, url: '/yonetim/finans/faturalar',
   });
 

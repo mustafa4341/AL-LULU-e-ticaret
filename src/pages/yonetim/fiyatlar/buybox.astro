@@ -84,6 +84,9 @@ const renk = (h: Hucre) => !h.goruntu ? 'gri' : sizdeMi(h) ? 'yesil' : h.oneri?.
 const etiket = (h: Hucre) => !h.goruntu ? 'Okunmadı' : h.oneri?.durum === 'tek-satici' ? 'Tek satıcı'
   : h.goruntu.sira === undefined ? 'Sıra bilinmiyor' : h.goruntu.sira === 1 ? 'Buybox sizde'
   : `${h.goruntu.sira}. sıra${h.goruntu.saticiSayisi ? ' / ' + h.goruntu.saticiSayisi : ''}`;
+/** Kanalın gösterdiği kendi fiyatımız (HB "bizimFiyat" ya da tek satıcıda 1. fiyat) paneldeki fiyattan 1 TL'den fazla farklı mı */
+const kanaldakiFiyat = (h: Hucre) => h.goruntu?.bizimFiyat ?? (h.oneri?.durum === 'tek-satici' || h.goruntu?.sira === 1 ? h.goruntu?.fiyatlar[0] : undefined);
+const fiyatFarki = (h: Hucre) => { const k = kanaldakiFiyat(h); return k !== undefined && h.bizimTL !== undefined && Math.abs(k - h.bizimTL) >= 1 ? k : undefined; };
 const fiyatAdresi = (ad: string) => YOL.fiyatlar + '?q=' + encodeURIComponent(ad);
 ---
 <Yonetim baslik="Buybox" altBaslik="Trendyol ve Hepsiburada’da aynı ürünü satan mağazalar arasında sıranız. Öneriler kârınızı korur; fiyat kendiliğinden değişmez." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
@@ -92,7 +95,7 @@ const fiyatAdresi = (ad: string) => YOL.fiyatlar + '?q=' + encodeURIComponent(ad
     { ad: 'Buybox sizde', deger: String(say(sizdeMi)), not: 'ilan', ikon: 'tik-daire', href: '?durum=sizde' },
     { ad: 'Gerideyiz', deger: String(say(gerideMi)), not: 'başka mağaza önde', ikon: 'uyari', ton: say(gerideMi) ? 'turuncu' : undefined, href: '?durum=geride' },
     { ad: 'Okunmadı', deger: String(say((h) => !h.goruntu)), not: 'bağlı ilan', ikon: 'gecmis', href: '?durum=okunmadi' },
-    { ad: 'Son okuma', deger: saat(sonOkuma('trendyol')).split(' ')[0] ?? '—', not: `TY ${saat(sonOkuma('trendyol'))} · HB ${saat(sonOkuma('hepsiburada'))}`, ikon: 'yenile' },
+    { ad: 'Son okuma', deger: saat([sonOkuma('trendyol'), sonOkuma('hepsiburada')].filter(Boolean).sort().pop()), not: `TY ${saat(sonOkuma('trendyol'))} · HB ${saat(sonOkuma('hepsiburada'))}`, ikon: 'yenile' },
   ]} />
 
   <section class="y-kart">
@@ -116,23 +119,29 @@ const fiyatAdresi = (ad: string) => YOL.fiyatlar + '?q=' + encodeURIComponent(ad
         </td>
         {KANAL.map((k) => {
           const h = hucre[k];
-          if (!h.bagli) return <td data-etiket={KANALLAR[k]} class="muted">Bağlı değil</td>;
-          return <td data-etiket={KANALLAR[k]} class="bb-hucre">
-            <div class="bb-satir">
+          if (!h.bagli) return <td data-etiket={KANALLAR[k]} class="bb-hucre"><span class="bb-bos">Bu kanalda ilan yok</span></td>;
+          if (!h.goruntu) return <td data-etiket={KANALLAR[k]} class="bb-hucre"><div class="bb-kart bb-kart--bos">
+            <span class="y-chip y-chip--gri">Henüz okunmadı</span>
+            <small>Günlük okumada dolar ya da yukarıdaki “Buybox’ı şimdi oku”ya basın.</small>
+          </div></td>;
+          const g = h.goruntu;
+          const biz = (f: number, i: number) => g.sira === i + 1 && h.bizimTL !== undefined && Math.abs(f - h.bizimTL) < 1;
+          return <td data-etiket={KANALLAR[k]} class="bb-hucre"><div class="bb-kart">
+            <div class="bb-ust-satir">
               <span class:list={['y-chip', 'y-chip--' + renk(h)]} title={h.oneri?.not}>{etiket(h)}</span>
               {h.eski && <span class="y-chip y-chip--gri" title="Son okuma 36 saatten eski">eski veri</span>}
+              <small class="bb-saat">{saat(g.tarih)}</small>
             </div>
-            {h.goruntu && <table class="bb-mini" aria-label={`${KANALLAR[k]} satıcı fiyatları`}>
-              <tbody>
-                {h.goruntu.fiyatlar.map((f, i) => <tr class:list={{ 'bb-biz': h.bizimTL !== undefined && Math.abs(f - h.bizimTL) < 0.5 && (h.goruntu!.sira === i + 1) }}>
-                  <th>{i + 1}.</th><td>{tl(f)}</td></tr>)}
-                <tr class="bb-siz"><th>Siz</th><td>{tl(h.bizimTL)} <small class="muted">kâr {para(h.karKurus)}</small></td></tr>
-              </tbody>
-            </table>}
-            {h.oneri?.oneriTL !== undefined && <p class="bb-oneri">Öneri <strong>{tl(h.oneri.oneriTL)}</strong> · kâr <span class:list={{ 'y-yazi-turuncu': h.oneri.hedefAlti, 'y-yazi-kirmizi': (h.oneri.oneriKar ?? 0) < 0 }}>{para(h.oneri.oneriKar)}</span>{h.oneri.hedefAlti ? ' · hedef altı' : ''}</p>}
-            {h.oneri && h.oneri.oneriTL === undefined && h.goruntu && <p class="bb-oneri muted">{h.oneri.not}</p>}
-            {h.goruntu && <small class="y-table-note">Okuma {saat(h.goruntu.tarih)} · <a class="y-link" href={fiyatAdresi(u.kisaAd)}>Fiyatı değiştir ›</a></small>}
-          </td>;
+            <ol class="bb-liste" aria-label={`${KANALLAR[k]} satıcı fiyatları`}>
+              {g.fiyatlar.map((f, i) => <li class:list={{ 'bb-liste--biz': biz(f, i) }}><span>{k === 'trendyol' ? 'Lider' : `${i + 1}. satıcı`}{biz(f, i) ? ' · siz' : ''}</span><strong>{tl(f)}</strong></li>)}
+              <li class="bb-liste--siz"><span>Sizin fiyatınız</span><strong>{tl(h.bizimTL)}</strong><em>kâr {para(h.karKurus)}</em></li>
+            </ol>
+            {fiyatFarki(h) !== undefined && <p class="bb-not bb-not--uyari">Kanalda görünen fiyatınız {tl(fiyatFarki(h))} (kampanya ya da gönderilmemiş fiyat).</p>}
+            {h.oneri?.oneriTL !== undefined
+              ? <p class="bb-oneri-kutu">Öneri <strong>{tl(h.oneri.oneriTL)}</strong> · kâr <span class:list={{ 'y-yazi-turuncu': h.oneri.hedefAlti, 'y-yazi-kirmizi': (h.oneri.oneriKar ?? 0) < 0 }}>{para(h.oneri.oneriKar)}</span>{h.oneri.hedefAlti ? ' · hedef altı' : ''}</p>
+              : h.oneri && <p class="bb-not">{h.oneri.not}</p>}
+            <a class="y-link bb-git" href={fiyatAdresi(u.kisaAd)}>Fiyatı değiştir ›</a>
+          </div></td>;
         })}
       </tr>)}</tbody>
     </table></div> : <p class="y-bos">Bu süzgeçte ürün yok.</p>}
@@ -142,12 +151,22 @@ const fiyatAdresi = (ad: string) => YOL.fiyatlar + '?q=' + encodeURIComponent(ad
   .bb-ust { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
   .bb-suzgec { margin: 0; }
   .bb-tablo td { vertical-align: top; }
-  .bb-satir { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .bb-mini { margin: 6px 0 2px; border-collapse: collapse; font-size: .85rem; min-width: 190px; }
-  .bb-mini th { text-align: left; font-weight: 500; color: var(--y-yazi-ikincil, #6b5b4d); padding: 1px 8px 1px 0; width: 2.5em; }
-  .bb-mini td { text-align: right; padding: 1px 0; font-variant-numeric: tabular-nums; }
-  .bb-mini .bb-siz { border-top: 1px solid var(--y-cizgi, #e6dccf); }
-  .bb-mini .bb-siz th, .bb-mini .bb-siz td { padding-top: 3px; font-weight: 600; }
-  .bb-mini .bb-biz td { font-weight: 600; }
-  .bb-oneri { margin: 4px 0 0; font-size: .85rem; }
+  .bb-tablo td.bb-hucre { width: 38%; }
+  .bb-kart { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--y-border, #e6dccf); border-radius: 10px; background: var(--y-surface, #fff); max-width: 420px; }
+  .bb-kart--bos { background: transparent; border-style: dashed; color: var(--y-muted); font-size: 12.5px; }
+  .bb-bos { color: var(--y-muted); font-size: 13px; }
+  .bb-ust-satir { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .bb-saat { margin-left: auto; color: var(--y-muted); font-size: 12px; }
+  .bb-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 13px; }
+  .bb-liste li { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; border-bottom: 1px dotted var(--y-border, #e6dccf); }
+  .bb-liste li > span { color: var(--y-muted); flex: 1; }
+  .bb-liste li > strong { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .bb-liste li > em { font-style: normal; color: var(--y-muted); font-size: 12px; min-width: 96px; text-align: right; }
+  .bb-liste .bb-liste--biz > span, .bb-liste .bb-liste--biz > strong { color: var(--y-yesil, #1f7a43); }
+  .bb-liste .bb-liste--siz { border-bottom: 0; padding-top: 5px; }
+  .bb-liste .bb-liste--siz > span { color: inherit; font-weight: 600; }
+  .bb-oneri-kutu { margin: 0; padding: 6px 8px; border-radius: 8px; background: var(--y-surface-2, #f7f1e8); font-size: 13px; }
+  .bb-not { margin: 0; font-size: 12.5px; color: var(--y-muted); line-height: 1.45; }
+  .bb-not--uyari { color: var(--y-turuncu, #b25e09); }
+  .bb-git { font-size: 12.5px; justify-self: start; }
 </style>

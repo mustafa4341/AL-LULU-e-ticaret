@@ -202,7 +202,7 @@ await test('STAB01-TANI-02', 'Zararına satılan ürünlerle yalnız hedef kâr�
   assert.ok(!h.aciklama.includes('zarar') && !h.aciklama.includes('maliyetsiz'));
 });
 
-await test('QA06-ISM-01', 'Faturası kayıtlı siparişin GİB’de açık taslağı → kırmızı mükerrer uyarısı; iptal faturada ve taslaksız/silinmişte yok', async () => {
+await test('QA06-ISM-01', 'Faturası kayıtlı siparişin GİB’de açık taslağı → XML alma işi (turuncu, imzasız kalan silinir); iptal faturada ve taslaksız/silinmişte yok', async () => {
   const f = finansYap();
   const fat = (kayit, ek = {}) => ({ id: crypto.randomUUID(), kanal: 'hepsiburada', kayit, siparisNo: kayit.split('-')[1], no: 'HB-555', tarih: '2026-12-07', alici: 'X', matrah: 100, kdv: 20, toplam: 120, ...ek });
   const tas = (anahtar, durum) => ({ anahtar, duzeltme: {}, iz: [], gib: { durum, tarih: '2026-12-07T07:42:00.000Z', ozet: 'a'.repeat(64), belgeNo: 'GIB2026000000079' } });
@@ -210,7 +210,7 @@ await test('QA06-ISM-01', 'Faturası kayıtlı siparişin GİB’de açık tasla
   f.faturaTaslaklari = [tas('hepsiburada:hepsiburada-1', 'taslak'), tas('hepsiburada:hepsiburada-2', 'taslak'), tas('hepsiburada:hepsiburada-3', 'taslak')];
   const once = JSON.stringify(f);
   const t = bul(T.ozTanilama(girdi({ finans: f })), 'gib-taslak-faturali');
-  assert.equal(t.sayi, 1); assert.equal(t.ton, 'kirmizi'); assert.match(t.aciklama, /GIB2026000000079 1/);
+  assert.equal(t.sayi, 1); assert.equal(t.ton, 'turuncu'); assert.match(t.aciklama, /GIB2026000000079/); assert.match(t.aciklama, /Aralığı ZIP indir/);
   assert.equal(JSON.stringify(f), once, 'kural veriyi değiştirmemeli');
   f.faturaTaslaklari[0].gib.durum = 'silindi';
   assert.equal(bul(T.ozTanilama(girdi({ finans: f })), 'gib-taslak-faturali'), undefined);
