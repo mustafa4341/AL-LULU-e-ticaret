@@ -58,16 +58,46 @@ const urunler = [...m.urunler].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, '
 /** Kanal satış limiti: yalnız en az bir kanalda ilanı bağlı ürünler; kanala giden adet tek kaynaktan (kanalUrunHedefStok) */
 const limitKanallari = KANAL_LISTESI.filter((k) => Object.values(envanter.kanallar[k].urunler).some((e) => e.kod));
 const limitUrunleri = urunler.filter((u) => limitKanallari.some((k) => envanter.kanallar[k].urunler[u.id]?.kod));
+/** Depo tablosu: yayındaki ve taslak (gizli olmayan) bütün ürünler; kanal kodu olmayan hücre "Bağlı değil" yazar */
+const stokUrunleri = urunler.filter((u) => u.durum !== 'gizli');
 const limitliSayi = limitUrunleri.filter((u) => limitKanallari.some((k) => envanter.kanallar[k].urunler[u.id]?.stokTavani)).length;
 const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.get(id) ?? 0));
 ---
-<Yonetim baslik="Stok Hareketleri" altBaslik="Depodaki adedin nasıl değiştiği. Stok ortaktır: satış hangi kanaldan gelirse gelsin aynı depodan düşer." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
+<Yonetim baslik="Depo Stoğu" altBaslik="Elinizdeki gerçek adet, kanallara giden adet ve stok hareketleri. Stok ortaktır: satış hangi kanaldan gelirse gelsin aynı depodan düşer." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
   <Olculer etiket="Stok özeti" kutular={[
     { ad: 'Depodaki adet', deger: String(m.urunler.reduce((t, u) => t + u.stok, 0)), not: `${m.urunler.length} ürün`, ikon: 'kutu' },
     { ad: 'Web siparişlerine ayrılan', deger: String(ayrilanToplam), not: 'Henüz kargolanmamış', ikon: 'katman' },
     { ad: 'Tükenen (yayında)', deger: String(yayinda.filter((u) => u.stok === 0).length), ikon: 'carpi-daire', ton: yayinda.some((u) => u.stok === 0 && !envanter.bilerekStoktaYok[u.id]) ? 'kirmizi' : undefined, href: '/yonetim/urunler?filtre=kritik' },
     { ad: 'Stok uyarısı', deger: String(uyari.length), not: `Eşik ${envanter.kritikVarsayilan} adet`, ikon: 'uyari', ton: uyari.length ? 'turuncu' : undefined, href: '/yonetim/urunler?filtre=kritik' },
   ]} />
+
+  <section class="y-kart" id="kanal-limit">
+    <div class="y-kart__bas"><div><h2><PIkon ad="katman" /> Depo stoğu ve kanala giden adet</h2>
+      <p class="y-kart__alt">Depo = elinizdeki gerçek adet (ortak stok). Satılabilir = depo − ödeme bekleyen web siparişleri. Kanal limiti boşsa kanala satılabilir adedin tamamı gider{limitliSayi ? ` · ${limitliSayi} üründe limit açık` : ''}.</p></div></div>
+    <details class="y-aciklama"><summary>Kanal limiti nasıl çalışır?</summary><p class="y-help">Depoya <strong>gerçek sayılan adedi</strong> girin; burada yazdığınız limit kadarı kanalda görünür. Örnek: depoda 20, Trendyol limiti 3 → Trendyol’da 3 görünür, satış olunca depo 19’a düşer ve Trendyol birkaç dakika içinde yine 3’e tamamlanır. Depo limitin altına inince kanala depodaki kadar gider; fazla satış olmaz. Limit açık üründe pazaryeri panelinden stok değiştirmeyin: oradaki adet depoya alınmaz, buradaki adet geri yazılır. Boş bırakılan kutu limitsiz demektir.</p></details>
+    <form method="post">
+      <input type="hidden" name="islem" value="tavan" />
+      <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+        <thead><tr><th>Ürün</th><th class="y-sayi">Depo</th><th class="y-sayi">Satılabilir</th>{limitKanallari.map((k) => <th>{KANALLAR[k]} limiti</th>)}</tr></thead>
+        <tbody>{stokUrunleri.map((u) => <tr>
+          <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk" /></td>
+          <td data-etiket="Depo" class="y-sayi y-nowrap"><a class:list={['y-link', { 'y-yazi-kirmizi': u.stok === 0 }]} href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)} title="Depo adedini ürün ekranından değiştirin"><strong>{u.stok}</strong></a></td>
+          <td data-etiket="Satılabilir" class="y-sayi y-nowrap">{satilabilir(u.id, u.stok)}{(ayrilan.get(u.id) ?? 0) > 0 && <small class="y-table-note">{ayrilan.get(u.id)} web ödemesi bekliyor</small>}</td>
+          {limitKanallari.map((k) => {
+            const e = envanter.kanallar[k].urunler[u.id];
+            if (!e?.kod) return <td data-etiket={KANALLAR[k]} class="muted">Bağlı değil</td>;
+            const giden = e.satista === false ? 0 : kanalUrunHedefStok(satilabilir(u.id, u.stok), envanter.kanallar[k], u.id);
+            return <td data-etiket={KANALLAR[k] + ' limiti'}>
+              <input name={`tavan:${k}:${u.id}`} type="number" min="1" max="20000" step="1" inputmode="numeric" value={e.stokTavani ?? ''} placeholder="Limitsiz" aria-label={`${u.marka} ${u.kisaAd} ${KANALLAR[k]} satış limiti`} style="max-width:7.5rem" />
+              <small class="y-table-note">{e.satista === false ? 'Satışa kapalı' : `Kanala giden ${giden}`}{e.bildirilen !== undefined ? ` · kanalda ${e.bildirilen}` : ''}</small>
+            </td>;
+          })}
+        </tr>)}</tbody>
+      </table></div>
+      <div class="y-toolbar"><button class="btn" type="submit">Limitleri kaydet</button></div>
+    </form>
+  </section>
+
 
   <div class="y-iki-sutun">
     <section class="y-kart">
@@ -77,7 +107,7 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
       </form>
       {hareketler.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
         <thead>
-          <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th colspan="2" class="bolge--stok">Depo değişimi</th><th class="bolge--islem">Kaynak ve tarih</th></tr>
+          <tr class="bolge-baslik"><th class="bolge--urun">Stok hareketleri</th><th colspan="2" class="bolge--stok">Depo değişimi</th><th class="bolge--islem">Kaynak ve tarih</th></tr>
           <tr><th>Ürün</th><th class="y-sayi bolge--stok">Değişim</th><th class="y-sayi bolge--stok">Önce → sonra</th><th class="bolge--islem">Sebep</th></tr>
         </thead>
         <tbody>{hareketler.map((h) => <tr>
@@ -107,28 +137,4 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
     </div>
   </div>
 
-  {limitUrunleri.length > 0 && <details class="y-kart" id="kanal-limit" open={limitliSayi > 0 || q.get('ok')?.startsWith('Kanal satış limiti')}>
-    <summary><PIkon ad="katman" /> Kanal satış limiti — pazaryerine en fazla kaç adet görünsün{limitliSayi ? ` (${limitliSayi} üründe açık)` : ''}</summary>
-    <p class="y-help">Depoya <strong>gerçek sayılan adedi</strong> girin; burada yazdığınız limit kadarı kanalda görünür. Örnek: depoda 20, Trendyol limiti 3 → Trendyol’da 3 görünür, satış olunca depo 19’a düşer ve Trendyol birkaç dakika içinde yine 3’e tamamlanır. Depo limitin altına inince kanala depodaki kadar gider; fazla satış olmaz. Limit açık üründe pazaryeri panelinden stok değiştirmeyin: oradaki adet depoya alınmaz, buradaki adet geri yazılır. Boş bırakılan kutu limitsiz demektir.</p>
-    <form method="post">
-      <input type="hidden" name="islem" value="tavan" />
-      <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-        <thead><tr><th>Ürün</th><th class="y-sayi">Depo</th>{limitKanallari.map((k) => <th>{KANALLAR[k]} limiti</th>)}</tr></thead>
-        <tbody>{limitUrunleri.map((u) => <tr>
-          <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk" /></td>
-          <td data-etiket="Depo" class="y-sayi y-nowrap"><strong>{u.stok}</strong>{(ayrilan.get(u.id) ?? 0) > 0 && <small class="y-table-note">{satilabilir(u.id, u.stok)} satılabilir</small>}</td>
-          {limitKanallari.map((k) => {
-            const e = envanter.kanallar[k].urunler[u.id];
-            if (!e?.kod) return <td data-etiket={KANALLAR[k]} class="muted">Bağlı değil</td>;
-            const giden = e.satista === false ? 0 : kanalUrunHedefStok(satilabilir(u.id, u.stok), envanter.kanallar[k], u.id);
-            return <td data-etiket={KANALLAR[k] + ' limiti'}>
-              <input name={`tavan:${k}:${u.id}`} type="number" min="1" max="20000" step="1" inputmode="numeric" value={e.stokTavani ?? ''} placeholder="Limitsiz" aria-label={`${u.marka} ${u.kisaAd} ${KANALLAR[k]} satış limiti`} style="max-width:7.5rem" />
-              <small class="y-table-note">{e.satista === false ? 'Satışa kapalı' : `Kanala giden ${giden}`}{e.bildirilen !== undefined ? ` · kanalda ${e.bildirilen}` : ''}</small>
-            </td>;
-          })}
-        </tr>)}</tbody>
-      </table></div>
-      <div class="y-toolbar"><button class="btn" type="submit">Limitleri kaydet</button></div>
-    </form>
-  </details>}
 </Yonetim>

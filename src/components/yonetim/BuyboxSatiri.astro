@@ -5,6 +5,7 @@
  */
 import { finansPara } from '../../lib/finans';
 import type { BuyboxGoruntusu, BuyboxOnerisi } from '../../lib/buybox';
+import { YOL } from '../../lib/panelNavigasyon';
 
 interface Props { oneri?: BuyboxOnerisi; goruntu?: BuyboxGoruntusu; kanal: 'ty' | 'hb'; bizimTL?: number }
 const { oneri, goruntu, kanal, bizimTL } = Astro.props;
@@ -21,22 +22,28 @@ const etiket = !goruntu ? 'Buybox okunmadı'
 const okuma = goruntu ? new Date(goruntu.tarih).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 const deger = oneri?.oneriTL !== undefined ? String(oneri.oneriTL).replace('.', ',') : '';
 ---
-{goruntu && <div class="fkm-buybox">
+{goruntu ? <div class="fkm-buybox">
   <span class:list={['y-chip', 'y-chip--' + renk]} title={oneri?.not}>{etiket}</span>
   {oneri?.oneriTL !== undefined && <small class="fkm-buybox-oneri">Öneri <strong>{tl(oneri.oneriTL)}</strong> · kâr <span class:list={{ 'y-yazi-turuncu': oneri.hedefAlti, 'y-yazi-kirmizi': (oneri.oneriKar ?? 0) < 0 }}>{para(oneri.oneriKar)}</span></small>}
-  <details class="y-aciklama"><summary>Buybox</summary>
-    <dl class="fkm-ayrinti">
-      {goruntu.fiyatlar.map((f, i) => <div><dt>{i + 1}. satıcı fiyatı</dt><dd>{tl(f)}</dd></div>)}
-      <div><dt>Bizim satış fiyatımız</dt><dd>{tl(bizimTL ?? goruntu.bizimFiyat)}</dd></div>
-      {oneri?.oneriTL !== undefined && <div><dt>Önerilen fiyat</dt><dd>{tl(oneri.oneriTL)}{oneri.oneriMarj !== undefined ? ` · %${Math.round(oneri.oneriMarj * 1000) / 10}` : ''}{oneri.hedefAlti ? ' · hedef altı' : ''}</dd></div>}
-      <div><dt>Son okuma</dt><dd>{okuma}</dd></div>
-    </dl>
+  <details class="y-aciklama"><summary>Rakip fiyatları</summary>
+    <table class="fkm-bb-mini">
+      <tbody>
+        {goruntu.fiyatlar.map((f, i) => <tr><th>{i + 1}.</th><td>{tl(f)}</td></tr>)}
+        <tr class="fkm-bb-siz"><th>Siz</th><td>{tl(bizimTL ?? goruntu.bizimFiyat)}</td></tr>
+        {oneri?.oneriTL !== undefined && <tr><th>Öneri</th><td>{tl(oneri.oneriTL)}{oneri.oneriMarj !== undefined ? ` · %${Math.round(oneri.oneriMarj * 1000) / 10}` : ''}{oneri.hedefAlti ? ' · hedef altı' : ''}</td></tr>}
+      </tbody>
+    </table>
+    <small class="y-table-note">Okuma {okuma} · <a class="y-link" href={YOL.buybox}>Buybox ekranı ›</a></small>
     {oneri && <p class="y-help">{oneri.not} Fiyat kendiliğinden değişmez.</p>}
     {deger && <button type="button" class="btn btn--cizgi btn--kucuk" data-fkm-oneri-yaz={kanal} data-deger={deger}>Öneriyi fiyat kutusuna yaz</button>}
   </details>
-</div>}
+</div> : <div class="fkm-buybox"><a class="y-chip y-chip--gri" href={YOL.buybox + '?durum=okunmadi'} title="Bu ilanın buybox durumu henüz okunmadı">Buybox okunmadı</a></div>}
 <style>
   .fkm-buybox { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
   .fkm-buybox-oneri { font-size: .8rem; }
   .fkm-buybox .y-aciklama { flex-basis: 100%; }
+  .fkm-bb-mini { border-collapse: collapse; font-size: .82rem; margin: 4px 0; }
+  .fkm-bb-mini th { text-align: left; font-weight: 500; padding: 1px 10px 1px 0; color: var(--y-muted); }
+  .fkm-bb-mini td { text-align: right; font-variant-numeric: tabular-nums; }
+  .fkm-bb-mini .fkm-bb-siz th, .fkm-bb-mini .fkm-bb-siz td { font-weight: 650; border-top: 1px solid var(--y-cizgi, #e6dccf); padding-top: 2px; }
 </style>
