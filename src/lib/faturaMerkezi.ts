@@ -322,8 +322,16 @@ function taslakla(h: HamAday, fatura: FaturaKaydi | undefined, kayit: FaturaTasl
   a.alici = duzeltmeUygula(ham.alici, kayit?.duzeltme ?? {});
   if (duzeltildi) a.adresFarkli = adresFarkliHesapla({ ...h, alici: a.alici });
   const kontroller = taslakKontrolleri(a, { paketSayisi, webFarki, simdi, kanalTutarTeyidi: kayit?.duzeltme.kanalTutarTeyidi, efatura: kayit?.duzeltme.efatura, isletmeEfatura });
-  const ozet = icerikOzeti(taslakIcerigi(a));
-  a.taslak = { kontroller, ozet, durum: taslakDurumu(a, kontroller, kayit, ozet), kayit, duzeltildi };
+  let hesaplananOzet: string | undefined;
+  const ozetAl = () => (hesaplananOzet ??= icerikOzeti(taslakIcerigi(a)));
+  const durum = taslakDurumu(a, kontroller, kayit, kayit?.onay ? ozetAl() : '');
+  a.taslak = {
+    kontroller,
+    get ozet() { return ozetAl(); },
+    durum,
+    kayit,
+    duzeltildi,
+  };
   a.eksikler = kontroller.filter((x) => x.seviye === 'engel').map((x) => x.mesaj);
   return a;
 }
