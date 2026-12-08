@@ -49,10 +49,10 @@ if (Astro.request.method === 'POST') {
       return Astro.redirect(YOL.fiyatKurallari + '?ok=' + encodeURIComponent('Kargo, hizmet ve stopaj ayarları kaydedildi.') + '#kesintiler', 303);
     }
     if (eylem === 'web-ayar') {
-      const oranHam = metin(f, 'posOran').replace(',', '.');
+      const oranHam = metin(f, 'posOran').replace(/[%s]/g, '').replace(',', '.'); // "%2,89" / "2,89 %" de kabul (QA-06: oran hiç kaydedilmemişti)
       const oran = oranHam ? Number(oranHam) : undefined;
       if (oran !== undefined && (!Number.isFinite(oran) || oran < 0 || oran > 20)) throw new Error('POS komisyon oranı %0 ile %20 arasında olmalı.');
-      const hedefHam = metin(f, 'hedefMarj').replace(',', '.');
+      const hedefHam = metin(f, 'hedefMarj').replace(/[%s]/g, '').replace(',', '.');
       const hedef = hedefHam ? Number(hedefHam) : 10;
       if (!Number.isFinite(hedef) || hedef < 0 || hedef > 90) throw new Error('Hedef marj %0 ile %90 arasında olmalı.');
       const sabitHam = metin(f, 'posSabit');
@@ -135,7 +135,7 @@ const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
       <form method="post" class="y-izgara">
         <input type="hidden" name="eylem" value="web-ayar" />
         <div class="y-izgara y-izgara--2">
-          <label class="y-alan">PayTR tek çekim komisyonu (%)<input name="posOran" inputmode="decimal" placeholder="Ör. 2,49" value={yuzde(on.posOranBp)} /></label>
+          <label class="y-alan">PayTR tek çekim komisyonu (%){on.posOranBp === undefined && <strong style="color:var(--y-kirmizi, #b42318)"> · kayıtlı değil</strong>}<input name="posOran" inputmode="decimal" placeholder="Ör. 2,49" value={yuzde(on.posOranBp)} /></label>
           <label class="y-alan">İşlem başı sabit ücret (TL)<input name="posSabit" inputmode="decimal" placeholder="0,00" value={on.posSabit ? tl(on.posSabit) : ''} /></label>
         </div>
         <label class="y-alan">PayTR komisyonunun vergi durumu

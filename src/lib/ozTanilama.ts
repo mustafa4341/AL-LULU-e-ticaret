@@ -187,6 +187,36 @@ export function ozTanilama(g: TanilamaGirdisi): Tanilama[] {
     sayi: gecici.length, url: '/yonetim/finans/faturalar?q=' + encodeURIComponent(gecici[0]?.no.split(/[-_ ]/)[0] ?? ''),
   });
 
+  // 3b) QA-06 (08.12.2026): faturası kayıtlı siparişin GİB'de hâlâ açık taslağı var → imzalanırsa ikinci resmî fatura olur.
+  //     Canlıda 5 HB siparişinde görüldü (taslak GİB'e gitti, ardından fatura HB'den "yüklü" alındı). Yalnız uyarır; taslağa dokunmaz.
+  const faturali = new Set(f.faturalar.filter((x) => !x.iptal).map((x) => `${x.kanal}:${x.kayit}`));
+  const gibAcik = (d?: string) => d === 'taslak' || d === 'mevcut' || d === 'belirsiz' || d === 'gonderiliyor';
+  const ikinciTaslak = f.faturaTaslaklari.filter((t) => gibAcik(t.gib?.durum) && faturali.has(t.anahtar));
+  ekle({
+    kod: 'gib-taslak-faturali', grup: 'sureli', kesinlik: 'kesin', ton: 'kirmizi', eylem: 'Faturaları Kontrol Et',
+    ad: 'Faturası kayıtlı siparişin GİB’de açık taslağı var (mükerrer fatura riski)',
+    aciklama: `${ilkUc(ikinciTaslak.map((t) => (t.gib?.belgeNo ?? '') + ' ' + t.anahtar.replace(/^[a-z]+:[a-z]+-/, '')))}. Bu taslak kanala yüklenen faturanın kendisiyse XML’ini Faturalar’a yükleyin (geçici numara GİB numarasına yükselir); değilse GİB portalında İMZALAMADAN silin.`,
+    sayi: ikinciTaslak.length, url: '/yonetim/finans/faturalar',
+  });
+
+  // 3c) GİB'e aktarım başladı ama 2 saattir sonuç yazılmadı (eklenti kapandı / yanıt kayboldu). Otomatik tekrar YOK: portalda bakılmalı.
+  const askida = f.faturaTaslaklari.filter((t) => t.gib?.durum === 'gonderiliyor' && !faturali.has(t.anahtar)
+    && simdi - Date.parse(t.gib.tarih) > 2 * 3600_000);
+  ekle({
+    kod: 'gib-askida', grup: 'sureli', kesinlik: 'kesin', ton: 'turuncu', eylem: 'Portalda Kontrol Et',
+    ad: 'GİB’e aktarımı yanıtsız kalan taslak',
+    aciklama: `${ilkUc(askida.map((t) => t.anahtar.replace(/^[a-z]+:[a-z]+-/, '')))}. Taslak GİB’de oluşmuş olabilir: portalda arayın; varsa sonucu kaydedin, yoksa “taslak yok” deyip yeniden aktarın.`,
+    sayi: askida.length, url: '/yonetim/finans/faturalar',
+  });
+
+  // 3d) PayTR komisyon oranı girilmemiş: web satışlarında kâr/hakediş eksik ya da fazla görünür
+  ekle({
+    kod: 'paytr-oran-eksik', grup: 'eksik', kesinlik: 'kesin', ton: 'turuncu', eylem: 'PayTR Oranını Gir', kanal: 'web',
+    ad: 'PayTR komisyon oranı kayıtlı değil',
+    aciklama: 'Web kâr ve hakediş hesabı PayTR kesintisini 0 sayıyor. Fiyatlandırma › Kurallar ve kesintiler’de tek çekim oranını (ör. 2,89) kaydedin.',
+    sayi: f.onMuhasebe.posOranBp === undefined ? 1 : 0, url: '/yonetim/fiyatlar/kurallar#kesintiler',
+  });
+
   // 4) Maliyet anomalisi: alış maliyeti KDV hariç satış fiyatını aşıyor (kesin hata şüphesi) ya da son değişim > %40 (inceleme)
   const maliyetSatistanYuksek = g.magaza.urunler.filter((u) => {
     const m = f.hbUrunler[u.id]?.maliyet;

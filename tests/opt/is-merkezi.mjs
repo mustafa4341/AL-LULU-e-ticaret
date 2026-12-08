@@ -3,6 +3,7 @@
  * Kurallar yalnız okur: testler hiçbir kuralın veri değiştirmediğini de doğrular. Dış ağa çıkmaz, canlı veriye dokunmaz.
  * Çalıştırma: node tests/opt/is-merkezi.mjs
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, bitir, yukle, assert, KOK } from '../qa04/_ortam.mjs';
@@ -199,6 +200,44 @@ await test('STAB01-TANI-02', 'Zararına satılan ürünlerle yalnız hedef kâr�
   assert.ok(!z.aciklama.includes('hedefAlti') && !z.aciklama.includes('maliyetsiz'));
   assert.match(h.aciklama, /hedefAlti/);
   assert.ok(!h.aciklama.includes('zarar') && !h.aciklama.includes('maliyetsiz'));
+});
+
+await test('QA06-ISM-01', 'Faturası kayıtlı siparişin GİB’de açık taslağı → kırmızı mükerrer uyarısı; iptal faturada ve taslaksız/silinmişte yok', async () => {
+  const f = finansYap();
+  const fat = (kayit, ek = {}) => ({ id: crypto.randomUUID(), kanal: 'hepsiburada', kayit, siparisNo: kayit.split('-')[1], no: 'HB-555', tarih: '2026-12-07', alici: 'X', matrah: 100, kdv: 20, toplam: 120, ...ek });
+  const tas = (anahtar, durum) => ({ anahtar, duzeltme: {}, iz: [], gib: { durum, tarih: '2026-12-07T07:42:00.000Z', ozet: 'a'.repeat(64), belgeNo: 'GIB2026000000079' } });
+  f.faturalar = [fat('hepsiburada-1'), fat('hepsiburada-2', { iptal: true })];
+  f.faturaTaslaklari = [tas('hepsiburada:hepsiburada-1', 'taslak'), tas('hepsiburada:hepsiburada-2', 'taslak'), tas('hepsiburada:hepsiburada-3', 'taslak')];
+  const once = JSON.stringify(f);
+  const t = bul(T.ozTanilama(girdi({ finans: f })), 'gib-taslak-faturali');
+  assert.equal(t.sayi, 1); assert.equal(t.ton, 'kirmizi'); assert.match(t.aciklama, /GIB2026000000079 1/);
+  assert.equal(JSON.stringify(f), once, 'kural veriyi değiştirmemeli');
+  f.faturaTaslaklari[0].gib.durum = 'silindi';
+  assert.equal(bul(T.ozTanilama(girdi({ finans: f })), 'gib-taslak-faturali'), undefined);
+});
+
+await test('QA06-ISM-02', 'GİB aktarımı 2 saatten uzun "gönderiliyor" → askıda uyarısı; 1 saatlik ve faturası olan sayılmaz', async () => {
+  const f = finansYap();
+  const tas = (anahtar, saatOnce) => ({ anahtar, duzeltme: {}, iz: [], gib: { durum: 'gonderiliyor', tarih: new Date(SIMDI - saatOnce * 3600_000).toISOString(), ozet: 'a'.repeat(64) } });
+  f.faturaTaslaklari = [tas('web:AL-1', 3), tas('web:AL-2', 1), tas('web:AL-3', 50)];
+  f.faturalar = [{ id: crypto.randomUUID(), kanal: 'web', kayit: 'AL-3', siparisNo: 'AL-3', no: 'GIB2026000000001', tarih: '2026-12-05', alici: 'X', matrah: 100, kdv: 20, toplam: 120 }];
+  const l = T.ozTanilama(girdi({ finans: f }));
+  assert.equal(bul(l, 'gib-askida').sayi, 1);
+  assert.match(bul(l, 'gib-askida').aciklama, /AL-1/);
+  assert.equal(bul(l, 'gib-taslak-faturali').sayi, 1, 'faturalı olan mükerrer uyarısına düşer');
+});
+
+await test('QA06-ISM-03', 'PayTR oranı kayıtlı değilse görev çıkar, girilince kalkar; kurallar formu "%2,89" yazımını kabul eder', async () => {
+  const f = finansYap(); f.onMuhasebe.posOranBp = undefined;
+  const t = bul(T.ozTanilama(girdi({ finans: f })), 'paytr-oran-eksik');
+  assert.equal(t.sayi, 1); assert.equal(t.url, '/yonetim/fiyatlar/kurallar#kesintiler');
+  f.onMuhasebe.posOranBp = 289;
+  assert.equal(bul(T.ozTanilama(girdi({ finans: f })), 'paytr-oran-eksik'), undefined);
+  const kaynak = fs.readFileSync(path.join(KOK, 'src/pages/yonetim/fiyatlar/kurallar.astro'), 'utf8');
+  const satir = kaynak.match(/const oranHam = (.+?);/)[1];
+  const metin = (_f, _a) => '%2,89 ';
+  const oran = Number(eval(satir.replace('metin(f, ', 'metin(null, ')));
+  assert.equal(Math.round(oran * 100), 289);
 });
 
 await bitir('opt06-is-merkezi');
