@@ -11,7 +11,7 @@ import { setTimeout as bekle } from 'node:timers/promises';
 const brave = process.env.QA_GIB_BRAVE ?? 'C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe';
 if (!existsSync(brave)) throw new Error('Brave bulunamadı: QA_GIB_BRAVE ile konumu verin.');
 const profil = await fs.mkdtemp(path.join(os.tmpdir(), 'allulu-gib-brave-'));
-const eklenti = path.resolve('araclar/gib-eklentisi');
+const eklenti = path.resolve(process.env.QA_GIB_EKLENTI ?? 'araclar/gib-eklentisi');
 const { version: eklentiSurumu } = JSON.parse(await fs.readFile(path.join(eklenti, 'manifest.json'), 'utf8'));
 assert.equal(eklentiSurumu, '0.9.0');
 
@@ -467,14 +467,7 @@ try {
   assert.equal(dovizAdi, 'Hans_Müller_Web_Tutar_belirsiz_GIB2026000000103', 'önbellekteki TL tutarı yabancı para birimini ezmemeli');
   console.log('PASS Brave 0.9.0: toplu ZIP adlandırma matrisi (kurumsal, eksik kanal, döviz, çakışma, bozuk/uyumsuz ZIP) ve yeniden deneme doğrulandı');
 
-  // 5) Engellenen indirme durumu (izole bağlamda URL.createObjectURL engellenir)
-  await g.oku('globalThis.__oncekiUrl = URL.createObjectURL; URL.createObjectURL = () => { throw new Error("blocked"); }; true', false, true);
-  await g.tikla('Aralığı ZIP indir');
-  await kosul(() => durum('Tarayıcı dosya indirmeyi engelledi'), 'Engellenen indirme hatası gösterilmedi.');
-  await g.oku('URL.createObjectURL = globalThis.__oncekiUrl; true', false, true);
-  console.log('PASS Brave 0.9.0: engellenen indirmede anlaşılır uyarı gösterildi');
-
-  // 6) Masaüstü (1080×790) ve telefon (390×844) görünüm/taşma kontrolü
+  // 5) Masaüstü (1080×790) ve telefon (390×844) görünüm/taşma kontrolü
   for (const [ad, genislik, yukseklik, mobil] of [['masaustu', 1080, 790, false], ['mobil', 390, 844, true]]) {
     await g.komut('Page.bringToFront');
     await g.komut('Emulation.setDeviceMetricsOverride', { width: genislik, height: yukseklik, deviceScaleFactor: 1, mobile: mobil });
@@ -496,6 +489,13 @@ try {
     }
   }
   console.log('PASS Brave 0.9.0: masaüstü (1080×790) ve mobil (390×844) arayüz taşma kontrolü geçti');
+
+  // 6) Engellenen indirme durumu (izole bağlamda URL.createObjectURL engellenir)
+  await g.oku('globalThis.__oncekiUrl = URL.createObjectURL; URL.createObjectURL = () => { throw new Error("blocked"); }; true', false, true);
+  await g.tikla('Aralığı ZIP indir');
+  await kosul(() => durum('Tarayıcı dosya indirmeyi engelledi'), 'Engellenen indirme hatası gösterilmedi.');
+  await g.oku('URL.createObjectURL = globalThis.__oncekiUrl; true', false, true);
+  console.log('PASS Brave 0.9.0: engellenen indirmede anlaşılır uyarı gösterildi');
 
   // 7) GİB oturumu düştüğünde açık hata
   oturumDustu = true;
