@@ -133,5 +133,17 @@ await test('QA04-HIZ-06', 'Web stok ayrımı (10.000 sipariş) ve ürün aramas�
   assert.ok(enYavas <= 250, `tek arama ${Math.round(enYavas)} ms > 250 ms`);
 });
 
+await test('QA06-HIZ-01', 'Arama puanı, Türkçe karakterler, birleşik kodlar ve eşit puan sırası korunur', () => {
+  const urunler = ['fissler duduklu 602 410', 'duduklu fissler 602 410', 'kapak fissler', 'zwilling tava'];
+  const ara = (q) => ar.urunAra(urunler, q, (u) => u);
+  assert.deepEqual(ara('DÜDÜKLÜ FİSSLER'), urunler.slice(0, 2));
+  assert.deepEqual(ara('602410'), urunler.slice(0, 2));
+  assert.deepEqual(ara('zwiling'), [urunler[3]]);
+  assert.deepEqual(ara('fissler tava'), []);
+  assert.deepEqual(ara('® '), []);
+  assert.equal(ar.aramaPuani('duduklu', 'du'), 3);
+  assert.equal(ar.aramaPuani('duduklu', 'uklu'), 1);
+});
+
 console.log('\n  Ölçümler (ms): ' + olcumler.map((o) => `${o.ad}=${o.ms}`).join(' · '));
 await bitir('qa04-hiz-10bin');

@@ -731,9 +731,11 @@ export function gecerliGun(s: string) {
   return ISO_GUN.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 }
 /** Panelin her yerinde aynı biçim: "12.999 TL", kuruşlu ise "12.999,50 TL" */
+const trTamPara = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const trKurusPara = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const finansPara = (kurus: number) => {
   const tam = Math.round(kurus) % 100 === 0;
-  return new Intl.NumberFormat('tr-TR', { minimumFractionDigits: tam ? 0 : 2, maximumFractionDigits: 2 }).format(kurus / 100) + ' TL';
+  return (tam ? trTamPara : trKurusPara).format(kurus / 100) + ' TL';
 };
 export function paraOku(v: string) {
   const s = v.trim().replace(/\s/g, '');
