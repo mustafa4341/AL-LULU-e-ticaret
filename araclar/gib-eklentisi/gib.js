@@ -66,6 +66,23 @@
     return b;
   };
 
+  /** Kargo etiketi: paneldeki ortak etiket servisini açar (fatura öncesi ya da sonrası, tekil/toplu). Yeni etiket sistemi yok;
+   *  barkod kanalın gerçek kargo numarasıdır, iptal/yanlış paket sunucuda engellenir. Sunucu sınırı 100 → parçalara bölünür. */
+  const ETIKET_ADRESI = 'https://alluluhome.com/yonetim/siparisler/kargo-etiketi';
+  function etiketAc(anahtarlar) {
+    const tekil = [...new Set(anahtarlar.filter(Boolean))];
+    for (let i = 0; i < tekil.length; i += 100) {
+      const q = new URLSearchParams();
+      for (const a of tekil.slice(i, i + 100)) q.append('id', a);
+      window.open(ETIKET_ADRESI + '?' + q, '_blank', 'noopener');
+    }
+  }
+  const etiketDugmesi = (yazi, anahtarlar) => {
+    const b = dugme(yazi, () => etiketAc(anahtarlar), true);
+    b.title = 'Panelde 100×100 mm kargo etiketi PDF’i açılır (panelde giriş yapmış olmalısınız).';
+    return b;
+  };
+
   async function oku() { return depo.get(['bekleyen', 'sonuclar', 'kilit']); }
   const depoAnahtari = (a) => test ? 'test:' + a : a;
   const sirali = (bekleyen) => Object.values(bekleyen).filter((p) => p.test === test).sort((a, b) => String(a.kuyrukTarihi || '').localeCompare(String(b.kuyrukTarihi || '')) || String(a.siparisNo).localeCompare(String(b.siparisNo)));
@@ -129,7 +146,7 @@
         if (sonTarama.hata) { bilgi.classList.add('gib-error'); bilgi.setAttribute('role', 'alert'); }
       }
       if (bilgi.textContent) kontrol.append(bilgi);
-      const { ayar = {}, indirilenler = {}, gibAktarimKuyrugu = [] } = await depo.get(['ayar', 'indirilenler', 'gibAktarimKuyrugu']);
+      const { ayar = {}, indirilenler = {}, gibAktarimKuyrugu = [], olusturulanlar: olusan = {} } = await depo.get(['ayar', 'indirilenler', 'gibAktarimKuyrugu', 'olusturulanlar']);
       const oto = el('input', { type: 'checkbox', checked: ayar.otomatikIndir !== false, disabled: kilitli });
       oto.addEventListener('change', async () => { const { ayar: a = {} } = await depo.get('ayar'); await depo.set({ ayar: { ...a, otomatikIndir: oto.checked } }); ciz(); });
       const aliciAdi = el('input', { type: 'checkbox', checked: ayar.dosyaAdindaAlici !== false, disabled: kilitli });
@@ -151,9 +168,12 @@
           const meta = el('div', { className: 'gib-doc' }, el('strong', { textContent: b.no }));
           if (b.alici || b.tarih) meta.append(el('span', { textContent: [b.alici, b.tarih].filter(Boolean).join(' · ') }));
           if (indirilenler[b.ettn]) meta.append(el('span', { className: 'gib-badge', textContent: 'İndirildi' }));
-          liste.append(el('li', {}, meta, indirDugmesi));
+          const panelKaydi = !test && olusan[String(b.ettn || '').toLowerCase()];
+          liste.append(el('li', {}, meta, indirDugmesi, ...(panelKaydi ? [etiketDugmesi('Kargo etiketi', [panelKaydi.anahtar])] : [])));
         }
-        const ayrinti = el('details', { className: 'gib-results', open: listeAcik }, el('summary', { textContent: `Bulunan faturalar (${sonTarama.belgeler.length})` }), liste);
+        const etiketli = test ? [] : sonTarama.belgeler.map((b) => olusan[String(b.ettn || '').toLowerCase()]?.anahtar).filter(Boolean);
+        const ayrinti = el('details', { className: 'gib-results', open: listeAcik }, el('summary', { textContent: `Bulunan faturalar (${sonTarama.belgeler.length})` }),
+          ...(etiketli.length > 1 ? [el('div', { className: 'gib-actions' }, etiketDugmesi(`Faturası kesilenlerin kargo etiketleri (${etiketli.length})`, etiketli))] : []), liste);
         ayrinti.addEventListener('toggle', () => { listeAcik = ayrinti.open; });
         kontrol.append(ayrinti);
       }
@@ -190,6 +210,7 @@
     if (token && liste.length > 1) {
       taslaklar.append(dugme(`Hepsini sırayla oluştur (${liste.length})`, () => hepsini()));
     }
+    if (!test && liste.length > 1) taslaklar.append(etiketDugmesi(`Kargo etiketlerini yazdır (${liste.length}) · fatura öncesi`, liste.map((p) => p.anahtar)));
     for (const p of liste) {
       const k = el('div', { className: 'gib-draft' });
       const f = p.fatura || {};
@@ -199,6 +220,7 @@
         el('div', { textContent: `${alici} · ${tl(p.toplam)} · ${(f.malHizmetTable || []).length} satır` }),
       );
       if (token) k.append(dugme('Portalda taslak oluştur', () => tekAktarDugme(p.anahtar)));
+      if (!test) k.append(etiketDugmesi('Kargo etiketi', [p.anahtar]));
       k.append(dugme('Listeden çıkar', async () => {
         const { bekleyen: b = {}, sonuclar: s = {} } = await oku();
         delete b[depoAnahtari(p.anahtar)];

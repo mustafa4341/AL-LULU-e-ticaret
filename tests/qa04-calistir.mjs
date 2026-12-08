@@ -67,6 +67,7 @@ const PAKETLER = [
   { ad: 'stab01-stok-tavani', dosya: 'tests/opt/stok-tavani.mjs', gruplar: ['integration', 'stock', 'marketplace'], vt: true, qa: 'STAB-01 Paket 5' },
   { ad: 'stab01-buybox', dosya: 'tests/opt/buybox.mjs', gruplar: ['unit', 'marketplace', 'finance'], qa: 'STAB-01 Paket 6' },
   { ad: 'stab01-paytr-huni', dosya: 'tests/opt/paytr-huni.mjs', gruplar: ['unit', 'finance', 'regression'], qa: 'STAB-01 Paket 7' },
+  { ad: 'qa06-eklenti-etiket', dosya: 'tests/qa06/eklenti-etiket.mjs', gruplar: ['unit', 'marketplace'], qa: 'QA-06 eklenti etiketi' },
   { ad: 'stab01-sermaye-sadelestirme', dosya: 'tests/opt/sermaye-sadelestirme.mjs', gruplar: ['unit', 'finance', 'regression'], qa: 'STAB-01 Paket 8-9' },
 ];
 const GRUPLAR = new Set(['unit', 'finance', 'invoice', 'marketplace', 'stock', 'security', 'integration', 'regression', 'qa04']);
