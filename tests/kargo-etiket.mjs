@@ -198,6 +198,32 @@ try {
     assert.throws(() => ep.barkodYerlesimi('X'.repeat(40)), /sığmıyor/);
   });
 
+  for (const adet of [20, 50]) {
+    await test(`QA06-ETK-${adet} ${adet} etiket tek PDF'de, seçim sırasında ve 100×100 mm sayfalarda`, async () => {
+      const takip = (i) => `12345000${String(i).padStart(4, '0')}`;
+      const siparisler = Array.from({ length: adet }, (_, i) => web({
+        no: `ALQA06-${i}`, kargoTakip: takip(i), kargoFirma: 'Yurtiçi Kargo',
+      }));
+      const secim = siparisler.map((s) => `web:${s.no}`).reverse();
+      const sonuc = await ke.kargoEtiketleriHazirla(secim, kaynak({ web: siparisler }));
+      assert.equal(sonuc.engeller.length, 0);
+      assert.deepEqual(sonuc.etiketler.map((e) => e.anahtar), secim);
+      assert.deepEqual(sonuc.etiketler.map((e) => e.barkod), Array.from({ length: adet }, (_, i) => takip(adet - i - 1)));
+      const pdf = ep.etiketPdf(sonuc.etiketler.map((e) => ep.etiketCiz(e, { ad: 'AL LULU HOME' }))).toString('latin1');
+      assert.equal([...pdf.matchAll(/\/MediaBox \[0 0 283\.465 283\.465\]/g)].length, adet);
+      assert.match(pdf, new RegExp(`/Count ${adet}\\b`));
+    });
+  }
+
+  await test('QA06-ETK-SINIR Doğrudan PDF rotası ETIKET_SINIRI aşımında sessizce kırpmaz, açık 400 hatası döner', async () => {
+    const rota = await vite.ssrLoadModule('/src/pages/yonetim/siparisler/kargo-etiketi.ts');
+    const url = new URL('https://alluluhome.com/yonetim/siparisler/kargo-etiketi');
+    for (let i = 0; i <= ke.ETIKET_SINIRI; i++) url.searchParams.append('id', `web:AL-LIMIT-${i}`);
+    const yanit = await rota.GET({ url, locals: { rol: 'yonetici' } });
+    assert.equal(yanit.status, 400);
+    assert.match(await yanit.text(), new RegExp(`en fazla ${ke.ETIKET_SINIRI}`));
+  });
+
   await test('ETK-11 OKUNABİLİRLİK: 203 ve 300 dpi rasterde barkod bağımsız çözücüyle doğru okunur (±1 nokta baskı sapmasıyla)', async () => {
     const g = { ad: 'AL LULU HOME', adres: 'Örnek Mah. Test Sok. No:1', tel: '0850 000 00 00' };
     for (const [kod, kanal, firma] of [['7330002412345678', 'trendyol', 'DHL eCommerce'], ['7250001234567', 'trendyol', 'Trendyol Express'], ['HJ100200300', 'hepsiburada', 'HepsiJet'], ['ARS2026120700012', 'hepsiburada', 'Aras Kargo']]) {

@@ -1,6 +1,6 @@
 /**
  * Ortak kargo etiketi çıktısı (07.12.2026) — Faturalar, Hazırlık ve sipariş ekranlarının hepsi buraya bağlanır.
- *   ?id=…&id=…            sipariş anahtarları (web:AL…, trendyol-…, hepsiburada-…, trendyol:trendyol-…); en fazla 40
+ *   ?id=…&id=…            sipariş anahtarları (web:AL…, trendyol-…, hepsiburada-…, trendyol:trendyol-…); en fazla ETIKET_SINIRI (100)
  *   &bicim=pdf (varsayılan) → gerçek 100×100 mm vektörel PDF, her etiket ayrı sayfa (&boy=10x15 → 100×150 mm)
  *   &bicim=zpl            → Trendyol'un orijinal ortak etiketi (TEX / Aras "Trendyol öder"), termal yazıcıya doğrudan
  *   &bicim=hb             → Hepsiburada'nın orijinal PDF etiketi (Aras / hepsiJET); birden çok koli ZIP
@@ -10,7 +10,7 @@
 import type { APIRoute } from 'astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { etiketCiz, etiketPdf, gondericiBilgisi } from '../../../lib/etiketPdf';
-import { canliEtiketKaynaklari, kargoEtiketleriHazirla, type EtiketEngeli, type KargoEtiketi } from '../../../lib/kargoEtiket';
+import { ETIKET_SINIRI, canliEtiketKaynaklari, etiketAnahtari, kargoEtiketleriHazirla, type EtiketEngeli, type KargoEtiketi } from '../../../lib/kargoEtiket';
 import { finansOku, kargoEtiketiBasildi } from '../../../lib/finansDepo';
 import { dosyaYaniti } from '../../../lib/finansDisari';
 import { zipOlustur } from '../../../lib/finansArsiv';
@@ -26,10 +26,12 @@ const engelSatirlari = (e: EtiketEngeli[]) => e.map((x) => `• ${x.siparisNo}: 
 const guvenli = (v: string) => v.replace(/[^A-Za-z0-9_-]/g, '_');
 
 export const GET: APIRoute = async ({ url, locals }) => {
-  const idler = url.searchParams.getAll('id');
+  const hamIdler = url.searchParams.getAll('id');
+  const idler = [...new Set(hamIdler.map(etiketAnahtari).filter((x): x is string => !!x))];
   const bicim = url.searchParams.get('bicim') ?? 'pdf';
   const boy = url.searchParams.get('boy') === '10x15' ? '10x15' : '10x10';
   if (!idler.length) return metinYaniti(400, ['Etiket için sipariş seçin.']);
+  if (idler.length > ETIKET_SINIRI) return metinYaniti(400, [`Tek seferde en fazla ${ETIKET_SINIRI} sipariş etiketi üretilir (${idler.length} seçildi). Seçimi bölerek yazdırın.`]);
   if (!['pdf', 'zpl', 'hb'].includes(bicim)) return metinYaniti(400, ['Geçersiz etiket biçimi.']);
   let veri;
   try { veri = await Promise.all([magazaOku(), siparisleriOku(true), pazaryeriSiparisleriOku()]); } catch {

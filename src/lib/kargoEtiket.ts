@@ -178,7 +178,7 @@ export type EtiketKaynaklari = {
   hataMetni?: (e: unknown) => string | undefined;
 };
 
-export const ETIKET_SINIRI = 40;
+export const ETIKET_SINIRI = 100;
 
 /** Sunucunun canlı (ya da test) pazaryeri bağlantısıyla etiket kaynakları. Bağlantı yoksa o kanalın etiketi basılmaz. */
 export function canliEtiketKaynaklari(web: Siparis[], py: PazaryeriSiparisi[]): EtiketKaynaklari {
