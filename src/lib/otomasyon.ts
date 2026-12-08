@@ -12,10 +12,11 @@ import { trendyolSatirlari } from './setKalem';
 import { siparisleriOku } from './depo';
 import { pazaryeriSiparisBildir } from './bildirim';
 import { finansGunu } from './finans';
-import { faturaEki, finansOku, trendyolKaydet } from './finansDepo';
+import { faturaEki, finansOku, hbFinansKaydet, trendyolKaydet } from './finansDepo';
+import { hbKayitOku, hbPerformansOku } from './hepsiburadaFinans';
 import { faturaAdaylari } from './faturaMerkezi';
 import { faturaIlet, otomatikFaturaKanaliAcik, otomatikIletilebilir } from './faturaIlet';
-import { BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, pazaryeriApiDurumu } from './pazaryeriApi';
+import { BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, hepsiburadaFinansCek, pazaryeriApiDurumu } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriGecmiseEkle, pazaryeriKanalIadesiIsle, pazaryeriSiparisiOku, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { trendyolEkstreCek, tyBuybox, tyIadeler, tyPaketDurumu, tySorular, tyWebhookAktif, tyWebhooklar } from './trendyolApi';
 import { PY_DURUM_ADLARI, testKaydiMi } from './pazaryeri';
@@ -281,6 +282,24 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
     }
   }
 
+  // 4c-2. Hepsiburada muhasebe ekstresi (hakediş, kesinti, ödeme): günde bir, son 30 gün (08.12.2026 canlı denetim: yalnız
+  //       Hakediş ekranındaki "Çek" ile alınıyordu, 6 Aralık'tan sonra hiç güncellenmemişti; Trendyol zaten günlük çekiliyor).
+  //       Yalnız okur ve kimliğe göre birleştirir (hbFinansKaydet); bozuk satır toplama girmez.
+  if (pazaryeriApiDurumu('hepsiburada') === 'canli' && kaldi() > 10_000) {
+    const hbSon = await finansOku().then((f) => f.hbSonCekim?.tarih, () => undefined);
+    if (o.gunlukZorla || eskiMi(hbSon, 20 * 3600_000)) {
+      try {
+        const sonT = Date.now();
+        const basT = sonT - 30 * 86_400_000;
+        const ham = await hepsiburadaFinansCek(basT, sonT, AbortSignal.timeout(Math.max(3000, Math.min(20_000, kaldi() - 3000))));
+        const kayitlar = ham.kayitlar.map(hbKayitOku);
+        const performans = ham.performans.map(hbPerformansOku);
+        const okunamayan = kayitlar.filter((x) => !x).length + performans.filter((x) => !x).length;
+        await hbFinansKaydet(kayitlar.filter((x) => !!x), performans.filter((x) => !!x), { bas: new Date(basT).toISOString(), son: new Date(sonT).toISOString() });
+        ozet.push(`Hepsiburada hakedişi güncellendi (${kayitlar.length} kayıt${okunamayan ? `, ${okunamayan} satır okunamadı` : ''})`);
+      } catch (e) { ozet.push(`Hepsiburada hakedişi: ${mesaj(e)}`); }
+    }
+  }
   // 4d. Hepsiburada otomatik ilan eşleştirme + ürün başına komisyon oranları: günde bir (canlı bağlantıda).
   const hbKom = ayar.kanallar.hepsiburada.komisyonTarih;
   if (pazaryeriApiDurumu('hepsiburada') === 'canli' && kaldi() > 5_000 && (o.gunlukZorla || eskiMi(hbKom, 24 * 3600_000))) {
