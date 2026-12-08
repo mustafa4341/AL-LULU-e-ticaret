@@ -7,6 +7,7 @@ import KanalLogo from '../../components/yonetim/KanalLogo.astro';
 import KampanyaSatiri from '../../components/yonetim/KampanyaSatiri.astro';
 import ZararOnayAlani from '../../components/yonetim/ZararOnayAlani.astro';
 import BuyboxSatiri from '../../components/yonetim/BuyboxSatiri.astro';
+import FiyatOzetKarti from '../../components/yonetim/FiyatOzetKarti.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { finansPara, paraOku } from '../../lib/finans';
 import { finansOku, fiyatOnaylariniKaydet, hbUrunleriGuncelle } from '../../lib/finansDepo';
@@ -673,6 +674,9 @@ const zararda = satirlar.filter(satirZararda).length;
 const hedefAltiSayi = satirlar.filter(satirHedefAlti).length;
 const komisyonDegisenSayi = satirlar.filter((s) => s.ty.komDegisti || s.hb.komDegisti).length;
 const farkli = satirlar.filter((s) => s.ty.farkVar || s.hb.farkVar).length;
+/** QA-07: açılışta ürün başına kanal karşılaştırması; düzenleme tablosu ayrı görünüm (arama, kayıt dönüşü ve hata durumunda tablo açılır) */
+const duzen: 'ozet' | 'tablo' = q.get('duzen') === 'tablo' || q.get('duzen') !== 'ozet' && (q.has('q') || q.has('ok') || q.has('gorunum') || hatalar.length > 0) ? 'tablo' : 'ozet';
+const duzenleAdresi = (ad: string) => '?duzen=tablo&q=' + encodeURIComponent(ad);
 const gosterWeb = gorunum === 'tumu' || gorunum === 'web';
 const gosterTy = gorunum === 'tumu' || gorunum === 'trendyol';
 const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
@@ -718,6 +722,27 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
     </form>
   )}
 
+  <nav class="y-sekmeler fkm-duzen" aria-label="Fiyatlandırma görünümü">
+    <a href="?duzen=ozet" aria-current={duzen === 'ozet' ? 'page' : undefined}>Kanal karşılaştırma</a>
+    <a href="?duzen=tablo" aria-current={duzen === 'tablo' ? 'page' : undefined}>Fiyatları düzenle</a>
+  </nav>
+  {duzen === 'ozet' && (
+    <section class="fkm-ozet" aria-label="Kanal karşılaştırma">
+      <p class="y-help">Net kâr KDV hariçtir; komisyon, kargo, paketleme ve PayTR/hizmet kesintileri düşülmüştür (fiyat tablosuyla aynı hesap). Değiştirmek için “Fiyatı düzenle”.</p>
+      <div class="fkm-ozet__izgara">
+        {satirlar.map((s) => <FiyatOzetKarti
+          urun={s.u} maliyet={s.maliyet} kdv={s.urunKdv}
+          duzenleHref={duzenleAdresi(s.u.kisaAd)} buyboxHref={YOL.buybox}
+          satirlar={[
+            { kanal: 'web', ad: 'Web', bagli: s.u.durum === 'yayinda', fiyatTL: s.u.fiyat, netKar: s.webNetKar, marj: s.webMarj, hedefAlti: s.webHedefAlti },
+            { kanal: 'trendyol', ad: 'Trendyol', bagli: s.ty.bagli, fiyatTL: s.ty.kanalFiyat && s.ty.kanalFiyat > 0 ? s.ty.kanalFiyat : s.ty.fiyatTL, netKar: s.ty.hesap?.netKar, marj: s.ty.hesap?.marj, buybox: s.ty.buyboxGoruntu, hedefAlti: s.ty.hedefAlti },
+            { kanal: 'hepsiburada', ad: 'Hepsiburada', bagli: s.hb.bagli, fiyatTL: s.hb.kanalFiyat && s.hb.kanalFiyat > 0 ? s.hb.kanalFiyat : s.hb.fiyatTL, netKar: s.hb.hesap?.netKar, marj: s.hb.hesap?.marj, buybox: s.hb.buyboxGoruntu, hedefAlti: s.hb.hedefAlti },
+          ]}
+        />)}
+      </div>
+    </section>
+  )}
+  {duzen === 'tablo' && (<>
   <div class="y-suzgec y-suzgec--sabit">
     <div class="y-suzgec__govde">
       <div class="y-suzgec__cipler" role="group" aria-label="Kanal">
@@ -1118,6 +1143,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
       </div>
     </section>
   </form>
+  </>)}
 </Yonetim>
 
 <script>
@@ -1404,6 +1430,8 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   .fkm-kdv-not:empty { display: none; }
   .fkm-alis-not b { font-weight: 700; color: var(--y-text, #2b2118); }
   .fkm-birim { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+  .fkm-duzen { margin: 4px 0 10px; }
+  .fkm-ozet__izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
   .fkm-oran-gizli { display: none !important; }
   .fkm-duzelt { border: 0; background: none; padding: 0 2px; color: var(--y-link, #7a4a1f); text-decoration: underline; font: inherit; font-size: 12px; cursor: pointer; }
   .fkm-depo-link { display: block; white-space: nowrap; }

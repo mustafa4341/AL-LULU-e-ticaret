@@ -121,6 +121,14 @@ const gecmisListesi = web
     : [];
 
 const varsayilanSekme = s.birincilIslem.sekme;
+/** Sipariş ekonomisi satırları KDV dahil yazılır, net kâr KDV hariçtir: aradaki fark (net KDV) satır olarak gösterilir ki kalemler kâra toplansın (QA-07, 08.12) */
+const kdvUzlasma = (() => {
+  const z = s?.kazanc;
+  if (!z || z.tahminiNetKar === undefined || z.urunMaliyeti === undefined) return undefined;
+  const brut = z.musteriOdedigi + (z.kanalIndirimi ?? 0);
+  const gider = (z.komisyon ?? 0) + (z.kargoKesintisi ?? 0) + (z.hizmetKesintisi ?? 0) + (z.paketleme ?? 0) + z.urunMaliyeti;
+  return brut - gider - z.tahminiNetKar;
+})();
 ---
 
 <section id={panelId} class="sp-panel" data-panel-kayit data-siparis-anahtar={s.anahtar} hidden={!acik}>
@@ -872,13 +880,17 @@ const varsayilanSekme = s.birincilIslem.sekme;
           <div><dt>Paketleme <small class="muted">({s.kazanc.paketlemeElle ? 'bu sipariş için düzeltildi' : s.kazanc.paketlemeEksik ? 'bir üründe girilmemiş' : s.kazanc.paketlemeTahmini ? 'çok ürünlü paket, tahmini' : 'ürünün standart ambalajı'}; pazaryeri kesmez)</small></dt>
             <dd class:list={[{ 'y-yazi-turuncu': s.kazanc.paketlemeEksik }]}>−{kurusTL(s.kazanc.paketleme)}</dd></div>
         )}
-        {s.kazanc.stopaj !== undefined && s.kazanc.stopaj > 0 && <div><dt>E-Ticaret Stopajı (%1) <small class="muted">(gider değil, gelir vergisinden düşülür)</small></dt><dd>−{kurusTL(s.kazanc.stopaj)}</dd></div>}
         <div>
           <dt>Kayıtlı Ürün Alış Maliyeti (KDV hrç)</dt>
           <dd>
             {s.kazanc.urunMaliyeti !== undefined ? `−${kurusTL(s.kazanc.urunMaliyeti)}` : <span class="y-yazi-kirmizi">Eksik</span>}
           </dd>
         </div>
+        {kdvUzlasma !== undefined && Math.abs(kdvUzlasma) >= 50 && (
+          <div title="Kâr KDV hariç hesaplanır: satıştaki KDV devlete gider, giderlerdeki KDV indirilir. Yukarıdaki satırlar KDV dahil yazıldığı için fark bu satırdadır.">
+            <dt>Net KDV <small class="muted">(satış KDV’si − giderlerin indirilecek KDV’si)</small></dt><dd>{kdvUzlasma > 0 ? '−' : '+'}{kurusTL(Math.abs(kdvUzlasma))}</dd>
+          </div>
+        )}
 
         <div class="sp-hesap__vurgulu">
           <dt>Cebe Kalan Tahmini Net Kâr</dt>
@@ -894,6 +906,7 @@ const varsayilanSekme = s.birincilIslem.sekme;
           </dd>
         </div>
 
+        {s.kazanc.stopaj !== undefined && s.kazanc.stopaj > 0 && <div><dt>E-Ticaret Stopajı (%1) <small class="muted">(kâra dahil değil: hakedişten kesilir, gelir vergisinden mahsup edilir)</small></dt><dd class="muted">{kurusTL(s.kazanc.stopaj)}</dd></div>}
         {s.kazanc.beklenenHakedis !== undefined && (
           <div><dt>Beklenen Hakediş / Tahsilat</dt><dd><strong>{kurusTL(s.kazanc.beklenenHakedis)}</strong></dd></div>
         )}

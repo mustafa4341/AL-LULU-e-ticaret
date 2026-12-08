@@ -29,4 +29,17 @@ await test('QA06-CNL-02', 'Otomasyon: Hepsiburada muhasebe ekstresi canlı bağl
   assert.match(blok, /catch \(e\) \{ ozet\.push/);
 });
 
+await test('QA06-CNL-03', 'Sipariş ekonomisi: KDV dahil kalemler + net KDV satırı gösterilen kâra kuruşu kuruşuna toplanır (canlı 11920859099 örneği)', async () => {
+  const k = oku('src/components/yonetim/SiparisCalismaPaneli.astro');
+  const bas = k.indexOf('const kdvUzlasma = (() => {') + 'const kdvUzlasma = (() => {'.length;
+  const govde = k.slice(bas, k.indexOf('\n})();', bas));
+  const hesap = (z) => new Function('s', govde)({ kazanc: z });
+  // 1.098 TL, komisyon 131,76 · kargo 117,59 · hizmet 13,19 · paketleme 45 · alış 250 · net kâr 408,72 (panelde görülen)
+  const z = { musteriOdedigi: 109800, komisyon: 13176, kargoKesintisi: 11759, hizmetKesintisi: 1319, paketleme: 4500, urunMaliyeti: 25000, tahminiNetKar: 40872 };
+  assert.equal(hesap(z), 13174);
+  // bağımsız KDV hesabı: satış KDV'si 183 − (komisyon 21,96 + kargo 19,60 + hizmet 2,20 + paketleme 7,50) = 131,74 TL
+  assert.equal(18300 - (2196 + 1960 + 220 + 750), 13174);
+  assert.equal(hesap({ ...z, urunMaliyeti: undefined }), undefined, 'maliyet eksikse uzlaştırma gösterilmez');
+  assert.ok(k.includes('Stopajı (%1) <small class="muted">(kâra dahil değil'));
+});
 await bitir('qa06-canli-duzeltmeler');
