@@ -14,7 +14,7 @@
  *  TyDiscount / TyCoupon (Trendyol bütçeli) bilerek çekilmez: satıcının hakedişini düşürmez.
  */
 import { createHash } from 'node:crypto';
-import { finansGunu, type TrendyolParcasi, type TrendyolSatiri } from './finans';
+import { finansGunu, gecerliGun, type TrendyolParcasi, type TrendyolSatiri } from './finans';
 
 type Ham = Record<string, unknown>;
 const sayi = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : 0;
@@ -41,6 +41,8 @@ const TR_TURLER: Record<string, string> = {
   'stopaj iadesi': 'StoppageRefund',
   'teslimat ücreti': 'DeliveryFee', 'teslimat ücreti iptal': 'DeliveryFeeCancel',
   'ödeme': 'PaymentOrder', 'stopaj': 'Stoppage', 'kesinti faturası': 'DeductionInvoices', 'kesinti faturaları': 'DeductionInvoices',
+  'kargo faturası': 'DeductionInvoices', 'kargo fatura': 'DeductionInvoices',
+  'reklam faturası': 'DeductionInvoices', 'platform hizmet bedeli faturası': 'DeductionInvoices',
   'komisyon faturası': 'CommissionAgreementInvoice', 'komisyon mutabakat faturası': 'CommissionAgreementInvoice', 'iade faturası': 'ReturnInvoice',
 };
 /**
@@ -146,6 +148,11 @@ export function trendyolEkstreSatirlari(satislar: Ham[], diger: Ham[]): TyEkstre
     const faturaNo = acikFaturaNo ?? (!siparisNo && GIB_BELGE_NO.test(id) ? id : undefined);
     const p = bosParca(tarih, tur.slice(0, 60));
     p.odenen = Boolean(odemeEmriId);
+    const vadeMs = sayi(x.paymentDate);
+    const vadeGunu = typeof x.paymentDate === 'string' && gecerliGun(x.paymentDate)
+      ? x.paymentDate
+      : vadeMs > 0 && Number.isFinite(new Date(vadeMs).getTime()) ? finansGunu(vadeMs) : undefined;
+    if (vadeGunu) p.vade = vadeGunu;
     p.kaynak = {
       id, servis, hamTur, borc, alacak, paraBirimi, siparisNo, paketNo, faturaNo, odemeEmriId,
       vergi: x.vatAmount == null ? undefined : kurus(sayi(x.vatAmount)),
@@ -184,7 +191,7 @@ export function trendyolEkstreSatirlari(satislar: Ham[], diger: Ham[]): TyEkstre
     } else if (tur === 'Stoppage' || tur === 'StoppageRefund') {
       p.stopaj = net;
     } else if (tur === 'DeductionInvoices') {
-      const aciklama = (yazi(x.description) ?? '').toLocaleLowerCase('tr');
+      const aciklama = [hamTur, yazi(x.description)].filter(Boolean).join(' ').toLocaleLowerCase('tr');
       if (/kargo|desi|gönderi|lojistik/.test(aciklama)) { p.kargo = net; p.kaynak.altTur = 'kargo'; }
       // Reklam ve ceza birbirine karıştırılmaz (STAB-01 §2 / §9): ikisi de sipariş başı platform hizmet bedeli değildir
       else if (/ceza|tazmin|gecikme|tedarik\s*edememe|kusurlu/.test(aciklama)) { p.diger = net; p.kaynak.altTur = 'ceza'; }

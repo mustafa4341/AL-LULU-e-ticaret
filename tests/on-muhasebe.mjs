@@ -538,6 +538,20 @@ try {
     assert.equal(rTam.netKar, rTahmin.netKar, 'tahmin ile kesinleşen net kâr kuruşu kuruşuna aynı');
   });
 
+  await test('Trendyol kargo ve reklam faturaları açıklama olmadan tanınır, kesin ekstre vadesi gösterilir', () => {
+    const tarih = Date.parse('2026-12-09T12:00:00+03:00');
+    const ham = { transactionDate: tarih, paymentDate: '2026-12-16', currency: 'TRY', credit: 0 };
+    const e = tyFinans.trendyolEkstreSatirlari([], [
+      { ...ham, id: 'KF-1', transactionType: 'Kargo Fatura', debt: 120 },
+      { ...ham, id: 'RF-1', transactionType: 'Reklam Faturası', debt: 240 },
+    ]);
+    const finans = finansYap({ trendyol: e.satirlar });
+    assert.equal(finans.trendyol.find(x => x.id === 'TY-K-KF-1')?.kargo, 12000);
+    assert.equal(O.tyReklamKesintisi(finans, '2026-12-01', '2026-12-31'), 24000);
+    const ty = O.hakedisler(finans, [], '2026-12-01', '2026-12-31', '2026-12-10')[0];
+    assert.deepEqual(ty.takvim, [{ tarih: '2026-12-16', tutar: -36000 }]);
+  });
+
   await test('STAB01-FIN-02: Trendyol Komisyon Faturası yalnız resmî servis + işlem türü + belge serisiyle mutabakat sayılır; reklam ve ceza ayrılır', async () => {
     const ozT = await vite.ssrLoadModule('/src/lib/ozTanilama.ts');
     const PY = await vite.ssrLoadModule('/src/lib/pazaryeri.ts');

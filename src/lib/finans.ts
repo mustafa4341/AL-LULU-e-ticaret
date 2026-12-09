@@ -92,6 +92,7 @@ const ki = z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000);
 /** Trendyol cari hesabındaki tek işlem (satış, iade, kesinti…) — aynı işlem tekrar gelirse üstüne yazılır, iki kez sayılmaz. */
 const trendyolParca = z.object({
   tarih: z.number().int().nonnegative(), tur: z.string().max(60).optional(), odenen: z.boolean(),
+  vade: tarih.optional(),
   brut: ki, indirim: ki, iade: ki, komisyon: ki, hizmet: ki, kargo: ki, diger: ki, banka: ki, stopaj: ki.default(0),
   kaynak: z.object({
     id: z.string().max(120), servis: z.enum(['settlements', 'otherfinancials']), hamTur: z.string().max(120),

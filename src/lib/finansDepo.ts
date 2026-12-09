@@ -395,7 +395,9 @@ export function trendyolKaydet(satirlar: TrendyolSatiri[], bekleyen: TrendyolPar
     for (const kayit of satirlar) {
       for (const hareket of Object.values(kayit.parcalar ?? {})) {
         const kaynak = hareket.kaynak;
-        if (kaynak?.servis !== 'otherfinancials' || kaynak.durum !== 'islendi') continue;
+        if (kaynak?.durum !== 'islendi') continue;
+        delete f.trendyolBekleyen[kaynak.id];
+        if (kaynak.servis !== 'otherfinancials') continue;
         if (kaynak.siparisNo && kayit.id === ('TY-' + kaynak.siparisNo).slice(0, 100)) {
           tablo.delete(('TY-K-' + kaynak.id).slice(0, 100));
         }

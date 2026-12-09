@@ -10,7 +10,7 @@ import { hbFinansKaydet, tahsilatlariEkle, tahsilatSil, trendyolKaydet } from '.
 import { finansPanelVerisi, isaretliPara, panelDefteri } from '../../../lib/finansPanel';
 import { metin } from '../../../lib/form';
 import { HB_GRUPLAR, hbKayitOku, hbOzet, hbPerformansOku, hbSiparisMutabakati, type HbGrup } from '../../../lib/hepsiburadaFinans';
-import { bankaCsvOku, hakedisler } from '../../../lib/onMuhasebe';
+import { bankaCsvOku, hakedisler, tyEkstreVadesi } from '../../../lib/onMuhasebe';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { PazaryeriApiHatasi, hepsiburadaFinansCek, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { csvOku, excelOku, trendyolDosyasi } from '../../../lib/trendyolDosya';
@@ -135,6 +135,7 @@ const DOKUM: { ad: string; ty: number; hb: number; gelir?: boolean }[] = [
 ];
 const gosterTy = uygun('trendyol');
 const gosterHb = uygun('hepsiburada');
+const tyKargoKapsami = rapor.trendyol.some((x) => x.kargo !== 0);
 
 /* Kayıtlar: iki kanalın ekstresi tek listede */
 type Kayit = { kanal: 'trendyol' | 'hepsiburada'; no: string; tarih: string; brut: number; kesinti: number; net: number; odenen?: number; fark?: number; durum: 'bekliyor' | 'odendi'; vade?: string; not?: string };
@@ -142,7 +143,7 @@ const kayitlar: Kayit[] = [
   ...(gosterTy ? rapor.trendyol.map((x): Kayit => {
     const net = hakEdis(x);
     return { kanal: 'trendyol', no: x.id, tarih: x.tarih, brut: x.brut, kesinti: x.brut - net, net, odenen: x.banka, fark: x.banka === undefined ? undefined : x.banka - net, durum: x.banka === undefined ? 'bekliyor' : 'odendi',
-      not: [`Komisyon ${finansPara(x.komisyon)}`, `kargo ${finansPara(x.kargo)}`, x.iade ? `iade ${finansPara(x.iade)}` : ''].filter(Boolean).join(' · ') };
+      vade: tyEkstreVadesi(x), not: [`Komisyon ${finansPara(x.komisyon)}`, `kargo ${finansPara(x.kargo)}`, x.iade ? `iade ${finansPara(x.iade)}` : ''].filter(Boolean).join(' · ') };
   }) : []),
   ...(gosterHb ? hbSiparisMutabakati(hbKayitlar, finans.hbPerformans.filter((p) => hbKayitlar.some((x) => x.siparisNo === p.siparisNo))).map((s): Kayit => ({
     kanal: 'hepsiburada', no: s.siparisNo, tarih: s.tarih ? finansGunu(Date.parse(s.tarih)) : '', brut: s.satis, kesinti: -s.kesinti, net: s.kayitToplami, fark: s.fark, durum: s.odendi ? 'odendi' : 'bekliyor', vade: s.vade?.slice(0, 10), not: s.urun || undefined,
@@ -203,10 +204,12 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
     </div>
   </section>
 
+  {gosterTy && !tyKargoKapsami && <p class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>Seçili dönemde Trendyol ekstresinde kargo kesintisi kaydı yok. Kargo faturası gelene kadar sipariş tahminlerini satıcı panelindeki ödeme tutarıyla karşılaştırın.</span></p>}
+  {ozet.some(k => k.platformOdenen !== 0 && k.tahsilat === 0) && <p class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>Kanal ödeme bildirdi. Mutabakat için <a class="y-link" href="#banka">banka hareketini ekleyin</a>.</span></p>}
   {kanal !== 'web' && <>
     <section class="y-kart" id="kayitlar">
       <div class="y-kart__bas">
-        <div><h2><PIkon ad="liste" /> Ekstre kayıtları ({kayitlar.length})</h2><p class="y-kart__alt">{farkli ? `${farkli} kayıtta ödenen tutar hesaplanandan farklı.` : 'Ödenen kayıtlarda fark yok.'}</p></div>
+        <div><h2><PIkon ad="liste" /> Ekstre kayıtları ({kayitlar.length})</h2><p class="y-kart__alt">{farkli ? `${farkli} kayıtta ödenen tutar hesaplanandan farklı.` : 'Kayıtlı ödemelerde hesaplanan tutardan farklı satır görünmüyor.'}</p></div>
         <span class="y-ust-aksiyonlar">{gosterTy && <a class="y-link" href={csv('trendyol')}>Trendyol CSV</a>}{gosterHb && <a class="y-link" href={csv('hepsiburada')}>Hepsiburada CSV</a>}</span>
       </div>
       {kayitlar.length ? (
@@ -275,8 +278,8 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
       </section>}
 
       {takvim.length > 0 && <section class="y-kart">
-        <div class="y-kart__bas"><div><h2><PIkon ad="takvim" /> Ödeme takvimi</h2><p class="y-kart__alt">Hepsiburada vadeleri. Trendyol ödeme günü ekstrede gelmez.</p></div></div>
-        <ul class="y-is-listesi">{takvim.map((t) => <li><span class="y-ikonlu"><KanalLogo kanal={t.kanal} boyut="kucuk" /><strong>{gun(t.tarih)}</strong>{t.tarih === bugun && <span class="y-chip y-chip--turuncu">Vadesi geldi</span>}</span><strong class="y-tutar">{finansPara(t.tutar)}</strong></li>)}</ul>
+        <div class="y-kart__bas"><div><h2><PIkon ad="takvim" /> Ödeme takvimi</h2><p class="y-kart__alt">Ekstrede vadesi bulunan kayıtlar. Trendyol vadeleri en erken ödeme tarihini gösterir. Erken ödeme tutarı satıcı panelinde görülür.</p></div></div>
+        <ul class="y-is-listesi">{takvim.map((t) => <li><span class="y-ikonlu"><KanalLogo kanal={t.kanal} boyut="kucuk" /><strong>{gun(t.tarih)}</strong>{t.tarih <= bugun && <span class="y-chip y-chip--turuncu">Vadesi geldi</span>}</span><strong class="y-tutar">{finansPara(t.tutar)}</strong></li>)}</ul>
       </section>}
     </div>
   </>}

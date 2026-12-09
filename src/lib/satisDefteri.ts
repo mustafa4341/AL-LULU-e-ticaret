@@ -932,9 +932,9 @@ export function urunKarliligi(satirlar: DefterSatiri[]): UrunKarlilik[] {
       u.karliSaticiGeliri += r.saticiGeliri;
       u.karliAdet += r.adet;
       u.karliSatir++;
+      if (r.durum === 'tahmini' || (r.durum === 'kesin' && r.paketlemeEksik)) u.tahminiSatir++;
     }
     if (r.durum === 'eksik') u.eksikSatir++;
-    if (r.durum === 'tahmini' || (r.durum === 'kesin' && r.paketlemeEksik)) u.tahminiSatir++;
     u.kanallar[r.kanal] = (u.kanallar[r.kanal] ?? 0) + r.adet;
     tablo.set(anahtar, u);
   }

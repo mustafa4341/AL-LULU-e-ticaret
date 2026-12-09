@@ -199,6 +199,12 @@ export type HakedisOzeti = {
  * Kanal bazlı hakediş. Tahsilat geliri ARTIRMAZ: yalnız nakit tarafını gösterir.
  * Trendyol: cari ekstrede ödeme emri (banka) tamamlanmış satır "ödendi"; HB: muhasebe kaydı durumu Paid.
  */
+export function tyEkstreVadesi(x: Pick<TrendyolSatiri, 'parcalar'>): string | undefined {
+  const bekleyen = Object.values(x.parcalar ?? {}).filter((p) => !p.odenen);
+  const vade = bekleyen[0]?.vade;
+  return vade && bekleyen.every((p) => p.vade === vade) ? vade : undefined;
+}
+
 export function hakedisler(f: Finans, defter: DefterSatiri[], bas: string, son: string, bugun = finansGunu()): HakedisOzeti[] {
   const aralikta = (g: string) => g >= bas && g <= son;
   const tahsilat = (k: HakedisKanali) => f.tahsilatlar.filter((x) => x.kanal === k && aralikta(x.tarih)).reduce((t, x) => t + x.tutar, 0);
@@ -217,11 +223,15 @@ export function hakedisler(f: Finans, defter: DefterSatiri[], bas: string, son: 
   const hakedisSatiri = (r: DefterSatiri) => r.tur === 'satis' || r.tur === 'iade' || r.tur === 'iade-kaybi';
   for (const r of defter) if (r.kanal === 'trendyol' && hakedisSatiri(r) && r.hakedis !== undefined) tyDefter.set(r.siparisNo, (tyDefter.get(r.siparisNo) ?? 0) + r.hakedis);
   let tyOdenen = 0, tyBekleyen = 0;
+  const tyTakvim = new Map<string, number>();
   for (const x of f.trendyol) {
     if (x.banka !== undefined) { if (aralikta(x.tarih)) tyOdenen += x.banka; continue; }
     const sip = x.id.startsWith('TY-') ? x.id.slice(3) : undefined;
     const defterli = sip !== undefined && x.kargo === 0 ? tyDefter.get(sip) : undefined;
-    tyBekleyen += defterli ?? hakEdis(x);
+    const bekleyen = defterli ?? hakEdis(x);
+    tyBekleyen += bekleyen;
+    const vade = tyEkstreVadesi(x);
+    if (vade && bekleyen) tyTakvim.set(vade, (tyTakvim.get(vade) ?? 0) + bekleyen);
   }
   // Hepsiburada. HB satış (Payment) ve stopaj kaydını hemen, komisyon ve kargo kaydını sonra gönderir: o kayıtlar gelmemiş
   // siparişte kayıt toplamı komisyon + kargo kadar fazladır. Böyle siparişte defter hakedişi (komisyon siparişten, kargo
@@ -256,7 +266,8 @@ export function hakedisler(f: Finans, defter: DefterSatiri[], bas: string, son: 
   const webTahsilat = tahsilat('web');
 
   return [
-    { kanal: 'trendyol', platformOdenen: tyOdenen, bekleyenKesin: tyBekleyen, bekleyenTahmini: tahmini('trendyol'), tahsilat: tahsilat('trendyol'), fark: tahsilat('trendyol') - tyOdenen, takvim: [] },
+    { kanal: 'trendyol', platformOdenen: tyOdenen, bekleyenKesin: tyBekleyen, bekleyenTahmini: tahmini('trendyol'), tahsilat: tahsilat('trendyol'), fark: tahsilat('trendyol') - tyOdenen,
+      takvim: [...tyTakvim].sort(([a], [b]) => a.localeCompare(b)).map(([tarih, tutar]) => ({ tarih, tutar })) },
     { kanal: 'hepsiburada', platformOdenen: hbOdenen, bekleyenKesin: hbBekleyen, bekleyenTahmini: tahmini('hepsiburada'), tahsilat: tahsilat('hepsiburada'), fark: tahsilat('hepsiburada') - hbOdenen,
       takvim: [...hbTakvim].sort(([a], [b]) => a.localeCompare(b)).map(([tarih, tutar]) => ({ tarih, tutar })) },
     { kanal: 'web', platformOdenen: webTahsilat, bekleyenKesin: Math.max(0, webBeklenen - webTahsilat), bekleyenTahmini: 0, tahsilat: webTahsilat, fark: 0, takvim: [] },

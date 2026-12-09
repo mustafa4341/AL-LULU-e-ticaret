@@ -6,7 +6,7 @@ import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
-import { finansGunu, finansPara, finansRaporSecimi } from '../../../lib/finans';
+import { finansPara, finansRaporSecimi } from '../../../lib/finans';
 import { finansOku } from '../../../lib/finansDepo';
 import { tyBilinenSiparisler, tyReklamKesintisi, tySiparisDisiKesinti, tyTopluKesintiKarPayi } from '../../../lib/onMuhasebe';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
@@ -19,7 +19,7 @@ import {
  * Excel'deki "Satış defteri" ve "Ürün kârlılığı" sayfalarıyla aynı hesaptır (lib/satisDefteri.ts).
  */
 const q = Astro.url.searchParams;
-const { bas, son, kanal, tarihHatasi, hatalar } = finansRaporSecimi(q, '2020-01-01');
+const { bas, son, kanal, tarihHatasi, hatalar } = finansRaporSecimi(q);
 const aralikGecerli = hatalar.length === 0;
 const gorunum = q.get('gorunum') === 'defter' ? 'defter' : 'urun';
 
@@ -109,6 +109,7 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
   )}
   {tySiparisDisi > 0 && <p class="y-help">Bu dönemde siparişe dağıtılamayan Trendyol kesintileri (reklam, ceza, sistemde satışı olmayan gönderilerin kargosu): {finansPara(tySiparisDisi)} (KDV dahil). {kanal ? 'Kanal seçiliyken faaliyet kârı hesaplanmaz; tüm kanallar görünümünde' : 'KDV hariç tutarı'} “Giderler” satırında faaliyet kârından düşülür (Günlük çetele ile aynı). Trendyol reklam bedelini ayrıca “Giderler”e elle girmeyin.</p>}
   {tyReklam > 0 && <p class="y-help">Bu dönemin Trendyol reklam kesintisi: {finansPara(tyReklam)} (KDV dahil; KDV hariç {finansPara(Math.round(tyReklam / 1.2))}){tacos !== undefined && <> · Trendyol satışlarının (KDV hariç) {yuzde(tacos)}’i (TACoS)</>}. Yukarıdaki sipariş dışı kesintinin parçasıdır; ürün bazında reklam verisi olmadığı için ürünlere dağıtılmaz.</p>}
+  {aralikGecerli && finans && (!kanal || kanal === 'trendyol') && tyReklam === 0 && <p class="y-help">Bu dönemde Trendyol ekstresinde içeri alınmış reklam faturası yok. TACoS, reklam faturası geldiğinde hesaplanır. Satıcı panelindeki reklam cirosu müşterilerin reklam kaynaklı satışlarını gösterir.</p>}
   {ozet.stopaj > 0 && <p class="y-help">Bu dönemde pazaryerlerinin kestiği %1 stopaj: {finansPara(ozet.stopaj)}. Stopaj gider değildir, gelir vergisinden mahsup edilir; kâra değil yalnız bankaya geçen paraya etki eder.</p>}
 
   <nav class="y-sekmeler" aria-label="Görünüm" style="margin:6px 0 12px">
@@ -140,8 +141,10 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
                   <UrunHucre urun={u.urunId ? urunBul.get(u.urunId) : undefined} ad={u.urunId && urunBul.has(u.urunId) ? undefined : u.urunAdi}>
                   <small>
                     {(['web', 'trendyol', 'hepsiburada'] as const).filter((k) => u.kanallar[k]).map((k) => `${DEFTER_KANAL_ADLARI[k]} ${u.kanallar[k]}`).join(' · ')}
-                    {u.eksikSatir > 0 && <span class="sk-eksik"> · {u.eksikSatir} satırda bilgi eksik</span>}
-                    {u.tahminiSatir > 0 && <span> · {u.tahminiSatir} tahmini</span>}
+                  </small>
+                  <small>
+                    Kâr kaydı: {u.karliSatir - u.tahminiSatir} kesin · {u.tahminiSatir} tahmini
+                    {u.eksikSatir > 0 && <span class="sk-eksik"> · {u.eksikSatir} eksik</span>}
                   </small>
                   </UrunHucre>
                 </td>
