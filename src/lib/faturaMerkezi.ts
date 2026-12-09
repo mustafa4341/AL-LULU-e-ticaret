@@ -176,7 +176,7 @@ function iadeDurumu(h: HamAday, fatura: FaturaKaydi): FaturaAdayi['iade'] {
       tur = 'tam';
       iadeTutari = fatura.toplam;
       aciklama = iptal.every((x) => x.durum === 'teslim-edilemedi')
-        ? 'Müşteri kargoyu teslim almadı; paket size geri dönüyor, satış gerçekleşmedi. Bireysel alıcıya kesilen e-Arşiv fatura GİB portalında kısa süre içinde (genelde 7 gün) iptal edilebilir; süre geçtiyse muhasebecinizin önerdiği belgeyi düzenleyin.'
+        ? 'Müşteri kargoyu teslim almadı ve paket geri döndü. GİB’de fatura iptali tamamlandıysa işlemi kaydedin. İptal tamamlanmadıysa muhasebecinizin belirlediği iade veya düzeltme belgesini kaydedin.'
         : iptal.some((x) => x.durum === 'iade') ? 'Paketin tamamı iade edildi.' : 'Paket fatura kesildikten sonra iptal edildi.';
     } else if (kismiAdet > 0 || (iptal.length > 0 && fatura.toplam > h.toplam.genel + KURUS_TOLERANSI)) {
       // Fatura kesilmeden ÖNCE iptal edilmiş kalem zaten faturaya girmemiştir (fatura.toplam <= kalan satış): yanlış iade belgesi istenmez (STAB-01 §2)

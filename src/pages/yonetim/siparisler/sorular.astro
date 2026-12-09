@@ -18,6 +18,7 @@ import { yTarih } from '../../../lib/yonetimRapor';
 const q = Astro.url.searchParams;
 const kanal = (['trendyol', 'hepsiburada'] as const).find((k) => k === q.get('kanal'));
 const hatalar: string[] = [];
+let hbSoruYetkisiEksik = false;
 const acik = (k: 'trendyol' | 'hepsiburada') => ['canli', 'test'].includes(pazaryeriApiDurumu(k));
 
 if (Astro.request.method === 'POST') {
@@ -32,8 +33,8 @@ const oku = (k: 'trendyol' | 'hepsiburada') => acik(k) && (!kanal || kanal === k
 const [ty, hb, cevaplanan] = await Promise.all([
   oku('trendyol') ? tySorular('WAITING_FOR_ANSWER', 14).catch((e) => { hatalar.push('Trendyol: ' + iadeSoruHatasi(e, 'Trendyol')); return undefined; }) : Promise.resolve(undefined),
   oku('hepsiburada') ? hbSorular().catch((e) => {
-    hatalar.push(e instanceof PazaryeriApiHatasi && [401, 403].includes(e.status ?? 0)
-      ? 'Hepsiburada bu hesaba “Satıcıya Sor” servis yetkisi vermemiş. Soruları satıcı panelinden yanıtlayın.' : 'Hepsiburada: ' + iadeSoruHatasi(e, 'Hepsiburada'));
+    hbSoruYetkisiEksik = e instanceof PazaryeriApiHatasi && [401, 403].includes(e.status ?? 0);
+    if (!hbSoruYetkisiEksik) hatalar.push('Hepsiburada: ' + iadeSoruHatasi(e, 'Hepsiburada'));
     return undefined;
   }) : Promise.resolve(undefined),
   oku('hepsiburada') ? hbSorular(2, 1).catch(() => [] as HbSoru[]) : Promise.resolve([] as HbSoru[]),
@@ -63,6 +64,7 @@ const son = cevaplanan.sort((a, b) => b.tarih - a.tarih).slice(0, 15);
   </div></div></div>
   {(['trendyol', 'hepsiburada'] as const).filter((k) => (!kanal || kanal === k) && !acik(k)).map((k) => <p class="y-help">{KANALLAR[k]} bağlantısı bu sunucuda kapalı; soruları listelenemiyor.</p>)}
 
+  {hbSoruYetkisiEksik && <aside class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>Hepsiburada sorularını satıcı panelinden yanıtlayın. <a class="y-link" href="https://merchant.hepsiburada.com/">Satıcı paneli</a> üzerinden Destek → Entegrasyon talebi bölümünden “Satıcıya Sor” API okuma ve yanıtlama yetkisini isteyin.</span></aside>}
   {sorular.length ? <div class="ms-liste">{sorular.map((s) => { const u = urunBul({ ad: s.baslik }); return <form method="post" class="y-kart ms-soru" data-tek-gonder>
     <input type="hidden" name="kanal" value={s.kanal} /><input type="hidden" name="soru" value={s.id} /><input type="hidden" name="gorulen" value={s.metin} /><input type="hidden" name="suzKanal" value={kanal ?? ''} />
     <aside class="ms-urun">

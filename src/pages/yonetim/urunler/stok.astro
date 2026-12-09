@@ -33,6 +33,14 @@ if (Astro.request.method === 'POST') {
         if (!Number.isSafeInteger(yeni) || yeni < 0 || yeni > 100_000) throw new DogrulamaHatasi([`Depo adedi 0 ile 100.000 arasında tam sayı olmalı (${urunId}).`]);
         return yeni === eski ? [] : [{ urunId, eski, yeni }];
       });
+      const girdiler = [...f.entries()].flatMap(([ad, deger]) => {
+        const [on, kanal, ...id] = ad.split(':');
+        return on === 'tavan' && kanalMi(kanal) && id.length ? [{ kanal, urunId: id.join(':'), deger: String(deger) }] : [];
+      });
+      if (girdiler.length) {
+        const denetim = stokTavaniUygula(await envanterAyarlariOku(), girdiler);
+        if (denetim.hatalar.length) throw new DogrulamaHatasi(denetim.hatalar);
+      }
       const atlanan: string[] = [];
       let depoSayi = 0;
       if (depoDegisim.length) {
@@ -48,12 +56,8 @@ if (Astro.request.method === 'POST') {
         }, 'Depo stoğu ekranı: elle sayım');
         if (depoSayi) stokDegisimiKuyrugaAl('Depo stoğu ekranı: elle sayım');
       }
-      const girdiler = [...f.entries()].flatMap(([ad, deger]) => {
-        const [on, kanal, ...id] = ad.split(':');
-        return on === 'tavan' && kanalMi(kanal) && id.length ? [{ kanal, urunId: id.join(':'), deger: String(deger) }] : [];
-      });
       let sonuc = { degisen: 0, hatalar: [] as string[] };
-      await envanterAyarlariGuncelle((a) => {
+      if (girdiler.length) await envanterAyarlariGuncelle((a) => {
         sonuc = stokTavaniUygula(a, girdiler);
         if (sonuc.hatalar.length) throw new DogrulamaHatasi(sonuc.hatalar);
       });
@@ -108,11 +112,11 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
     <form method="post">
       <input type="hidden" name="islem" value="tavan" />
       <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-        <thead><tr><th>Ürün</th><th class="y-sayi" title="Elinizdeki gerçek (sayılan) adet; değiştirip kaydedin">Depo (sayılan)</th><th class="y-sayi">Satılabilir</th>{limitKanallari.map((k) => <th>{KANALLAR[k]} limiti</th>)}</tr></thead>
+        <thead><tr><th>Ürün</th><th class="y-sayi" title="Elinizdeki gerçek (sayılan) adet; değiştirip kaydedin">Depoda sayılan</th><th class="y-sayi">Satılabilir</th>{limitKanallari.map((k) => <th>{KANALLAR[k]} limiti</th>)}</tr></thead>
         <tbody>{stokUrunleri.map((u) => <tr>
           <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk" /></td>
-          <td data-etiket="Depo" class="y-sayi y-nowrap"><input class="y-girdi stk-depo" name={'depo:' + u.id} type="number" min="0" max="100000" step="1" inputmode="numeric" value={u.stok} aria-label={`${u.marka} ${u.kisaAd} depodaki gerçek adet`} /><input type="hidden" name={'depoEski:' + u.id} value={u.stok} /></td>
-          <td data-etiket="Satılabilir" class="y-sayi y-nowrap">{satilabilir(u.id, u.stok)}{(ayrilan.get(u.id) ?? 0) > 0 && <small class="y-table-note">{ayrilan.get(u.id)} web ödemesi bekliyor</small>}</td>
+          <td data-etiket="Depoda sayılan" class="y-sayi y-nowrap"><input class="y-girdi stk-depo" name={'depo:' + u.id} type="number" min="0" max="100000" step="1" inputmode="numeric" value={u.stok} aria-label={`${u.marka} ${u.kisaAd} depodaki gerçek adet`} /><input type="hidden" name={'depoEski:' + u.id} value={u.stok} /></td>
+          <td data-etiket="Satılabilir" class="y-sayi y-nowrap">{satilabilir(u.id, u.stok)}{(ayrilan.get(u.id) ?? 0) > 0 && <small class="y-table-note">Rezerve (web): {ayrilan.get(u.id)}</small>}</td>
           {limitKanallari.map((k) => {
             const e = envanter.kanallar[k].urunler[u.id];
             if (!e?.kod) return <td data-etiket={KANALLAR[k]} class="muted">Bağlı değil</td>;
@@ -124,7 +128,7 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
           })}
         </tr>)}</tbody>
       </table></div>
-      <div class="y-toolbar"><button class="btn" type="submit">Depo adetlerini ve limitleri kaydet</button><small class="muted">Depo adedi değişen ürün stok defterine “elle sayım” olarak yazılır ve kanallara gönderilir.</small></div>
+      <div class="y-toolbar"><button class="btn" type="submit">Depo adetlerini ve limitleri kaydet</button><small class="muted">Depo adedi değişen ürün stok defterine “elle sayım” olarak yazılır. Bağlı ilanların stokları gönderim sırasına alınır.</small></div>
     </form>
   </section>
 
