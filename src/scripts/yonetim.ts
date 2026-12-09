@@ -1,3 +1,4 @@
+import { olcek } from './olcek';
 import { formatTL, sepetteFiyat, setToplamlari } from '../lib/fiyat';
 import { kod, sayiCoz } from '../lib/form';
 
@@ -854,7 +855,9 @@ function satirMenusuKonumla(d: HTMLDetailsElement) {
   const ozet = d.querySelector<HTMLElement>(':scope > summary');
   if (!menu || !ozet) return;
   if (!d.open) { menu.removeAttribute('style'); return; }
-  Object.assign(menu.style, { position: 'fixed', top: '0px', left: '0px', right: 'auto', visibility: 'hidden', zIndex: '80', maxHeight: `${innerHeight - 16}px`, overflowY: 'auto' });
+  // Konumlar ekran pikselinde hesaplanır; html zoom (panel ölçeği) altında style'a yazarken ölçeğe bölünür (QA-07)
+  const z = olcek();
+  Object.assign(menu.style, { position: 'fixed', top: '0px', left: '0px', right: 'auto', visibility: 'hidden', zIndex: '80', maxHeight: `${(innerHeight - 16) / z}px`, overflowY: 'auto' });
   const r = ozet.getBoundingClientRect();
   const m = menu.getBoundingClientRect();
   let sol = d.classList.contains('y-row-menu--sag') ? r.right - m.width : r.left;
@@ -862,7 +865,7 @@ function satirMenusuKonumla(d: HTMLDetailsElement) {
   let ust = r.bottom + 4;
   if (ust + m.height > innerHeight - 8 && r.top - m.height - 4 >= 8) ust = r.top - m.height - 4;
   ust = Math.max(8, Math.min(ust, innerHeight - m.height - 8));
-  Object.assign(menu.style, { top: `${ust}px`, left: `${sol}px`, visibility: '' });
+  Object.assign(menu.style, { top: `${ust / z}px`, left: `${sol / z}px`, visibility: '' });
 }
 document.addEventListener('toggle', (e) => {
   if (e.target instanceof HTMLDetailsElement && e.target.classList.contains('y-row-menu')) satirMenusuKonumla(e.target);

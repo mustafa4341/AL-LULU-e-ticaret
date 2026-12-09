@@ -7,7 +7,6 @@ import KanalLogo from '../../components/yonetim/KanalLogo.astro';
 import KampanyaSatiri from '../../components/yonetim/KampanyaSatiri.astro';
 import ZararOnayAlani from '../../components/yonetim/ZararOnayAlani.astro';
 import BuyboxSatiri from '../../components/yonetim/BuyboxSatiri.astro';
-import FiyatOzetKarti from '../../components/yonetim/FiyatOzetKarti.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { finansPara, paraOku } from '../../lib/finans';
 import { finansOku, fiyatOnaylariniKaydet, hbUrunleriGuncelle } from '../../lib/finansDepo';
@@ -621,6 +620,12 @@ const satirlar = urunler.map((u) => {
       hb: hbBagli ? kampanyaOzeti(u, 'hepsiburada', finans, envanter, undefined, sonFirmalar) : undefined,
     },
     bilerekSifir: Boolean(envanter.bilerekStoktaYok[u.id]),
+    /** Mevcut fiyatlarda en yüksek net kâr hangi kanalda (yalnız 2+ kanalın kârı biliniyorsa) */
+    enKarli: (() => {
+      const l = ([['web', u.durum === 'yayinda' ? webNetKar : undefined], ['ty', tyBagli ? tyHesap?.netKar : undefined], ['hb', hbBagli ? hbHesap?.netKar : undefined]] as const)
+        .filter((x): x is readonly ['web' | 'ty' | 'hb', number] => x[1] !== undefined);
+      return l.length > 1 ? l.reduce((a, b) => (b[1] > a[1] ? b : a))[0] : undefined;
+    })(),
     depoNotu: (['trendyol', 'hepsiburada'] as const).flatMap((k) => {
       const e = envanter.kanallar[k].urunler[u.id];
       if (!e?.kod || e.satista === false) return [];
@@ -674,9 +679,6 @@ const zararda = satirlar.filter(satirZararda).length;
 const hedefAltiSayi = satirlar.filter(satirHedefAlti).length;
 const komisyonDegisenSayi = satirlar.filter((s) => s.ty.komDegisti || s.hb.komDegisti).length;
 const farkli = satirlar.filter((s) => s.ty.farkVar || s.hb.farkVar).length;
-/** QA-07: açılışta ürün başına kanal karşılaştırması; düzenleme tablosu ayrı görünüm (arama, kayıt dönüşü ve hata durumunda tablo açılır) */
-const duzen: 'ozet' | 'tablo' = q.get('duzen') === 'tablo' || q.get('duzen') !== 'ozet' && (q.has('q') || q.has('ok') || q.has('gorunum') || hatalar.length > 0) ? 'tablo' : 'ozet';
-const duzenleAdresi = (ad: string) => '?duzen=tablo&q=' + encodeURIComponent(ad);
 const gosterWeb = gorunum === 'tumu' || gorunum === 'web';
 const gosterTy = gorunum === 'tumu' || gorunum === 'trendyol';
 const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
@@ -722,27 +724,6 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
     </form>
   )}
 
-  <nav class="y-sekmeler fkm-duzen" aria-label="Fiyatlandırma görünümü">
-    <a href="?duzen=ozet" aria-current={duzen === 'ozet' ? 'page' : undefined}>Kanal karşılaştırma</a>
-    <a href="?duzen=tablo" aria-current={duzen === 'tablo' ? 'page' : undefined}>Fiyatları düzenle</a>
-  </nav>
-  {duzen === 'ozet' && (
-    <section class="fkm-ozet" aria-label="Kanal karşılaştırma">
-      <p class="y-help">Net kâr KDV hariçtir; komisyon, kargo, paketleme ve PayTR/hizmet kesintileri düşülmüştür (fiyat tablosuyla aynı hesap). Değiştirmek için “Fiyatı düzenle”.</p>
-      <div class="fkm-ozet__izgara">
-        {satirlar.map((s) => <FiyatOzetKarti
-          urun={s.u} maliyet={s.maliyet} kdv={s.urunKdv}
-          duzenleHref={duzenleAdresi(s.u.kisaAd)} buyboxHref={YOL.buybox}
-          satirlar={[
-            { kanal: 'web', ad: 'Web', bagli: s.u.durum === 'yayinda', fiyatTL: s.u.fiyat, netKar: s.webNetKar, marj: s.webMarj, hedefAlti: s.webHedefAlti },
-            { kanal: 'trendyol', ad: 'Trendyol', bagli: s.ty.bagli, fiyatTL: s.ty.kanalFiyat && s.ty.kanalFiyat > 0 ? s.ty.kanalFiyat : s.ty.fiyatTL, netKar: s.ty.hesap?.netKar, marj: s.ty.hesap?.marj, buybox: s.ty.buyboxGoruntu, hedefAlti: s.ty.hedefAlti },
-            { kanal: 'hepsiburada', ad: 'Hepsiburada', bagli: s.hb.bagli, fiyatTL: s.hb.kanalFiyat && s.hb.kanalFiyat > 0 ? s.hb.kanalFiyat : s.hb.fiyatTL, netKar: s.hb.hesap?.netKar, marj: s.hb.hesap?.marj, buybox: s.hb.buyboxGoruntu, hedefAlti: s.hb.hedefAlti },
-          ]}
-        />)}
-      </div>
-    </section>
-  )}
-  {duzen === 'tablo' && (<>
   <div class="y-suzgec y-suzgec--sabit">
     <div class="y-suzgec__govde">
       <div class="y-suzgec__cipler" role="group" aria-label="Kanal">
@@ -778,6 +759,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
     )}
     <section class="y-kart fkm-kart">
       <div class="y-tablo-kap y-tablo-kap--kart">
+        <div class="fkm-ust-arac"><button type="button" class="btn btn--cizgi btn--kucuk" data-fkm-hepsi aria-pressed="false">Tüm ayrıntıları aç</button></div>
         <table class:list={['y-tablo fkm-tablo', { 'fkm-hepsi-acik': hatalar.length > 0 && !!gonderilenForm }]}>
           <thead>
             <tr class="bolge-baslik">
@@ -830,7 +812,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                       </div>
                     </div>
                     {/* Telefonda satır kompakt (kanal başına fiyat + kâr); alış, desi, önceki fiyat ve ayrıntı bu düğmeyle açılır (P2-1) */}
-                    <button type="button" class="fkm-ac" data-fkm-ac aria-expanded="false" aria-controls={'f-' + u.id}>Tüm alanlar</button>
+                    <button type="button" class="fkm-ac" data-fkm-ac aria-expanded="false" aria-controls={'f-' + u.id}>Ayrıntılar</button>
                   </td>
 
                   <td data-etiket="Stok" class="y-sayi">
@@ -863,11 +845,11 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                         />
                       </label>
                     </div>
-                    <small class="y-table-note fkm-alis-not">Faturadaki KDV hariç birim fiyat{s.maliyet === undefined ? '' : <> · KDV %{s.urunKdv} ile <b>{para(Math.round(s.maliyet * (100 + s.urunKdv) / 100))}</b></>}<br />{sayiYazi(s.desi)} desi ({s.desiKaynak === 'olculen' ? 'ölçüldü' : s.desiKaynak === 'kargo-faturasi' ? 'kargo faturası' : s.desiKaynak === 'kanal' ? 'pazaryeri' : 'tahmini'}) · {s.paketleme === undefined ? <a class="y-link y-yazi-turuncu" href={'/yonetim/urunler/' + encodeURIComponent(u.id) + '?bolum=fiyat#bolum-kargo'}>paketleme girilmedi</a> : <>paketleme {para(s.paketleme)}</>}</small>
+                    <small class="y-table-note fkm-alis-not">{s.maliyet === undefined ? <span class="y-yazi-turuncu">Alış girilmedi</span> : <>KDV dahil <b>{para(Math.round(s.maliyet * (100 + s.urunKdv) / 100))}</b> <span class="muted">(%{s.urunKdv} KDV)</span></>}<br />{sayiYazi(s.desi)} desi ({s.desiKaynak === 'olculen' ? 'ölçüldü' : s.desiKaynak === 'kargo-faturasi' ? 'kargo faturası' : s.desiKaynak === 'kanal' ? 'pazaryeri' : 'tahmini'}) · {s.paketleme === undefined ? <a class="y-link y-yazi-turuncu" href={'/yonetim/urunler/' + encodeURIComponent(u.id) + '?bolum=fiyat#bolum-kargo'}>paketleme girilmedi</a> : <>paketleme {para(s.paketleme)}</>}</small>
                   </td>
 
                   {gosterWeb && (
-                    <td data-etiket="Web Fiyatı" class="fkm-kanal-hucre bolge--web">
+                    <td data-etiket="Web Fiyatı" class:list={['fkm-kanal-hucre bolge--web', { 'fkm-en-karli': s.enKarli === 'web' }]}>
                       <input type="hidden" name={'eskiWeb_' + u.id} value={u.fiyat} />
                       <input type="hidden" name={'eskiWebOnceki_' + u.id} value={u.kampanya?.oncekiFiyat ?? ''} />
                       <div class="fkm-fiyat-satir">
@@ -917,7 +899,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                   )}
 
                   {gosterTy && (
-                    <td data-etiket="Trendyol" class="fkm-kanal-hucre bolge--ty">
+                    <td data-etiket="Trendyol" class:list={['fkm-kanal-hucre bolge--ty', { 'fkm-en-karli': s.enKarli === 'ty' }]}>
                       <div class="fkm-durum-satir">
                         {ty.bagli ? (
                           <>
@@ -1002,7 +984,7 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
                   )}
 
                   {gosterHb && (
-                    <td data-etiket="Hepsiburada" class="fkm-kanal-hucre bolge--hb">
+                    <td data-etiket="Hepsiburada" class:list={['fkm-kanal-hucre bolge--hb', { 'fkm-en-karli': s.enKarli === 'hb' }]}>
                       <div class="fkm-durum-satir">
                         {hb.bagli ? (
                           <>
@@ -1143,7 +1125,6 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
       </div>
     </section>
   </form>
-  </>)}
 </Yonetim>
 
 <script>
@@ -1281,12 +1262,18 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   if ((araKutu?.value ?? '') || seciliDurum) suz();
 
   /* Telefonda kompakt satırı aç/kapa (P2-1) */
+  document.querySelector<HTMLButtonElement>('[data-fkm-hepsi]')?.addEventListener('click', (e) => {
+    const b = e.currentTarget as HTMLButtonElement;
+    const acik = !document.querySelector('.fkm-tablo')?.classList.toggle('fkm-hepsi-acik') ? false : true;
+    b.setAttribute('aria-pressed', String(acik));
+    b.textContent = acik ? 'Ayrıntıları kapat' : 'Tüm ayrıntıları aç';
+  });
   for (const d of document.querySelectorAll<HTMLButtonElement>('[data-fkm-ac]')) d.addEventListener('click', () => {
     const tr = d.closest('tr');
     const acik = !tr?.classList.contains('fkm-acik');
     tr?.classList.toggle('fkm-acik', acik);
     d.setAttribute('aria-expanded', String(acik));
-    d.textContent = acik ? 'Kapat' : 'Tüm alanlar';
+    d.textContent = acik ? 'Kapat' : 'Ayrıntılar';
   });
 
   /* Kaydedilmemiş değişiklik: fiyat sayısı yazılır; herhangi bir alan değişince kaydet çubuğu ekrana yapışır */
@@ -1430,8 +1417,6 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   .fkm-kdv-not:empty { display: none; }
   .fkm-alis-not b { font-weight: 700; color: var(--y-text, #2b2118); }
   .fkm-birim { font-size: 13px; font-weight: 700; color: var(--ink-2); }
-  .fkm-duzen { margin: 4px 0 10px; }
-  .fkm-ozet__izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
   .fkm-oran-gizli { display: none !important; }
   .fkm-duzelt { border: 0; background: none; padding: 0 2px; color: var(--y-link, #7a4a1f); text-decoration: underline; font: inherit; font-size: 12px; cursor: pointer; }
   .fkm-depo-link { display: block; white-space: nowrap; }
@@ -1448,6 +1433,20 @@ const gosterHb = gorunum === 'tumu' || gorunum === 'hepsiburada';
   /* Kaydet çubuğu yalnız kaydedilmemiş değişiklik varken ekrana yapışır; yokken tablonun sonunda durur (P2-1) */
   .fkm-alt-cubuk.is-kirli { position: sticky; }
   .fkm-ac { display: none; }
+  /* QA-07 (10.12): masaüstünde de sıkışık satır. Kapalıyken: fiyat kutusu, kâr, komisyon, buybox sırası ve turuncu/kırmızı
+     uyarılar. KDV dökümü, yatan tutar, üstü çizili, ayrıntı ve rakip fiyatları "Ayrıntılar" ile açılır (girdiler formda kalır). */
+  @media (min-width: 761px) {
+    .fkm-ac { display: inline-flex; align-items: center; margin-top: 8px; padding: 3px 10px; border: 1px solid var(--y-border); border-radius: 8px; background: #fff; color: var(--y-ink); font-weight: 600; font-size: 12.5px; cursor: pointer; }
+    .fkm-ac[aria-expanded="true"] { background: var(--y-surface-2); }
+    .fkm-tablo.fkm-hepsi-acik .fkm-ac { display: none; }
+    .fkm-tablo:not(.fkm-hepsi-acik) tr[data-fkm-satir]:not(.fkm-acik) td.fkm-kanal-hucre :is(.fkm-kdv-not, .fkm-onceki-satir, .y-aciklama, .fkm-kesinti) { display: none !important; }
+    .fkm-tablo:not(.fkm-hepsi-acik) tr[data-fkm-satir]:not(.fkm-acik) td.fkm-kanal-hucre .y-table-note:not(.y-yazi-kirmizi):not(.y-yazi-turuncu) { display: none !important; }
+    .fkm-tablo:not(.fkm-hepsi-acik) tr[data-fkm-satir]:not(.fkm-acik) td.fkm-kanal-hucre .fkm-buybox-oneri { display: none; }
+    .fkm-tablo:not(.fkm-hepsi-acik) tr[data-fkm-satir]:not(.fkm-acik) > td { padding-top: 10px; padding-bottom: 10px; }
+  }
+  td.fkm-en-karli { box-shadow: inset 3px 0 0 var(--y-yesil, #1f7a43); }
+  td.fkm-en-karli > .fkm-kar-satir::after { content: 'en kârlı kanal'; display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--y-yesil, #1f7a43) 12%, transparent); color: var(--y-yesil, #1f7a43); font-size: 11px; font-weight: 700; }
+  .fkm-ust-arac { display: flex; justify-content: flex-end; margin: 0 0 8px; }
   .fkm-hb-bant { margin: 0 0 12px; }
   .fkm-alt-cubuk {
     position: static;

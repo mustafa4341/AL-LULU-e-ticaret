@@ -1,4 +1,5 @@
 /* Al Lulu Home — arayüz davranışları: çekmeceler, galeri, kargo sayacı, alt çubuk, animasyonlar */
+import { olcek } from './olcek';
 import { katalog } from './katalog';
 import { track } from './analitik';
 
@@ -195,7 +196,8 @@ $$('[data-galeri]').forEach((gal) => {
         bas < sinirBas ? bas - sinirBas : Math.max(0, son - sinirSon);
       const left = kayma(dugme.left, dugme.right, alan.left, alan.right);
       const top = kayma(dugme.top, dugme.bottom, alan.top, alan.bottom);
-      if (left || top) kucukRay.scrollBy({ left, top, behavior: 'instant' });
+      const z = olcek();
+      if (left || top) kucukRay.scrollBy({ left: left / z, top: top / z, behavior: 'instant' });
     }
     if (sayac) sayac.textContent = `${i + 1} / ${slaytlar.length}`;
     gal.dataset.aktif = String(i);
@@ -203,7 +205,7 @@ $$('[data-galeri]').forEach((gal) => {
   };
   const git = (i: number) => {
     i = (i + slaytlar.length) % slaytlar.length;
-    const sol = slaytlar[i]!.getBoundingClientRect().left - slaytlar[0]!.getBoundingClientRect().left;
+    const sol = (slaytlar[i]!.getBoundingClientRect().left - slaytlar[0]!.getBoundingClientRect().left) / olcek();
     secilen = i;
     ray.scrollTo({ left: sol, behavior: azHareket ? 'auto' : 'smooth' });
   };

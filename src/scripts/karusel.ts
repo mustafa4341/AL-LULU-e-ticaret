@@ -8,7 +8,8 @@ export function karuselBaslat(
   let genislik = ray.clientWidth;
 
   const yuksekligiGuncelle = () => {
-    const yukseklik = Math.ceil(slaytlar[aktif]?.getBoundingClientRect().height ?? 0);
+    // offsetHeight ölçeksiz CSS pikseli verir (html zoom altında getBoundingClientRect küçük döner ve banner kırpılıyordu)
+    const yukseklik = Math.ceil(slaytlar[aktif]?.offsetHeight ?? 0);
     if (yukseklik) ray.style.setProperty('--karusel-yukseklik', `${yukseklik}px`);
   };
 

@@ -1,3 +1,4 @@
+import { olcek } from './olcek';
 /* Vitrin sayfaları doğal bağlantılarla gezinir. Gecikince hedef sayfaya özel skeleton (iskelet) yükleme görünür. */
 const iskelet = document.querySelector<HTMLElement>('[data-sayfa-yukleme]');
 if (iskelet) {
@@ -34,7 +35,7 @@ if (iskelet) {
 
     temizle();
     goster = window.setTimeout(() => {
-      const ust = header ? Math.max(0, Math.round(header.getBoundingClientRect().bottom)) : 0;
+      const ust = header ? Math.max(0, Math.round(header.getBoundingClientRect().bottom / olcek())) : 0;
       iskelet.style.top = `${ust}px`;
       ekranlar.forEach((el) => el.classList.toggle('is-aktif', el.dataset.iskeletEkran === tur));
       iskelet.hidden = false;
@@ -202,3 +203,4 @@ if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
     });
   });
 }
+

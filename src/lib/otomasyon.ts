@@ -116,16 +116,18 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       }
     } catch (e) { ozet.push(`Taslak otomatik onayı: ${mesaj(e)}`); }
   }
-  // 3. Doğrulanmış / iletilmesi istenmiş faturalar (yalnız otomatikFaturaIlet açıkça aktif edildiğinde; 30 dakikada bir, en fazla 3)
+  // 3. Doğrulanmış / iletilmesi istenmiş faturalar (yalnız otomatikFaturaIlet açıkça aktif edildiğinde; ilk deneme 2 dk sonra, tekrar 30 dk arayla, turda en fazla 10)
   if (ot.otomatikFaturaIlet && kaldi() > 6000) {
     try {
       const f = await finansOku();
       // Hepsiburada: API bağlıysa PDF faturanın bağlantısı sipariş paketlenince gönderilir (bkz. faturaIlet)
       const hbOtomatik = pazaryeriApiDurumu('hepsiburada') === 'canli';
       // Yalnız doğrulanmış (GİB XML) ya da iletilmesi istenmiş faturalar (otomatikIletilebilir); aynı fatura 30 dk içinde tekrar denenmez
+      // 10.12: ilk deneme fatura kaydından 2 dk sonra (XML/HTML arşivi otursun), başarısız denemenin tekrarı 30 dk arayla;
+      // tur başına en fazla 10 (süre bitince kalanlar sonraki tura kalır). Eskiden ilk deneme de 30 dk bekliyor ve turda 3 fatura gidiyordu.
       const bekleyen = f.faturalar.filter((x) => otomatikIletilebilir(x, hbOtomatik)
         && otomatikFaturaKanaliAcik(x.kanal, ayar)
-        && Date.now() - Date.parse(x.iletim.tarih ?? x.olusturma) > 30 * 60_000).slice(0, 3);
+        && (x.iletim.tarih ? Date.now() - Date.parse(x.iletim.tarih) > 30 * 60_000 : Date.now() - Date.parse(x.olusturma) > 2 * 60_000)).slice(0, 10);
       if (bekleyen.length) {
         const [web, py] = await Promise.all([siparisleriOku(true), pazaryeriSiparisleriOku()]);
         const adaylar = faturaAdaylari(f, web, py, ayar);

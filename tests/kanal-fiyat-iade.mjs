@@ -80,7 +80,9 @@ try {
   await test('Alış hücresi: kutu "Alış · KDV hariç", KDV dahil tutar oranıyla birlikte ayrı yazılır', () => {
     const s = oku('src/pages/yonetim/fiyatlar.astro');
     assert.match(s, /<span>Alış · KDV hariç<\/span>/);
-    assert.match(s, /Faturadaki KDV hariç birim fiyat/);
+    // 10.12 (QA-07): kutu KDV hariç; altında KDV dahil tutar ve oran ("KDV dahil 9.500 TL (%20 KDV)"), maliyet yoksa "Alış girilmedi"
+    assert.ok(s.includes('KDV dahil <b>{para(Math.round(s.maliyet * (100 + s.urunKdv) / 100))}</b> <span class="muted">(%{s.urunKdv} KDV)</span>'));
+    assert.ok(s.includes('Alış girilmedi'));
     assert.doesNotMatch(s, /<small class="y-table-note">KDV dahil \{s\.maliyet/);
   });
 } finally {

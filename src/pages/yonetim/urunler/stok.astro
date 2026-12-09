@@ -3,7 +3,7 @@ import Yonetim from '../../../layouts/Yonetim.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
-import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
+import { DogrulamaHatasi, magazaGuncelle, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
 import { sayi } from '../../../lib/form';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalMi, kanalUrunHedefStok, kritikEsik, rutinStokUyarisiVarMi, stokTavaniUygula } from '../../../lib/pazaryeri';
@@ -21,6 +21,33 @@ if (Astro.request.method === 'POST') {
   try {
     const f = await Astro.request.formData();
     if (f.get('islem') === 'tavan') {
+      // QA-07 (10.12): depodaki gerçek adet bu ekrandan da düzeltilir (elle sayım). Ekran açıkken başka işlem adedi
+      // değiştirdiyse (satış, iade) o satır atlanır; stok defterine sebebiyle yazılır, kanallara hemen gönderilir.
+      const depoDegisim = [...f.entries()].flatMap(([ad, deger]) => {
+        if (!ad.startsWith('depo:')) return [];
+        const urunId = ad.slice(5);
+        const yeniHam = String(deger).trim();
+        const eski = Number(f.get('depoEski:' + urunId));
+        if (yeniHam === '' || !Number.isFinite(eski)) return [];
+        const yeni = Number(yeniHam);
+        if (!Number.isSafeInteger(yeni) || yeni < 0 || yeni > 100_000) throw new DogrulamaHatasi([`Depo adedi 0 ile 100.000 arasında tam sayı olmalı (${urunId}).`]);
+        return yeni === eski ? [] : [{ urunId, eski, yeni }];
+      });
+      const atlanan: string[] = [];
+      let depoSayi = 0;
+      if (depoDegisim.length) {
+        await magazaGuncelle((m) => {
+          atlanan.length = 0; depoSayi = 0;
+          for (const d of depoDegisim) {
+            const u = m.urunler.find((x) => x.id === d.urunId);
+            if (!u) continue;
+            if (u.stok !== d.eski) { atlanan.push(`${u.marka} ${u.kisaAd} (bu sırada ${d.eski} → ${u.stok} oldu)`); continue; }
+            u.stok = d.yeni;
+            depoSayi++;
+          }
+        }, 'Depo stoğu ekranı: elle sayım');
+        if (depoSayi) stokDegisimiKuyrugaAl('Depo stoğu ekranı: elle sayım');
+      }
       const girdiler = [...f.entries()].flatMap(([ad, deger]) => {
         const [on, kanal, ...id] = ad.split(':');
         return on === 'tavan' && kanalMi(kanal) && id.length ? [{ kanal, urunId: id.join(':'), deger: String(deger) }] : [];
@@ -30,10 +57,13 @@ if (Astro.request.method === 'POST') {
         sonuc = stokTavaniUygula(a, girdiler);
         if (sonuc.hatalar.length) throw new DogrulamaHatasi(sonuc.hatalar);
       });
-      if (sonuc.degisen) stokDegisimiKuyrugaAl('kanal satış limiti değişikliği');
-      return Astro.redirect(YOL.stok + '?ok=' + encodeURIComponent(sonuc.degisen
-        ? `Kanal satış limiti kaydedildi (${sonuc.degisen} satır). Kanallara birkaç dakika içinde yeni adet yazılır.`
-        : 'Değişiklik yok.') + '#kanal-limit', 303);
+      const parca = [
+        depoSayi ? `${depoSayi} ürünün depo adedi güncellendi` : '',
+        sonuc.degisen ? `kanal limiti ${sonuc.degisen} satırda kaydedildi` : '',
+        atlanan.length ? `atlanan (ekran açıkken adet değişti, sayfayı yenileyip tekrar girin): ${atlanan.join(', ')}` : '',
+      ].filter(Boolean);
+      if (sonuc.degisen && !depoSayi) stokDegisimiKuyrugaAl('kanal satış limiti değişikliği');
+      return Astro.redirect(YOL.stok + '?ok=' + encodeURIComponent(parca.length ? parca.join(' · ') + '. Kanallara birkaç dakika içinde yeni adet yazılır.' : 'Değişiklik yok.') + '#kanal-limit', 303);
     }
     const esik = sayi(f, 'kritikVarsayilan', -1);
     if (esik < 0 || esik > 1000) throw new Error('Uyarı eşiği 0 ile 1.000 adet arasında olmalı.');
@@ -78,10 +108,10 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
     <form method="post">
       <input type="hidden" name="islem" value="tavan" />
       <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-        <thead><tr><th>Ürün</th><th class="y-sayi">Depo</th><th class="y-sayi">Satılabilir</th>{limitKanallari.map((k) => <th>{KANALLAR[k]} limiti</th>)}</tr></thead>
+        <thead><tr><th>Ürün</th><th class="y-sayi" title="Elinizdeki gerçek (sayılan) adet; değiştirip kaydedin">Depo (sayılan)</th><th class="y-sayi">Satılabilir</th>{limitKanallari.map((k) => <th>{KANALLAR[k]} limiti</th>)}</tr></thead>
         <tbody>{stokUrunleri.map((u) => <tr>
           <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk" /></td>
-          <td data-etiket="Depo" class="y-sayi y-nowrap"><a class:list={['y-link', { 'y-yazi-kirmizi': u.stok === 0 }]} href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)} title="Depo adedini ürün ekranından değiştirin"><strong>{u.stok}</strong></a></td>
+          <td data-etiket="Depo" class="y-sayi y-nowrap"><input class="y-girdi stk-depo" name={'depo:' + u.id} type="number" min="0" max="100000" step="1" inputmode="numeric" value={u.stok} aria-label={`${u.marka} ${u.kisaAd} depodaki gerçek adet`} /><input type="hidden" name={'depoEski:' + u.id} value={u.stok} /></td>
           <td data-etiket="Satılabilir" class="y-sayi y-nowrap">{satilabilir(u.id, u.stok)}{(ayrilan.get(u.id) ?? 0) > 0 && <small class="y-table-note">{ayrilan.get(u.id)} web ödemesi bekliyor</small>}</td>
           {limitKanallari.map((k) => {
             const e = envanter.kanallar[k].urunler[u.id];
@@ -94,7 +124,7 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
           })}
         </tr>)}</tbody>
       </table></div>
-      <div class="y-toolbar"><button class="btn" type="submit">Limitleri kaydet</button></div>
+      <div class="y-toolbar"><button class="btn" type="submit">Depo adetlerini ve limitleri kaydet</button><small class="muted">Depo adedi değişen ürün stok defterine “elle sayım” olarak yazılır ve kanallara gönderilir.</small></div>
     </form>
   </section>
 
@@ -138,3 +168,6 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
   </div>
 
 </Yonetim>
+<style>
+  .stk-depo { width: 84px; text-align: right; font-weight: 700; }
+</style>
