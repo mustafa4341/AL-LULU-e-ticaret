@@ -66,8 +66,9 @@ try {
   await test('Fiyatlandırma: web, Trendyol ve HB fiyatının altında KDV hariç tutar ve KDV yazar; başlıklar KDV dahil/hariç', () => {
     const s = oku('src/pages/yonetim/fiyatlar.astro');
     for (const t of ['web', 'ty', 'hb']) assert.match(s, new RegExp(`data-fkm-kdv-not="${t}"`));
-    assert.match(s, /Fiyat \(KDV dahil\) ve kâr/);
-    assert.match(s, /Alış \(KDV hariç\) ve kargo/);
+    assert.match(s, /Liste fiyatı/);
+    assert.match(s, /KDV dahil \(TL\)/);
+    assert.match(s, /Alış<br \/><small>TL, KDV hariç<\/small>/);
     assert.match(s, /kdvNotu\(webInput, 'web'\); kdvNotu\(tyInput, 'ty'\); kdvNotu\(hbInput, 'hb'\);/, 'yazarken güncellenir');
   });
 

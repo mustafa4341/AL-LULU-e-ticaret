@@ -69,11 +69,12 @@ await test('OPT03-P21-01', 'Sipariş listesi yalnız seçili siparişin çalış
   assert.match(js, /location\.assign\(adres\.href\)/);
 });
 
-await test('OPT03-P21-02', 'Fiyatlandırma: HB uyarısı tek bant; telefonda kompakt satır + "Tüm alanlar"; kaydet çubuğu yalnız değişiklik varken yapışkan', async () => {
+await test('OPT03-P21-02', 'Fiyatlandırma: HB uyarısı tek bant; kompakt tablo ve satır altı ayrıntılar; kaydet çubuğu yalnız değişiklik varken yapışkan', async () => {
   const k = oku('src/pages/yonetim/fiyatlar.astro');
   assert.equal((k.match(/HB canlı API henüz yok/g) ?? []).length, 1, 'satır başına tekrar yok');
   assert.match(k, /class="y-veri-not fkm-hb-bant"/);
-  assert.match(k, /data-fkm-ac aria-expanded="false"/);
+  assert.match(k, /data-fkm-ac aria-expanded=\{ayrintiyiAc\}/);
+  assert.match(k, /data-fiyat-detay[^>]+hidden=\{!ayrintiyiAc\}/);
   assert.match(k, /\.fkm-alt-cubuk\.is-kirli \{ position: sticky; \}/);
   assert.match(k, /position: static;/);
   assert.match(k, /altCubuk\?\.classList\.toggle\('is-kirli'/);

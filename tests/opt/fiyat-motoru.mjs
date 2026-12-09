@@ -14,6 +14,7 @@ const H = await yukle('/src/lib/hepsiburadaTarife.ts');
 const M = await yukle('/src/lib/fiyatMotoru.ts');
 const F = await yukle('/src/lib/finans.ts');
 const K = await yukle('/src/lib/kampanya.ts');
+const Kokpit = await yukle('/src/lib/fiyatKokpiti.ts');
 const P = await yukle('/src/lib/pazaryeri.ts');
 const FY = await yukle('/src/lib/fiyat.ts');
 const KF = await yukle('/src/lib/kanalFiyat.ts');
@@ -77,6 +78,20 @@ function baglam({ maliyet = 150000, desi = 3, kdv = 20, hbOran = 1200, tyOran = 
   return { finans, ayar, firmalar, webKargo: { ucret: MUSTERI_KARGO, ucretsizEsik: ESIK } };
 }
 const tyHizmet = (await yukle('/src/lib/kargoTarife.ts')).tyHizmetBedeli();
+
+await test('QA07-KOKPIT-01', 'Kokpit: platform kuponu müşterinin ödediğini azaltır ve hakedişte ayrı görünür', () => {
+  const kampanyalar = [{ ad: 'Örnek kupon', tur: 'kupon', indirimTur: 'tutar', deger: 5_000, saticiPayiBp: 4_000 }];
+  const girdi = { oranBp: 1_500, urunKdv: 20, kargoNet: 4_000, maliyet: 40_000, islemBedeli: 0, hizmetBedeli: 0, stopajBp: 100 };
+  const sonuc = K.kampanyaHesabi(100_000, kampanyalar, girdi);
+  const ozet = Kokpit.fiyatKokpitiOzet({ fiyat: 100_000, kampanya: { fiyat: 100_000, kampanyalar, sonuc } });
+  assert.equal(ozet.musteri, 95_000);
+  assert.equal(sonuc.platformIndirimi, 3_000);
+  assert.equal(ozet.yatan, sonuc.saticiGeliri - ozet.kesinti);
+  assert.equal(ozet.hesap.netKar, sonuc.netKar);
+  const dokum = Kokpit.fiyatKokpitiDokum(100_000, 40_000, sonuc, ozet.hesap, false);
+  assert.equal(dokum.find(x => x.ad === 'Örnek kupon')?.tutar, -5_000);
+  assert.equal(dokum.find(x => x.ad === 'Hesaba yatan')?.tutar, ozet.yatan);
+});
 
 await test('OPT01-WEB-01', 'Web kârı eşiğin hemen altı / tam eşik / hemen üstü (1.998 · 1.999 · 2.000 TL) bağımsız hesapla aynı', async () => {
   const b = baglam();
@@ -287,7 +302,8 @@ await test('OPT01-YOL-01', 'Tüm sunucu fiyat kayıt yolları ortak kilidi kulla
   for (const [d, re] of Object.entries(yollar)) assert.match(fs.readFileSync(path.join(KOK, d), 'utf8'), re, d);
   const fiyatlar = fs.readFileSync(path.join(KOK, 'src/pages/yonetim/fiyatlar.astro'), 'utf8');
   assert.ok(!/zararinaOnay = f\.get\('zararinaOnay'\) === 'on'/.test(fiyatlar), 'gerekçesiz onay kutusu kalmamalı');
-  assert.ok(/import \{ girdiAc, satisHesabi/.test(fiyatlar), 'tarayıcı aynı satisHesabi kullanır');
+  assert.match(fiyatlar, /kampanyaHesabi\(fiyat, kampanyalar/, 'tarayıcı ortak kampanya hesabını çağırır');
+  assert.match(fs.readFileSync(path.join(KOK, 'src/lib/kampanyaHesabi.ts'), 'utf8'), /\bsatisHesabi\(/, 'kampanya hesabı ortak satisHesabi kullanır');
   assert.ok(!/const musteriKargo = webTL >=/.test(fiyatlar), 'tarayıcıda ayrı web formülü kalmamalı');
   const hesaplayici = fs.readFileSync(path.join(KOK, 'src/pages/yonetim/fiyatlar/hepsiburada/hesaplayici.astro'), 'utf8');
   assert.match(hesaplayici, /kanalGirdisi\(secili, 'hepsiburada'/, 'HB hesaplayıcı ortak girdiyle (paketleme dahil)');

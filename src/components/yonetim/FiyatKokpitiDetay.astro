@@ -1,0 +1,102 @@
+---
+import { finansPara } from '../../lib/finans';
+import { fiyatKokpitiDokum, fiyatKokpitiOzet, type KokpitKanali } from '../../lib/fiyatKokpiti';
+import { YOL } from '../../lib/panelNavigasyon';
+
+interface Props {
+  kanallar: KokpitKanali[];
+  ad: string;
+  urunId: string;
+  maliyet?: number;
+  depo: number;
+  rezerve: number;
+  kanalaGiden: string;
+  bilerekSifir: boolean;
+  bilgi: string;
+  desi: number;
+  kdv: number;
+}
+const { kanallar, ad, urunId, maliyet, depo, rezerve, kanalaGiden, bilerekSifir, bilgi, desi, kdv } = Astro.props;
+const tutar = (kurus?: number) => kurus === undefined ? '—' : finansPara(kurus);
+const satisVerisiTam = kanallar.every(k => k.satisOkundu) && kanallar.length === 3;
+const adet30 = kanallar.reduce((toplam,k) => toplam + (k.gerceklesen?.adet ?? 0), 0);
+const gosterilen = kanallar.map(k => ({ k, ...fiyatKokpitiOzet(k) }));
+---
+<section class="kokpit-ayrinti" aria-label={ad + ' fiyat ayrıntısı'}>
+  <header>
+    <div>
+      <h2><a class="y-link" href={YOL.urunler + '/' + encodeURIComponent(urunId)}>{ad}</a></h2>
+      <p class="kokpit-kaynak">{bilgi} · {desi} desi · KDV %{kdv}</p>
+      <p>Depoda sayılan <strong>{depo}</strong> · Rezerve (web) <strong>{rezerve}</strong> · <a class="y-link" href={YOL.stok + '?urun=' + encodeURIComponent(urunId) + '#kanal-limit'}>Kanala giden</a> {kanalaGiden}{depo === 0 && bilerekSifir && ' · Bilerek 0'}</p>
+      {satisVerisiTam && adet30 > 0 && <p>Satış hızı {(adet30 / 30).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} adet/gün · {Math.ceil(depo * 30 / adet30)} günlük stok</p>}
+    </div>
+    <div class="kokpit-detay-dugmeler">
+      <button class="btn btn--cizgi btn--kucuk" type="button" data-fkm-geri-al>Değişiklikleri geri al</button>
+      <button class="btn btn--cizgi btn--kucuk" type="button" data-fkm-kapat>Kapat</button>
+    </div>
+  </header>
+  <div class="kokpit-kanallar">
+    {gosterilen.map(({k, hesap, musteri, yatan}) => {
+      const g = k.gerceklesen;
+      return <article class={'bolge--' + k.bolge}>
+        <h3>{k.ad}</h3>
+        <p class="kokpit-kaynak">{k.durum}{k.vade !== undefined && ` · Vade ${k.vade} gün`}</p>
+        {k.fiyat !== undefined && <dl class="kokpit-para-akisi" aria-label={k.ad + ' para akışı'}>
+          <div><dt>Müşteri öder</dt><dd data-kokpit-ozet={k.bolge + '-musteri'}>{tutar(musteri)}</dd></div>
+          <div><dt>Hesaba yatan</dt><dd data-kokpit-ozet={k.bolge + '-yatan'}>{tutar(yatan)}</dd></div>
+          <div><dt>Net kâr</dt><dd data-kokpit-ozet={k.bolge + '-kar'} class:list={{ 'y-yazi-kirmizi': (hesap?.netKar ?? 0) < 0 }}>{(hesap?.netKar ?? 0) < 0 && 'Zarar '}{tutar(hesap?.netKar)}</dd></div>
+        </dl>}
+        {k.fiyat === undefined && <p>Satış fiyatı kayıtlı değil.</p>}
+        <dl class="kokpit-dokum" data-kokpit-dokum={k.bolge} hidden={k.fiyat === undefined}>
+          {fiyatKokpitiDokum(k.fiyat, maliyet, k.kampanya?.sonuc, hesap, k.bolge === 'web').map(kalem => <div class:list={{ 'kokpit-vurgu': kalem.vurgu }}>
+            <dt>{kalem.ad}{kalem.not && <small>{kalem.not}</small>}</dt><dd>{tutar(kalem.tutar)}</dd>
+          </div>)}
+        </dl>
+        {k.kampanya?.gorunen && <p>Vitrinde okunan fiyat {tutar(k.kampanya.gorunen.fiyat)}. Bu fiyat farkının kampanya payı doğrulanmayı bekliyor.</p>}
+        {!!k.eksikler?.length && k.fiyat !== undefined && <p class="kokpit-kaynak">{k.eksikler.join(' · ')}</p>}
+        <h4>Fiyat önerileri</h4>
+        <dl>
+          {([['Zararsız en düşük', k.oneriler[0]], ['Hedef kâr', k.oneriler[1]], ['Buybox', k.buybox?.oneriTL === undefined ? undefined : Math.round(k.buybox.oneriTL * 100)]] as const).map(([ad, deger]) => deger !== undefined && (
+            <div><dt>{ad} <strong>{tutar(deger)}</strong>{ad === 'Buybox' && k.buybox?.oneriKar !== undefined && <small>Kâr {tutar(k.buybox.oneriKar)}{k.buybox.hedefAlti && ' · hedef altı'}</small>}</dt>
+              <dd><button type="button" class="btn btn--cizgi btn--kucuk" data-fkm-oneri-yaz={k.bolge} data-deger={String(deger / 100).replace('.', ',')}>Kutuya yaz</button></dd></div>
+          ))}
+        </dl>
+        {k.bolge !== 'web' && <>
+          <h4>Buybox {k.goruntu?.sira ? '#' + k.goruntu.sira : ''}</h4>
+          <p>{k.buybox?.not ?? 'Buybox okunmadı.'}</p>
+          {!!k.goruntu?.fiyatlar.length && <p>Okunan rakip fiyatları {k.goruntu.fiyatlar.map(f => tutar(Math.round(f * 100))).join(' · ')}</p>}
+          {k.goruntu && <p class="kokpit-kaynak">Okuma {new Date(k.goruntu.tarih).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })} · <a class="y-link" href={YOL.buybox}>Buybox ekranı</a></p>}
+        </>}
+        <h4>Son 30 gün</h4>
+        {!k.satisOkundu ? <p>Siparişler okunamadı.</p> : g ? <>
+          <p>{g.adet} adet satıldı · Son birim fiyat {tutar(g.sonFiyat)}</p>
+          <p>Kesinleşmiş ortalama kâr {g.kesinAdet ? tutar(Math.round(g.kesinKar / g.kesinAdet)) + ` / adet (${g.kesinAdet} adet)` : 'henüz yok'}</p>
+          <p class="kokpit-kaynak">Son satışta toplam indirim {tutar(g.sonIndirim)} · Kargo {tutar(g.sonKargo)}.</p>
+        </> : <p>Satış kaydı yok.</p>}
+      </article>;
+    })}
+  </div>
+</section>
+
+<style>
+  .kokpit-ayrinti { color: var(--y-ink); text-align: left; white-space: normal; padding: 14px; }
+  .kokpit-ayrinti header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
+  .kokpit-detay-dugmeler { display: flex; flex-wrap: wrap; gap: 6px; }
+  .kokpit-ayrinti h2 { font-size: 19px; }
+  .kokpit-ayrinti h3 { font-size: 17px; }
+  .kokpit-ayrinti h4 { margin: 12px 0 4px; }
+  .kokpit-kanallar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+  .kokpit-kanallar article { border: 1px solid var(--bl, var(--y-border)); background: var(--bz, var(--y-surface-2)); border-radius: 10px; padding: 11px; min-width: 0; }
+  .kokpit-kanallar dl > div { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; padding: 4px 0; }
+  .kokpit-kanallar dd { margin: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .kokpit-kanallar small { display: block; }
+  .kokpit-para-akisi { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0 12px; border-radius: 9px; border: 1px solid var(--bl, var(--y-border)); background: var(--y-surface); }
+  .kokpit-para-akisi > div { flex-direction: column; gap: 2px !important; padding: 8px !important; min-width: 0; }
+  .kokpit-para-akisi > div + div { border-left: 1px solid var(--bl, var(--y-border)); }
+  .kokpit-para-akisi dt { font-size: 12.5px; color: var(--y-muted); }
+  .kokpit-para-akisi dd { font-size: 16px; font-weight: 750; white-space: normal; text-align: left; }
+  .kokpit-para-akisi > div:last-child { background: #e9f3ee; color: #195c43; border-radius: 0 8px 8px 0; }
+  .kokpit-dokum { font-size: 14px; }
+  .kokpit-dokum > :global(.kokpit-vurgu) { border-top: 1px solid var(--bl, var(--y-border)); font-weight: 700; }
+  .kokpit-kaynak { color: var(--y-muted); }
+</style>
