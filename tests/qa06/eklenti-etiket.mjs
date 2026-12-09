@@ -36,4 +36,10 @@ await test('QA06-ETK-EKL-03', 'Düğmeler: bekleyen taslakta (fatura öncesi) te
   assert.match(kaynak, /Faturası kesilenlerin kargo etiketleri/);
 });
 
+await test('QA06-ETK-EKL-04', 'Ayrı "Kargo etiketleri" bölümü: taslak oluşturulduktan sonra (bekleyen listesinden çıksa da) son 10 günün taslakları için toplu/tekil etiket', async () => {
+  assert.ok(kaynak.includes('`Kargo etiketleri (${etiketListe.size})`'));
+  assert.ok(kaynak.includes('for (const x of Object.values(ol))'));
+  assert.ok(kaynak.includes('x.test || !x.anahtar || Date.now() - Number(x.zaman || 0) > 10 * GUN'));
+  assert.ok(kaynak.includes('Hepsinin etiketini yazdır'));
+});
 await bitir('qa06-eklenti-etiket');

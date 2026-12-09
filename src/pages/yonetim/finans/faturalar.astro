@@ -6,10 +6,10 @@ import PIkon from '../../../components/yonetim/PIkon.astro';
 import { epostaBagli } from '../../../lib/altyapi';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, gecerliGun, type FaturaKaydi } from '../../../lib/finans';
-import { faturaAyarKaydet, faturaBelgesiKaydet, faturaIadeKaydet, faturaTaslagiGibBaslat, faturaTaslagiGibSilindi, faturaDosyaKaydet, faturaEki, faturaGuncelle, faturaKaydet, faturaTaslagiDuzelt, faturaTaslagiGibSonucu, faturaTaslagiOnayla, faturaTaslakOnayiniKaldir, finansOku, tasiyiciKaydet } from '../../../lib/finansDepo';
+import { faturaTaslaklariniOtoOnayla, faturaAyarKaydet, faturaBelgesiKaydet, faturaIadeKaydet, faturaTaslagiGibBaslat, faturaTaslagiGibSilindi, faturaDosyaKaydet, faturaEki, faturaGuncelle, faturaKaydet, faturaTaslagiDuzelt, faturaTaslagiGibSonucu, faturaTaslagiOnayla, faturaTaslakOnayiniKaldir, finansOku, tasiyiciKaydet } from '../../../lib/finansDepo';
 import { belgeArsivKontrolu, belgeHedefiBul, belgeKaynaklari, pdfFaturaEslestir, satisBelgesiOku, xmlMetni } from '../../../lib/faturaBelge';
 import { FATURA_KANAL_ADLARI, GENEL_TCKN, GIB_PORTAL, faturaAdaylari, sayiYaz, tlYaz, type FaturaAdayi, type FaturaKanali } from '../../../lib/faturaMerkezi';
-import { IZ_ALAN_ADLARI, ONAY_KUTULARI, adresTemizle, taslakDurumBilgisi, duzeltmeOku, faturaBilgisiOku, gerekliKutular, onayDenetimi, otomatikKontroller, taslakIcerigi, type KontrolSeviyesi, type TaslakDurumu } from '../../../lib/faturaTaslak';
+import { IZ_ALAN_ADLARI, ONAY_KUTULARI, otoOnayaUygun, adresTemizle, taslakDurumBilgisi, duzeltmeOku, faturaBilgisiOku, gerekliKutular, onayDenetimi, otomatikKontroller, taslakIcerigi, type KontrolSeviyesi, type TaslakDurumu } from '../../../lib/faturaTaslak';
 import { GIB_ADRESLERI, ettnGecerli, gibBelgeNoGecerli, gibPaketi } from '../../../lib/gibPortal';
 import { TASIYICI_DURUM_ADLARI, kargoAdiSade, tasiyiciDurumu, tasiyiciListesi } from '../../../lib/tasiyici';
 import { SATIS_DURUMLARI } from '../../../lib/pazaryeri';
@@ -426,7 +426,15 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const { adaylar, finans, ayar } = await veriOku();
+let { adaylar, finans, ayar } = await veriOku();
+// Otomatik onay (08.12.2026): sayfa açılınca engel/uyarısız taslaklar onaylanır (zamanlayıcıyı beklemeden); yalnız yönetici, yalnız GET
+if (Astro.request.method === 'GET' && Astro.locals.rol === 'yonetici' && !hatalar.length) {
+  const uygun = adaylar.filter(otoOnayaUygun);
+  if (uygun.length) {
+    const r = await faturaTaslaklariniOtoOnayla(uygun.map((a) => ({ anahtar: a.anahtar, ozet: a.taslak.ozet, icerik: taslakIcerigi(a), beklenenDuzeltme: JSON.stringify(a.taslak.kayit?.duzeltme ?? {}) }))).catch(() => [] as string[]);
+    if (r.length) ({ adaylar, finans, ayar } = await veriOku());
+  }
+}
 const urunBul = urunBulucu((await magazaOku()).urunler, ayar);
 /** Satırda gösterilecek ilk ürün (fotoğraf için): siparişin kendi kaleminden */
 const faturaUrunu = (a: FaturaAdayi) => {
@@ -477,7 +485,7 @@ const etiketKaydi = (a: FaturaAdayi) => finans.kargoEtiketleri?.[etiketAnahtari(
 const etiketAdresi = (anahtar: string) => '/yonetim/siparisler/hazirlik/etiketler?' + new URLSearchParams({ id: anahtar, geri: yol });
 const gonderilmedi = (a: FaturaAdayi) => (a.py ? ['onay-bekliyor', 'yeni', 'hazirlaniyor'].includes(a.py.durum) : a.web ? ['odendi', 'hazirlaniyor'].includes(a.web.durum) : false);
 /** Faturası kesilmiş, iade/iptali olmayan, henüz kargoya verilmemiş ve etiketi basılmamış sipariş toplu etikete önceden işaretli gelir */
-const etiketeHazir = (a: FaturaAdayi) => !!a.fatura && !a.iade && gonderilmedi(a) && !etiketKaydi(a);
+const etiketeHazir = (a: FaturaAdayi) => (!!a.fatura || a.taslak.durum === 'gib' || a.taslak.durum === 'onayli') && !a.iade && gonderilmedi(a) && !etiketKaydi(a);
 const seciliIndirim = secili ? indirimler(secili) : undefined;
 /** Tutar dökümü: indirimsiz tutar − satıcı indirimi − platform indirimi = fatura toplamı (satırlardan, kuruşu kuruşuna) */
 const seciliDokum = secili ? {
@@ -826,7 +834,7 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
 
           {!secili.fatura && ((secili.taslak.durum === 'onayli' || secili.taslak.durum === 'gib') && secili.taslak.kayit?.onay ? (
             <div class="ft-onay ft-onay--tamam">
-              <p><PIkon ad="tik-daire" boyut={18} /> <strong>Onayladınız</strong> · {anYaz(secili.taslak.kayit.onay.tarih)}{secili.taslak.kayit.onay.kaydeden ? ` · ${rolAdi(secili.taslak.kayit.onay.kaydeden)}` : ''} · sürüm {secili.taslak.kayit.onay.surum}</p>
+              <p><PIkon ad="tik-daire" boyut={18} /> <strong>{secili.taslak.kayit.onay.kaydeden === 'otomatik' ? 'Otomatik onaylandı (eksik/uyarı yok)' : 'Onayladınız'}</strong> · {anYaz(secili.taslak.kayit.onay.tarih)}{secili.taslak.kayit.onay.kaydeden && secili.taslak.kayit.onay.kaydeden !== 'otomatik' ? ` · ${rolAdi(secili.taslak.kayit.onay.kaydeden)}` : ''} · sürüm {secili.taslak.kayit.onay.surum}</p>
               <small>{secili.taslak.durum === 'gib' ? 'Taslak GİB portalına aktarıldı; imzalama portalda sizde.' : 'Sağdaki “GİB’e Aktar” ile portala taslak olarak gönderin.'} Sipariş ya da alıcı değişirse onay kendiliğinden düşer.</small>
               {yonetici && (
                 <details class="fm-dosya-yenile">

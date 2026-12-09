@@ -665,6 +665,36 @@ export function faturaTaslagiOnayla(anahtar: string, girdi: { ozet: string; icer
   });
 }
 
+/**
+ * Otomatik onay (08.12.2026, kullanıcı isteği: "onay otomatik olsun, ben yalnız GİB'e gönder diyeceğim"): engel ve uyarısı
+ * olmayan taslaklar tek yazımda onaylanır (kaydeden "otomatik", onay geçmişinde iz kalır). Seçim çağıranda yapılır
+ * (otoOnayaUygun); burada yazma anında yeniden denetlenir: faturası olan, alıcısı başka sekmede değişen ya da GİB'de açık
+ * taslağı bulunan kayda dokunulmaz.
+ */
+export function faturaTaslaklariniOtoOnayla(liste: { anahtar: string; ozet: string; icerik: TaslakIcerik; beklenenDuzeltme: string }[]) {
+  return sirala(async () => {
+    if (!liste.length) return [] as string[];
+    const f = await finansOku();
+    const tarih = simdi();
+    const onaylanan: string[] = [];
+    for (const x of liste) {
+      if (faturasiVar(f, x.anahtar)) continue;
+      const t = taslakKaydiBul(f, x.anahtar);
+      if (JSON.stringify(t.duzeltme) !== x.beklenenDuzeltme) continue;
+      if (t.gib && t.gib.durum !== 'silindi') continue;
+      if (t.onay?.ozet === x.ozet) continue;
+      t.surum += 1;
+      t.onay = { tarih, ozet: x.ozet, surum: t.surum, icerik: TaslakIcerikSema.parse(x.icerik), kaydeden: 'otomatik' };
+      t.onayGecmisi.push({ tarih, islem: 'onaylandi', surum: t.surum, ozet: x.ozet, kaydeden: 'otomatik' });
+      if (t.onayGecmisi.length > 100) t.onayGecmisi.splice(0, t.onayGecmisi.length - 100);
+      f.olaylar.push({ tarih, islem: 'fatura-taslagi-oto-onay:' + x.anahtar + ':v' + t.surum });
+      onaylanan.push(x.anahtar);
+    }
+    if (onaylanan.length) await kaydet(f);
+    return onaylanan;
+  });
+}
+
 /** Verilmiş onayı geri alır (iz kalır). */
 export function faturaTaslakOnayiniKaldir(anahtar: string, neden: string, kaydeden?: string) {
   return sirala(async () => {

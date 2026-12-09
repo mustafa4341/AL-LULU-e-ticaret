@@ -201,6 +201,27 @@
     }
     const taslaklar = el('section', { className: 'gib-drafts' }, el('h3', { textContent: 'Fatura taslakları' }));
     kutu.append(taslaklar);
+    // Kargo etiketleri (08.12.2026): taslak durumundan bağımsız ayrı bölüm. "Portalda taslak oluştur"dan sonra sipariş bekleyen
+    // listesinden çıksa da imzadan önce/sonra etiketi buradan alınır (son 10 günde bu tarayıcıda oluşturulan taslaklar + bekleyenler).
+    if (!test) {
+      const { olusturulanlar: ol = {} } = await depo.get('olusturulanlar');
+      const etiketListe = new Map();
+      for (const p of liste) etiketListe.set(p.anahtar, { siparisNo: p.siparisNo, alici: (p.fatura || {}).aliciUnvan || `${(p.fatura || {}).aliciAdi || ''} ${(p.fatura || {}).aliciSoyadi || ''}`.trim(), durum: 'GİB’e gönderilecek' });
+      for (const x of Object.values(ol)) {
+        if (x.test || !x.anahtar || Date.now() - Number(x.zaman || 0) > 10 * GUN || etiketListe.has(x.anahtar)) continue;
+        etiketListe.set(x.anahtar, { siparisNo: x.siparisNo, alici: x.alici || '', durum: 'GİB’de taslak / imzalı' });
+      }
+      if (etiketListe.size) {
+        const bolum = el('section', { className: 'gib-drafts gib-etiketler' }, el('h3', { textContent: `Kargo etiketleri (${etiketListe.size})` }));
+        bolum.append(el('div', { className: 'gib-actions' }, etiketDugmesi(`Hepsinin etiketini yazdır (${etiketListe.size})`, [...etiketListe.keys()])));
+        const ayrinti = el('details', { className: 'gib-results' }, el('summary', { textContent: 'Tek tek yazdır' }));
+        const ul = el('ul', { className: 'gib-list' });
+        for (const [anahtar, x] of etiketListe) ul.append(el('li', {}, el('div', { className: 'gib-doc' }, el('strong', { textContent: 'Sipariş ' + x.siparisNo }), el('span', { textContent: [x.alici, x.durum].filter(Boolean).join(' · ') })), etiketDugmesi('Etiket', [anahtar])));
+        ayrinti.append(ul);
+        bolum.append(ayrinti, el('p', { className: 'gib-hint', textContent: 'Fatura kesilmeden önce de yazdırılabilir; barkod kanalın gerçek kargo numarasıdır.' }));
+        kutu.append(bolum);
+      }
+    }
     if (!token) taslaklar.append(el('p', { textContent: 'Faturalarınızı görmek için GİB portalına giriş yapın.' }));
     if (eskiPaketVar) taslaklar.append(el('p', { textContent: 'Önceki sürümden bekleyen taslak var. Faturalar’dan yeniden sıraya alın.' }));
     if (!liste.length) {

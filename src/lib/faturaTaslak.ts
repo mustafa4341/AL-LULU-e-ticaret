@@ -286,6 +286,15 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
 
 export const engelVar = (k: TaslakKontrol[]) => k.some((x) => x.seviye === 'engel');
 
+/**
+ * Otomatik onaya uygun mu (08.12.2026): faturası yok, incelemede ya da onaydan sonra değişmiş, yalnız "bilgi" seviyesinde
+ * kontrol var (engel ya da işaret isteyen uyarı yok) ve GİB'de açık taslağı bulunmuyor. Uyarılı taslak elle onaylanır.
+ */
+export const otoOnayaUygun = (a: Pick<FaturaAdayi, 'fatura' | 'taslak'>) =>
+  !a.fatura && (a.taslak.durum === 'inceleme' || a.taslak.durum === 'degisti')
+  && a.taslak.kontroller.every((k) => k.seviye === 'bilgi')
+  && (!a.taslak.kayit?.gib || a.taslak.kayit.gib.durum === 'silindi');
+
 export function taslakDurumu(a: Pick<FaturaAdayi, 'fatura' | 'iade'>, kontroller: TaslakKontrol[], kayit: FaturaTaslakKaydi | undefined, ozet: string): TaslakDurumu {
   if (a.fatura && a.iade?.belgeGerekli) return 'iade-gerekli';
   if (a.fatura) return a.fatura.iletim.durum === 'hata' ? 'hata' : a.fatura.iletim.durum === 'bekliyor' ? 'iletilecek' : 'tamam';

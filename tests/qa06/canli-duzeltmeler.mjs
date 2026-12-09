@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { test, bitir, assert, KOK } from '../qa04/_ortam.mjs';
+import { test, bitir, assert, KOK, yukle } from '../qa04/_ortam.mjs';
 
 const oku = (d) => fs.readFileSync(path.join(KOK, d), 'utf8').replace(/\r\n/g, '\n');
 
@@ -41,5 +41,22 @@ await test('QA06-CNL-03', 'Sipariş ekonomisi: KDV dahil kalemler + net KDV sat�
   assert.equal(18300 - (2196 + 1960 + 220 + 750), 13174);
   assert.equal(hesap({ ...z, urunMaliyeti: undefined }), undefined, 'maliyet eksikse uzlaştırma gösterilmez');
   assert.ok(k.includes('Stopajı (%1) <small class="muted">(kâra dahil değil'));
+});
+const FT = await yukle('/src/lib/faturaTaslak.ts');
+await test('QA06-CNL-04', 'Otomatik onay: yalnız engel/uyarısız, faturasız ve GİB’de açık taslağı olmayan taslaklar (uyarılı ve GİB’e gitmiş olan elle)', async () => {
+  const a = (durum, kontroller = [{ seviye: 'bilgi' }], ek = {}) => ({ fatura: undefined, taslak: { durum, kontroller, kayit: undefined, ...ek } });
+  assert.equal(FT.otoOnayaUygun(a('inceleme')), true);
+  assert.equal(FT.otoOnayaUygun(a('degisti')), true, 'düzenlenen taslak yeniden otomatik onaylanır');
+  assert.equal(FT.otoOnayaUygun(a('inceleme', [{ seviye: 'uyari' }])), false, 'uyarılı taslak elle onaylanır');
+  assert.equal(FT.otoOnayaUygun(a('eksik', [{ seviye: 'engel' }])), false);
+  assert.equal(FT.otoOnayaUygun(a('degisti', [], { kayit: { gib: { durum: 'taslak' } } })), false, 'GİB’de açık taslak varken onay yenilenmez (mükerrer koruması)');
+  assert.equal(FT.otoOnayaUygun(a('degisti', [], { kayit: { gib: { durum: 'silindi' } } })), true);
+  assert.equal(FT.otoOnayaUygun({ fatura: { no: 'X' }, taslak: { durum: 'inceleme', kontroller: [] } }), false);
+  assert.equal(FT.otoOnayaUygun(a('onayli')), false);
+  const fd = oku('src/lib/finansDepo.ts');
+  const govde = fd.slice(fd.indexOf('export function faturaTaslaklariniOtoOnayla'), fd.indexOf('/** Verilmiş onayı geri alır'));
+  assert.ok(govde.includes('if (faturasiVar(f, x.anahtar)) continue;'));
+  assert.ok(govde.includes("if (t.gib && t.gib.durum !== 'silindi') continue;"));
+  assert.match(govde, /kaydeden: 'otomatik'/);
 });
 await bitir('qa06-canli-duzeltmeler');

@@ -12,7 +12,8 @@ import { trendyolSatirlari } from './setKalem';
 import { siparisleriOku } from './depo';
 import { pazaryeriSiparisBildir } from './bildirim';
 import { finansGunu } from './finans';
-import { faturaEki, finansOku, hbFinansKaydet, trendyolKaydet } from './finansDepo';
+import { faturaEki, faturaTaslaklariniOtoOnayla, finansOku, hbFinansKaydet, trendyolKaydet } from './finansDepo';
+import { otoOnayaUygun, taslakIcerigi } from './faturaTaslak';
 import { hbKayitOku, hbPerformansOku } from './hepsiburadaFinans';
 import { faturaAdaylari } from './faturaMerkezi';
 import { faturaIlet, otomatikFaturaKanaliAcik, otomatikIletilebilir } from './faturaIlet';
@@ -102,6 +103,19 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
     } catch { /* günlük notu yazılamadı; sipariş zaten güncel */ }
   }
 
+  // 2c. Fatura taslağı otomatik onayı (08.12.2026): engel/uyarı içermeyen taslaklar onaylanır; kullanıcı yalnız "GİB'e aktar" der.
+  //     Uyarılı taslak, GİB'de açık taslağı olan ya da faturası kesilmiş siparişe dokunulmaz. İmza/SMS her zaman kullanıcıda.
+  if (kaldi() > 6000) {
+    try {
+      const f = await finansOku();
+      const [web, py] = await Promise.all([siparisleriOku(true), pazaryeriSiparisleriOku()]);
+      const uygun = faturaAdaylari(f, web, py, ayar).filter(otoOnayaUygun);
+      if (uygun.length) {
+        const r = await faturaTaslaklariniOtoOnayla(uygun.map((a) => ({ anahtar: a.anahtar, ozet: a.taslak.ozet, icerik: taslakIcerigi(a), beklenenDuzeltme: JSON.stringify(a.taslak.kayit?.duzeltme ?? {}) })));
+        if (r.length) ozet.push(`${r.length} fatura taslağı otomatik onaylandı; Faturalar’da “Hepsini GİB’e aktar” ile gönderilebilir`);
+      }
+    } catch (e) { ozet.push(`Taslak otomatik onayı: ${mesaj(e)}`); }
+  }
   // 3. Doğrulanmış / iletilmesi istenmiş faturalar (yalnız otomatikFaturaIlet açıkça aktif edildiğinde; 30 dakikada bir, en fazla 3)
   if (ot.otomatikFaturaIlet && kaldi() > 6000) {
     try {

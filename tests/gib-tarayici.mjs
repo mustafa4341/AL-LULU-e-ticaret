@@ -13,7 +13,7 @@ if (!existsSync(brave)) throw new Error('Brave bulunamadı: QA_GIB_BRAVE ile kon
 const profil = await fs.mkdtemp(path.join(os.tmpdir(), 'allulu-gib-brave-'));
 const eklenti = path.resolve(process.env.QA_GIB_EKLENTI ?? 'araclar/gib-eklentisi');
 const { version: eklentiSurumu } = JSON.parse(await fs.readFile(path.join(eklenti, 'manifest.json'), 'utf8'));
-assert.equal(eklentiSurumu, '0.9.0');
+assert.equal(eklentiSurumu, '0.9.1');
 
 /* ---------- Gerçek GİB ZIP / UBL üretici ve ZIP okuyucu ---------- */
 const crcTablo = Uint32Array.from({ length: 256 }, (_, n) => {
