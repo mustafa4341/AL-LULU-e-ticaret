@@ -1433,24 +1433,32 @@ export const kanalUrunHedefStok = (satilabilir: number, a: KanalAyari, urunId: s
  * ürüne limit verilir. Döner: değişen satır sayısı. Hatalı girdide hiçbir satır yazılmaz (DogrulamaHatasi yerine mesaj listesi).
  */
 export function stokTavaniUygula(
-  a: Pick<EnvanterAyarlari, 'kanallar'>, girdiler: readonly { kanal: Kanal; urunId: string; deger: string }[],
-): { degisen: number; hatalar: string[] } {
+  a: Pick<EnvanterAyarlari, 'kanallar'>,
+  girdiler: readonly { kanal: Kanal; urunId: string; deger: string; onceki?: string }[],
+): { degisen: number; hatalar: string[]; atlanan: { kanal: Kanal; urunId: string }[] } {
   const hatalar: string[] = [];
+  const atlanan: { kanal: Kanal; urunId: string }[] = [];
   const yazilacak: { kanal: Kanal; urunId: string; tavan?: number }[] = [];
   for (const g of girdiler) {
     const e = a.kanallar[g.kanal]?.urunler[g.urunId];
     const ham = g.deger.trim();
+    const guncel = String(e?.stokTavani ?? '');
+    if (ham === g.onceki || ham === guncel) continue;
+    if (g.onceki !== undefined && (!e?.kod || g.onceki !== guncel)) {
+      atlanan.push({ kanal: g.kanal, urunId: g.urunId });
+      continue;
+    }
     if (!ham) { if (e?.stokTavani !== undefined) yazilacak.push({ kanal: g.kanal, urunId: g.urunId }); continue; }
     if (!/^\d{1,5}$/.test(ham) || Number(ham) < 1 || Number(ham) > 20_000) { hatalar.push(`${KANALLAR[g.kanal]} satış limiti 1 ile 20.000 arasında tam sayı olmalı (boş = limitsiz).`); continue; }
     if (!e?.kod) { hatalar.push(`${KANALLAR[g.kanal]}’da ilanı bağlı olmayan ürüne limit verilemez.`); continue; }
     if (e.stokTavani !== Number(ham)) yazilacak.push({ kanal: g.kanal, urunId: g.urunId, tavan: Number(ham) });
   }
-  if (hatalar.length) return { degisen: 0, hatalar: [...new Set(hatalar)] };
+  if (hatalar.length) return { degisen: 0, hatalar: [...new Set(hatalar)], atlanan };
   for (const y of yazilacak) {
     const e = a.kanallar[y.kanal].urunler[y.urunId]!;
     if (y.tavan === undefined) delete e.stokTavani; else e.stokTavani = y.tavan;
     // Önceki hedefe göre "kanalda doğal azalış" sayılmasın: yeni limit bir sonraki eşitlemede kanala yazılır
     delete e.sonHedef;
   }
-  return { degisen: yazilacak.length, hatalar };
+  return { degisen: yazilacak.length, hatalar, atlanan };
 }

@@ -60,6 +60,17 @@ try {
 
   const magazaHam = JSON.parse(fs.readFileSync(path.join(repoKoku, 'veri', 'magaza.json'), 'utf8'));
 
+  await test('Sipariş kârı, kesinleşmiş ekstre olsa bile tahmini paketleme veya gider varsa tahmini kalır', () => {
+    const kayit = { tahminiNetKar: 1000, kaynak: 'kesinlesen-ekstre' };
+    assert.equal(siparisMerkezi.siparisKariKesinMi(kayit), true);
+    assert.equal(siparisMerkezi.siparisKariKesinMi({ ...kayit, tahminiNetKar: 0 }), true);
+    assert.equal(siparisMerkezi.siparisKariKesinMi({ ...kayit, tahminiNetKar: undefined }), false);
+    assert.equal(siparisMerkezi.siparisKariKesinMi({ ...kayit, kaynak: 'web-hesabi' }), false);
+    for (const ad of ['paketlemeEksik', 'paketlemeTahmini', 'hizmetTahmini', 'kargoTahmini']) {
+      assert.equal(siparisMerkezi.siparisKariKesinMi({ ...kayit, [ad]: true }), false, ad);
+    }
+  });
+
   // 1. Ortak stok 10 -> -2 Web -> -3 Trendyol -> -1 Hepsiburada = 4 + çift aktarım koruması
   await test('Ortak stok (10 → 8 → 5 → 4), çift aktarım idempotency, iptal ve iade kontrolü', () => {
     const magaza = structuredClone(magazaHam);

@@ -35,12 +35,18 @@ await test('QA06-CNL-03', 'Sipariş ekonomisi: KDV dahil kalemler + net KDV sat�
   const govde = k.slice(bas, k.indexOf('\n})();', bas));
   const hesap = (z) => new Function('s', govde)({ kazanc: z });
   // 1.098 TL, komisyon 131,76 · kargo 117,59 · hizmet 13,19 · paketleme 45 · alış 250 · net kâr 408,72 (panelde görülen)
-  const z = { musteriOdedigi: 109800, komisyon: 13176, kargoKesintisi: 11759, hizmetKesintisi: 1319, paketleme: 4500, urunMaliyeti: 25000, tahminiNetKar: 40872 };
+  const z = {
+    musteriOdedigi: 109800, kdvHaricGelir: 91500, kesintiKdvHaric: 25628,
+    komisyon: 13176, kargoKesintisi: 11759, hizmetKesintisi: 1319, paketleme: 4500,
+    urunMaliyeti: 25000, tahminiNetKar: 40872,
+  };
   assert.equal(hesap(z), 13174);
   // bağımsız KDV hesabı: satış KDV'si 183 − (komisyon 21,96 + kargo 19,60 + hizmet 2,20 + paketleme 7,50) = 131,74 TL
   assert.equal(18300 - (2196 + 1960 + 220 + 750), 13174);
-  assert.equal(hesap({ ...z, urunMaliyeti: undefined }), undefined, 'maliyet eksikse uzlaştırma gösterilmez');
-  assert.ok(k.includes('Stopajı (%1) <small class="muted">(kâra dahil değil'));
+  assert.equal(z.musteriOdedigi - z.komisyon - z.kargoKesintisi - z.hizmetKesintisi - z.paketleme - z.urunMaliyeti - hesap(z), z.tahminiNetKar);
+  assert.equal(hesap({ ...z, urunMaliyeti: undefined, tahminiNetKar: undefined }), 13174, 'alış KDV’si dışarıda tutulur');
+  assert.equal(hesap({ ...z, kesintiKdvHaric: undefined }), undefined, 'gider tabanı eksikse fark hesaplanmaz');
+  assert.ok(k.includes('E-ticaret stopajı <small class="muted">(hakedişten kesilen vergi)'));
 });
 const FT = await yukle('/src/lib/faturaTaslak.ts');
 await test('QA06-CNL-04', 'Otomatik onay: yalnız engel/uyarısız, faturasız ve GİB’de açık taslağı olmayan taslaklar (uyarılı ve GİB’e gitmiş olan elle)', async () => {

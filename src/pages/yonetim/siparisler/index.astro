@@ -1,5 +1,6 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
+import '../../../styles/panel-operasyon.css';
 import Ikon from '../../../components/Ikon.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
@@ -12,7 +13,7 @@ import { KANALLAR, KANAL_LISTESI, kanalMi, kurusTL } from '../../../lib/pazaryer
 import { pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import {
-  siparisMerkeziOlustur,
+  siparisMerkeziOlustur, siparisKariKesinMi,
   siparisSekmesiCoz,
   siparisSekmeyeUyar,
   type SiparisSekmesi,
@@ -226,7 +227,7 @@ const acikIndeks = secParam
     </form>
   </dialog>
 
-  <details class="sm-ozet">
+  <details class="sm-ozet operasyon-ozet" open>
     <summary>Sipariş özeti <span>{sayilar.islem} işlem bekliyor</span></summary>
     <div class="y-metrics y-metrics--finans">
     <a class:list={['y-metric', sayilar.islem > 0 ? 'y-metric--turuncu' : 'y-metric--yesil']} href={filtreAdresi('islem')}>
@@ -344,14 +345,6 @@ const acikIndeks = secParam
           <div class="y-tablo-kap y-tablo-kap--kart sm-tablo-kap">
             <table class="y-tablo y-siparis-tablo sm-tablo">
               <thead>
-                <tr class="sm-grup-baslik">
-                  <th class="y-sec"></th>
-                  <th>Sipariş ve Kanal</th>
-                  <th class="sm-bolge-urun">Ürün ve Alıcı</th>
-                  <th class="sm-bolge-kar">Satış ve Net Kazanç</th>
-                  <th class="sm-bolge-asama sm-gizle-acikken">Aşama ve Bekleyen İşler</th>
-                  <th class="sm-bolge-islem sm-gizle-acikken">Sıradaki İşlem</th>
-                </tr>
                 <tr>
                   <th class="y-sec">
                     {webSecilebilir && (
@@ -362,7 +355,7 @@ const acikIndeks = secParam
                   </th>
                   <th>Sipariş No &amp; Tarih</th>
                   <th class="sm-bolge-urun">Sipariş İçeriği &amp; Müşteri</th>
-                  <th class="y-sayi sm-bolge-kar">Tutar &amp; Net Kâr</th>
+                  <th class="y-sayi sm-bolge-kar">Satış ve net kâr</th>
                   <th class="sm-bolge-asama sm-gizle-acikken">Durum &amp; Eksikler</th>
                   <th class="y-sayi sm-bolge-islem sm-gizle-acikken">İşlem</th>
                 </tr>
@@ -376,6 +369,7 @@ const acikIndeks = secParam
                   const maliyetKontrolu = s.kazanc.eksikNeden === 'Güncel maliyet kayıtlı; satış tarihi için doğrulama gerekiyor'
                     || s.kazanc.eksikNeden === 'Satış tarihindeki alış maliyeti eksik';
                   const secAdresi = `${sayfaBazAdresi}&sec=${encodeURIComponent(s.anahtar)}`;
+                  const asamaDisiIsler = s.eksikIsler.filter(ek => ek.etiket !== s.asamaEtiketi);
                   const tyEtiketHazir = Boolean(
                     s.py && (s.py.kanal === 'trendyol' || s.py.kanal === 'hepsiburada') && s.py.kargoTakip
                     && !s.entegrasyon.testSiparisi
@@ -408,7 +402,7 @@ const acikIndeks = secParam
                         {/* Panel açıkken aşama özeti burada kompakt rozet olarak görünür */}
                         <div class="sm-acikken-durum">
                           <span class:list={['y-chip', 'y-chip--' + s.asamaRenk]}>{s.asamaEtiketi}</span>
-                          {s.eksikIsler[0] && <span class:list={['y-chip', 'y-chip--' + s.eksikIsler[0].renk]}>{s.eksikIsler[0].etiket}</span>}
+                          {asamaDisiIsler[0] && <span class:list={['y-chip', 'y-chip--' + asamaDisiIsler[0].renk]}>{asamaDisiIsler[0].etiket}</span>}
                         </div>
                       </td>
 
@@ -435,8 +429,11 @@ const acikIndeks = secParam
                         <strong class="sm-tutar">{kurusTL(s.tutarKurus)}</strong>
                         {s.kazanc.tahminiNetKar !== undefined ? (
                           <span class:list={['sm-kar-etiket', s.kazanc.tahminiNetKar < 0 ? 'is-zarar' : 'is-kar']}>
-                            Net {s.kazanc.tahminiNetKar < 0 ? '−' : '+'}{kurusTL(Math.abs(s.kazanc.tahminiNetKar))}
+                            {s.kazanc.tahminiNetKar < 0 ? '−' : '+'}{kurusTL(Math.abs(s.kazanc.tahminiNetKar))}
                           </span>
+                        ) : null}
+                        {s.kazanc.tahminiNetKar !== undefined ? (
+                          <small class="sm-not">{siparisKariKesinMi(s.kazanc) ? 'Kesinleşen' : 'Tahmini'} · KDV hariç</small>
                         ) : (
                           <small class="sm-not">{
                             s.kazanc.kaynak === 'test' ? 'Test kaydı' :
@@ -449,17 +446,17 @@ const acikIndeks = secParam
                       <td data-etiket="Durum & Eksikler" class="sm-bolge-asama sm-gizle-acikken">
                         <div class="sm-durum-yigin">
                           <span class:list={['y-chip', 'y-chip--' + s.asamaRenk]}>{s.asamaEtiketi}</span>
-                          {s.eksikIsler.length > 0 ? (
+                          {asamaDisiIsler.length > 0 ? (
                             <div class="durum-ozeti">
-                              {s.eksikIsler.map((ek) => (
+                              {asamaDisiIsler.map((ek) => (
                                 <span class:list={['y-chip', 'y-chip--' + ek.renk]}>{ek.etiket}</span>
                               ))}
                             </div>
                           ) : s.entegrasyon.testSiparisi ? (
                             <span class="muted">Test kaydı</span>
-                          ) : (
-                            <span class="y-chip y-chip--yesil">Tüm adımlar tamam</span>
-                          )}
+                          ) : s.eksikIsler.length === 0 ? (
+                            <span class="muted">Bekleyen işlem yok</span>
+                          ) : null}
                         </div>
                       </td>
 

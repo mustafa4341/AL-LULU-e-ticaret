@@ -215,6 +215,12 @@ export type SiparisKazancOzeti = {
   not?: string;
 };
 
+/** Ekstre kaydı bulunsa da sipariş giderlerinin bir bölümü tahmini kalabilir. */
+export function siparisKariKesinMi(k: SiparisKazancOzeti): boolean {
+  return k.tahminiNetKar !== undefined && k.kaynak === 'kesinlesen-ekstre'
+    && !k.kargoTahmini && !k.kargoDogrulanmadi && !k.hizmetTahmini && !k.paketlemeEksik && !k.paketlemeTahmini;
+}
+
 export type SiparisKalemGorunumu = {
   anahtar: string;
   ad: string;

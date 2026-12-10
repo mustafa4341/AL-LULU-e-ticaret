@@ -1,5 +1,6 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
+import '../../../styles/panel-operasyon.css';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
@@ -59,6 +60,16 @@ if (Astro.request.method === 'POST') {
       Astro.redirect(yonetimGeriAdresi(geriHam, Astro.url, varsayilan, { tur, mesaj }, varsayilanHash), 303);
     const eylem = metin(f, 'eylem');
     const { finans, adaylar, ayar } = await veriOku();
+    if (eylem === 'uygun-taslaklari-onayla') {
+      if (Astro.locals.rol !== 'yonetici') throw new Error('Taslakları toplu onaylamak için yönetici oturumu gerekir.');
+      if (hatalar.length) throw new Error('Sipariş verileri eksik okundu. Taslakları onaylamadan önce tekrar deneyin.');
+      const uygun = adaylar.filter(otoOnayaUygun);
+      const onaylanan = uygun.length ? await faturaTaslaklariniOtoOnayla(uygun.map(a => ({
+        anahtar: a.anahtar, ozet: a.taslak.ozet, icerik: taslakIcerigi(a),
+        beklenenDuzeltme: JSON.stringify(a.taslak.kayit?.duzeltme ?? {}),
+      }))) : [];
+      return don('ok', onaylanan.length ? `${onaylanan.length} uygun fatura taslağı onaylandı.` : 'Onaylanmayı bekleyen uygun taslak yok.', yol);
+    }
     if (eylem === 'gib-belge-asistan') {
       const yanit = (tamam: boolean, mesaj: string, status = 200) => Response.json({ tamam, mesaj }, { status, headers: { 'Cache-Control': 'no-store' } });
       if (Astro.locals.rol !== 'yonetici') return yanit(false, 'Belgeyi arşivlemek için yönetici oturumu gerekir.', 403);
@@ -426,15 +437,8 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-let { adaylar, finans, ayar } = await veriOku();
-// Otomatik onay (08.12.2026): sayfa açılınca engel/uyarısız taslaklar onaylanır (zamanlayıcıyı beklemeden); yalnız yönetici, yalnız GET
-if (Astro.request.method === 'GET' && Astro.locals.rol === 'yonetici' && !hatalar.length) {
-  const uygun = adaylar.filter(otoOnayaUygun);
-  if (uygun.length) {
-    const r = await faturaTaslaklariniOtoOnayla(uygun.map((a) => ({ anahtar: a.anahtar, ozet: a.taslak.ozet, icerik: taslakIcerigi(a), beklenenDuzeltme: JSON.stringify(a.taslak.kayit?.duzeltme ?? {}) }))).catch(() => [] as string[]);
-    if (r.length) ({ adaylar, finans, ayar } = await veriOku());
-  }
-}
+const { adaylar, finans, ayar } = await veriOku();
+const uygunTaslakAdedi = Astro.locals.rol === 'yonetici' && !hatalar.length ? adaylar.filter(otoOnayaUygun).length : 0;
 const urunBul = urunBulucu((await magazaOku()).urunler, ayar);
 /** Satırda gösterilecek ilk ürün (fotoğraf için): siparişin kendi kaleminden */
 const faturaUrunu = (a: FaturaAdayi) => {
@@ -549,7 +553,7 @@ const iletimAciklamasi = (k: FaturaKanali) => k === 'trendyol' ? (tyBagli ? 'Kay
 const bugun = finansGunu();
 const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
 ---
-<Yonetim
+<Yonetim operasyon
   baslik="Faturalar"
   altBaslik="Üç kanalın satış faturaları: kesilecekler, iletilecekler, hatalar ve iptaller."
   aktif="finans"
@@ -559,6 +563,10 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
 >
   <div slot="ust-sag" class="y-ust-aksiyonlar">
     <a class="btn btn--cizgi" href={GIB_PORTAL} target="_blank" rel="noopener noreferrer"><PIkon ad="dis-baglanti" boyut={17} />GİB portalı ↗</a>
+    {uygunTaslakAdedi > 0 && <form method="post" data-tek-gonder>
+      <input type="hidden" name="geri" value={Astro.url.pathname + Astro.url.search} />
+      <button class="btn btn--cizgi" name="eylem" value="uygun-taslaklari-onayla" type="submit"><PIkon ad="tik" boyut={17} />Uygun taslakları onayla ({uygunTaslakAdedi})</button>
+    </form>}
     {tyBagli && (
       <form method="post" style="display:inline">
         <button class="btn btn--cizgi" name="eylem" value="trendyoldan-al" type="submit"><PIkon ad="indir" boyut={17} />Trendyol ve HB faturalarını çek</button>

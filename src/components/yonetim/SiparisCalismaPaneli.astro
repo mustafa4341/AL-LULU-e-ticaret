@@ -18,7 +18,7 @@ import { PY_DURUM_ADLARI, kurusTL } from '../../lib/pazaryeri';
 import { pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
 import { SIPARIS_DURUM_ADLARI, type SiteAyarlari, type Urun } from '../../lib/sema';
 import { gonderildi, iadeEdildi, iptalEdilebilir, siradakiDurum, stokAyrilamadi } from '../../lib/siparisAkisi';
-import type { SiparisMerkeziKaydi } from '../../lib/siparisMerkezi';
+import { siparisKariKesinMi, type SiparisMerkeziKaydi } from '../../lib/siparisMerkezi';
 import { tyOrtakEtiketVar } from '../../lib/trendyolApi';
 import { yTarih } from '../../lib/yonetimRapor';
 
@@ -121,13 +121,13 @@ const gecmisListesi = web
     : [];
 
 const varsayilanSekme = s.birincilIslem.sekme;
-/** Sipariş ekonomisi satırları KDV dahil yazılır, net kâr KDV hariçtir: aradaki fark (net KDV) satır olarak gösterilir ki kalemler kâra toplansın (QA-07, 08.12) */
+/** Gösterilen brüt kalemlerden ve mevcut KDV hariç karşılıklarından farkı çıkar. */
 const kdvUzlasma = (() => {
   const z = s?.kazanc;
-  if (!z || z.tahminiNetKar === undefined || z.urunMaliyeti === undefined) return undefined;
+  if (z?.kdvHaricGelir === undefined || z.kesintiKdvHaric === undefined) return undefined;
   const brut = z.musteriOdedigi + (z.kanalIndirimi ?? 0);
-  const gider = (z.komisyon ?? 0) + (z.kargoKesintisi ?? 0) + (z.hizmetKesintisi ?? 0) + (z.paketleme ?? 0) + z.urunMaliyeti;
-  return brut - gider - z.tahminiNetKar;
+  const dahilGider = (z.komisyon ?? 0) + (z.kargoKesintisi ?? 0) + (z.hizmetKesintisi ?? 0) + (z.paketleme ?? 0);
+  return (brut - z.kdvHaricGelir) - (dahilGider - z.kesintiKdvHaric);
 })();
 ---
 
@@ -183,7 +183,7 @@ const kdvUzlasma = (() => {
       <strong class="sp-tutar">{kurusTL(s.tutarKurus)}</strong>
       {s.kazanc.tahminiNetKar !== undefined && (
         <span class:list={['sp-net-rozet', s.kazanc.tahminiNetKar < 0 ? 'is-zarar' : 'is-kar']}>
-          Net {s.kazanc.tahminiNetKar < 0 ? '−' : '+'}{kurusTL(Math.abs(s.kazanc.tahminiNetKar))}
+          {siparisKariKesinMi(s.kazanc) ? 'Kesinleşen' : 'Tahmini'} {s.kazanc.tahminiNetKar < 0 ? '−' : '+'}{kurusTL(Math.abs(s.kazanc.tahminiNetKar))}
         </span>
       )}
     </div>
@@ -244,7 +244,7 @@ const kdvUzlasma = (() => {
           data-sp-odak={`${panelId}-${s.birincilIslem.odak}`}
           data-sp-hedef-sekme={s.birincilIslem.sekme}
         >
-          {s.birincilIslem.etiket} ↓
+          {s.birincilIslem.kod === 'etiket-yazdir' ? 'Etiket seçeneklerine git' : s.birincilIslem.etiket} ↓
         </button>
       ) : (
         <a class="btn btn--cizgi" href={detayGeriHref}>Tam Detayı Aç →</a>
@@ -870,19 +870,19 @@ const kdvUzlasma = (() => {
             <dd class:list={[{ 'y-yazi-turuncu': s.kazanc.paketlemeEksik }]}>−{kurusTL(s.kazanc.paketleme)}</dd></div>
         )}
         <div>
-          <dt>Kayıtlı Ürün Alış Maliyeti (KDV hrç)</dt>
+          <dt>Kayıtlı ürün alış maliyeti (KDV hariç)</dt>
           <dd>
             {s.kazanc.urunMaliyeti !== undefined ? `−${kurusTL(s.kazanc.urunMaliyeti)}` : <span class="y-yazi-kirmizi">Eksik</span>}
           </dd>
         </div>
-        {kdvUzlasma !== undefined && Math.abs(kdvUzlasma) >= 50 && (
-          <div title="Kâr KDV hariç hesaplanır: satıştaki KDV devlete gider, giderlerdeki KDV indirilir. Yukarıdaki satırlar KDV dahil yazıldığı için fark bu satırdadır.">
-            <dt>Net KDV <small class="muted">(satış KDV’si − giderlerin indirilecek KDV’si)</small></dt><dd>{kdvUzlasma > 0 ? '−' : '+'}{kurusTL(Math.abs(kdvUzlasma))}</dd>
+        {kdvUzlasma !== undefined && kdvUzlasma !== 0 && (
+          <div>
+            <dt>Satış ve gider KDV farkı <small class="muted">(ürün alış KDV’si hariç)</small></dt><dd>{kdvUzlasma > 0 ? '−' : '+'}{kurusTL(Math.abs(kdvUzlasma))}</dd>
           </div>
         )}
 
         <div class="sp-hesap__vurgulu">
-          <dt>Cebe Kalan Tahmini Net Kâr</dt>
+          <dt>{s.kazanc.tahminiNetKar === undefined ? 'Net kâr' : siparisKariKesinMi(s.kazanc) ? 'Kesinleşen net kâr' : 'Tahmini net kâr'} (KDV hariç)</dt>
           <dd class:list={[s.kazanc.tahminiNetKar !== undefined ? (s.kazanc.tahminiNetKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil') : 'muted']}>
             {s.kazanc.tahminiNetKar !== undefined ? (
               <strong>
@@ -895,7 +895,7 @@ const kdvUzlasma = (() => {
           </dd>
         </div>
 
-        {s.kazanc.stopaj !== undefined && s.kazanc.stopaj > 0 && <div><dt>E-Ticaret Stopajı (%1) <small class="muted">(kâra dahil değil: hakedişten kesilir, gelir vergisinden mahsup edilir)</small></dt><dd class="muted">{kurusTL(s.kazanc.stopaj)}</dd></div>}
+        {s.kazanc.stopaj !== undefined && s.kazanc.stopaj > 0 && <div><dt>E-ticaret stopajı <small class="muted">(hakedişten kesilen vergi)</small></dt><dd class="muted">{kurusTL(s.kazanc.stopaj)}</dd></div>}
         {s.kazanc.beklenenHakedis !== undefined && (
           <div><dt>Beklenen Hakediş / Tahsilat</dt><dd><strong>{kurusTL(s.kazanc.beklenenHakedis)}</strong></dd></div>
         )}

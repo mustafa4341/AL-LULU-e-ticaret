@@ -93,6 +93,9 @@ await test('QA07-KOKPIT-01', 'Kokpit: platform kuponu müşterinin ödediğini a
   assert.equal(dokum.find(x => x.ad === 'Satıcının karşıladığı indirim')?.tutar, -2_000);
   assert.equal(dokum.find(x => x.ad === 'Pazaryerinin karşıladığı indirim')?.tutar, 3_000);
   assert.equal(dokum.find(x => x.ad === 'Hesaba yatan')?.tutar, ozet.yatan);
+  assert.equal(dokum.find(x => x.ad === 'Satıcı geliri (KDV dahil)')?.tutar, 98_000);
+  assert.equal(dokum.find(x => x.ad === 'Satış geliri (KDV hariç)')?.tutar, ozet.hesap.kdvHaricSatis);
+  assert.equal(dokum.find(x => x.ad === 'Kesintilerin KDV’si')?.tutar, ozet.hesap.kesintiKdv);
 });
 
 await test('QA07-KOKPIT-02', 'Kokpit son 30 günün kesin ve tahmini kârını ayrı toplar', () => {

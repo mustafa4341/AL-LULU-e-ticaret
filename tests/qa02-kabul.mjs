@@ -48,6 +48,20 @@ const SIT = '1865ba81-3f82-4db9-b77e-f68924e97641';
 try {
   const api = await vite.ssrLoadModule('/src/lib/pazaryeriApi.ts');
   const P = await vite.ssrLoadModule('/src/lib/pazaryeri.ts');
+  await test('Depo formu değişmeyen veya eski kanal limitini yeniden yazmaz', () => {
+    const a = P.bosAyarlar();
+    a.kanallar.trendyol.urunler.u1 = { kod: 'A', stokTavani: 6 };
+    a.kanallar.hepsiburada.urunler.u1 = { kod: 'B', stokTavani: 7 };
+    const gir = (kanal, deger, onceki) => ({ kanal, urunId: 'u1', deger, onceki });
+    const sonuc = P.stokTavaniUygula(a, [gir('trendyol', '3', '3'), gir('hepsiburada', '4', '5')]);
+    assert.equal(sonuc.degisen, 0);
+    assert.deepEqual(sonuc.atlanan, [{ kanal: 'hepsiburada', urunId: 'u1' }]);
+    assert.equal(a.kanallar.trendyol.urunler.u1.stokTavani, 6);
+    assert.equal(a.kanallar.hepsiburada.urunler.u1.stokTavani, 7);
+    assert.equal(P.stokTavaniUygula(a, [gir('trendyol', '', '6')]).degisen, 1);
+    assert.equal(a.kanallar.trendyol.urunler.u1.stokTavani, undefined);
+    assert.equal(P.stokTavaniUygula(a, [gir('trendyol', '', '6')]).degisen, 0);
+  });
   const senkron = await vite.ssrLoadModule('/src/lib/pazaryeriSenkron.ts');
   const ek = await vite.ssrLoadModule('/src/lib/ekIlan.ts');
   const hbApi = await vite.ssrLoadModule('/src/lib/hepsiburadaApi.ts');

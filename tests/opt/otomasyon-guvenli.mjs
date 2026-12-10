@@ -124,4 +124,11 @@ await test('STAB01-OTO-FATURA-01', 'Otomatik fatura iletimi varsayılan olarak K
   assert.doesNotMatch(oku('src/pages/yonetim/finans/faturalar.astro'), /otomasyon\.faturaYenidenDene\b/);
 });
 
+await test('OPT02-TASLAK-01', 'Faturalar sayfasının açılması taslağı onaylamaz. Arka plan işi ve yönetici POST işlemi ayrı çalışır', () => {
+  const sayfa = oku('src/pages/yonetim/finans/faturalar.astro');
+  assert.doesNotMatch(sayfa, /Astro\.request\.method\s*===\s*'GET'/);
+  assert.match(sayfa, /if \(eylem === 'uygun-taslaklari-onayla'\) \{\s*if \(Astro\.locals\.rol !== 'yonetici'\)/);
+  assert.match(oku('src/lib/otomasyon.ts'), /faturaAdaylari\(f, web, py, ayar\)\.filter\(otoOnayaUygun\)/);
+});
+
 await bitir('opt02-otomasyon-guvenli');

@@ -94,7 +94,7 @@ function dokumHtml(s: HesapSatiri): string {
   const indirimsizBirim = s.birimFiyat + kampanya / s.adet;
   return `<ul class="kalem__dokum" aria-label="Fiyat dökümü">
     ${satir(`${s.adet} × ${formatTL(indirimsizBirim)}`, formatTL(indirimsizBirim * s.adet))}
-    ${kampanya ? satir('İndirim', `−${formatTL(kampanya)}`, 'kalem__dokum-indirim') : ''}
+    ${kampanya ? satir('Ürün indirimi', `−${formatTL(kampanya)}`, 'kalem__dokum-indirim') : ''}
     ${s.indirim ? satir(`Sepette %${s.sepetteYuzde} indirim`, `−${formatTL(s.indirim)}`, 'kalem__dokum-indirim') : ''}
   </ul>`;
 }
@@ -173,7 +173,7 @@ export function toplamlarHtml(o: ReturnType<typeof sepetOzeti>): string {
   const avantaj = o.setIndirimi + o.sepetIndirimi + kampanya;
   return `
     <div class="toplamlar__detay"><span>Ürünler</span><span>${formatTL(o.urunlerToplami + kampanya)}</span></div>
-    ${kampanya ? `<div class="kazanc toplamlar__detay"><span>İndirim</span><span>−${formatTL(kampanya)}</span></div>` : ''}
+    ${kampanya ? `<div class="kazanc toplamlar__detay"><span>Ürün indirimi</span><span>−${formatTL(kampanya)}</span></div>` : ''}
     ${o.setIndirimi ? `<div class="kazanc toplamlar__detay"><span>Set indirimi</span><span>−${formatTL(o.setIndirimi)}</span></div>` : ''}
     ${o.sepetIndirimi ? `<div class="kazanc toplamlar__detay"><span>Sepette indirim</span><span>−${formatTL(o.sepetIndirimi)}</span></div>` : ''}
     <div class="toplamlar__kargo"><span>Kargo</span><span>${o.kargo ? formatTL(o.kargo) : '<strong class="yesil">Bedava</strong>'}</span></div>

@@ -30,15 +30,15 @@ if (Astro.request.method === 'POST') {
 }
 
 const oku = (k: 'trendyol' | 'hepsiburada') => acik(k) && (!kanal || kanal === k);
-const [ty, hb, cevaplanan] = await Promise.all([
+const [ty, hb] = await Promise.all([
   oku('trendyol') ? tySorular('WAITING_FOR_ANSWER', 14).catch((e) => { hatalar.push('Trendyol: ' + iadeSoruHatasi(e, 'Trendyol')); return undefined; }) : Promise.resolve(undefined),
   oku('hepsiburada') ? hbSorular().catch((e) => {
     hbSoruYetkisiEksik = e instanceof PazaryeriApiHatasi && [401, 403].includes(e.status ?? 0);
     if (!hbSoruYetkisiEksik) hatalar.push('Hepsiburada: ' + iadeSoruHatasi(e, 'Hepsiburada'));
     return undefined;
   }) : Promise.resolve(undefined),
-  oku('hepsiburada') ? hbSorular(2, 1).catch(() => [] as HbSoru[]) : Promise.resolve([] as HbSoru[]),
 ]);
+const cevaplanan = oku('hepsiburada') && !hbSoruYetkisiEksik ? await hbSorular(2, 1).catch(() => [] as HbSoru[]) : [];
 // İş Merkezi'ndeki "cevap bekleyen soru" sayısı sayfa açılınca tazelenir
 if (ty || (hb && pazaryeriApiDurumu('hepsiburada') === 'canli')) {
   if (await pazaryeriHazirMi()) await envanterAyarlariGuncelle((a) => {
@@ -84,7 +84,7 @@ const son = cevaplanan.sort((a, b) => b.tarih - a.tarih).slice(0, 15);
           <button class="btn btn--sepet" type="submit" name="eylem" value="soru-cevapla" disabled={s.kanal === 'hepsiburada' && !!hbKapali} title={s.kanal === 'hepsiburada' ? hbKapali : undefined}><PIkon ad="gonder" boyut={17} />Cevabı gönder</button></div>
       </div>
     </div>
-  </form>; })}</div> : <section class="y-kart"><p class="y-bos">Cevap bekleyen soru yok.</p></section>}
+  </form>; })}</div> : <section class="y-kart"><p class="y-bos">{ty && hb ? 'Cevap bekleyen soru yok.' : ty || hb ? 'Okunabilen kanallarda cevap bekleyen soru yok.' : 'Cevap kuyruğu okunamadı.'}</p></section>}
   {son.length > 0 && <details class="y-kart"><summary>Son cevaplanan Hepsiburada soruları ({son.length})</summary>
     <div class="ms-gecmis">{son.map((s) => <article><UrunHucre urun={urunBul({ ad: s.urun })} ad={s.urun ?? s.konu ?? 'Genel soru'} gorsel={s.gorsel} href={null} kanal="hepsiburada" boyut="kucuk" />{s.gecmis.map((c) => <p class:list={['ms-metin', { 'ms-metin--biz': c.kimden === 'satici' }]}><small>{c.kimden === 'satici' ? 'Siz' : 'Müşteri'}{c.tarih ? ' · ' + yTarih.format(new Date(c.tarih)) : ''}</small>{c.metin}</p>)}</article>)}</div>
   </details>}
