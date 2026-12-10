@@ -9,6 +9,8 @@ type Gerceklesen = {
   adet: number;
   kesinAdet: number;
   kesinKar: number;
+  tahminiAdet: number;
+  tahminiKar: number;
   sonFiyat: number;
   sonSatisZamani: number;
   sonIndirim: number;
@@ -29,6 +31,8 @@ export type KokpitKanali = {
   gerceklesen?: Gerceklesen;
   satisOkundu: boolean;
   vade?: number;
+  oranBp?: number;
+  oranKaynak?: string;
 };
 
 export function fiyatKokpitiOzet(k: Pick<KokpitKanali, 'hesap' | 'kampanya' | 'fiyat'>) {
@@ -71,11 +75,14 @@ export function fiyatKokpitiSatislari(satirlar: DefterSatiri[]) {
     if (s.tur !== 'satis' || !s.urunId) continue;
     const kanallar = urunler.get(s.urunId) ?? {};
     urunler.set(s.urunId, kanallar);
-    const g = kanallar[s.kanal] ??= { adet: 0, kesinAdet: 0, kesinKar: 0, sonFiyat: 0, sonSatisZamani: -1, sonIndirim: 0, sonKargo: 0 };
+    const g = kanallar[s.kanal] ??= { adet: 0, kesinAdet: 0, kesinKar: 0, tahminiAdet: 0, tahminiKar: 0, sonFiyat: 0, sonSatisZamani: -1, sonIndirim: 0, sonKargo: 0 };
     g.adet += s.adet;
     if (s.durum === 'kesin' && s.netKar !== undefined && !s.paketlemeEksik) {
       g.kesinKar += s.netKar;
       g.kesinAdet += s.adet;
+    } else if (s.netKar !== undefined) {
+      g.tahminiKar += s.netKar;
+      g.tahminiAdet += s.adet;
     }
     if (s.zamanMs > g.sonSatisZamani) {
       g.sonSatisZamani = s.zamanMs;

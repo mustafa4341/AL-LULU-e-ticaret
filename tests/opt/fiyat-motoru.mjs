@@ -93,6 +93,19 @@ await test('QA07-KOKPIT-01', 'Kokpit: platform kuponu müşterinin ödediğini a
   assert.equal(dokum.find(x => x.ad === 'Hesaba yatan')?.tutar, ozet.yatan);
 });
 
+await test('QA07-KOKPIT-02', 'Kokpit son 30 günün kesin ve tahmini kârını ayrı toplar', () => {
+  const satis = { tur: 'satis', urunId: 'u1', kanal: 'trendyol', adet: 1, zamanMs: 1, birimSatisFiyati: 200000, saticiIndirimi: 0, kanalIndirimi: 0, kargo: 10000 };
+  const gorunum = Kokpit.fiyatKokpitiSatislari([
+    { ...satis, durum: 'kesin', netKar: 3000 },
+    { ...satis, adet: 2, durum: 'tahmini', netKar: 5000 },
+    { ...satis, durum: 'kesin', paketlemeEksik: true, netKar: 2000 },
+    { ...satis, durum: 'eksik' },
+    { ...satis, tur: 'iade', durum: 'kesin', netKar: -3000 },
+  ]).get('u1').trendyol;
+  assert.equal(gorunum.adet, 5);
+  assert.deepEqual([gorunum.kesinAdet, gorunum.kesinKar, gorunum.tahminiAdet, gorunum.tahminiKar], [1, 3000, 3, 7000]);
+});
+
 await test('OPT01-WEB-01', 'Web kârı eşiğin hemen altı / tam eşik / hemen üstü (1.998 · 1.999 · 2.000 TL) bağımsız hesapla aynı', async () => {
   const b = baglam();
   for (const fiyat of [1, 1000, 1998, 1999, 2000, 2041, 2042, 5000]) {

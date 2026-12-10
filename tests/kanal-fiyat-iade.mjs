@@ -68,7 +68,7 @@ try {
     for (const t of ['web', 'ty', 'hb']) assert.match(s, new RegExp(`data-fkm-kdv-not="${t}"`));
     assert.match(s, /Liste fiyatı/);
     assert.match(s, /KDV dahil \(TL\)/);
-    assert.match(s, /Alış<br \/><small>TL, KDV hariç<\/small>/);
+    assert.match(s, /Alış <small>TL, KDV hariç<\/small>/);
     assert.match(s, /kdvNotu\(webInput, 'web'\); kdvNotu\(tyInput, 'ty'\); kdvNotu\(hbInput, 'hb'\);/, 'yazarken güncellenir');
   });
 

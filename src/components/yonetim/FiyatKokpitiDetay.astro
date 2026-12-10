@@ -7,6 +7,7 @@ interface Props {
   kanallar: KokpitKanali[];
   ad: string;
   urunId: string;
+  gorsel?: string;
   maliyet?: number;
   depo: number;
   rezerve: number;
@@ -16,25 +17,53 @@ interface Props {
   desi: number;
   kdv: number;
 }
-const { kanallar, ad, urunId, maliyet, depo, rezerve, kanalaGiden, bilerekSifir, bilgi, desi, kdv } = Astro.props;
+const { kanallar, ad, urunId, gorsel, maliyet, depo, rezerve, kanalaGiden, bilerekSifir, bilgi, desi, kdv } = Astro.props;
 const tutar = (kurus?: number) => kurus === undefined ? '—' : finansPara(kurus);
 const satisVerisiTam = kanallar.every(k => k.satisOkundu) && kanallar.length === 3;
 const adet30 = kanallar.reduce((toplam,k) => toplam + (k.gerceklesen?.adet ?? 0), 0);
 const gosterilen = kanallar.map(k => ({ k, ...fiyatKokpitiOzet(k) }));
+const islemKalemleri = [
+  'Liste fiyatı', 'Kampanyalar ve kuponlar', 'Müşteri öder', 'Pazaryerinin karşıladığı indirim', 'Komisyon', 'Müşterinin ödediği kargo',
+  'Kargo', 'İşlem bedeli', 'Hizmet bedeli', 'Ödeme hizmet bedeli', 'Stopaj', 'Hesaba yatan',
+  'Alış (KDV hariç)', 'Paketleme (KDV hariç)', 'Satış KDV’si', 'Net kâr (KDV hariç)', 'Kâr marjı',
+];
+const dokumler = gosterilen.map(({k,hesap}) => new Map(
+  fiyatKokpitiDokum(k.fiyat, maliyet, k.kampanya?.sonuc, hesap, k.bolge === 'web')
+    .map(kalem => [kalem.ad === 'Kart komisyonu (PayTR)' ? 'Komisyon' : kalem.ad, kalem.tutar]),
+));
 ---
 <section class="kokpit-ayrinti" aria-label={ad + ' fiyat ayrıntısı'}>
   <header>
-    <div>
+    <div class="kokpit-urun-kimligi">
+      {gorsel && <img class="kokpit-urun-fotograf" src={gorsel} width="76" height="76" alt="" decoding="async" loading="lazy" />}
+      <div>
       <h2><a class="y-link" href={YOL.urunler + '/' + encodeURIComponent(urunId)}>{ad}</a></h2>
       <p class="kokpit-kaynak">{bilgi} · {desi} desi · KDV %{kdv}</p>
       <p>Depoda sayılan <strong>{depo}</strong> · Rezerve (web) <strong>{rezerve}</strong> · <a class="y-link" href={YOL.stok + '?urun=' + encodeURIComponent(urunId) + '#kanal-limit'}>Kanala giden</a> {kanalaGiden}{depo === 0 && bilerekSifir && ' · Bilerek 0'}</p>
       {satisVerisiTam && adet30 > 0 && <p>Satış hızı {(adet30 / 30).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} adet/gün · {Math.ceil(depo * 30 / adet30)} günlük stok</p>}
+      </div>
     </div>
     <div class="kokpit-detay-dugmeler">
       <button class="btn btn--cizgi btn--kucuk" type="button" data-fkm-geri-al>Değişiklikleri geri al</button>
       <button class="btn btn--cizgi btn--kucuk" type="button" data-fkm-kapat>Kapat</button>
     </div>
   </header>
+  <div class="kokpit-karsilastirma" tabindex="0" role="region" aria-label="Kanal karşılaştırması">
+    <table>
+      <thead><tr><th scope="col">İşlem kalemi</th>{kanallar.map(k => <th scope="col" class={'bolge--' + k.bolge}>{k.ad}</th>)}</tr></thead>
+      <tbody>{islemKalemleri.map(ad => <tr class:list={{ 'kokpit-odeme': ad === 'Hesaba yatan', 'kokpit-net': ad.startsWith('Net kâr') }}>
+        <th scope="row">{ad}</th>
+        {gosterilen.map(({k,hesap},i) => <td>
+          {ad === 'Kâr marjı'
+            ? <span data-kokpit-ozet={k.bolge + '-marj'}>{hesap?.marj === undefined ? '—' : (hesap.marj * 100).toLocaleString('tr-TR',{style:'decimal',maximumFractionDigits:2}) + '%'}</span>
+            : ad === 'Kampanyalar ve kuponlar'
+              ? <span data-kokpit-indirim={k.bolge}>{k.kampanya?.sonuc.uygulanan.map(x => `${x.ad} −${tutar(x.indirim)}`).join(' · ') || '—'}</span>
+              : <span data-kokpit-matris={k.bolge + ':' + ad}>{tutar(dokumler[i]?.get(ad))}</span>}
+          {ad === 'Komisyon' && <small title={k.oranKaynak}><span data-kokpit-ozet={k.bolge + '-oran'}>{k.oranBp === undefined ? 'Oran okunmadı' : '%' + (k.oranBp / 100).toLocaleString('tr-TR')}</span> · {k.oranKaynak}</small>}
+        </td>)}
+      </tr>)}</tbody>
+    </table>
+  </div>
   <div class="kokpit-kanallar">
     {gosterilen.map(({k, hesap, musteri, yatan}) => {
       const g = k.gerceklesen;
@@ -47,11 +76,12 @@ const gosterilen = kanallar.map(k => ({ k, ...fiyatKokpitiOzet(k) }));
           <div><dt>Net kâr</dt><dd data-kokpit-ozet={k.bolge + '-kar'} class:list={{ 'y-yazi-kirmizi': (hesap?.netKar ?? 0) < 0 }}>{(hesap?.netKar ?? 0) < 0 && 'Zarar '}{tutar(hesap?.netKar)}</dd></div>
         </dl>}
         {k.fiyat === undefined && <p>Satış fiyatı kayıtlı değil.</p>}
+        <details class="kokpit-dokum-kap"><summary>Kampanyalar ve kanal dökümü</summary>
         <dl class="kokpit-dokum" data-kokpit-dokum={k.bolge} hidden={k.fiyat === undefined}>
           {fiyatKokpitiDokum(k.fiyat, maliyet, k.kampanya?.sonuc, hesap, k.bolge === 'web').map(kalem => <div class:list={{ 'kokpit-vurgu': kalem.vurgu }}>
             <dt>{kalem.ad}{kalem.not && <small>{kalem.not}</small>}</dt><dd>{tutar(kalem.tutar)}</dd>
           </div>)}
-        </dl>
+        </dl></details>
         {k.kampanya?.gorunen && <p>Vitrinde okunan fiyat {tutar(k.kampanya.gorunen.fiyat)}. Bu fiyat farkının kampanya payı doğrulanmayı bekliyor.</p>}
         {!!k.eksikler?.length && k.fiyat !== undefined && <p class="kokpit-kaynak">{k.eksikler.join(' · ')}</p>}
         <h4>Fiyat önerileri</h4>
@@ -71,6 +101,7 @@ const gosterilen = kanallar.map(k => ({ k, ...fiyatKokpitiOzet(k) }));
         {!k.satisOkundu ? <p>Siparişler okunamadı.</p> : g ? <>
           <p>{g.adet} adet satıldı · Son birim fiyat {tutar(g.sonFiyat)}</p>
           <p>Kesinleşmiş ortalama kâr {g.kesinAdet ? tutar(Math.round(g.kesinKar / g.kesinAdet)) + ` / adet (${g.kesinAdet} adet)` : 'henüz yok'}</p>
+          {g.tahminiAdet > 0 && <p>Tahmini ortalama kâr {tutar(Math.round(g.tahminiKar / g.tahminiAdet))} / adet ({g.tahminiAdet} adet)</p>}
           <p class="kokpit-kaynak">Son satışta toplam indirim {tutar(g.sonIndirim)} · Kargo {tutar(g.sonKargo)}.</p>
         </> : <p>Satış kaydı yok.</p>}
       </article>;
@@ -81,6 +112,8 @@ const gosterilen = kanallar.map(k => ({ k, ...fiyatKokpitiOzet(k) }));
 <style>
   .kokpit-ayrinti { color: var(--y-ink); text-align: left; white-space: normal; padding: 14px; }
   .kokpit-ayrinti header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
+  .kokpit-urun-kimligi { display: flex; gap: 12px; align-items: center; }
+  .kokpit-urun-fotograf { object-fit: contain; border-radius: 8px; border: 1px solid #dbe3ee; flex: none; }
   .kokpit-detay-dugmeler { display: flex; flex-wrap: wrap; gap: 6px; }
   .kokpit-ayrinti h2 { font-size: 19px; }
   .kokpit-ayrinti h3 { font-size: 17px; }
@@ -96,6 +129,19 @@ const gosterilen = kanallar.map(k => ({ k, ...fiyatKokpitiOzet(k) }));
   .kokpit-para-akisi dt { font-size: 12.5px; color: var(--y-muted); }
   .kokpit-para-akisi dd { font-size: 16px; font-weight: 750; white-space: normal; text-align: left; }
   .kokpit-para-akisi > div:last-child { background: #e9f3ee; color: #195c43; border-radius: 0 8px 8px 0; }
+  .kokpit-karsilastirma { overflow: auto; margin-bottom: 12px; border: 1px solid #dbe3ee; border-radius: 10px; }
+  .kokpit-karsilastirma table { border-collapse: collapse; width: 100%; min-width: 520px; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .kokpit-karsilastirma th, .kokpit-karsilastirma td { padding: 5px 9px; border-bottom: 1px solid #e7edf5; }
+  .kokpit-karsilastirma th { text-align: left; }
+  .kokpit-karsilastirma td { text-align: right; }
+  .kokpit-karsilastirma thead th { background: var(--bz, #f3f6fa); }
+  .kokpit-karsilastirma tbody tr:nth-child(even) { background: #f8fafc; }
+  .kokpit-karsilastirma .kokpit-odeme { background: #e4efff !important; font-weight: 750; }
+  .kokpit-karsilastirma .kokpit-net { background: #e5f5ec !important; font-weight: 750; }
+  .kokpit-karsilastirma [data-kokpit-indirim] { overflow-wrap: anywhere; }
+  .kokpit-karsilastirma small { color: #46536a; display: block; }
+  .kokpit-dokum-kap { margin: 8px 0; }
+  .kokpit-dokum-kap summary { cursor: pointer; font-weight: 650; }
   .kokpit-dokum { font-size: 14px; }
   .kokpit-dokum > :global(.kokpit-vurgu) { border-top: 1px solid var(--bl, var(--y-border)); font-weight: 700; }
   .kokpit-kaynak { color: var(--y-muted); }
