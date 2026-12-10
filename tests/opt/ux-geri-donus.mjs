@@ -71,7 +71,7 @@ await test('OPT03-P21-01', 'Sipariş listesi yalnız seçili siparişin çalış
 
 await test('OPT03-P21-02', 'Fiyatlandırma: HB uyarısı tek bant; kompakt tablo ve satır altı ayrıntılar; kaydet çubuğu yalnız değişiklik varken yapışkan', async () => {
   const k = oku('src/pages/yonetim/fiyatlar.astro');
-  assert.equal((k.match(/HB canlı API henüz yok/g) ?? []).length, 1, 'satır başına tekrar yok');
+  assert.equal((k.match(/Hepsiburada fiyatları yalnız panele kaydedilir/g) ?? []).length, 1, 'satır başına tekrar yok');
   assert.match(k, /class="y-veri-not fkm-hb-bant"/);
   assert.match(k, /data-fkm-ac aria-expanded=\{ayrintiyiAc\}/);
   assert.match(k, /data-fiyat-detay[^>]+hidden=\{!ayrintiyiAc\}/);

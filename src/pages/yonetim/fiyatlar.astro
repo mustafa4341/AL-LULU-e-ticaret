@@ -1,5 +1,6 @@
 ---
 import Yonetim from '../../layouts/Yonetim.astro';
+import '../../styles/fiyat-kokpiti.css';
 import FiyatKokpitiDetay from '../../components/yonetim/FiyatKokpitiDetay.astro';
 import { fiyatKokpitiOzet, fiyatKokpitiSatislari, type KokpitKanali } from '../../lib/fiyatKokpiti';
 import { satisDefteri } from '../../lib/satisDefteri';
@@ -706,7 +707,7 @@ const gorunenKanallar = [
   { ad: 'Hepsiburada', bolge: 'hb', kanal: 'hepsiburada', goster: gosterHb },
 ].filter(k => k.goster);
 const kisaPara = (kurus?: number) => kurus === undefined ? '—' : (kurus / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 });
-const kokpitSutunSayisi = 3 + gorunenKanallar.length;
+const kokpitSutunSayisi = 4 + gorunenKanallar.length;
 const sonSatislar = fiyatKokpitiSatislari(satisDefteri({
   magaza, finans, envanter, webSiparisleri: webSiparisleri ?? [], pazaryeriSiparisleri: kanalSiparisleri ?? [],
   bas: finansGunu(Date.now() - 29 * 86_400_000), son: finansGunu(),
@@ -732,12 +733,30 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
   ];
 }
 
+const satirKanallari = new Map(satirlar.map(s => [s.u.id, kanalSatirlari(s).filter(k => gorunenKanallar.some(g => g.bolge === k.bolge))]));
+const aktifHesaplar = [...satirKanallari.values()].flat()
+  .filter(k => k.durum === 'Yayında' || k.durum === 'Bağlı')
+  .map(k => fiyatKokpitiOzet(k).hesap);
+const ortalama = (degerler: (number | undefined)[]) => {
+  const sayilar = degerler.filter((n): n is number => n !== undefined);
+  return sayilar.length > 0 ? sayilar.reduce((toplam, n) => toplam + n, 0) / sayilar.length : undefined;
+};
+const ortalamaMarj = ortalama(aktifHesaplar.map(h => h?.marj));
+const ortalamaKar = ortalama(aktifHesaplar.map(h => h?.netKar));
+const kanalOrtalamasi = 'Seçili kanallardaki aktif ve hesaplanabilen fiyatların eşit ağırlıklı ortalaması';
+const ozetKartlari = [
+  { ad: 'Listelenen ürün', deger: satirlar.length.toLocaleString('tr-TR'), ikon: 'kutu', renk: 'mavi' },
+  { ad: 'Toplam depo stoğu', deger: satirlar.reduce((n,s) => n + s.u.stok, 0).toLocaleString('tr-TR'), ikon: 'katman', renk: 'yesil' },
+  { ad: 'Ortalama kâr marjı', deger: yuzde(ortalamaMarj) || '—', ikon: 'grafik', renk: 'mor', not: kanalOrtalamasi },
+  { ad: 'Ortalama net kâr', deger: para(ortalamaKar === undefined ? undefined : Math.round(ortalamaKar)), ikon: 'para', renk: 'turuncu', not: kanalOrtalamasi },
+] as const;
+
 ---
 
 
 <Yonetim
   baslik="Fiyatlandırma"
-  altBaslik="Web, Trendyol ve Hepsiburada fiyatlarının tek yönetim ekranı. Kanalların fiyatı birbirinden bağımsızdır."
+  altBaslik="Kanal fiyatlarını, kesintileri ve net kârı karşılaştırın."
   aktif="urunler"
   {basari}
   {hatalar}
@@ -760,6 +779,12 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
   </div>
   <FiyatSekmeleri aktif="tablo" />
 
+  <dl class="fiyat-ozet-kartlari" aria-label="Katalog özeti. Kâr ortalamaları seçili aktif kanalların hesaplanabilen fiyatlarına dayanır. Arama ve durum süzgeçleri bu özeti etkilemez.">
+    {ozetKartlari.map(k => <div class:list={['fiyat-ozet-karti', k.renk]} title={'not' in k ? k.not : undefined}>
+      <span class="fiyat-ozet-ikon"><PIkon ad={k.ikon} boyut={21} /></span>
+      <dt>{k.ad}</dt><dd>{k.deger}</dd>
+    </div>)}
+  </dl>
 
   {komisyonDegisenSayi > 0 && (
     <form method="post" class="y-veri-not fkm-hb-bant" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">
@@ -772,14 +797,14 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
   <details class="y-suzgec y-suzgec--sabit kokpit-filtre" open data-kokpit-filtre>
     <summary>Ürünleri ara ve filtrele</summary>
     <div class="y-suzgec__govde">
-      <div class="y-suzgec__cipler" role="group" aria-label="Kanal">
+      <div class="y-suzgec__cipler kokpit-kanal-sec" role="group" aria-label="Kanal">
         {([['tumu', 'Tüm kanallar'], ['web', 'Web'], ['trendyol', 'Trendyol'], ['hepsiburada', 'Hepsiburada']] as const).map(([id, ad]) => <a href={'?gorunum=' + id} aria-current={gorunum === id ? 'true' : undefined}>{ad}</a>)}
       </div>
       <div class="y-suzgec__cipler" role="group" aria-label="Durum" data-fkm-durumlar hidden>
         {filtreler.map(([id, ad, adet]) => <button type="button" data-fkm-durum={id} aria-pressed={id === seciliFiltre}>{ad} <strong>{adet}</strong></button>)}
       </div>
-      <input class="y-girdi" type="search" placeholder="Ürün veya SKU ara…" aria-label="Ürün ara" data-fkm-ara value={q.get('q') ?? ''} hidden />
-      <label class="kokpit-siralama">Sırala <select class="y-girdi" data-fkm-sirala>
+      <input class="y-girdi kokpit-arama" type="search" placeholder="Ürün veya SKU ara…" aria-label="Ürün ara" data-fkm-ara value={q.get('q') ?? ''} hidden />
+      <label class="kokpit-siralama"><span class="visually-hidden">Sırala</span><select class="y-girdi" data-fkm-sirala>
         <option value="">Ürün sırası</option><option value="siraKar">Net kâr</option><option value="siraMarj">Marj</option>
         <option value="siraSatis">Satılan adet (30 gün)</option><option value="siraBuybox">Buybox sırası</option>
       </select></label>
@@ -792,10 +817,10 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
     <input type="hidden" name="donusDurum" value={q.get('durum') ?? ''} data-fkm-donus-durum />
 
     {gosterHb && hbApi !== 'canli' && (
-      <p class="y-veri-not fkm-hb-bant"><PIkon ad="bilgi" boyut={18} /><span><strong>Hepsiburada fiyatları yalnız panele kaydedilir</strong> (HB canlı API henüz yok{hbApi === 'test' ? ', test/SIT hesabı' : ''}). HB’deki fiyatı satıcı panelinden değiştirin; kâr hesabı burada aynı kurallarla yapılır.</span></p>
+      <p class="y-veri-not fkm-hb-bant"><PIkon ad="bilgi" boyut={18} /><span><strong>Hepsiburada fiyatları yalnız panele kaydedilir.</strong> {hbApi === 'test' ? 'Bu sunucu test/SIT hesabına bağlı. ' : 'Bu sunucuda canlı API kapalı. '}Kanal fiyatını satıcı panelinden güncelleyin.</span></p>
     )}
     <section class="y-kart fkm-kart">
-      <div class="fkm-ust-arac"><button type="button" class="btn btn--cizgi btn--kucuk" data-fkm-hepsi aria-pressed={ayrintiyiAc}>{ayrintiyiAc ? 'Ayrıntıları kapat' : 'Tüm ayrıntıları aç'}</button>
+      <div class="fkm-ust-arac"><button type="button" class="btn btn--cizgi btn--kucuk" data-fkm-hepsi aria-pressed={ayrintiyiAc}><PIkon ad="katman" boyut={15} /><span>{ayrintiyiAc ? 'Ayrıntıları kapat' : 'Tüm ayrıntıları aç'}</span></button>
 
         <details class="fkm-toplu" data-fkm-toplu hidden>
           <summary>Toplu fiyat değişikliği</summary>
@@ -812,17 +837,21 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
       </div>
       <div class="y-tablo-kap kokpit-kaydir">
 
-        <table class="fiyat-kokpiti" data-kanal-sayisi={gorunenKanallar.length}>
-          <colgroup><col class="kokpit-col-urun" /><col class="kokpit-col-depo" /><col class="kokpit-col-alis" />{gorunenKanallar.map(() => <col />)}</colgroup>
+        <table class="fiyat-kokpiti" aria-label="Kanal fiyatları ve ürün kârlılığı" data-kanal-sayisi={gorunenKanallar.length}>
+          <colgroup><col class="kokpit-col-urun" /><col class="kokpit-col-depo" /><col class="kokpit-col-alis" />{gorunenKanallar.map(() => <col />)}<col class="kokpit-col-ac" /></colgroup>
           <thead><tr>
-            <th scope="col">Ürün</th>
-            <th scope="col">Depo</th>
-            <th scope="col">Alış <small>TL, KDV hariç</small></th>
-            {gorunenKanallar.map(k => <th scope="col" class={'bolge--' + k.bolge}><KanalLogo kanal={k.kanal as 'web' | 'trendyol' | 'hepsiburada'} boyut="kucuk" />{k.ad}<small title="Liste fiyatı KDV dahil (TL); net kâr KDV hariç">Fiyat · Net kâr / marj</small></th>)}
+            <th scope="col" class="kokpit-bas-urun">Ürün</th>
+            <th scope="col" class="kokpit-bas-stok">Depo</th>
+            <th scope="col" class="kokpit-bas-alis">Alış <small>TL, KDV hariç</small></th>
+            {gorunenKanallar.map(k => <th scope="col" class={'bolge--' + k.bolge}>
+              <span class="kokpit-kanal-baslik"><span aria-hidden="true"><KanalLogo kanal={k.kanal} boyut="kucuk" /></span>{k.ad}</span>
+              <span class="kokpit-alt-baslik" title="Liste fiyatı KDV dahil (TL); net kâr KDV hariç"><span>Fiyat (TL)</span><span>Net kâr / marj</span></span>
+            </th>)}
+            <th scope="col"><span class="visually-hidden">Ayrıntı</span></th>
           </tr></thead>
             {satirlar.map((s) => {
               const { u, ty, hb } = s;
-              const kanallar = kanalSatirlari(s).filter(k => gorunenKanallar.some(g => g.bolge === k.bolge));
+              const kanallar = satirKanallari.get(u.id)!;
               return (
                 <tbody
                   data-fkm-satir
@@ -832,7 +861,7 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
                   data-sira-marj={Math.max(...kanallar.map(k => fiyatKokpitiOzet(k).hesap?.marj ?? -Infinity))}
                   data-sira-satis={kanallar.reduce((n,k) => n + (k.gerceklesen?.adet ?? 0), 0)}
                   data-sira-buybox={Math.min(...kanallar.map(k => k.goruntu?.sira ?? Infinity))}
-                  data-hedef-marj={Math.round(hedefMarj * 100)}
+                  data-hedef-marj={hedefMarj}
                   data-hedef-web={s.webHedef ?? ''}
                   data-hedef-ty={ty.hedef ?? ''}
                   data-hedef-hb={hb.hedef ?? ''}
@@ -845,14 +874,13 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
                 >
                   <tr id={'f-' + u.id} data-fiyat-ozet>
                     <th scope="row">
-                      <button class="kokpit-urun" type="button" data-fkm-ac aria-expanded={ayrintiyiAc} aria-controls={'kokpit-' + u.id}>
-                        {u.gorseller[0] ? <img src={u.gorseller[0].src} alt="" width="33" height="33" loading="lazy" decoding="async" /> : <PIkon ad="kutu" boyut={20} />}
-                        <span><strong title={u.kisaAd}>{u.kisaAd}</strong><small>{u.marka} · {u.sku || 'SKU yok'}{u.durum === 'taslak' ? ' · Taslak' : ''}</small></span>
-                        <span class="kokpit-ok" aria-hidden="true">⌄</span>
-                      </button>
+                      <div class="kokpit-urun">
+                        <span class="kokpit-kucuk-foto">{u.gorseller[0] ? <img src={u.gorseller[0].src} alt="" width="40" height="40" loading="lazy" decoding="async" /> : <PIkon ad="kutu" boyut={20} />}</span>
+                        <span class="kokpit-urun-metni"><strong title={u.kisaAd}>{u.kisaAd}</strong><small title={u.sku || 'SKU yok'}>{u.marka} · {u.sku || 'SKU yok'}{u.durum === 'taslak' ? ' · Taslak' : ''}</small></span>
+                      </div>
                     </th>
                     <td><a class:list={['kokpit-stok', u.stok === 0 ? 'is-yok' : rutinStokUyarisiVarMi(u, envanter) ? 'is-kritik' : 'is-var']} title={u.stok === 0 ? 'Stok yok' : rutinStokUyarisiVarMi(u, envanter) ? 'Kritik stok' : 'Depoda sayılan'} href={YOL.stok + '?urun=' + encodeURIComponent(u.id) + '#kanal-limit'}>{u.stok}</a><small title={s.depoNotu}>{s.depoNotu}</small></td>
-                    <td data-kokpit-maliyet>{kisaPara(s.maliyet)}</td>
+                    <td class="kokpit-maliyet" title="Alış maliyeti, TL ve KDV hariç"><span data-kokpit-maliyet>{kisaPara(s.maliyet)}</span></td>
                     {kanallar.map(k => {
                       const o = fiyatKokpitiOzet(k);
                       const bolge = 'bolge--' + k.bolge;
@@ -863,28 +891,34 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
                           {k.bolge === 'ty' && !ty.disi && <input type="hidden" name={'gorunenTy_' + u.id} value={sayiYazi(ty.fiyatTL)} />}
                           {k.bolge === 'web' && <input type="hidden" name={'eskiWebOnceki_' + u.id} value={u.kampanya?.oncekiFiyat ?? ''} />}
                           {k.bolge === 'web' && <input type="hidden" name={'eskiWeb_' + u.id} value={u.fiyat} />}
-                          {k.bolge === 'web' ? <input type="text" inputmode="numeric" name={'web_' + u.id} value={geriDoldur('web_' + u.id, u.fiyat)} data-fkm-web class="y-girdi fkm-kutu" aria-label={`${u.kisaAd} Web satış fiyatı`} /> : k.bolge === 'ty' && !ty.disi ? <input type="text" inputmode="decimal" name={'ty_' + u.id} value={geriDoldur('ty_' + u.id, sayiYazi(ty.fiyatTL))} placeholder="—" data-fkm-ty class="y-girdi fkm-kutu" aria-label={`${u.kisaAd} Trendyol satış fiyatı`} /> : k.bolge === 'hb' && !hb.disi ? <input type="text" inputmode="decimal" name={'hb_' + u.id} value={geriDoldur('hb_' + u.id, sayiYazi(hb.fiyatTL))} placeholder="—" data-fkm-hb class="y-girdi fkm-kutu" aria-label={`${u.kisaAd} Hepsiburada satış fiyatı`} /> : '—'}
-                          <div><strong data-kokpit-ozet={k.bolge + '-kar'} class:list={{ 'y-yazi-kirmizi': (o.hesap?.netKar ?? 0) < 0 }}>{o.hesap?.netKar === undefined ? '—' : (o.hesap.netKar < 0 ? 'Zarar ' : '') + kisaPara(o.hesap.netKar)}</strong><small data-kokpit-ozet={k.bolge + '-marj'}>{yuzde(o.hesap?.marj)}</small></div>
+                          {k.bolge === 'web' ? <input type="text" inputmode="numeric" name={'web_' + u.id} value={geriDoldur('web_' + u.id, kisaPara(k.fiyat))} data-fkm-web class="y-girdi fkm-kutu" aria-label={`${u.kisaAd} Web satış fiyatı`} /> : k.bolge === 'ty' && !ty.disi ? <input type="text" inputmode="decimal" name={'ty_' + u.id} value={geriDoldur('ty_' + u.id, k.fiyat === undefined ? '' : kisaPara(k.fiyat))} placeholder="—" data-fkm-ty class="y-girdi fkm-kutu" aria-label={`${u.kisaAd} Trendyol satış fiyatı`} /> : k.bolge === 'hb' && !hb.disi ? <input type="text" inputmode="decimal" name={'hb_' + u.id} value={geriDoldur('hb_' + u.id, k.fiyat === undefined ? '' : kisaPara(k.fiyat))} placeholder="—" data-fkm-hb class="y-girdi fkm-kutu" aria-label={`${u.kisaAd} Hepsiburada satış fiyatı`} /> : '—'}
+                          <div class:list={['kokpit-kar', { 'is-bos': o.hesap?.netKar === undefined, 'is-zarar': (o.hesap?.netKar ?? 0) < 0, 'is-hedef-alti': (o.hesap?.netKar ?? -1) >= 0 && (o.hesap?.marj ?? Infinity) < hedefMarj }]}>
+                            <strong data-kokpit-ozet={k.bolge + '-kar'}>{o.hesap?.netKar === undefined ? '—' : (o.hesap.netKar < 0 ? 'Zarar ' : '') + kisaPara(o.hesap.netKar)}</strong>
+                            <small data-kokpit-ozet={k.bolge + '-marj'}>{yuzde(o.hesap?.marj)}</small>
+                          </div>
                           </div>
                           <div class="kokpit-hucre-alt">
                             <span title="Müşterinin ödediği tutar (KDV dahil)">Öder <b data-kokpit-ozet={k.bolge + '-musteri'}>{kisaPara(o.musteri)}</b></span>
+                            <span class="kokpit-yatan" title="Hesaba yatan (KDV dahil)">Yatan <b data-kokpit-ozet={k.bolge + '-yatan'}>{kisaPara(o.yatan)}</b></span>
                             <span title="Toplam kesinti (KDV dahil)">Kesinti <b data-kokpit-ozet={k.bolge + '-kesinti'}>{kisaPara(o.kesinti)}</b></span>
-                            <span title="Hesaba yatan (KDV dahil)">Yatan <b data-kokpit-ozet={k.bolge + '-yatan'}>{kisaPara(o.yatan)}</b></span>
-                            <span title={k.oranKaynak}>{k.bolge === 'web' ? 'PayTR' : 'Kom.'} <b data-kokpit-ozet={k.bolge + '-oran'}>{k.oranBp === undefined ? '—' : '%' + (k.oranBp / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}</b></span>
-                            {k.bolge !== 'web' && <span title={k.buybox?.not ?? k.durum}>Buybox <b>{k.goruntu?.sira ? '#' + k.goruntu.sira : k.durum === 'Bağlı' ? '—' : k.durum}</b></span>}
+                            <span title={k.oranKaynak}>{k.bolge === 'web' ? 'PayTR' : <abbr title="Komisyon">Kom.</abbr>} <b data-kokpit-ozet={k.bolge + '-oran'}>{k.oranBp === undefined ? '—' : '%' + (k.oranBp / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}</b></span>
+                            {k.bolge !== 'web' && <span class="kokpit-buybox-ozet" title={k.buybox?.not ?? k.durum}>Buybox <b>{k.goruntu?.sira ? '#' + k.goruntu.sira : k.durum === 'Bağlı' ? '—' : k.durum}</b></span>}
                           </div>
                         </td>
                       </>;
                     })}
+                    <td class="kokpit-ac-hucre">
+                      <button class="kokpit-ac" type="button" data-fkm-ac aria-expanded={ayrintiyiAc} aria-controls={'kokpit-' + u.id} aria-label={u.kisaAd + ' fiyat ayrıntıları'} title="Fiyat ayrıntıları"><PIkon ad="asagi" boyut={16} /></button>
+                    </td>
                   </tr>
                   <tr id={'kokpit-' + u.id} data-fiyat-detay data-urun-id={u.id} hidden={!ayrintiyiAc}>
                     <td colspan={kokpitSutunSayisi}>
                       {ayrintiyiAc ? <>
-                      <FiyatKokpitiDetay {kanallar} ad={u.kisaAd} urunId={u.id} gorsel={u.gorseller[0]?.src} maliyet={s.maliyet} depo={u.stok}
+                      <FiyatKokpitiDetay {kanallar} ad={u.kisaAd} marka={u.marka} urunId={u.id} gorsel={u.gorseller[0]?.src} maliyet={s.maliyet} depo={u.stok}
                         rezerve={s.rezerve} kanalaGiden={s.depoNotu} bilerekSifir={s.bilerekSifir}
-                        bilgi={[u.marka, u.sku, ...magaza.kategoriler.filter(k => u.kategoriler.includes(k.id)).map(k => k.ad)].filter(Boolean).join(' · ')}
+                        bilgi={[u.sku, ...magaza.kategoriler.filter(k => u.kategoriler.includes(k.id)).map(k => k.ad)].filter(Boolean).join(' · ')}
                         desi={s.desi} kdv={s.urunKdv} />
-                      <details class="kokpit-islemler" open={ayrintiyiAc}>
+                      <details class="kokpit-islemler" open={hatalar.length > 0 && Boolean(gonderilenForm)}>
                         <summary>Fiyat, maliyet ve kanal işlemlerini düzenle</summary>
                         <table class="y-tablo fkm-tablo"><tbody><tr class="fkm-acik">
                   <td data-etiket="Ürün" class="fkm-urun">
@@ -1254,16 +1288,22 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
         const o = fiyatKokpitiOzet({ fiyat, hesap: sonuc?.hesap, kampanya: sonuc && fiyat ? { fiyat, kampanyalar: [], sonuc } : undefined });
         const kar = o.hesap?.netKar;
         const marj = o.hesap?.marj;
+        const zarar = kar !== undefined && kar < 0;
+        const karYuvasi = satir.querySelector('[data-fiyat-ozet] [data-kokpit-ozet="' + kanal + '-kar"]')?.closest('.kokpit-kar');
+        karYuvasi?.classList.toggle('is-bos', kar === undefined);
+        karYuvasi?.classList.toggle('is-zarar', zarar);
+        karYuvasi?.classList.toggle('is-hedef-alti', kar !== undefined && kar >= 0 && marj !== undefined && marj < Number(satir.dataset.hedefMarj));
         const degerler = {
           musteri: para(o.musteri), kesinti: para(o.kesinti), yatan: para(o.yatan),
-          kar: (kar !== undefined && kar < 0 ? 'Zarar ' : '') + para(kar),
+          kar: (zarar ? 'Zarar ' : '') + para(kar),
           oran: kanal === 'web' ? satir.querySelector('[data-kokpit-ozet=web-oran]')?.textContent ?? '—' : (sonuc?.oranBp ?? oranBp) === undefined ? '—' : yuzdeYaz(tlBicim.format((sonuc?.oranBp ?? oranBp)! / 100)),
           marj: marj === undefined ? '—' : yuzdeYaz(tlBicim.format(marj * 100)),
         };
         for (const [ad, deger] of Object.entries(degerler)) {
           for (const hedef of satir.querySelectorAll(`[data-kokpit-ozet="${kanal}-${ad}"]`)) {
             hedef.textContent = hedef.closest('[data-fiyat-ozet]') ? deger.replace(/ TL$/, '') : deger;
-            if (ad === 'kar') hedef.classList.toggle('y-yazi-kirmizi', kar !== undefined && kar < 0);
+            if (ad === 'kar') hedef.classList.toggle('is-zarar', zarar);
+            if (ad === 'marj') hedef.classList.toggle('is-zarar', (marj ?? 0) < 0);
           }
         }
         const indirim = satir.querySelector(`[data-kokpit-indirim="${kanal}"]`);
@@ -1271,7 +1311,9 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
         const kalemler = fiyatKokpitiDokum(fiyat, maliyet, sonuc, o.hesap, kanal === 'web');
         const tutarlar = new Map(kalemler.map(k => [k.ad === 'Kart komisyonu (PayTR)' ? 'Komisyon' : k.ad, k.tutar]));
         for (const hedef of satir.querySelectorAll<HTMLElement>(`[data-kokpit-matris^="${kanal}:"]`)) {
-          hedef.textContent = para(tutarlar.get(hedef.dataset.kokpitMatris!.slice(kanal.length + 1)));
+          const tutar = tutarlar.get(hedef.dataset.kokpitMatris!.slice(kanal.length + 1));
+          hedef.textContent = para(tutar);
+          hedef.classList.toggle('is-zarar', (tutar ?? 0) < 0);
         }
         const dokum = satir.querySelector<HTMLDListElement>(`[data-kokpit-dokum="${kanal}"]`);
         if (dokum) {
@@ -1400,7 +1442,8 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
     const toplu = acik && satirlar.some(grup => !grup.hidden && grup.querySelector('.kokpit-yukleniyor')) ? ayrintiOku('tumu') : undefined;
     for (const grup of satirlar) if (!grup.hidden || !acik) ayrintiGoster(grup, acik, false, toplu);
     hepsi.setAttribute('aria-pressed', String(acik));
-    hepsi.textContent = acik ? 'Ayrıntıları kapat' : 'Tüm ayrıntıları aç';
+    const yazi = hepsi.querySelector('span');
+    if (yazi) yazi.textContent = acik ? 'Ayrıntıları kapat' : 'Tüm ayrıntıları aç';
   });
   for (const grup of satirlar) {
     const dugme = grup.querySelector<HTMLButtonElement>('[data-fkm-ac]');
@@ -1457,7 +1500,9 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
     if (kanal !== 'web' && kanal !== 'ty' && kanal !== 'hb') return;
     const kutu = d.closest('[data-fkm-satir]')?.querySelector<HTMLInputElement>(`[data-fkm-${kanal}]`);
     if (!kutu || !d.dataset.deger) return;
-    kutu.value = d.dataset.deger;
+    const onerilen = sayiOku(d.dataset.deger);
+    if (onerilen === undefined) return;
+    kutu.value = tlBicim.format(onerilen);
     kutu.dispatchEvent(new Event('input', { bubbles: true }));
     kutu.focus();
   });
@@ -1528,70 +1573,6 @@ function kanalSatirlari(s: (typeof satirlar)[number]): KokpitKanali[] {
 </script>
 
 <style>
-  .fkm-ust-arac { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 10px; background: var(--y-surface); border-bottom: 1px solid var(--y-border); }
-  .fkm-ust-arac > button { order: 2; margin-left: auto; }
-  .fkm-ust-arac > .fkm-toplu { margin: 0; }
-  .fkm-ust-arac > .fkm-toplu[open] { flex-basis: 100%; }
-  .kokpit-siralama { display: inline-flex; align-items: center; gap: 6px; }
-  .kokpit-kaydir { overflow: auto; container-type: inline-size; max-height: min(72vh, 840px); }
-  .kokpit-kaydir:has([data-fiyat-detay]:not([hidden])) { max-height: none; }
-  .fiyat-kokpiti { width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 14px; color: #16253e; font-variant-numeric: tabular-nums; }
-  .fiyat-kokpiti .bolge--web { --bz: #edf5ff; --bl: #d3e3f5; }
-  .fiyat-kokpiti .bolge--ty { --bz: #fff5eb; --bl: #f1dfcd; }
-  .fiyat-kokpiti .bolge--hb { --bz: #f6f0ff; --bl: #e5d9fa; }
-  .kokpit-col-urun { width: clamp(145px, 19%, 300px); }
-  .kokpit-col-depo { width: 8%; }
-  .kokpit-col-alis { width: 9%; }
-  .fiyat-kokpiti > thead { position: sticky; inset-block-start: 0; z-index: 3; }
-  .fiyat-kokpiti > thead th:first-child, .fiyat-kokpiti > tbody > tr[data-fiyat-ozet] > th { position: sticky; inset-inline-start: 0; z-index: 1; }
-  .kokpit-hucre-ana { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
-  .kokpit-hucre-ana > div { min-width: 0; text-align: right; }
-  .kokpit-stok { display: inline-block; min-width: 2.15em; text-align: center; padding: 2px 5px; border-radius: 14px; font-weight: 750; text-decoration: none; }
-  .kokpit-stok.is-yok { background: #ffe7e9; color: #a52135; }
-  .kokpit-stok.is-kritik { background: #fff0d2; color: #85510c; }
-  .kokpit-stok.is-var { background: #e3f3e9; color: #176442; }
-  .kokpit-hucre-ana strong { color: #176442; }
-  .kokpit-hucre-alt { display: flex; flex-wrap: wrap; gap: 1px 8px; padding-top: 3px; color: #495670; font-size: 12.5px; text-align: left; white-space: normal; line-height: 1.3; }
-  .kokpit-hucre-alt span { white-space: nowrap; }
-  .kokpit-filtre > summary { display: none; }
-  .fiyat-kokpiti[data-kanal-sayisi="1"] { min-width: 740px; }
-  .fiyat-kokpiti > thead > tr > th { padding: 6px 5px; text-align: right; white-space: nowrap; }
-  .fiyat-kokpiti > thead > tr:first-child > th { font-weight: 750; text-align: center; background: var(--bz, var(--y-surface-2)); }
-  .fiyat-kokpiti > thead > tr:first-child svg { margin-right: 5px; vertical-align: middle; }
-  .fiyat-kokpiti > thead > tr:nth-child(2) > th { border-bottom: 1px solid var(--bl, var(--y-border)); color: var(--y-muted); font-size: 13px; }
-  .fiyat-kokpiti > tbody > tr[data-fiyat-ozet] > :is(th, td) { padding: 3px 5px; border-bottom: 1px solid var(--bl, var(--y-border)); background: var(--bz, var(--y-surface)); text-align: right; white-space: nowrap; }
-  .fiyat-kokpiti > tbody > tr[data-fiyat-ozet] > th { padding: 0; min-width: 0; background: var(--y-surface); }
-  .fiyat-kokpiti > tbody > tr[data-fiyat-ozet] > td:nth-child(2) small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .fiyat-kokpiti > tbody > tr[data-fiyat-ozet]:hover > th { background: var(--y-surface-2); }
-  .fiyat-kokpiti small.kokpit-tl { display: inline; margin-left: 3px; font-weight: 500; }
-  .fiyat-kokpiti small { display: block; font-size: 12.5px; color: var(--y-muted); }
-  .kokpit-urun { border: 0; width: 100%; border-radius: 0; background: transparent; padding: 5px 6px; display: flex; align-items: center; gap: 6px; color: inherit; cursor: pointer; text-align: left; }
-  .kokpit-urun img { flex: none; border-radius: 5px; object-fit: contain; background: white; }
-  .kokpit-urun span:nth-last-child(2) { flex: 1; min-width: 0; }
-  .kokpit-urun :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .kokpit-urun[aria-expanded="true"] { background: var(--y-surface-2); }
-  .kokpit-urun[aria-expanded="true"] .kokpit-ok { rotate: 180deg; }
-  [data-fiyat-ozet] .fkm-kutu { min-height: 30px; padding: 2px 4px; width: clamp(50px, 47%, 104px); font-size: 14px; }
-  .kokpit-yukleniyor { padding: 12px; }
-  [data-fiyat-detay] > td { padding: 0; background: var(--y-surface); }
-  [data-fiyat-detay] > td > :is(section,.kokpit-islemler) { inline-size: 100cqi; max-inline-size: 100%; box-sizing: border-box; }
-  .kokpit-islemler { padding: 0 12px 12px; }
-  .kokpit-islemler summary { padding: 8px; cursor: pointer; font-weight: 700; }
-  @media (max-width: 759px) {
-    .fiyat-kokpiti:is([data-kanal-sayisi="1"],[data-kanal-sayisi="3"]) { min-width: 0; display: block; }
-    .fiyat-kokpiti > :is(thead,colgroup) { display: none; }
-    .kokpit-filtre > summary { display: flex; }
-    .fiyat-kokpiti > tbody:not([hidden]) { display: block; }
-    .fiyat-kokpiti > tbody > tr[data-fiyat-ozet] { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); padding: 7px; border-bottom: 1px solid var(--y-border); }
-    .fiyat-kokpiti > tbody > tr[data-fiyat-ozet] > th { min-width: 0; max-width: none; grid-column: span 4; }
-    .fiyat-kokpiti > tbody > tr[data-fiyat-ozet] > td { border: 0; padding: 5px 3px; font-size: 13px; white-space: normal; }
-    .fiyat-kokpiti > tbody > tr[data-fiyat-ozet] > td[data-kokpit-etiket]::before { content: attr(data-kokpit-etiket); display: block; color: var(--y-muted); font-size: 11px; }
-    .kokpit-kaydir { max-height: none; }
-    .fiyat-kokpiti > tbody > tr[data-fiyat-ozet] > td:nth-child(n+4) { grid-column: 1 / -1; padding: 6px 8px; }
-    [data-fiyat-ozet] .fkm-kutu { width: 95px; }
-    [data-fiyat-detay]:not([hidden]), [data-fiyat-detay] > td { display: block; }
-  }
-
   .fkm-ust-cubuk { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
   .fkm-kart { padding: 0 0 0; overflow: clip; }
   .fkm-kart > .y-tablo-kap { border: 0; border-radius: 0; }

@@ -90,6 +90,8 @@ await test('QA07-KOKPIT-01', 'Kokpit: platform kuponu müşterinin ödediğini a
   assert.equal(ozet.hesap.netKar, sonuc.netKar);
   const dokum = Kokpit.fiyatKokpitiDokum(100_000, 40_000, sonuc, ozet.hesap, false);
   assert.equal(dokum.find(x => x.ad === 'Örnek kupon')?.tutar, -5_000);
+  assert.equal(dokum.find(x => x.ad === 'Satıcının karşıladığı indirim')?.tutar, -2_000);
+  assert.equal(dokum.find(x => x.ad === 'Pazaryerinin karşıladığı indirim')?.tutar, 3_000);
   assert.equal(dokum.find(x => x.ad === 'Hesaba yatan')?.tutar, ozet.yatan);
 });
 

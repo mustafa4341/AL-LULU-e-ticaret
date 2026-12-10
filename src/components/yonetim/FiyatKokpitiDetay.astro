@@ -1,4 +1,6 @@
 ---
+import KanalLogo from './KanalLogo.astro';
+import PIkon from './PIkon.astro';
 import { finansPara } from '../../lib/finans';
 import { fiyatKokpitiDokum, fiyatKokpitiOzet, type KokpitKanali } from '../../lib/fiyatKokpiti';
 import { YOL } from '../../lib/panelNavigasyon';
@@ -6,6 +8,7 @@ import { YOL } from '../../lib/panelNavigasyon';
 interface Props {
   kanallar: KokpitKanali[];
   ad: string;
+  marka: string;
   urunId: string;
   gorsel?: string;
   maliyet?: number;
@@ -17,132 +20,168 @@ interface Props {
   desi: number;
   kdv: number;
 }
-const { kanallar, ad, urunId, gorsel, maliyet, depo, rezerve, kanalaGiden, bilerekSifir, bilgi, desi, kdv } = Astro.props;
+const { kanallar, ad, marka, urunId, gorsel, maliyet, depo, rezerve, kanalaGiden, bilerekSifir, bilgi, desi, kdv } = Astro.props;
 const tutar = (kurus?: number) => kurus === undefined ? '—' : finansPara(kurus);
+const yuzde = (oran?: number) => oran === undefined ? '—' : `${oran < 0 ? '−' : ''}%${Math.abs(oran).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}`;
 const satisVerisiTam = kanallar.every(k => k.satisOkundu) && kanallar.length === 3;
 const adet30 = kanallar.reduce((toplam,k) => toplam + (k.gerceklesen?.adet ?? 0), 0);
 const gosterilen = kanallar.map(k => ({ k, ...fiyatKokpitiOzet(k) }));
+const pazarlar = kanallar.filter(k => k.bolge !== 'web');
+const kanalAdi = { web: 'web', ty: 'trendyol', hb: 'hepsiburada' };
 const islemKalemleri = [
-  'Liste fiyatı', 'Kampanyalar ve kuponlar', 'Müşteri öder', 'Pazaryerinin karşıladığı indirim', 'Komisyon', 'Müşterinin ödediği kargo',
-  'Kargo', 'İşlem bedeli', 'Hizmet bedeli', 'Ödeme hizmet bedeli', 'Stopaj', 'Hesaba yatan',
-  'Alış (KDV hariç)', 'Paketleme (KDV hariç)', 'Satış KDV’si', 'Net kâr (KDV hariç)', 'Kâr marjı',
-];
-const dokumler = gosterilen.map(({k,hesap}) => new Map(
-  fiyatKokpitiDokum(k.fiyat, maliyet, k.kampanya?.sonuc, hesap, k.bolge === 'web')
-    .map(kalem => [kalem.ad === 'Kart komisyonu (PayTR)' ? 'Komisyon' : kalem.ad, kalem.tutar]),
-));
+  { ad: 'Liste fiyatı', ikon: 'kalem' },
+  { ad: 'Kampanyalar ve kuponlar', ikon: 'katman' },
+  { ad: 'Müşteri öder', ikon: 'sepet', vurgu: 'musteri' },
+  { ad: 'Satıcının karşıladığı indirim', ikon: 'yuzde' },
+  { ad: 'Pazaryerinin karşıladığı indirim', ikon: 'yuzde' },
+  { ad: 'Komisyon', ikon: 'yuzde' },
+  { ad: 'Müşterinin ödediği kargo', ikon: 'kutu' },
+  { ad: 'Kargo', ikon: 'kargo' },
+  { ad: 'İşlem bedeli', ikon: 'fatura' },
+  { ad: 'Hizmet bedeli', ikon: 'belge' },
+  { ad: 'Ödeme hizmet bedeli', ikon: 'para' },
+  { ad: 'Stopaj', ikon: 'banka' },
+  { ad: 'Hesaba yatan', ikon: 'cuzdan', vurgu: 'odeme' },
+  { ad: 'Alış (KDV hariç)', ikon: 'kutu' },
+  { ad: 'Paketleme (KDV hariç)', ikon: 'paket-tik' },
+  { ad: 'Satış KDV’si', ikon: 'yuzde' },
+  { ad: 'Net kâr (KDV hariç)', ikon: 'para', vurgu: 'net' },
+  { ad: 'Kâr marjı', ikon: 'grafik', vurgu: 'marj' },
+] as const;
+const dokumler = gosterilen.map(({k,hesap}) => fiyatKokpitiDokum(k.fiyat, maliyet, k.kampanya?.sonuc, hesap, k.bolge === 'web'));
+const tutarlar = dokumler.map(dokum => new Map(dokum.map(kalem => [kalem.ad === 'Kart komisyonu (PayTR)' ? 'Komisyon' : kalem.ad, kalem.tutar])));
+const oneriler = [
+  { ad: 'Zararsız en düşük', ikon: 'kalkan', deger: (k: KokpitKanali) => k.oneriler[0] },
+  { ad: 'Hedef kâr', ikon: 'hedef', deger: (k: KokpitKanali) => k.oneriler[1] },
+  { ad: 'Buybox önerisi', ikon: 'yildiz', deger: (k: KokpitKanali) => k.buybox?.oneriTL === undefined ? undefined : Math.round(k.buybox.oneriTL * 100) },
+] as const;
 ---
 <section class="kokpit-ayrinti" aria-label={ad + ' fiyat ayrıntısı'}>
-  <header>
-    <div class="kokpit-urun-kimligi">
-      {gorsel && <img class="kokpit-urun-fotograf" src={gorsel} width="76" height="76" alt="" decoding="async" loading="lazy" />}
+  <header class="fiyat-detay-kimlik">
+    <div class="fiyat-detay-urun">
+      <div class="fiyat-detay-foto">
+        {gorsel ? <img src={gorsel} width="100" height="79" alt="" decoding="async" loading="lazy" /> : <PIkon ad="kutu" boyut={34} />}
+      </div>
       <div>
-      <h2><a class="y-link" href={YOL.urunler + '/' + encodeURIComponent(urunId)}>{ad}</a></h2>
-      <p class="kokpit-kaynak">{bilgi} · {desi} desi · KDV %{kdv}</p>
-      <p>Depoda sayılan <strong>{depo}</strong> · Rezerve (web) <strong>{rezerve}</strong> · <a class="y-link" href={YOL.stok + '?urun=' + encodeURIComponent(urunId) + '#kanal-limit'}>Kanala giden</a> {kanalaGiden}{depo === 0 && bilerekSifir && ' · Bilerek 0'}</p>
-      {satisVerisiTam && adet30 > 0 && <p>Satış hızı {(adet30 / 30).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} adet/gün · {Math.ceil(depo * 30 / adet30)} günlük stok</p>}
+        <p class="fiyat-detay-marka">{marka}</p>
+        <h2><a href={YOL.urunler + '/' + encodeURIComponent(urunId)}>{ad}</a></h2>
+        {bilgi && <p class="fiyat-detay-ikincil">{bilgi}</p>}
+        <dl class="fiyat-detay-meta">
+          <div><PIkon ad="kutu" boyut={15} /><dt>Depo</dt><dd class:list={{ 'is-zarar': depo === 0 }}>{depo}</dd></div>
+          <div><PIkon ad="katman" boyut={15} /><dt>Desi</dt><dd>{desi}</dd></div>
+          <div><PIkon ad="yuzde" boyut={15} /><dt>KDV</dt><dd>%{kdv}</dd></div>
+          {satisVerisiTam && adet30 > 0 && <>
+            <div><PIkon ad="grafik" boyut={15} /><dt>Satış hızı</dt><dd>{(adet30 / 30).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} adet/gün</dd></div>
+            <div><PIkon ad="takvim" boyut={15} /><dt>Stok yeterliliği</dt><dd>{Math.ceil(depo * 30 / adet30)} gün</dd></div>
+          </>}
+        </dl>
       </div>
     </div>
-    <div class="kokpit-detay-dugmeler">
-      <button class="btn btn--cizgi btn--kucuk" type="button" data-fkm-geri-al>Değişiklikleri geri al</button>
-      <button class="btn btn--cizgi btn--kucuk" type="button" data-fkm-kapat>Kapat</button>
+    <div class="fiyat-detay-dugmeler">
+      <button class="btn btn--cizgi btn--kucuk" type="button" data-fkm-geri-al><PIkon ad="yenile" boyut={15} />Değişiklikleri geri al</button>
+      <button class="btn btn--cizgi btn--kucuk fiyat-detay-kaydet" type="submit" name="eylem" value="kaydet"><PIkon ad="tik" boyut={15} />Yalnız kaydet</button>
+      <button class="btn btn--cizgi btn--kucuk fiyat-detay-kapat" type="button" aria-label="Ayrıntıyı kapat" title="Ayrıntıyı kapat" data-fkm-kapat><PIkon ad="kapat" boyut={17} /></button>
     </div>
   </header>
-  <div class="kokpit-karsilastirma" tabindex="0" role="region" aria-label="Kanal karşılaştırması">
-    <table>
-      <thead><tr><th scope="col">İşlem kalemi</th>{kanallar.map(k => <th scope="col" class={'bolge--' + k.bolge}>{k.ad}</th>)}</tr></thead>
-      <tbody>{islemKalemleri.map(ad => <tr class:list={{ 'kokpit-odeme': ad === 'Hesaba yatan', 'kokpit-net': ad.startsWith('Net kâr') }}>
-        <th scope="row">{ad}</th>
-        {gosterilen.map(({k,hesap},i) => <td>
-          {ad === 'Kâr marjı'
-            ? <span data-kokpit-ozet={k.bolge + '-marj'}>{hesap?.marj === undefined ? '—' : (hesap.marj * 100).toLocaleString('tr-TR',{style:'decimal',maximumFractionDigits:2}) + '%'}</span>
-            : ad === 'Kampanyalar ve kuponlar'
-              ? <span data-kokpit-indirim={k.bolge}>{k.kampanya?.sonuc.uygulanan.map(x => `${x.ad} −${tutar(x.indirim)}`).join(' · ') || '—'}</span>
-              : <span data-kokpit-matris={k.bolge + ':' + ad}>{tutar(dokumler[i]?.get(ad))}</span>}
-          {ad === 'Komisyon' && <small title={k.oranKaynak}><span data-kokpit-ozet={k.bolge + '-oran'}>{k.oranBp === undefined ? 'Oran okunmadı' : '%' + (k.oranBp / 100).toLocaleString('tr-TR')}</span> · {k.oranKaynak}</small>}
-        </td>)}
-      </tr>)}</tbody>
-    </table>
+
+  <div class="fiyat-detay-serit">
+    <div class="fiyat-detay-serit-bas"><PIkon ad="grafik" boyut={24} /><div><strong>Finansal özet</strong><small>Fiyat bazlı net kâr</small></div></div>
+    {gosterilen.map(({k,hesap}) => <div class="fiyat-detay-serit-kanal">
+      <span>{k.ad}</span>
+      <strong class:list={{ 'is-zarar': (hesap?.netKar ?? 0) < 0 }} data-kokpit-ozet={k.bolge + '-kar'}>{(hesap?.netKar ?? 0) < 0 && 'Zarar '}{tutar(hesap?.netKar)}</strong>
+    </div>)}
   </div>
-  <div class="kokpit-kanallar">
-    {gosterilen.map(({k, hesap, musteri, yatan}) => {
-      const g = k.gerceklesen;
-      return <article class={'bolge--' + k.bolge}>
-        <h3>{k.ad}</h3>
-        <p class="kokpit-kaynak">{k.durum}{k.vade !== undefined && ` · Vade ${k.vade} gün`}</p>
-        {k.fiyat !== undefined && <dl class="kokpit-para-akisi" aria-label={k.ad + ' para akışı'}>
-          <div><dt>Müşteri öder</dt><dd data-kokpit-ozet={k.bolge + '-musteri'}>{tutar(musteri)}</dd></div>
-          <div><dt>Hesaba yatan</dt><dd data-kokpit-ozet={k.bolge + '-yatan'}>{tutar(yatan)}</dd></div>
-          <div><dt>Net kâr</dt><dd data-kokpit-ozet={k.bolge + '-kar'} class:list={{ 'y-yazi-kirmizi': (hesap?.netKar ?? 0) < 0 }}>{(hesap?.netKar ?? 0) < 0 && 'Zarar '}{tutar(hesap?.netKar)}</dd></div>
-        </dl>}
+
+  <div class="fiyat-detay-yerlesim">
+    <section class="fiyat-detay-panel">
+      <h3><PIkon ad="liste" boyut={18} />Kanal karşılaştırması</h3>
+      <div class="kokpit-karsilastirma" tabindex="0" role="region" aria-label="Kanal karşılaştırması">
+        <table>
+          <thead><tr><th scope="col">İşlem kalemi</th>{kanallar.map(k => <th scope="col" class={'bolge--' + k.bolge}>
+            <span><span aria-hidden="true"><KanalLogo kanal={kanalAdi[k.bolge]} boyut="kucuk" /></span>{k.ad}</span>
+            <small>{k.durum}{k.vade !== undefined && ` · Vade ${k.vade} gün`}</small>
+          </th>)}</tr></thead>
+          <tbody>{islemKalemleri.map(kalem => <tr class={'vurgu' in kalem ? 'fiyat-satir--' + kalem.vurgu : undefined}>
+            <th scope="row"><span><PIkon ad={kalem.ikon} boyut={14} />{kalem.ad}</span></th>
+            {gosterilen.map(({k,hesap},i) => {
+              const deger = tutarlar[i]?.get(kalem.ad);
+              return <td>
+                {kalem.ad === 'Kâr marjı'
+                  ? <span class:list={{ 'is-zarar': (hesap?.marj ?? 0) < 0 }} data-kokpit-ozet={k.bolge + '-marj'}>{yuzde(hesap?.marj === undefined ? undefined : hesap.marj * 100)}</span>
+                  : kalem.ad === 'Kampanyalar ve kuponlar'
+                    ? <span data-kokpit-indirim={k.bolge}>{k.kampanya?.sonuc.uygulanan.map(x => `${x.ad} −${tutar(x.indirim)}`).join(' · ') || '—'}</span>
+                    : <span class:list={{ 'is-zarar': (deger ?? 0) < 0 }} data-kokpit-matris={k.bolge + ':' + kalem.ad}>{tutar(deger)}</span>}
+                {kalem.ad === 'Komisyon' && <small title={k.oranKaynak}><strong data-kokpit-ozet={k.bolge + '-oran'}>{k.oranBp === undefined ? 'Oran okunmadı' : yuzde(k.oranBp / 100)}</strong>{k.oranKaynak && ` · ${k.oranKaynak}`}</small>}
+              </td>;
+            })}
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </section>
+
+    <aside class="fiyat-detay-yan" aria-label="Fiyat önerileri, Buybox ve kanal stoğu">
+      <section class="fiyat-detay-panel fiyat-panel-oneriler">
+        <h3><PIkon ad="hedef" boyut={18} />Fiyat önerileri</h3>
+        {oneriler.map(o => {
+          const kanalliOneriler = kanallar.flatMap(k => {
+            const deger = o.deger(k);
+            return deger === undefined ? [] : [{ k, deger }];
+          });
+          return kanalliOneriler.length > 0 && <div class="fiyat-oneri-grup">
+            <h4><PIkon ad={o.ikon} boyut={15} />{o.ad}</h4>
+            <dl>{kanalliOneriler.map(({k,deger}) => <div class={'bolge--' + k.bolge}>
+              <dt>{k.ad}{o.ad === 'Buybox önerisi' && k.buybox?.oneriKar !== undefined && <small>Kâr {tutar(k.buybox.oneriKar)}{k.buybox.hedefAlti && ' · hedef altı'}</small>}</dt>
+              <dd><strong>{tutar(deger)}</strong><button type="button" class="fiyat-oneri-dugme" aria-label={`${k.ad} ${o.ad.toLocaleLowerCase('tr-TR')} fiyatını kutuya yaz`} title="Kutuya yaz" data-fkm-oneri-yaz={k.bolge} data-deger={String(deger / 100).replace('.', ',')}><PIkon ad="kalem" boyut={14} /><span>Kutuya yaz</span></button></dd>
+            </div>)}</dl>
+          </div>;
+        })}
+        {kanallar.every(k => oneriler.every(o => o.deger(k) === undefined)) && <p class="fiyat-detay-ikincil">Fiyat önerisi hesaplanamadı.</p>}
+      </section>
+      {pazarlar.length > 0 && <div class="fiyat-detay-buyboxlar">{pazarlar.map(k => <section class:list={['fiyat-detay-panel', 'fiyat-panel-buybox', 'bolge--' + k.bolge]}>
+        <h3><PIkon ad="yildiz" boyut={18} />{k.ad} Buybox {k.goruntu?.sira && <span>#{k.goruntu.sira}</span>}</h3>
+        <p>{k.buybox?.not ?? 'Buybox okunmadı.'}</p>
+        {!!k.goruntu?.fiyatlar.length && <div class="fiyat-rakipler"><p class="fiyat-detay-ikincil">Okunan rakip fiyatları</p><ul>{k.goruntu.fiyatlar.map(f => <li>{tutar(Math.round(f * 100))}</li>)}</ul></div>}
+        {k.goruntu && <p class="fiyat-detay-ikincil">Okuma {new Date(k.goruntu.tarih).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })} · <a class="y-link" href={YOL.buybox}>Buybox ekranı <PIkon ad="dis-baglanti" boyut={12} /></a></p>}
+      </section>)}</div>}
+      <section class="fiyat-detay-panel fiyat-panel-stok">
+        <h3><PIkon ad="kutu" boyut={18} />Kanal stok dağılımı <a class="y-link" href={YOL.stok + '?urun=' + encodeURIComponent(urunId) + '#kanal-limit'}><PIkon ad="kalem" boyut={13} />Düzenle</a></h3>
+        <p><strong>Kanala giden</strong> {kanalaGiden}</p>
+        <p class="fiyat-detay-ikincil">Depoda sayılan {depo} · Rezerve (web) {rezerve}{depo === 0 && bilerekSifir && ' · Bilerek 0'}</p>
+      </section>
+    </aside>
+  </div>
+
+  <details class="fiyat-detay-ek">
+    <summary><PIkon ad="grafik" boyut={16} />Satış performansı <span>Son 30 gün</span><PIkon ad="asagi" boyut={15} /></summary>
+    <div class="fiyat-detay-ek-grid">
+      {kanallar.map(k => {
+        const g = k.gerceklesen;
+        return <section class={'bolge--' + k.bolge}>
+          <h4>{k.ad}</h4>
+          {!k.satisOkundu ? <p>Siparişler okunamadı.</p> : g ? <>
+            <p>{g.adet} adet satıldı · Son birim fiyat {tutar(g.sonFiyat)}</p>
+            <p>Kesinleşmiş ortalama kâr {g.kesinAdet ? tutar(Math.round(g.kesinKar / g.kesinAdet)) + ` / adet (${g.kesinAdet} adet)` : 'henüz yok'}</p>
+            {g.tahminiAdet > 0 && <p>Tahmini ortalama kâr {tutar(Math.round(g.tahminiKar / g.tahminiAdet))} / adet ({g.tahminiAdet} adet)</p>}
+            <p class="fiyat-detay-ikincil">Son satışta toplam indirim {tutar(g.sonIndirim)} · Kargo {tutar(g.sonKargo)}.</p>
+          </> : <p>Satış kaydı yok.</p>}
+        </section>;
+      })}
+    </div>
+  </details>
+  <details class="fiyat-detay-ek">
+    <summary><PIkon ad="belge" boyut={16} />Kampanyalar ve kanal dökümü<PIkon ad="asagi" boyut={15} /></summary>
+    <div class="fiyat-detay-ek-grid">
+      {gosterilen.map(({k},i) => <section class={'bolge--' + k.bolge}>
+        <h4>{k.ad}</h4>
         {k.fiyat === undefined && <p>Satış fiyatı kayıtlı değil.</p>}
-        <details class="kokpit-dokum-kap"><summary>Kampanyalar ve kanal dökümü</summary>
         <dl class="kokpit-dokum" data-kokpit-dokum={k.bolge} hidden={k.fiyat === undefined}>
-          {fiyatKokpitiDokum(k.fiyat, maliyet, k.kampanya?.sonuc, hesap, k.bolge === 'web').map(kalem => <div class:list={{ 'kokpit-vurgu': kalem.vurgu }}>
+          {dokumler[i]?.map(kalem => <div class:list={{ 'kokpit-vurgu': kalem.vurgu }}>
             <dt>{kalem.ad}{kalem.not && <small>{kalem.not}</small>}</dt><dd>{tutar(kalem.tutar)}</dd>
           </div>)}
-        </dl></details>
-        {k.kampanya?.gorunen && <p>Vitrinde okunan fiyat {tutar(k.kampanya.gorunen.fiyat)}. Bu fiyat farkının kampanya payı doğrulanmayı bekliyor.</p>}
-        {!!k.eksikler?.length && k.fiyat !== undefined && <p class="kokpit-kaynak">{k.eksikler.join(' · ')}</p>}
-        <h4>Fiyat önerileri</h4>
-        <dl>
-          {([['Zararsız en düşük', k.oneriler[0]], ['Hedef kâr', k.oneriler[1]], ['Buybox', k.buybox?.oneriTL === undefined ? undefined : Math.round(k.buybox.oneriTL * 100)]] as const).map(([ad, deger]) => deger !== undefined && (
-            <div><dt>{ad} <strong>{tutar(deger)}</strong>{ad === 'Buybox' && k.buybox?.oneriKar !== undefined && <small>Kâr {tutar(k.buybox.oneriKar)}{k.buybox.hedefAlti && ' · hedef altı'}</small>}</dt>
-              <dd><button type="button" class="btn btn--cizgi btn--kucuk" data-fkm-oneri-yaz={k.bolge} data-deger={String(deger / 100).replace('.', ',')}>Kutuya yaz</button></dd></div>
-          ))}
         </dl>
-        {k.bolge !== 'web' && <>
-          <h4>Buybox {k.goruntu?.sira ? '#' + k.goruntu.sira : ''}</h4>
-          <p>{k.buybox?.not ?? 'Buybox okunmadı.'}</p>
-          {!!k.goruntu?.fiyatlar.length && <p>Okunan rakip fiyatları {k.goruntu.fiyatlar.map(f => tutar(Math.round(f * 100))).join(' · ')}</p>}
-          {k.goruntu && <p class="kokpit-kaynak">Okuma {new Date(k.goruntu.tarih).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })} · <a class="y-link" href={YOL.buybox}>Buybox ekranı</a></p>}
-        </>}
-        <h4>Son 30 gün</h4>
-        {!k.satisOkundu ? <p>Siparişler okunamadı.</p> : g ? <>
-          <p>{g.adet} adet satıldı · Son birim fiyat {tutar(g.sonFiyat)}</p>
-          <p>Kesinleşmiş ortalama kâr {g.kesinAdet ? tutar(Math.round(g.kesinKar / g.kesinAdet)) + ` / adet (${g.kesinAdet} adet)` : 'henüz yok'}</p>
-          {g.tahminiAdet > 0 && <p>Tahmini ortalama kâr {tutar(Math.round(g.tahminiKar / g.tahminiAdet))} / adet ({g.tahminiAdet} adet)</p>}
-          <p class="kokpit-kaynak">Son satışta toplam indirim {tutar(g.sonIndirim)} · Kargo {tutar(g.sonKargo)}.</p>
-        </> : <p>Satış kaydı yok.</p>}
-      </article>;
-    })}
-  </div>
+        {k.kampanya?.gorunen && <p>Vitrinde okunan fiyat {tutar(k.kampanya.gorunen.fiyat)}. Bu fiyat farkının kampanya payı doğrulanmayı bekliyor.</p>}
+        {!!k.eksikler?.length && k.fiyat !== undefined && <p class="fiyat-detay-ikincil">{k.eksikler.join(' · ')}</p>}
+      </section>)}
+    </div>
+  </details>
 </section>
-
-<style>
-  .kokpit-ayrinti { color: var(--y-ink); text-align: left; white-space: normal; padding: 14px; }
-  .kokpit-ayrinti header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
-  .kokpit-urun-kimligi { display: flex; gap: 12px; align-items: center; }
-  .kokpit-urun-fotograf { object-fit: contain; border-radius: 8px; border: 1px solid #dbe3ee; flex: none; }
-  .kokpit-detay-dugmeler { display: flex; flex-wrap: wrap; gap: 6px; }
-  .kokpit-ayrinti h2 { font-size: 19px; }
-  .kokpit-ayrinti h3 { font-size: 17px; }
-  .kokpit-ayrinti h4 { margin: 12px 0 4px; }
-  .kokpit-kanallar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; }
-  .kokpit-kanallar article { border: 1px solid var(--bl, var(--y-border)); background: var(--bz, var(--y-surface-2)); border-radius: 10px; padding: 11px; min-width: 0; }
-  .kokpit-kanallar dl > div { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; padding: 4px 0; }
-  .kokpit-kanallar dd { margin: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .kokpit-kanallar small { display: block; }
-  .kokpit-para-akisi { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0 12px; border-radius: 9px; border: 1px solid var(--bl, var(--y-border)); background: var(--y-surface); }
-  .kokpit-para-akisi > div { flex-direction: column; gap: 2px !important; padding: 8px !important; min-width: 0; }
-  .kokpit-para-akisi > div + div { border-left: 1px solid var(--bl, var(--y-border)); }
-  .kokpit-para-akisi dt { font-size: 12.5px; color: var(--y-muted); }
-  .kokpit-para-akisi dd { font-size: 16px; font-weight: 750; white-space: normal; text-align: left; }
-  .kokpit-para-akisi > div:last-child { background: #e9f3ee; color: #195c43; border-radius: 0 8px 8px 0; }
-  .kokpit-karsilastirma { overflow: auto; margin-bottom: 12px; border: 1px solid #dbe3ee; border-radius: 10px; }
-  .kokpit-karsilastirma table { border-collapse: collapse; width: 100%; min-width: 520px; font-size: 14px; font-variant-numeric: tabular-nums; }
-  .kokpit-karsilastirma th, .kokpit-karsilastirma td { padding: 5px 9px; border-bottom: 1px solid #e7edf5; }
-  .kokpit-karsilastirma th { text-align: left; }
-  .kokpit-karsilastirma td { text-align: right; }
-  .kokpit-karsilastirma thead th { background: var(--bz, #f3f6fa); }
-  .kokpit-karsilastirma tbody tr:nth-child(even) { background: #f8fafc; }
-  .kokpit-karsilastirma .kokpit-odeme { background: #e4efff !important; font-weight: 750; }
-  .kokpit-karsilastirma .kokpit-net { background: #e5f5ec !important; font-weight: 750; }
-  .kokpit-karsilastirma [data-kokpit-indirim] { overflow-wrap: anywhere; }
-  .kokpit-karsilastirma small { color: #46536a; display: block; }
-  .kokpit-dokum-kap { margin: 8px 0; }
-  .kokpit-dokum-kap summary { cursor: pointer; font-weight: 650; }
-  .kokpit-dokum { font-size: 14px; }
-  .kokpit-dokum > :global(.kokpit-vurgu) { border-top: 1px solid var(--bl, var(--y-border)); font-weight: 700; }
-  .kokpit-kaynak { color: var(--y-muted); }
-</style>

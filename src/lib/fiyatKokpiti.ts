@@ -55,6 +55,7 @@ export function fiyatKokpitiDokum(fiyat: number | undefined, maliyet: number | u
     ...(sonuc?.uygulanan ?? []).map(k => ({ ad: k.ad, tutar: -k.indirim, not: `Satıcı ${(k.satici / 100).toLocaleString('tr-TR')} TL · Kanal ${(k.platform / 100).toLocaleString('tr-TR')} TL` })),
     ...(hesap?.musteriKargo ? [{ ad: 'Müşterinin ödediği kargo', tutar: hesap.musteriKargo }] : []),
     { ad: 'Müşteri öder', tutar: musteri === undefined ? undefined : musteri + (hesap?.musteriKargo ?? 0), vurgu: true },
+    ...(sonuc?.uygulanan.length ? [{ ad: 'Satıcının karşıladığı indirim', tutar: -sonuc.saticiIndirimi }] : []),
     ...(sonuc?.platformIndirimi ? [{ ad: 'Pazaryerinin karşıladığı indirim', tutar: sonuc.platformIndirimi }] : []),
     ...(hesap?.kalemler ?? []).map(k => ({
       ad: web && k.ad === 'Komisyon' ? 'Kart komisyonu (PayTR)' : k.ad,
