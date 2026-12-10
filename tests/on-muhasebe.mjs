@@ -266,6 +266,20 @@ try {
     assert.equal(hk.fark, 0);
   });
 
+  await test('Kanal ödeme bildirimi yalnız ödeme gününe göre ve tek kez sayılır', () => {
+    const ty = tyFinans.trendyolEkstreSatirlari([], [
+      { id: 'A', paymentOrderId: 9, transactionType: 'Ödeme', transactionDate: Date.parse('2026-12-08T12:00:00+03:00'), debt: 123.45 },
+      { id: 'B', paymentOrderId: 9, transactionType: 'Ödeme', transactionDate: Date.parse('2026-12-08T12:00:00+03:00'), debt: 123.45 },
+    ]);
+    const kayit = { tur: 'TotalPayment', tutar: 88159, net: 88159, kdv: 0, gelir: false, durum: 'Paid', siparisTarihi: '2026-11-25', odeme: '2026-12-08T00:00:00Z' };
+    const f = finansYap({
+      trendyolBekleyen: Object.fromEntries(ty.bekleyen.map(p => [p.kaynak.id, p])),
+      hepsiburada: [{ ...kayit, id: 'hb-1' }, { ...kayit, id: 'hb-2', durum: 'Pending' }],
+    });
+    assert.deepEqual(O.kanalOdemeBildirimleri(f, '2026-12-01', '2026-12-10').map(o => [o.kanal, o.tutar]), [['trendyol', 12345], ['hepsiburada', 88159]]);
+    assert.deepEqual(O.kanalOdemeBildirimleri(f, '2026-11-01', '2026-11-30'), []);
+  });
+
   await test('Banka CSV: kanal tanınır, eksi tutar ve başlık alınmaz; aynı hareket ikinci kez eklenmez', () => {
     const satir = [['Tarih', 'Açıklama', 'Tutar'], ['12.11.2026', 'TRENDYOL DSM GRUP ODEME', '12.769,50'], ['13.11.2026', 'PAYTR ODEME KURULUSU', '1.000,00'], ['14.11.2026', 'Market', '-250,00']];
     const r = O.bankaCsvOku(satir);

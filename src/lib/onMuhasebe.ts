@@ -195,6 +195,24 @@ export type HakedisOzeti = {
   takvim: { tarih: string; tutar: number }[];
 };
 
+export function kanalOdemeBildirimleri(f: Pick<Finans, 'hepsiburada' | 'trendyolBekleyen'>, bas: string, son: string) {
+  const bildirimler = new Map<string, { kanal: 'trendyol' | 'hepsiburada'; tarih: string; tutar: number }>();
+  for (const p of Object.values(f.trendyolBekleyen)) {
+    const k = p.kaynak;
+    if (p.tur !== 'PaymentOrder' || k?.servis !== 'otherfinancials' || k.durum !== 'mutabakat') continue;
+    const tarih = finansGunu(p.tarih);
+    const id = 'trendyol:' + (k.odemeEmriId ?? k.id);
+    const onceki = bildirimler.get(id);
+    if (!onceki || tarih >= onceki.tarih) bildirimler.set(id, { kanal: 'trendyol', tarih, tutar: Math.abs(k.borc - k.alacak) });
+  }
+  for (const x of f.hepsiburada) {
+    if (hbGrubu(x.tur) !== 'aktarim' || !odendi(x) || !x.odeme || !Number.isFinite(Date.parse(x.odeme))) continue;
+    bildirimler.set('hepsiburada:' + x.id, { kanal: 'hepsiburada', tarih: finansGunu(Date.parse(x.odeme)), tutar: x.tutar });
+  }
+  return [...bildirimler.values()].filter(o => o.tarih >= bas && o.tarih <= son)
+    .sort((a,b) => b.tarih.localeCompare(a.tarih));
+}
+
 /**
  * Kanal bazlı hakediş. Tahsilat geliri ARTIRMAZ: yalnız nakit tarafını gösterir.
  * Trendyol: cari ekstrede ödeme emri (banka) tamamlanmış satır "ödendi"; HB: muhasebe kaydı durumu Paid.
