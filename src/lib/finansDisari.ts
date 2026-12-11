@@ -604,8 +604,8 @@ function onMuhasebeTablolari(f: Finans, defter: DefterSatiri[], bas: string, son
       ...f.tahsilatlar.filter((t) => ara(t.tarih)).sort((a, b) => a.tarih.localeCompare(b.tarih)).map((t) => [t.tarih, TAHSILAT_KANALLARI[t.kanal], tl(t.tutar), t.aciklama, t.referans ?? '', t.kaynak === 'csv' ? 'Banka dosyası' : 'Elle']),
     ] },
     { ad: 'KDV çalışma tablosu', kod: 'kdv', satirlar: [
-      ['Ay', 'Hesaplanan KDV (faturalardan, TL)', 'Kesilen fatura sayısı', 'Hesaplanan KDV (satış defterinden tahmini, TL)', 'İndirilecek: alış faturaları (TL)', 'İndirilecek: pazaryeri kesintileri (belgeli/ekstre, TL)', 'İndirilecek: giderler (TL)', 'Önceki aydan devir (TL)', 'Ödenecek (tahmini, TL)', 'Sonraki aya devir (TL)', 'Stopaj (TL, mahsup)', 'Tahmini kesinti KDV (belge bekleniyor, indirime katılmadı, TL)'],
-      ...kdv.map((x) => [x.ay, tl(x.hesaplananFatura), x.faturaSayisi, tl(x.hesaplananDefter), tl(x.indirilecekAlis), tl(x.indirilecekKesinti), tl(x.indirilecekGider), tl(x.devreden), tl(x.odenecek), tl(x.sonrakineDevir), tl(x.stopaj), tl(x.tahminiKesintiKdv)]),
+      ['Ay', 'Hesaplanan KDV (fatura ve düzeltmeler, TL)', 'Kesilen fatura sayısı', 'Hesaplanan KDV (satış defteri, TL)', 'İndirilecek: alış faturaları (TL)', 'İndirilecek: kanal belge KDV’si (TL)', 'İndirilecek: belgeli giderler (TL)', 'Önceki aydan tahmini devir (TL)', 'Ödenecek (tahmini, TL)', 'Sonraki aya tahmini devir (TL)', 'Stopaj (TL, mahsup)', 'Sipariş hesabındaki kesinti KDV’si (TL)', 'Hesaplanan çalışma tahmini (TL)', 'Alış KDV’si belge/tarih bekliyor (TL)', 'Gider KDV’si belge bekliyor (TL)', 'Faturası eşleşmeyen sipariş', 'Eksik iade/iptal belgesi'],
+      ...kdv.map((x) => [x.ay, tl(x.hesaplananFatura), x.faturaSayisi, tl(x.hesaplananDefter), tl(x.indirilecekAlis), tl(x.indirilecekKesinti), tl(x.indirilecekGider), tl(x.devreden), tl(x.odenecek), tl(x.sonrakineDevir), tl(x.stopaj), tl(x.tahminiKesintiKdv), tl(x.hesaplanan), tl(x.bekleyenAlisKdv), tl(x.bekleyenGiderKdv), x.eksikFatura, x.eksikDuzeltme]),
     ] },
     ...(magaza ? [{ ad: 'Stok maliyeti', kod: 'stok', satirlar: [
       ['Ürün', 'Stok adedi', 'Birim maliyet (TL, KDV hariç)', 'Stok maliyeti (TL)', 'Not'],
@@ -615,9 +615,9 @@ function onMuhasebeTablolari(f: Finans, defter: DefterSatiri[], bas: string, son
       }),
     ] }] : []),
     { ad: 'Günlük çetele', kod: 'cetele', satirlar: [
-      ['Gün', 'Tür', 'Kanal', 'Sipariş no', 'Açıklama', 'Kâra etkisi (TL, KDV hariç)', 'Nakit (TL)', 'Borç (TL)', 'KDV (TL)', 'Durum'],
+      ['Gün', 'Tür', 'Kanal', 'Sipariş no', 'Açıklama', 'Kâra etkisi (TL, KDV hariç)', 'Nakit (TL)', 'Tedarikçi borcu (TL)', 'KDV (TL)', 'Durum', 'Kart borcu (TL)', 'Belge/referans'],
       ...ceteleHareketleri(f, defter, bas, son, tyBilinen).slice().reverse().map((h) => [h.gun, CETELE_TUR_ADLARI[h.tur], h.kanal ?? '', h.siparisNo ?? '', h.aciklama,
-        h.kar === undefined ? '' : tl(h.kar), h.nakit === undefined ? '' : tl(h.nakit), h.borc === undefined ? '' : tl(h.borc), h.kdv === undefined ? '' : tl(h.kdv), h.durum ?? '']),
+        h.kar === undefined ? '' : tl(h.kar), h.nakit === undefined ? '' : tl(h.nakit), h.borc === undefined ? '' : tl(h.borc), h.kdv === undefined ? '' : tl(h.kdv), h.durum ?? '', h.kartBorc === undefined ? '' : tl(h.kartBorc), h.belge ?? '']),
     ] },
   ];
 }

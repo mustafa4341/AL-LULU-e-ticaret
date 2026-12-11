@@ -24,7 +24,7 @@ const [finans, magaza, web, py, envanter] = await Promise.all([
 ]);
 // KDV devri yıl başından değil kayıtların başından taşınır
 const defter = satisDefteri({ webSiparisleri: web, pazaryeriSiparisleri: py, magaza, finans, envanter, son: bugun });
-const ilkAy = [defter.at(-1)?.gun, finans.alisFaturalari.map((x) => x.tarih).sort()[0], finans.giderler.map((x) => x.tarih).sort()[0]]
+const ilkAy = [defter.at(-1)?.gun, finans.alisFaturalari.map((x) => x.tarih).sort()[0], finans.faturalar.map((x) => x.tarih).sort()[0], finans.giderler.map((x) => x.tarih).sort()[0]]
   .filter((x): x is string => !!x).sort()[0]?.slice(0, 7) ?? bugun.slice(0, 7);
 const aylar: string[] = [];
 for (let d = new Date(ilkAy + '-01T00:00:00Z'); d.toISOString().slice(0, 7) <= bugun.slice(0, 7); d.setUTCMonth(d.getUTCMonth() + 1)) aylar.push(d.toISOString().slice(0, 7));
@@ -43,7 +43,7 @@ const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
 ---
 <Yonetim baslik="Vergiler" altBaslik="KDV, stopaj ve gelir vergisi takibi. Tahminidir; resmî beyanname değildir." aktif="finans" genis {hatalar}>
   <Olculer etiket="Vergi özeti" kutular={[
-    { ad: 'Bu ay ödenecek KDV', deger: finansPara(buAy?.odenecek ?? 0), not: (buAy?.sonrakineDevir ?? 0) > 0 ? `Devreden ${finansPara(buAy!.sonrakineDevir)}` : 'Tahmini', ikon: 'terazi' },
+    { ad: 'Bu ay tahmini ödenecek KDV', deger: buAy ? finansPara(buAy.odenecek) : '—', not: (buAy?.sonrakineDevir ?? 0) > 0 ? `Tahmini devir ${finansPara(buAy!.sonrakineDevir)}` : 'Beyanname mutabakatı gerekir', ikon: 'terazi' },
     { ad: `${yil} kesilen stopaj`, deger: finansPara(yilOzet.stopaj), not: 'Gerçekleşen kesinti · mahsup edilir', ikon: 'yuzde', ton: 'yesil' },
     { ad: `${yil} tahmini gelir vergisi`, deger: gv.vergi === undefined ? '—' : finansPara(gv.vergi), not: gv.vergi === undefined ? 'Bu yılın tarifesi tanımlı değil' : `Kazanç ${finansPara(gv.kazanc)} üzerinden`, ikon: 'fatura', ton: 'altin' },
     { ad: 'Stopajdan sonra kalan', deger: gv.kalan === undefined ? '—' : finansPara(gv.kalan), not: 'Geçici vergi ödemeleri ayrıca düşülür', ikon: 'para' },
@@ -51,21 +51,25 @@ const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
   {yillar.length > 1 && <nav class="y-sekmeler">{yillar.map((y) => <a href={'?yil=' + y} aria-current={y === yil ? 'page' : undefined}>{y}</a>)}</nav>}
 
   <section class="y-kart">
-    <div class="y-kart__bas"><div><h2><PIkon ad="terazi" /> KDV çalışma tablosu · {yil}</h2><p class="y-kart__alt">Hesaplanan KDV, o ay kesilip sisteme yüklenen satış faturalarından; yoksa satış defterinden tahmin edilir. İndirilecek KDV’ye yalnız onaylı alış faturaları, ekstrede/faturada kesinleşmiş pazaryeri kesintileri ve KDV’si girilen giderler katılır; henüz faturası gelmemiş tahmini kargo/komisyon KDV’si ayrı gösterilir ve resmî indirimden düşülmez.</p></div></div>
+    <div class="y-kart__bas"><div><h2><PIkon ad="terazi" /> KDV çalışma tablosu · {yil}</h2><p class="y-kart__alt">Satış faturaları, kendi dönemindeki iade ve iptallerle birlikte gösterilir. Faturası eşleşmeyen satışlar çalışma tahminine satış defterinden eklenir. Alış KDV’si belge ve defter kayıt tarihi girildiğinde hesapta kullanılır. Giderler ve kanal kesintileri belge bilgisiyle tutara girer.</p></div></div>
     {yilKdv.length ? (
       <div class="y-tablo-kap y-tablo-kap--kart">
         <table class="y-tablo">
           <thead>
             <tr class="bolge-baslik"><th class="bolge--urun">Dönem</th><th class="bolge--satis">Hesaplanan</th><th colspan="4" class="bolge--kar">İndirilecek KDV</th><th colspan="2" class="bolge--gider">Sonuç</th></tr>
-            <tr><th>Ay</th><th class="y-sayi bolge--satis">Satış KDV’si</th><th class="y-sayi bolge--kar">Alış faturası</th><th class="y-sayi bolge--kar">Komisyon/kargo</th><th class="y-sayi bolge--kar">Giderler</th><th class="y-sayi bolge--kar">Önceki devir</th><th class="y-sayi bolge--gider">Ödenecek</th><th class="y-sayi bolge--gider">Sonrakine devir</th></tr>
+            <tr><th>Ay</th><th class="y-sayi bolge--satis">Satış KDV’si</th><th class="y-sayi bolge--kar">Alış faturası</th><th class="y-sayi bolge--kar">Kanal kesintileri</th><th class="y-sayi bolge--kar">Giderler</th><th class="y-sayi bolge--kar">Önceki devir</th><th class="y-sayi bolge--gider">Tahmini ödenecek</th><th class="y-sayi bolge--gider">Tahmini devir</th></tr>
           </thead>
           <tbody>{yilKdv.map((x) => (
             <tr>
               <td data-etiket="Ay"><strong>{ayAdi(x.ay)}</strong></td>
-              <td data-etiket="Hesaplanan" class="y-sayi bolge--satis">{finansPara(x.faturaSayisi ? x.hesaplananFatura : x.hesaplananDefter)}<small class="vg-alt">{x.faturaSayisi ? `${x.faturaSayisi} faturadan` : 'satış defterinden tahmin'}</small></td>
-              <td data-etiket="Alış" class="y-sayi bolge--kar">{finansPara(x.indirilecekAlis)}</td>
-              <td data-etiket="Kesinti" class="y-sayi bolge--kar">{finansPara(x.indirilecekKesinti)}{x.tahminiKesintiKdv > 0 && <small class="vg-alt">+{finansPara(x.tahminiKesintiKdv)} belge bekleniyor</small>}</td>
-              <td data-etiket="Gider" class="y-sayi bolge--kar">{finansPara(x.indirilecekGider)}</td>
+              <td data-etiket="Hesaplanan" class="y-sayi bolge--satis">
+                {finansPara(x.hesaplanan)}
+                <small class="vg-alt">Fatura ve düzeltme {finansPara(x.hesaplananFatura)} · Satış defteri {finansPara(x.hesaplananDefter)}</small>
+                {(x.eksikFatura > 0 || x.eksikDuzeltme > 0) && <small class="vg-alt">{x.eksikFatura > 0 && `${x.eksikFatura} sipariş fatura teyidi`}{x.eksikFatura > 0 && x.eksikDuzeltme > 0 && ' · '}{x.eksikDuzeltme > 0 && `${x.eksikDuzeltme} iade/iptal belge teyidi`}</small>}
+              </td>
+              <td data-etiket="Alış" class="y-sayi bolge--kar">{finansPara(x.indirilecekAlis)}{x.bekleyenAlisKdv > 0 && <small class="vg-alt">{finansPara(x.bekleyenAlisKdv)} belge veya kayıt tarihi bekliyor</small>}</td>
+              <td data-etiket="Kesinti" class="y-sayi bolge--kar">{finansPara(x.indirilecekKesinti)}{x.tahminiKesintiKdv !== 0 && <small class="vg-alt">Sipariş hesabı {finansPara(x.tahminiKesintiKdv)}</small>}</td>
+              <td data-etiket="Gider" class="y-sayi bolge--kar">{finansPara(x.indirilecekGider)}{x.bekleyenGiderKdv > 0 && <small class="vg-alt">{finansPara(x.bekleyenGiderKdv)} belge bekliyor</small>}</td>
               <td data-etiket="Devir" class="y-sayi bolge--kar">{finansPara(x.devreden)}</td>
               <td data-etiket="Ödenecek" class="y-sayi bolge--gider"><strong class="y-tutar">{finansPara(x.odenecek)}</strong></td>
               <td data-etiket="Sonrakine" class="y-sayi bolge--gider">{finansPara(x.sonrakineDevir)}</td>

@@ -10,10 +10,11 @@
  *  • Stopaj = vergi mahsubu; kârı değil hakedişi azaltır.
  */
 import {
-  finansGunu, hakEdis, hbIsaretli, hbKayitGunu, hbKayitlariBul, tyEkstreBul,
+  AlisKalemiSema, finansGunu, gecerliGun, hakEdis, hbIsaretli, hbKayitGunu, hbKayitlariBul, tyEkstreBul,
   type AlisFaturasi, type AlisKalemi, type Finans, type GunKapanisi, type Gider, type TrendyolSatiri,
 } from './finans';
 import { hbGrubu, odendi } from './hepsiburadaFinans';
+import { dogrulanmisKomisyonFaturasiMi } from './trendyolFinans';
 import { defterToplami, FAALIYET_GIDERLERI, paylastir, urunKarliligi, type DefterSatiri } from './satisDefteri';
 import type { Magaza } from './sema';
 
@@ -77,18 +78,28 @@ export function ublOku(xml: string): UblTaslak {
   const vkn = tedarikci ? [...tedarikci.matchAll(/<(?:[\w-]+:)?ID\b[^>]*schemeID="(VKN|TCKN)"[^>]*>([^<]+)</gi)].map((m) => m[2]!.trim())[0] : undefined;
   const tedarikciAdi = metinCoz(ilk(ilk(tedarikci, 'PartyName'), 'Name'))
     ?? ([metinCoz(ilk(tedarikci, 'FirstName')), metinCoz(ilk(tedarikci, 'FamilyName'))].filter(Boolean).join(' ') || undefined);
-  const kalemler = tumu(govde, 'InvoiceLine').map((s) => {
+  const kalemler = tumu(govde, 'InvoiceLine').map((s, i) => {
     const miktar = Number(metinCoz(ilk(s, 'InvoicedQuantity')) ?? '0');
     const tutar = kurusCoz(ilk(s, 'LineExtensionAmount')) ?? 0;
     const birim = kurusCoz(ilk(ilk(s, 'Price'), 'PriceAmount'));
-    const oran = Number(metinCoz(ilk(ilk(s, 'TaxSubtotal'), 'Percent')) ?? '20');
+    const vergiler = tumu(s, 'TaxTotal').flatMap((toplam) => tumu(toplam, 'TaxSubtotal')).map((alt) => ({
+      oran: metinCoz(ilk(alt, 'Percent')),
+      kod: metinCoz(ilk(alt, 'TaxTypeCode')),
+    }));
+    const kdvler = vergiler.filter((v) => v.kod === '0015');
+    // Vergi türü içermeyen eski XML'lerde yalnız tek, açık oranlı vergi satırı okunabilir.
+    const kdv = kdvler.length === 1 ? kdvler[0] : vergiler.length === 1 && !vergiler[0]?.kod ? vergiler[0] : undefined;
+    const oran = AlisKalemiSema.shape.kdvOrani.safeParse(Number(kdv?.oran ?? NaN));
+    if (!oran.success) {
+      throw new Error(`XML’de ${i + 1}. kalemin KDV oranı doğrulanamadı. Faturadaki oranı kontrol edip dosyayı elle alış formuna ekleyin.`);
+    }
     const item = ilk(s, 'Item');
     const kod = metinCoz(ilk(ilk(item, 'SellersItemIdentification'), 'ID')) ?? metinCoz(ilk(ilk(item, 'StandardItemIdentification'), 'ID'))
       ?? metinCoz(ilk(ilk(item, 'BuyersItemIdentification'), 'ID'));
     const adet = Math.max(1, Math.round(miktar || 1));
     return {
       ad: (metinCoz(ilk(item, 'Name')) ?? metinCoz(ilk(item, 'Description')) ?? 'Kalem').slice(0, 200), adet,
-      birimNet: adet ? Math.round(tutar / adet) : birim ?? 0, kdvOrani: [0, 1, 10, 20].includes(oran) ? oran : 20, kod,
+      birimNet: adet ? Math.round(tutar / adet) : birim ?? 0, kdvOrani: oran.data, kod,
     };
   });
   if (!kalemler.length) throw new Error('XML’de fatura kalemi bulunamadı.');
@@ -333,10 +344,11 @@ export function reklamAvansi(giderler: Pick<Gider, 'kategori' | 'tutar' | 'tarih
 /* ─────────────────────────── Günlük çetele ─────────────────────────── */
 
 export type CeteleTuru =
-  | 'satis' | 'iade' | 'iade-kaybi' | 'gider' | 'reklam-bakiye' | 'alis-faturasi' | 'tedarikci-odemesi' | 'tahsilat' | 'pazaryeri-kesinti';
+  | 'satis' | 'iade' | 'iade-kaybi' | 'gider' | 'reklam-bakiye' | 'alis-faturasi' | 'tedarikci-odemesi' | 'kart-ekstre-odemesi' | 'tahsilat' | 'pazaryeri-kesinti';
 export const CETELE_TUR_ADLARI: Record<CeteleTuru, string> = {
   satis: 'Satış', iade: 'İade (satışın ters kaydı)', 'iade-kaybi': 'İade/iptal kaybı', gider: 'Gider', 'reklam-bakiye': 'Reklam bakiyesi yükleme',
   'alis-faturasi': 'Ürün alış faturası', 'tedarikci-odemesi': 'Tedarikçiye ödeme', tahsilat: 'Tahsilat (bankaya geçen)',
+  'kart-ekstre-odemesi': 'Kart ekstresi ödemesi',
   'pazaryeri-kesinti': 'Sipariş dışı pazaryeri kesintisi',
 };
 export type CeteleHareketi = {
@@ -347,6 +359,8 @@ export type CeteleHareketi = {
   nakit?: number;
   /** Tedarikçi borcuna etkisi (+ borç artar) */
   borc?: number;
+  /** Panelde takip edilen tedarikçi alışlarının kredi kartı borcuna etkisi. */
+  kartBorc?: number;
   kdv?: number;
   durum?: string;
   belge?: string;
@@ -355,6 +369,13 @@ export type CeteleHareketi = {
 
 const gunZamani = (g: string) => Date.parse(g + 'T12:00:00+03:00');
 const giderNet = (g: Pick<Gider, 'tutar' | 'kdv'>) => g.tutar - (g.kdv ?? 0);
+
+/** Panelde kaydedilmiş tedarikçi kart hareketleri. Bankanın tam kart ekstresi ayrıca karşılaştırılır. */
+export function tedarikciKartHesabi(f: Pick<Finans, 'tedarikciOdemeleri' | 'kartEkstreOdemeleri'>, son: string) {
+  const alis = f.tedarikciOdemeleri.reduce((t, o) => t + (o.yontem === 'kart' && o.tarih <= son ? o.tutar : 0), 0);
+  const odenen = f.kartEkstreOdemeleri.reduce((t, o) => t + (o.tarih <= son ? o.tutar : 0), 0);
+  return { alis, odenen, kalan: alis - odenen };
+}
 
 /** Bütün finans hareketleri tek listede (en yeni üstte). Satışlar satış defterinden gelir; kâr/nakit/borç etkileri ayrı sütunlarda. */
 /**
@@ -453,7 +474,15 @@ export function ceteleHareketleri(f: Finans, defter: DefterSatiri[], bas: string
   }
   for (const o of f.tedarikciOdemeleri) {
     if (!aralikta(o.tarih)) continue;
-    h.push({ anahtar: 'o:' + o.id, gun: o.tarih, zamanMs: gunZamani(o.tarih), tur: 'tedarikci-odemesi', aciklama: `${tedarikciAdi.get(o.tedarikciId) ?? 'Tedarikçi'}${o.not ? ' · ' + o.not : ''}`, nakit: -o.tutar, borc: -o.tutar, href: '/yonetim/finans/alis?sekme=cari' });
+    const kart = o.yontem === 'kart';
+    h.push({ anahtar: 'o:' + o.id, gun: o.tarih, zamanMs: gunZamani(o.tarih), tur: 'tedarikci-odemesi', aciklama: `${tedarikciAdi.get(o.tedarikciId) ?? 'Tedarikçi'}${kart ? ' · Kredi kartı' : ''}${o.not ? ' · ' + o.not : ''}`,
+      ...(kart ? { kartBorc: o.tutar } : { nakit: -o.tutar }), borc: -o.tutar, href: '/yonetim/finans/alis?sekme=cari' });
+  }
+  for (const o of f.kartEkstreOdemeleri) {
+    if (!aralikta(o.tarih)) continue;
+    h.push({ anahtar: 'ko:' + o.id, gun: o.tarih, zamanMs: gunZamani(o.tarih), tur: 'kart-ekstre-odemesi',
+      aciklama: 'Tedarikçi alışlarının kart ekstresi ödemesi', belge: o.referans, nakit: -o.tutar, kartBorc: -o.tutar,
+      href: '/yonetim/finans/alis?sekme=cari#kart-ekstresi' });
   }
   for (const t of f.tahsilatlar) {
     if (!aralikta(t.tarih)) continue;
@@ -505,65 +534,156 @@ export type KdvAyi = {
   ay: string;
   /** Satış defterinden: satıcı satış bedelinin KDV'si (tahmini) */
   hesaplananDefter: number;
-  /** Kesilen satış faturalarından (kayıtlıysa) */
+  /** Satış faturaları ve bilgisi tam iade/iptallerin kendi belge dönemlerindeki net KDV'si. */
   hesaplananFatura: number;
+  /** Fatura kapsamına girmeyen satış defteri tutarları dahil çalışma tahmini. */
+  hesaplanan: number;
   faturaSayisi: number;
+  eksikFatura: number;
+  eksikDuzeltme: number;
   indirilecekAlis: number;
-  /** Yalnız ekstrede/faturada kesinleşmiş komisyon, kargo ve hizmet kesintilerinin KDV'si (QA-01 P1-10) */
+  bekleyenAlisKdv: number;
+  /** Belge numarası ve KDV tutarı olan kanal kayıtları. Defter kaydı ayrıca mutabakat gerektirir. */
   indirilecekKesinti: number;
-  /** Henüz kesinti faturası/ekstresi gelmemiş tahmini kargo/komisyon KDV'si (resmî indirilecek KDV'ye katılmaz) */
+  /** Satış hesabındaki kesinti KDV'si. Belgeyle eşleşmeyen tahminler indirime girmez. */
   tahminiKesintiKdv: number;
   indirilecekGider: number;
+  bekleyenGiderKdv: number;
   stopaj: number;
   devreden: number;
   odenecek: number;
   sonrakineDevir: number;
 };
 
-/** Aylık KDV çalışma tablosu. Hesaplanan KDV, kesilen fatura varsa faturalardan; yoksa satış defterinden tahmin edilir. */
+const siparisKdvAnahtari = (x: { kanal: string; siparisNo: string }) => x.kanal + ':' + x.siparisNo;
+const gercekFaturaNo = (x: Finans['faturalar'][number]) => !/^(TY|HB)-/i.test(x.no);
+const toplaKdv = (harita: Map<string, number>, gun: string, tutar: number) => {
+  const ay = gun.slice(0, 7);
+  harita.set(ay, (harita.get(ay) ?? 0) + tutar);
+};
+
+/** Aynı iade hem sipariş defterinde hem fatura kaydında varsa vergiye yalnız belge döneminde yansır. */
+function faturaKdvDonemleri(faturalar: Finans['faturalar']) {
+  const kdv = new Map<string, number>();
+  const sayi = new Map<string, number>();
+  const eksik = new Map<string, number>();
+  for (const x of faturalar) {
+    if (!gercekFaturaNo(x)) continue;
+    const iptalGunu = x.iptal && x.iptalTarihi && gecerliGun(x.iptalTarihi) && x.iptalTarihi >= x.tarih ? x.iptalTarihi : undefined;
+    if (x.iptal && !iptalGunu) {
+      toplaKdv(eksik, x.tarih, 1);
+      continue;
+    }
+    toplaKdv(kdv, x.tarih, x.kdv);
+    toplaKdv(sayi, x.tarih, 1);
+    let kalan = x.kdv;
+    const belgeler = new Set<string>();
+    for (const i of x.iadeIslemleri.slice().sort((a, b) => (a.belgeTarihi ?? '').localeCompare(b.belgeTarihi ?? ''))) {
+      const no = i.belgeNo?.trim().normalize('NFKC').toUpperCase();
+      if (no && belgeler.has(no)) continue;
+      if (!no || !i.belgeTarihi || !gecerliGun(i.belgeTarihi) || i.belgeTarihi < x.tarih
+        || (iptalGunu && i.belgeTarihi >= iptalGunu) || i.kdv === undefined || i.kdv > kalan) {
+        toplaKdv(eksik, i.belgeTarihi || x.tarih, 1);
+        continue;
+      }
+      belgeler.add(no);
+      toplaKdv(kdv, i.belgeTarihi, -i.kdv);
+      kalan -= i.kdv;
+    }
+    if (iptalGunu) toplaKdv(kdv, iptalGunu, -kalan);
+  }
+  return { kdv, sayi, eksik };
+}
+
+function belgeliKesintiKdv(f: Finans) {
+  const sonuc = new Map<string, number>();
+  const hbIslemleri = new Set<string>();
+  for (const x of f.hepsiburada) {
+    if (!x.fatura || !x.faturaTarihi || !x.kdv || hbIslemleri.has(x.id)) continue;
+    if (!['komisyon', 'kargo', 'islem', 'hizmet', 'odemeServisi', 'reklam'].includes(hbGrubu(x.tur))) continue;
+    const an = Date.parse(x.faturaTarihi);
+    if (!Number.isFinite(an)) continue;
+    hbIslemleri.add(x.id);
+    toplaKdv(sonuc, finansGunu(an), x.gelir ? -x.kdv : x.kdv);
+  }
+  const tyIslemleri = new Set<string>();
+  const tyHareketleri = [...Object.values(f.trendyolBekleyen), ...f.trendyol.flatMap((r) => Object.values(r.parcalar ?? {}))];
+  for (const p of tyHareketleri) {
+    const k = p.kaynak;
+    if (!k?.vergi || k.servis !== 'otherfinancials' || k.durum === 'siniflandirilmadi' || tyIslemleri.has(k.id)) continue;
+    const giderBelgesi = k.faturaNo && p.tur === 'DeductionInvoices'
+      && (k.altTur === 'kargo' || k.altTur === 'hizmet' || k.altTur === 'reklam');
+    if (!giderBelgesi && !dogrulanmisKomisyonFaturasiMi(k)) continue;
+    if (!Number.isFinite(new Date(p.tarih).getTime()) || k.borc === k.alacak) continue;
+    tyIslemleri.add(k.id);
+    toplaKdv(sonuc, finansGunu(p.tarih), Math.sign(k.borc - k.alacak) * Math.abs(k.vergi));
+  }
+  return sonuc;
+}
+
+/** Panel ve dışa aktarımın ortak çalışma hesabı. Bir ayda tek fatura bulunması tüm tahmini satışları gizlemez. */
 export function kdvTablosu(f: Finans, defter: DefterSatiri[], aylar: string[]): KdvAyi[] {
+  const faturaDonemleri = faturaKdvDonemleri(f.faturalar);
+  const kesintiler = belgeliKesintiKdv(f);
+  const faturalar = new Map<string, Finans['faturalar']>();
+  for (const x of f.faturalar.filter(gercekFaturaNo)) {
+    const anahtar = siparisKdvAnahtari(x);
+    const kayitlar = faturalar.get(anahtar) ?? [];
+    kayitlar.push(x);
+    faturalar.set(anahtar, kayitlar);
+  }
+  const paketler = new Map<string, Set<string>>();
+  for (const r of defter) {
+    const anahtar = siparisKdvAnahtari(r);
+    const numaralar = paketler.get(anahtar) ?? new Set<string>();
+    numaralar.add(r.paketNo ?? '');
+    paketler.set(anahtar, numaralar);
+  }
+  const faturasiVar = (r: DefterSatiri) => {
+    const anahtar = siparisKdvAnahtari(r);
+    const adaylar = faturalar.get(anahtar);
+    return adaylar?.some((x) => x.paketNo === r.paketNo)
+      || (adaylar?.length === 1 && paketler.get(anahtar)?.size === 1 && !adaylar[0]?.paketNo);
+  };
+  const istenen = new Set(aylar);
+  const sonAy = [...istenen].sort().at(-1);
+  const hesapAylari = [...new Set([
+    ...istenen, ...faturaDonemleri.kdv.keys(), ...faturaDonemleri.eksik.keys(), ...kesintiler.keys(),
+    ...defter.map((r) => r.gun.slice(0, 7)), ...f.giderler.map((g) => g.tarih.slice(0, 7)),
+    ...f.alisFaturalari.map((x) => (x.kdvKayitTarihi ?? x.tarih).slice(0, 7)),
+  ])].sort();
   let devir = f.onMuhasebe.devredenKdvBaslangic ?? 0;
-  return aylar.slice().sort().map((ay) => {
+  return hesapAylari.filter((ay) => sonAy && ay <= sonAy).map((ay) => {
     const ayda = (g: string) => g.slice(0, 7) === ay;
     const satirlar = defter.filter((r) => ayda(r.gun));
-    // İade ters kaydı iade ayında satış KDV'sini azaltır (QA-01 P1-02)
-    const hesaplananDefter = satirlar.filter((r) => r.tur === 'satis' || r.tur === 'iade').reduce((t, r) => t + (r.saticiGeliri - r.kdvHaricGelir), 0);
-    const faturalar = f.faturalar.filter((x) => !x.iptal && ayda(x.tarih));
-    const hesaplananFatura = faturalar.reduce((t, x) => t + x.kdv, 0);
-    const indirilecekAlis = f.alisFaturalari.filter((x) => x.durum === 'onayli' && ayda(x.tarih)).reduce((t, x) => t + x.kdv, 0);
-    // Tahmini kargo/komisyon KDV'si resmî indirilecek KDV gibi düşülmez; yalnız ekstrede/faturada kesinleşenler düşülür (QA-01 P1-10)
-    let indirilecekKesinti = 0;
-    let tahminiKesintiKdv = 0;
+    const satislar = satirlar.filter((r) => r.tur === 'satis' || r.tur === 'iade');
+    const belgesiz = satislar.filter((r) => !faturasiVar(r));
+    const satisKdv = (satirlar: DefterSatiri[]) => satirlar.reduce((t, r) => t + r.saticiGeliri - r.kdvHaricGelir, 0);
+    const hesaplananDefter = satisKdv(satislar);
+    const hesaplananFatura = faturaDonemleri.kdv.get(ay) ?? 0;
+    const hesaplanan = hesaplananFatura + satisKdv(belgesiz);
+    const eksikFatura = new Set(belgesiz.filter((r) => r.tur === 'satis').map(siparisKdvAnahtari)).size;
+    const alislar = f.alisFaturalari.filter((x) => x.durum === 'onayli' && ayda(x.kdvKayitTarihi ?? x.tarih));
+    const indirilecekAlis = alislar.reduce((t, x) => t + (x.ek && x.kdvKayitTarihi ? x.kdv : 0), 0);
+    const bekleyenAlisKdv = alislar.reduce((t, x) => t + (!x.ek || !x.kdvKayitTarihi ? x.kdv : 0), 0);
+    const indirilecekKesinti = kesintiler.get(ay) ?? 0;
+    let defterKesintiKdv = 0;
     for (const r of satirlar) {
       if (r.kesintiKdvHaric === undefined) continue;
-      // Paketleme pazaryeri kesintisi değildir (KDV'si ambalaj alış faturasında indirilir): burada sayılmaz
-      const toplamKdv = r.komisyon + r.kargo + r.hizmet - (r.kesintiKdvHaric - (r.paketlemeKdvHaric ?? 0));
-      if (r.durum === 'kesin' && !r.hizmetTahmini && !r.kargoTahmini) {
-        indirilecekKesinti += toplamKdv;
-      } else if (r.durum === 'kesin' || r.kargoTahmini) {
-        // Ekstre var ama kargo ve/veya Trendyol hizmet bedeli tarifeden tahmin: yalnız kesinleşen kısmın KDV'si indirilir
-        const kesinDahil = r.komisyon + (r.kargoTahmini ? 0 : r.kargo) + (r.hizmetTahmini ? 0 : r.hizmet);
-        const kesinKdv = kesinDahil - Math.round((kesinDahil * 100) / 120);
-        indirilecekKesinti += kesinKdv;
-        tahminiKesintiKdv += toplamKdv - kesinKdv;
-      } else {
-        tahminiKesintiKdv += toplamKdv;
-      }
+      defterKesintiKdv += r.komisyon + r.kargo + r.hizmet - (r.kesintiKdvHaric - (r.paketlemeKdvHaric ?? 0));
     }
-    for (const x of f.trendyol) {
-      if (!x.id.startsWith('TY-K-') || !ayda(x.tarih)) continue;
-      const dahil = x.komisyon + x.hizmet + x.kargo + x.diger;
-      if (dahil) indirilecekKesinti += dahil - Math.round((dahil * 100) / 120);
-    }
-    const indirilecekGider = f.giderler.filter((g) => ayda(g.tarih)).reduce((t, g) => t + (g.kdv ?? 0), 0);
+    const giderler = f.giderler.filter((g) => g.kategori !== 'reklam-bakiye' && ayda(g.tarih));
+    const indirilecekGider = giderler.reduce((t, g) => t + (g.ek ? g.kdv ?? 0 : 0), 0);
+    const bekleyenGiderKdv = giderler.reduce((t, g) => t + (!g.ek ? g.kdv ?? 0 : 0), 0);
     const stopaj = satirlar.reduce((t, r) => t + r.stopaj, 0);
-    const hesaplanan = faturalar.length ? hesaplananFatura : hesaplananDefter;
     const net = hesaplanan - indirilecekAlis - indirilecekKesinti - indirilecekGider - devir;
-    const sonuc = { ay, hesaplananDefter, hesaplananFatura, faturaSayisi: faturalar.length, indirilecekAlis, indirilecekKesinti, tahminiKesintiKdv, indirilecekGider, stopaj,
+    const sonuc = { ay, hesaplanan, hesaplananDefter, hesaplananFatura, faturaSayisi: faturaDonemleri.sayi.get(ay) ?? 0,
+      eksikFatura, eksikDuzeltme: faturaDonemleri.eksik.get(ay) ?? 0, indirilecekAlis, bekleyenAlisKdv,
+      indirilecekKesinti, tahminiKesintiKdv: defterKesintiKdv, indirilecekGider, bekleyenGiderKdv, stopaj,
       devreden: devir, odenecek: Math.max(0, net), sonrakineDevir: Math.max(0, -net) };
     devir = sonuc.sonrakineDevir;
     return sonuc;
-  });
+  }).filter((x) => istenen.has(x.ay));
 }
 
 /* ─────────────────────────── Yapılacak işler ─────────────────────────── */

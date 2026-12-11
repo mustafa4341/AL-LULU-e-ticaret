@@ -225,14 +225,23 @@ try {
     assert.equal(f.hbUrunler.z1.desi, 24, 'ürünün desisi kendiliğinden değişmez');
   });
 
-  await test('KDV tablosu: paketleme pazaryeri kesinti KDV’sine karışmaz; tahmini hizmet bedelinin KDV’si kesin indirilmez', () => {
+  await test('KDV tablosu: paketleme pazaryeri kesintisine karışmaz; kargo faturası kendi KDV’siyle tek kez işlenir', () => {
     const f = finansYap({ trendyol: [{ id: 'TY-2700', tarih: '2026-12-05', brut: 270000, indirim: 0, iade: 0, komisyon: 11880, hizmet: 0, kargo: 52559, diger: 0, stopaj: 2455 }] });
     const d = defter(f, [tySiparis('2700', '2026-12-02T12:00:00Z', 270000)]);
     assert.equal(d[0].hizmetTahmini, true);
     const [k] = O.kdvTablosu(f, d, ['2026-12']);
     const kesinDahil = 11880 + 52559;
-    assert.equal(k.indirilecekKesinti, kesinDahil - Math.round(kesinDahil * 100 / 120));
-    assert.equal(k.tahminiKesintiKdv, 1319 - 1099);
+    assert.equal(k.indirilecekKesinti, 0);
+    assert.equal(k.tahminiKesintiKdv, kesinDahil - Math.round(kesinDahil * 100 / 120) + 1319 - 1099);
+    const parca = { tarih: Date.parse('2026-12-05T09:00:00Z'), tur: 'DeductionInvoices', odenen: false,
+      brut: 0, indirim: 0, iade: 0, komisyon: 0, hizmet: 0, kargo: 11_000, diger: 0, banka: 0, stopaj: 0,
+      kaynak: { id: 'kargo-1', servis: 'otherfinancials', hamTur: 'DeductionInvoices', borc: 11_000,
+        alacak: 0, faturaNo: 'DCA2026000000001', vergi: 1_000, altTur: 'kargo', durum: 'islendi' } };
+    f.trendyol[0].parcalar = { 'kargo-1': parca };
+    f.trendyol.push({ ...f.trendyol[0], id: 'TY-K-kargo-1' });
+    assert.equal(O.kdvTablosu(f, d, ['2026-12'])[0].indirilecekKesinti, 1_000);
+    delete parca.kaynak.vergi;
+    assert.equal(O.kdvTablosu(f, d, ['2026-12'])[0].indirilecekKesinti, 0);
   });
 
   await test('Ambalaj alımı faaliyet gideri değil (tüketimi sipariş kârında); KDV’si indirilir', () => {

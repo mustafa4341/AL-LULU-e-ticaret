@@ -1,4 +1,5 @@
 ---
+import { randomUUID } from 'node:crypto';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import '../../../styles/panel-operasyon.css';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
@@ -6,7 +7,7 @@ import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import { epostaBagli } from '../../../lib/altyapi';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
-import { finansGunu, finansPara, gecerliGun, type FaturaKaydi } from '../../../lib/finans';
+import { finansGunu, finansPara, gecerliGun, paraOku, type FaturaKaydi } from '../../../lib/finans';
 import { faturaTaslaklariniOtoOnayla, faturaAyarKaydet, faturaBelgesiKaydet, faturaIadeKaydet, faturaTaslagiGibBaslat, faturaTaslagiGibSilindi, faturaDosyaKaydet, faturaEki, faturaGuncelle, faturaKaydet, faturaTaslagiDuzelt, faturaTaslagiGibSonucu, faturaTaslagiOnayla, faturaTaslakOnayiniKaldir, finansOku, tasiyiciKaydet } from '../../../lib/finansDepo';
 import { belgeArsivKontrolu, belgeHedefiBul, belgeKaynaklari, pdfFaturaEslestir, satisBelgesiOku, xmlMetni } from '../../../lib/faturaBelge';
 import { FATURA_KANAL_ADLARI, GENEL_TCKN, GIB_PORTAL, faturaAdaylari, sayiYaz, tlYaz, type FaturaAdayi, type FaturaKanali } from '../../../lib/faturaMerkezi';
@@ -408,23 +409,30 @@ if (Astro.request.method === 'POST') {
     }
     if (eylem === 'fatura-iade') {
       if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
-      const yontem = metin(f, 'yontem');
-      if (!['iade-faturasi', 'gider-pusulasi', 'iade-bolumu', 'diger'].includes(yontem)) throw new Error('Düzenlenen/alınan iade belgesinin türünü seçin.');
+      const yontem = (['iade-faturasi', 'gider-pusulasi', 'iade-bolumu', 'diger'] as const).find((x) => x === metin(f, 'yontem'));
+      if (!yontem) throw new Error('Düzenlenen/alınan iade belgesinin türünü seçin.');
       const tur = metin(f, 'tur') === 'kismi' ? 'kismi' : 'tam';
-      const tutarHam = metin(f, 'tutar').replace(/\./g, '').replace(',', '.');
-      const tutar = tutarHam ? Math.round(Number(tutarHam) * 100) : undefined;
-      if (tutar !== undefined && !Number.isFinite(tutar)) throw new Error('İade tutarını sayı olarak girin.');
-      await faturaIadeKaydet(k.id, { tur, yontem: yontem as 'iade-faturasi', belgeNo: metin(f, 'belgeNo') || undefined, tutar, not: metin(f, 'not') || undefined, kaydeden: Astro.locals.rol });
+      const tutarHam = metin(f, 'tutar');
+      const kdvHam = metin(f, 'iadeKdv');
+      await faturaIadeKaydet(k.id, {
+        tur, yontem, belgeNo: metin(f, 'belgeNo') || undefined, belgeTarihi: metin(f, 'iadeBelgeTarihi') || undefined,
+        tutar: tutarHam ? paraOku(tutarHam) : undefined, kdv: kdvHam ? paraOku(kdvHam) : undefined,
+        islemId: metin(f, 'islemId') || undefined, not: metin(f, 'not') || undefined, kaydeden: Astro.locals.rol,
+      });
       return don('ok', 'İade/iptal belgesi faturaya kaydedildi. Satışın kârdan düşülmesi iade ekranında ayrıca yapılır.', seciliVarsayilan, '#secili');
     }
     if (eylem === 'iptal') {
-      if (!evet(f, 'onay')) throw new Error('İptal için kutucuğu işaretleyin.');
+      if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
+      if (!evet(f, 'onay')) throw new Error('GİB’de tamamlanan iptali doğrulayın.');
       const neden = metin(f, 'neden').trim().slice(0, 300);
+      const iptalTarihi = metin(f, 'iptalTarihi');
+      if (!gecerliGun(iptalTarihi)) throw new Error('GİB’de tamamlanan iptalin tarihini girin.');
       await faturaGuncelle(k.id, (x) => {
-        x.duzeltmeler.push({ tarih: new Date().toISOString(), alan: 'iptal', eski: 'geçerli', yeni: 'iptal', neden: neden || 'Nedeni yazılmadı', kaydeden: Astro.locals.rol });
+        if (x.iptal) return;
         x.iptal = true;
-      });
-      return don('ok', 'Kayıt iptal edildi. GİB portalında da faturayı iptal etmeyi unutmayın.', seciliVarsayilan, '#secili');
+        x.iptalTarihi = iptalTarihi;
+      }, { neden, kaydeden: Astro.locals.rol });
+      return don('ok', 'GİB’de tamamlanan iptal panele kaydedildi.', seciliVarsayilan, '#secili');
     }
     throw new Error('Geçersiz işlem.');
   } catch (e) {
@@ -983,17 +991,20 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
                   <strong>{secili.iade.belgeGerekli ? 'Fatura kesildikten sonra iade/iptal: resmî belge gerekli' : 'İade/iptal belgesi kaydedildi'}</strong>
                   <p>{secili.iade.aciklama} Kesilmiş fatura silinmez ve değiştirilmez. Satışın kârdan düşülmesi (muhasebe düzeltmesi) iade ekranında ayrıca yapılır; burada yalnız iade için düzenlenen/alınan <strong>resmî belge</strong> izlenir. Hangi belgenin gerektiğini muhasebecinize sorun (ör. kurumsal alıcının iade faturası, gider pusulası, müşterinin doldurduğu iade bölümü). GİB’de iptal tamamlandıysa “Fatura iptal edildi olarak işaretle” düğmesiyle kayda geçirin.</p>
                   {secili.fatura.iadeIslemleri.length > 0 && (
-                    <ul class="y-help">{secili.fatura.iadeIslemleri.map((x) => <li>{anYaz(x.tarih)} · {x.tur === 'tam' ? 'Tam' : 'Kısmi'} · {YONTEM_ADLARI[x.yontem]}{x.belgeNo ? ` · ${x.belgeNo}` : ''}{x.tutar ? ` · ${finansPara(x.tutar)}` : ''}{x.not ? ` · ${x.not}` : ''}</li>)}</ul>
+                    <ul class="y-help">{secili.fatura.iadeIslemleri.map((x) => <li>{x.belgeTarihi ?? anYaz(x.tarih)} · {x.tur === 'tam' ? 'Tam' : 'Kısmi'} · {YONTEM_ADLARI[x.yontem]}{x.belgeNo ? ` · ${x.belgeNo}` : ''}{x.tutar ? ` · ${finansPara(x.tutar)}` : ''}{x.kdv !== undefined ? ` · KDV ${finansPara(x.kdv)}` : ''}{x.not ? ` · ${x.not}` : ''}</li>)}</ul>
                   )}
                   {yonetici && (
                     <form method="post" class="ft-iade-form">
                       <input type="hidden" name="eylem" value="fatura-iade" />
                       <input type="hidden" name="id" value={secili.fatura.id} />
                       <input type="hidden" name="tur" value={secili.iade.tur} />
+                      <input type="hidden" name="islemId" value={randomUUID()} />
                       <div class="y-izgara y-izgara--2">
                         <label class="y-alan">Belge türü<select name="yontem" required><option value="">Seçin</option>{Object.entries(YONTEM_ADLARI).map(([k, v]) => <option value={k}>{v}</option>)}</select></label>
                         <label class="y-alan">Belge no <small>(varsa)</small><input name="belgeNo" maxlength="60" autocomplete="off" /></label>
-                        <label class="y-alan">İade tutarı (TL, KDV dahil) <small>(kısmide)</small><input name="tutar" inputmode="decimal" autocomplete="off" /></label>
+                        <label class="y-alan">İade tutarı (TL, KDV dahil)<input name="tutar" inputmode="decimal" autocomplete="off" required={secili.iade.tur === 'kismi'} /></label>
+                        <label class="y-alan">İade belgesinin tarihi<input name="iadeBelgeTarihi" type="date" min={secili.fatura.tarih} max={finansGunu()} /></label>
+                        <label class="y-alan">Belgedeki iade KDV’si (TL)<input name="iadeKdv" inputmode="decimal" autocomplete="off" /></label>
                         <label class="y-alan">Not<input name="not" maxlength="300" autocomplete="off" /></label>
                       </div>
                       <button class="btn btn--cizgi btn--kucuk" type="submit">Belgeyi Kaydet</button>
@@ -1004,6 +1015,7 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
                       <input type="hidden" name="eylem" value="iptal" />
                       <input type="hidden" name="id" value={secili.fatura.id} />
                       <input type="hidden" name="neden" value="GİB portalında iptal edildi (iade/iptal/teslim edilemedi)" />
+                      <label class="y-alan">GİB’de iptal tarihi<input name="iptalTarihi" type="date" min={secili.fatura.tarih} max={finansGunu()} required /></label>
                       <label class="y-secim"><input type="checkbox" name="onay" value="1" required /> Bu faturayı GİB portalında iptal ettim</label>
                       <button class="btn btn--cizgi btn--kucuk" type="submit">Fatura iptal edildi olarak işaretle</button>
                       <small class="muted">Belge yerine fatura iptal edildiyse bunu kullanın; uyarı kalkar, kayıt silinmez (iz kalır).</small>
@@ -1100,12 +1112,13 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
                     <label class="y-alan">Değişiklik nedeni<input name="neden" maxlength="300" placeholder="Kayıtlı numarayı değiştiriyorsanız zorunlu" autocomplete="off" /></label>
                     <button class="btn btn--cizgi btn--kucuk" name="eylem" value="no-duzelt" type="submit">Numarayı Güncelle</button>
                   </form>
-                  <form method="post" class="fm-iptal">
+                  {yonetici && <form method="post" class="fm-iptal">
                     <input type="hidden" name="id" value={secili.fatura.id} />
                     <label class="y-alan">İptal nedeni<input name="neden" maxlength="300" placeholder="Ör. müşteri iade etti, GİB'de iptal edildi" autocomplete="off" /></label>
-                    <label class="y-secim"><input type="checkbox" name="onay" required /> Faturayı GİB portalında da iptal edeceğim / ettim.</label>
+                    <label class="y-alan">GİB’de iptal tarihi<input name="iptalTarihi" type="date" min={secili.fatura.tarih} max={finansGunu()} required /></label>
+                    <label class="y-secim"><input type="checkbox" name="onay" required /> Bu faturayı GİB portalında iptal ettim.</label>
                     <button class="btn btn--cizgi btn--kucuk y-yazi-kirmizi" name="eylem" value="iptal" type="submit">Fatura Kaydını İptal Et</button>
-                  </form>
+                  </form>}
                 </div>
               </details>
               {secili.fatura.duzeltmeler.length > 0 && (

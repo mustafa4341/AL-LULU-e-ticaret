@@ -1,4 +1,5 @@
 ---
+import { randomUUID } from 'node:crypto';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
@@ -6,13 +7,13 @@ import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../../lib/depo';
 import { stokDegisimiKuyrugaAl } from '../../../lib/pazaryeriSenkron';
-import { finansGunu, finansPara, gecerliGun, paraOku, type AlisFaturasi } from '../../../lib/finans';
+import { AlisKalemiSema, finansGunu, finansPara, gecerliGun, paraOku, type AlisFaturasi } from '../../../lib/finans';
 import {
-  alisFaturasiIptal, alisFaturasiKaydet, alisFaturasiOnayla, alisStogaIslendiIsaretle, alisXmlMetni, finansOku, tedarikciKaydet, tedarikciOdemesiEkle, tedarikciOdemesiSil,
+  alisFaturasiIptal, alisFaturasiKaydet, alisFaturasiOnayla, alisKdvKaydiniGuncelle, alisStogaIslendiIsaretle, alisXmlMetni, finansOku, kartEkstreOdemesiEkle, tedarikciKaydet, tedarikciOdemesiEkle, tedarikciOdemesiSil,
 } from '../../../lib/finansDepo';
 import { metin } from '../../../lib/form';
 import { kategoriOnerisi } from '../../../lib/hepsiburadaTarife';
-import { alisToplamla, birimMaliyetler, cariHesaplar, ortalamaMaliyet, tedarikciEslesmesi, ublOku, urunEslestir } from '../../../lib/onMuhasebe';
+import { alisToplamla, birimMaliyetler, cariHesaplar, ortalamaMaliyet, tedarikciEslesmesi, tedarikciKartHesabi, ublOku, urunEslestir } from '../../../lib/onMuhasebe';
 import { envanterAyarlariOku } from '../../../lib/pazaryeriDepo';
 
 /**
@@ -112,8 +113,9 @@ if (Astro.request.method === 'POST') {
         if (!ad && !urunId && !fiyatHam) continue;
         const adet = Number(adetHam || '1');
         if (!Number.isInteger(adet) || adet < 1) throw new Error(`${i + 1}. satır: adet tam sayı olmalı.`);
-        const kdvOrani = Number(metin(f, 'k_kdv_' + i) || '20');
-        if (![0, 1, 10, 20].includes(kdvOrani)) throw new Error(`${i + 1}. satır: KDV oranı geçersiz.`);
+        const oran = AlisKalemiSema.shape.kdvOrani.safeParse(Number(metin(f, 'k_kdv_' + i) || NaN));
+        if (!oran.success) throw new Error(`${i + 1}. satır: Faturada yazan KDV oranını seçin.`);
+        const kdvOrani = oran.data;
         const fiyat = paraOku(fiyatHam || '0');
         const birimNet = kdvDahil ? Math.round((fiyat * 100) / (100 + kdvOrani)) : fiyat;
         kalemler.push({ ad: (ad || urunAdi.get(urunId ?? '') || 'Kalem').slice(0, 200), ...(kod ? { kod } : {}), urunId: urunId && urunAdi.has(urunId) ? urunId : undefined, adet, birimNet, kdvOrani });
@@ -135,6 +137,12 @@ if (Astro.request.method === 'POST') {
         ekMaliyet, ekMaliyetKdv: ekKdvHam ? paraOku(ekKdvHam) : 0, not: metin(f, 'not').slice(0, 400) || undefined,
       }, dosya instanceof File && dosya.size ? dosya : undefined, metin(f, 'id') || undefined);
       return git('/yonetim/finans/alis?fatura=' + kayit.id, 'Fatura taslak olarak kaydedildi. Kontrol edip onaylayın.');
+    }
+    if (eylem === 'kdv-kayit-tarihi') {
+      const id = metin(f, 'id');
+      const dosya = f.get('dosya');
+      await alisKdvKaydiniGuncelle(id, metin(f, 'kdvKayitTarihi'), dosya instanceof File ? dosya : undefined);
+      return git('/yonetim/finans/alis?fatura=' + encodeURIComponent(id), 'Alış KDV’sinin defter kayıt tarihi kaydedildi.');
     }
     if (eylem === 'fatura-onayla') {
       const faturaId = metin(f, 'id');
@@ -167,11 +175,15 @@ if (Astro.request.method === 'POST') {
     }
     if (eylem === 'odeme-ekle') {
       const tarih = metin(f, 'tarih');
-      if (!gecerliGun(tarih)) throw new Error('Ödeme tarihini seçin.');
+      if (!gecerliGun(tarih) || tarih > bugun) throw new Error('Gerçekleşen ödeme tarihini seçin.');
       const yontem = metin(f, 'yontem') as 'banka' | 'nakit' | 'kart' | 'diger';
       await tedarikciOdemesiEkle({ tedarikciId: metin(f, 'tedarikciId'), faturaId: metin(f, 'faturaId') || undefined, tarih, tutar: paraOku(metin(f, 'tutar')),
-        yontem: ['banka', 'nakit', 'kart', 'diger'].includes(yontem) ? yontem : 'banka', not: metin(f, 'not').slice(0, 300) });
+        yontem: ['banka', 'nakit', 'kart', 'diger'].includes(yontem) ? yontem : 'banka', not: metin(f, 'not').slice(0, 300) }, metin(f, 'islemId') || undefined);
       return git('/yonetim/finans/alis?sekme=cari', 'Ödeme kaydedildi; borç azaldı (gider yazılmadı).');
+    }
+    if (eylem === 'kart-ekstre-odeme') {
+      await kartEkstreOdemesiEkle({ tarih: metin(f, 'tarih'), tutar: paraOku(metin(f, 'tutar')), referans: metin(f, 'referans') });
+      return git('/yonetim/finans/alis?sekme=cari', 'Ekstre ödemesi bankadan çıkış olarak kaydedildi ve panelde izlenen kart borcundan düşüldü.');
     }
     if (eylem === 'odeme-sil') {
       await tedarikciOdemesiSil(metin(f, 'id'));
@@ -189,6 +201,7 @@ const secili = q.get('fatura') ? finans.alisFaturalari.find((x) => x.id === q.ge
 const duzenle: AlisFaturasi | undefined = secili?.durum === 'taslak' ? secili : undefined;
 const formAcik = Boolean(duzenle || q.get('yeni') || (taslak && metin(taslak, 'eylem') === 'fatura-kaydet'));
 const cari = cariHesaplar(finans, bugun);
+const kartHesabi = tedarikciKartHesabi(finans, bugun);
 const faturalar = [...finans.alisFaturalari].sort((a, b) => b.tarih.localeCompare(a.tarih) || b.olusturma.localeCompare(a.olusturma));
 const toplamBorc = cari.reduce((t, c) => t + c.kalan, 0);
 const vadesiGecen = cari.reduce((t, c) => t + c.vadesiGecen, 0);
@@ -201,11 +214,12 @@ const RENK = { taslak: 'y-chip--turuncu', onayli: 'y-chip--yesil', iptal: 'y-chi
 
 // Formun başlangıç değerleri: hatalı gönderimde girilen, düzenlemede kayıtlı değerler
 const deger = (ad: string, yedek = '') => taslak && metin(taslak, 'eylem') === 'fatura-kaydet' ? metin(taslak, ad) : yedek;
+const kdvOranlari = [20, 18, 10, 8, 1, 0];
 const satirDeger = (i: number) => {
   const k = duzenle?.kalemler[i];
   return {
     urun: deger('k_urun_' + i, k?.urunId ?? ''), ad: deger('k_ad_' + i, k?.ad ?? ''), kod: deger('k_kod_' + i, k?.kod ?? ''), adet: deger('k_adet_' + i, k ? String(k.adet) : ''),
-    fiyat: deger('k_fiyat_' + i, k ? tl(k.birimNet) : ''), kdv: deger('k_kdv_' + i, k ? String(k.kdvOrani) : '20'),
+    fiyat: deger('k_fiyat_' + i, k ? tl(k.birimNet) : ''), kdv: deger('k_kdv_' + i, k ? String(k.kdvOrani) : ''),
   };
 };
 const doluSatir = Math.max(3, (duzenle?.kalemler.length ?? 0) + 1);
@@ -261,6 +275,17 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
           </div>
         </div>
         {secili.not && <p class="y-uyari">{secili.not}</p>}
+        {secili.durum === 'onayli' && (
+          <form method="post" enctype="multipart/form-data" class="y-izgara y-izgara--2">
+            <input type="hidden" name="eylem" value="kdv-kayit-tarihi" />
+            <input type="hidden" name="id" value={secili.id} />
+            <label class="y-alan">Kanuni deftere kayıt tarihi
+              <input type="date" name="kdvKayitTarihi" min={secili.tarih} max={bugun} value={secili.kdvKayitTarihi} required />
+            </label>
+            {!secili.ek && <label class="y-alan">Asıl alış belgesi<input type="file" name="dosya" accept="application/pdf,image/jpeg,image/png,.xml" required /></label>}
+            <button class="btn btn--cizgi btn--kucuk" type="submit">KDV kayıt tarihini kaydet</button>
+          </form>
+        )}
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo">
             <thead>
@@ -388,7 +413,13 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
                         <td data-etiket="Ad"><input name={'k_ad_' + i} maxlength="200" value={v.ad} /><input type="hidden" name={'k_kod_' + i} value={v.kod} /></td>
                         <td data-etiket="Adet" class="y-sayi"><input name={'k_adet_' + i} inputmode="numeric" size="4" value={v.adet} /></td>
                         <td data-etiket="Birim fiyat" class="y-sayi"><input name={'k_fiyat_' + i} inputmode="decimal" size="10" placeholder="0,00" value={v.fiyat} /></td>
-                        <td data-etiket="KDV" class="y-sayi"><select name={'k_kdv_' + i}>{[20, 10, 1, 0].map((o) => <option value={o} selected={v.kdv === String(o)}>%{o}</option>)}</select></td>
+                        <td data-etiket="KDV" class="y-sayi">
+                          <select name={'k_kdv_' + i} aria-label={`${i + 1}. satırın KDV oranı`}>
+                            <option value="" selected={!v.kdv}>Seçin</option>
+                            {kdvOranlari.map((o) => <option value={o} selected={v.kdv === String(o)}>%{o}</option>)}
+                            {v.kdv && !kdvOranlari.includes(Number(v.kdv)) && <option value={v.kdv} selected>%{v.kdv}</option>}
+                          </select>
+                        </td>
                       </tr>
                     );
                   })}
@@ -469,6 +500,7 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
         {finans.tedarikciler.length ? (
           <form method="post" class="y-izgara">
             <input type="hidden" name="eylem" value="odeme-ekle" />
+            <input type="hidden" name="islemId" value={randomUUID()} />
             <label class="y-alan">Tedarikçi<select name="tedarikciId" required>{finans.tedarikciler.map((t) => <option value={t.id}>{t.ad}</option>)}</select></label>
             <label class="y-alan">Fatura (isteğe bağlı)<select name="faturaId"><option value="">— Hesaba genel ödeme —</option>{faturalar.filter((x) => x.durum === 'onayli').map((x) => <option value={x.id}>{tedarikciAdi.get(x.tedarikciId)} · {x.no} · {finansPara(x.toplam)}</option>)}</select></label>
             <div class="y-izgara y-izgara--2">
@@ -494,6 +526,29 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
         </form>
       </section>
     </div>
+
+    {(kartHesabi.alis > 0 || finans.kartEkstreOdemeleri.length > 0) && (
+      <section class="y-kart" id="kart-ekstresi">
+        <div class="y-kart__bas">
+          <div><h2><PIkon ad="banka" /> Tedarikçi alışlarının kredi kartı borcu</h2>
+            <p class="y-kart__alt">Panelde takip edilen kalan {finansPara(kartHesabi.kalan)} · Kapatılan {finansPara(kartHesabi.odenen)}</p>
+          </div>
+        </div>
+        <p class="y-help">Bankada gerçekleşen ödemenin takip edilen tedarikçi alışlarına ait kısmını ve banka işlem referansını girin.</p>
+        <form method="post" class="y-izgara y-izgara--2">
+          <input type="hidden" name="eylem" value="kart-ekstre-odeme" />
+          <label class="y-alan">Banka ödeme tarihi<input type="date" name="tarih" required max={bugun} /></label>
+          <label class="y-alan">Takip edilen borca ödenen (TL)<input name="tutar" inputmode="decimal" required /></label>
+          <label class="y-alan">Banka işlem referansı<input name="referans" maxlength="120" required autocomplete="off" /></label>
+          <button class="btn btn--cizgi btn--kucuk" type="submit">Ekstre ödemesini kaydet</button>
+        </form>
+        {finans.kartEkstreOdemeleri.length > 0 && (
+          <ul class="y-help">{[...finans.kartEkstreOdemeleri].sort((a, b) => b.tarih.localeCompare(a.tarih)).map((o) => (
+            <li>{gun(o.tarih)} · {finansPara(o.tutar)} · {o.referans}</li>
+          ))}</ul>
+        )}
+      </section>
+    )}
 
     <section class="y-kart">
       <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> Ödeme geçmişi</h2></div></div>

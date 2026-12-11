@@ -437,7 +437,7 @@ try {
   });
 
   // ─────────────── P1-10 Vergi KDV ayrımı ve devir ───────────────
-  await test('P1-10 Tahmini kargo/komisyon KDV’si resmî indirilecek KDV’ye katılmaz; ekstre gelince katılır; başlangıç devri taşınır', () => {
+  await test('P1-10 Tarife ve salt ekstre KDV indirimi oluşturmaz; başlangıç devri taşınır', () => {
     const fTahmini = fin({ onMuhasebe: { devredenKdvBaslangic: 10000 } });
     const dTahmini = def(fTahmini, [py()]);
     const [k1] = O.kdvTablosu(fTahmini, dTahmini, ['2026-11']);
@@ -448,8 +448,8 @@ try {
     const fKesin = fin({ trendyol: [ekstre()] });
     const dKesin = def(fKesin, [py()]);
     const [k2] = O.kdvTablosu(fKesin, dKesin, ['2026-11']);
-    assert.ok(k2.indirilecekKesinti > 0, 'ekstrede kesinleşen kesinti KDV indirime girer');
-    assert.equal(k2.tahminiKesintiKdv, 0);
+    assert.equal(k2.indirilecekKesinti, 0, 'ödemesi kesinleşen kesintinin vergi belgesi ayrı gerekir');
+    assert.ok(k2.tahminiKesintiKdv > 0);
   });
 
   // ─────────────── P2-01 XLSX tarih ve yüzde hücre türleri ───────────────

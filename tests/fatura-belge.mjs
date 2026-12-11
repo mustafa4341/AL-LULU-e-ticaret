@@ -184,6 +184,28 @@ try {
     assert.equal(g.iadeIslemleri.length, 1); assert.equal(g.iptal, false, 'fatura iptal edilmez, silinmez');
   });
 
+  await test('İade tekrarında tek kayıt kalır; toplam, KDV ve belge tarihi faturayla doğrulanır', async () => {
+    const kayit = await fd.faturaKaydet({ kanal: 'web', kayit: 'p0-iade', siparisNo: 'p0-iade', no: 'GIB2026000000321', tarih: '2026-11-10', alici: 'Test', matrah: 10_000, kdv: 2_000, toplam: 12_000 });
+    const id = kayit.kayit.id;
+    const kismi = { tur: 'kismi', yontem: 'iade-faturasi', belgeNo: 'IADE-1', belgeTarihi: '2026-11-11', tutar: 6_000, kdv: 1_000 };
+    await assert.rejects(() => fd.faturaIadeKaydet(id, { ...kismi, belgeTarihi: '2026-11-09' }), /fatura tarihi/);
+    await assert.rejects(() => fd.faturaIadeKaydet(id, { ...kismi, belgeTarihi: undefined }), /KDV için belge/);
+    const tekrarlar = await Promise.all([
+      fd.faturaIadeKaydet(id, kismi),
+      fd.faturaIadeKaydet(id, { ...kismi, belgeNo: ' iade-1 ' }),
+    ]);
+    assert.deepEqual(tekrarlar.map((x) => x.iadeIslemleri.length), [1, 1]);
+    await assert.rejects(() => fd.faturaIadeKaydet(id, { ...kismi, tutar: 5_000 }), /zaten farklı/);
+    await assert.rejects(() => fd.faturaIadeKaydet(id, { ...kismi, belgeNo: 'IADE-2', tutar: 6_001 }), /aşamaz/);
+    await assert.rejects(() => fd.faturaIadeKaydet(id, { ...kismi, belgeNo: 'IADE-2', kdv: 1_001 }), /KDV için belge/);
+    const tamam = await fd.faturaIadeKaydet(id, { ...kismi, belgeNo: 'IADE-2', tur: 'tam', tutar: undefined });
+    assert.equal(tamam.iadeIslemleri.length, 2);
+    assert.equal(tamam.iadeIslemleri[1].belgeTarihi, '2026-11-11');
+    await assert.rejects(() => fd.faturaIadeKaydet(id, { ...kismi, belgeNo: 'IADE-3' }), /tam iade belgesi/);
+    await assert.rejects(() => fd.faturaGuncelle(id, (x) => { x.iptal = true; x.iptalTarihi = '2026-11-09'; }), /iptal tarihini/);
+    assert.equal((await fd.finansOku()).faturalar.find((x) => x.id === id).iptal, false);
+  });
+
   await test('GİB aktarım kilidi (sunucuda): onay geçersizse ya da başka cihazdan gönderildiyse aktarım başlamaz; "yine de gönder" ile açılır', async () => {
     const ft = await vite.ssrLoadModule('/src/lib/faturaTaslak.ts');
     const p = py({ id: 'trendyol-77', paketNo: '77', siparisNo: '77' });

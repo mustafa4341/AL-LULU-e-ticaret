@@ -155,6 +155,8 @@ const faturaKaydi = z.object({
     paketNo: z.string().max(100).optional(),
   }).default({ durum: 'bekliyor' }),
   iptal: z.boolean().default(false),
+  /** GİB'deki fiilî iptal tarihi. Eski kayıtlarda bu tarih bilinmeyebilir. */
+  iptalTarihi: tarih.optional(),
   olusturma: z.string(),
   /** Kanaldan (Trendyol) alınan faturanın kaynak bağlantısı; dosyası buradan indirilir */
   kanalLink: z.string().max(1000).optional(),
@@ -188,6 +190,7 @@ const faturaKaydi = z.object({
   iadeIslemleri: z.array(z.object({
     tarih: z.string(), tur: z.enum(['tam', 'kismi']), yontem: z.enum(['iade-faturasi', 'gider-pusulasi', 'iade-bolumu', 'diger']),
     belgeNo: z.string().max(60).optional(), tutar: k.optional(), not: z.string().max(300).optional(), kaydeden: z.string().max(60).optional(),
+    belgeTarihi: tarih.optional(), kdv: k.optional(), islemId: z.string().uuid().optional(),
   })).max(50).default([]),
   /** Numara düzeltme / iptal izi (QA-01 P2-03): eski ve yeni değer, neden, kim, ne zaman. Kayıt silinmez, üstüne yazılmaz. */
   duzeltmeler: z.array(z.object({
@@ -375,6 +378,8 @@ export const AlisKalemiSema = z.object({
 });
 export const AlisFaturasiSema = z.object({
   id: uuid, tedarikciId: uuid, no: z.string().trim().min(1).max(40), tarih, vade: tarih.optional(),
+  /** Belgenin kanuni deftere kaydedildiği gün. Tarih bilinmiyorsa boş kalır. */
+  kdvKayitTarihi: tarih.optional(),
   /** Sevk irsaliyesi / malın fiilen depoya girdiği gün (faturadan önce teslim alındıysa maliyet bu günden başlar) */
   malGirisTarihi: tarih.optional(),
   /** e-Fatura evrensel kimliği (UBL-TR XML'den) — mükerrer yüklemeyi yakalar */
@@ -395,6 +400,10 @@ export const AlisFaturasiSema = z.object({
 export const TedarikciOdemesiSema = z.object({
   id: uuid, tedarikciId: uuid, faturaId: uuid.optional(), tarih, tutar: k.refine((x) => x > 0, 'Tutar sıfırdan büyük olmalı'),
   yontem: z.enum(['banka', 'nakit', 'kart', 'diger']), not: z.string().max(300).default(''), olusturma: z.string(),
+});
+/** Tedarikçi alışlarının kart ekstresinden bankaya yansıyan ödemesi. Satış veya gider kaydı oluşturmaz. */
+export const KartEkstreOdemesiSema = z.object({
+  id: uuid, tarih, tutar: k.positive(), referans: z.string().trim().min(1).max(120), olusturma: z.string(),
 });
 export const TAHSILAT_KANALLARI = { trendyol: 'Trendyol', hepsiburada: 'Hepsiburada', web: 'Web (PayTR)', diger: 'Diğer' } as const;
 export const TahsilatSema = z.object({
@@ -500,6 +509,7 @@ export type Tedarikci = z.infer<typeof TedarikciSema>;
 export type AlisKalemi = z.infer<typeof AlisKalemiSema>;
 export type AlisFaturasi = z.infer<typeof AlisFaturasiSema>;
 export type TedarikciOdemesi = z.infer<typeof TedarikciOdemesiSema>;
+export type KartEkstreOdemesi = z.infer<typeof KartEkstreOdemesiSema>;
 export type Tahsilat = z.infer<typeof TahsilatSema>;
 export type GunKapanisi = z.infer<typeof GunKapanisiSema>;
 export type OnMuhasebeAyar = z.infer<typeof OnMuhasebeAyarSema>;
@@ -510,7 +520,7 @@ export type OnMuhasebeAyar = z.infer<typeof OnMuhasebeAyarSema>;
  * 1: ön muhasebe + QA-01 alanları · 2: sürüm damgası · 3: (QA-04) alış stok kilidi, PayTR taksit matrisi, kart iadeleri, kampanyalar
  *    + (03.12 maliyet denetimi) paketleme, paket ölçüsü, Trendyol kargo faturası detayları — ikisi birlikte canlıya çıkar
  */
-export const FINANS_SEMA_SURUMU = 5;
+export const FINANS_SEMA_SURUMU = 6;
 export const FinansSema = z.looseObject({
   semaSurumu: z.number().int().min(0).default(0),
   belgeler: z.array(belge), giderler: z.array(gider).transform((giderler) => giderler.map((g) => {
@@ -597,6 +607,7 @@ export const FinansSema = z.looseObject({
   tedarikciler: z.array(TedarikciSema).default([]),
   alisFaturalari: z.array(AlisFaturasiSema).default([]),
   tedarikciOdemeleri: z.array(TedarikciOdemesiSema).default([]),
+  kartEkstreOdemeleri: z.array(KartEkstreOdemesiSema).default([]),
   tahsilatlar: z.array(TahsilatSema).default([]),
   kapaliGunler: z.array(GunKapanisiSema).default([]),
   onMuhasebe: bosIseVarsayilan(OnMuhasebeAyarSema),

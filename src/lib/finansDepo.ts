@@ -11,7 +11,8 @@ import { A4, siparisBelgesiSvg, type SaticiBilgisi } from './belgeSablon';
 import type { Siparis } from './sema';
 import { bosYasalBilgi } from './yonetimSite';
 import { trendyolBirlestir } from './trendyolFinans';
-import { alisToplamla, birimMaliyetler, mukerrerAlis, ortalamaMaliyet } from './onMuhasebe';
+import { alisToplamla, birimMaliyetler, mukerrerAlis, ortalamaMaliyet, tedarikciKartHesabi } from './onMuhasebe';
+import { gecerliGun, KartEkstreOdemesiSema, type KartEkstreOdemesi } from './finans';
 
 const kok = path.join(VERI_KOKU, 'finans');
 const kayit = path.join(kok, 'kayitlar.json');
@@ -824,6 +825,9 @@ export function faturaGuncelle(id: string, degistir: (k: FaturaKaydi) => void, m
       k.duzeltmeler.push({ tarih: simdiIso, alan: 'no', eski: eskiNo, yeni: k.no, neden: neden || 'İlk gerçek numara girildi', ...(meta?.kaydeden ? { kaydeden: meta.kaydeden } : {}) });
     }
     if (!eskiIptal && k.iptal && k.duzeltmeler.length === eskiSayi) {
+      if (k.iptalTarihi && (!gecerliGun(k.iptalTarihi) || k.iptalTarihi < k.tarih || k.iptalTarihi > finansGunu())) {
+        throw new Error('GİB’deki iptal tarihini fatura tarihi ile bugün arasında seçin.');
+      }
       k.duzeltmeler.push({ tarih: simdiIso, alan: 'iptal', eski: 'geçerli', yeni: 'iptal', neden: neden || 'Nedeni yazılmadı', ...(meta?.kaydeden ? { kaydeden: meta.kaydeden } : {}) });
     }
     f.olaylar.push({ tarih: simdiIso, islem: 'fatura-guncellendi:' + id });
@@ -945,6 +949,29 @@ export function alisFaturasiKaydet(girdi: AlisGirdisi, dosya?: File, id?: string
   });
 }
 
+/** Belge ve defter tarihini kaydeder. Onaylı alışın tutarını, maliyet tarihçesini veya stok miktarını değiştirmez. */
+export function alisKdvKaydiniGuncelle(id: string, tarih: string, dosya?: File) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const x = f.alisFaturalari.find((a) => a.id === id && a.durum === 'onayli');
+    if (!x) throw new Error('Onaylı alış faturası bulunamadı.');
+    if (!gecerliGun(tarih) || tarih < x.tarih || tarih > finansGunu()) {
+      throw new Error('Kanuni deftere kayıt tarihini fatura tarihi ile bugün arasında seçin.');
+    }
+    if (!x.ek && !dosya?.size) throw new Error('KDV kaydı için asıl alış belgesini ekleyin.');
+    if (dosya?.size) {
+      const e = await alisEkHazirla(dosya);
+      await bulutYaz(bulutAlis(x.id), e.veri, e.tur);
+      await yaz(yol(alisDosyalari, x.id), e.veri).catch(() => undefined);
+      x.ek = { ad: e.ad, tur: e.tur, boyut: e.veri.length };
+    }
+    x.kdvKayitTarihi = tarih;
+    f.olaylar.push({ tarih: simdi(), islem: 'alis-kdv-kayit-tarihi:' + x.id + ':' + tarih });
+    await kaydet(f);
+    return x;
+  });
+}
+
 /**
  * Taslak alış faturasını onaylar: borç ve indirilecek KDV oluşur; eşleşen ürünlerin alış maliyeti hareketli ağırlıklı
  * ortalamayla güncellenir (maliyet geçmişine yazılır → önceki satışların kârı değişmez). Stok miktarına dokunulmaz.
@@ -1060,12 +1087,18 @@ export async function alisEki(id: string) {
   return veri ? { ...x.ek, veri } : undefined;
 }
 
-export function tedarikciOdemesiEkle(girdi: Omit<TedarikciOdemesi, 'id' | 'olusturma'>) {
+export function tedarikciOdemesiEkle(girdi: Omit<TedarikciOdemesi, 'id' | 'olusturma'>, islemId: string = randomUUID()) {
   return sirala(async () => {
     const f = await finansOku();
     if (!f.tedarikciler.some((t) => t.id === girdi.tedarikciId)) throw new Error('Tedarikçi bulunamadı.');
     if (girdi.faturaId && !f.alisFaturalari.some((x) => x.id === girdi.faturaId && x.tedarikciId === girdi.tedarikciId)) throw new Error('Fatura bu tedarikçiye ait değil.');
-    const o = TedarikciOdemesiSema.parse({ ...girdi, id: randomUUID(), olusturma: simdi() });
+    const o = TedarikciOdemesiSema.parse({ ...girdi, id: islemId, olusturma: simdi() });
+    const onceki = f.tedarikciOdemeleri.find((x) => x.id === o.id);
+    if (onceki) {
+      if (onceki.tarih === o.tarih && onceki.tedarikciId === o.tedarikciId && onceki.faturaId === o.faturaId
+        && onceki.tutar === o.tutar && onceki.yontem === o.yontem && onceki.not === o.not) return onceki;
+      throw new Error('Bu ödeme formu kullanıldı. Yeni bir ödeme için sayfayı yenileyin.');
+    }
     f.tedarikciOdemeleri.unshift(o);
     f.olaylar.push({ tarih: o.olusturma, islem: 'tedarikci-odemesi:' + o.id + ':' + o.tutar });
     await kaydet(f);
@@ -1079,8 +1112,33 @@ export function tedarikciOdemesiSil(id: string) {
     if (!o) throw new Error('Ödeme bulunamadı.');
     if (f.kapaliGunler.some((k) => k.gun === o.tarih)) throw new Error('Bu ödeme kapatılmış bir güne ait; silinemez.');
     f.tedarikciOdemeleri = f.tedarikciOdemeleri.filter((x) => x.id !== id);
+    if (o.yontem === 'kart' && f.kartEkstreOdemeleri.some((x) => tedarikciKartHesabi(f, x.tarih).kalan < 0)) {
+      throw new Error('Bu alış silinirse kaydedilmiş bir kart ekstresi ödemesi takip edilen borcu aşar.');
+    }
     f.olaylar.push({ tarih: simdi(), islem: 'tedarikci-odemesi-silindi:' + id + ':' + o.tarih + ':' + o.tutar });
     await kaydet(f);
+  });
+}
+
+/** Aynı banka referansı yeniden gelirse tek kayıt kalır. Ödeme kart borcunu azaltır, tedarikçiye tekrar ödeme yazmaz. */
+export function kartEkstreOdemesiEkle(girdi: Omit<KartEkstreOdemesi, 'id' | 'olusturma'>) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const o = KartEkstreOdemesiSema.parse({ ...girdi, id: randomUUID(), olusturma: simdi() });
+    if (!gecerliGun(o.tarih) || o.tarih > finansGunu()) throw new Error('Bankada gerçekleşen ödeme tarihini girin.');
+    const anahtar = (ref: string) => ref.normalize('NFKC').toUpperCase();
+    const onceki = f.kartEkstreOdemeleri.find((x) => anahtar(x.referans) === anahtar(o.referans));
+    if (onceki) {
+      if (onceki.tarih === o.tarih && onceki.tutar === o.tutar) return onceki;
+      throw new Error('Bu banka referansı farklı tarih veya tutarla zaten kayıtlı.');
+    }
+    f.kartEkstreOdemeleri.push(o);
+    if (f.kartEkstreOdemeleri.some((x) => x.tarih >= o.tarih && tedarikciKartHesabi(f, x.tarih).kalan < 0)) {
+      throw new Error('Ekstre ödemesi, ilgili tarihte takip edilen tedarikçi kart borcunu aşamaz.');
+    }
+    f.olaylar.push({ tarih: o.olusturma, islem: 'kart-ekstre-odemesi:' + o.id });
+    await kaydet(f);
+    return o;
   });
 }
 
@@ -1471,15 +1529,41 @@ export function faturaAyarKaydet(ayar: { efaturaKullanicisi?: boolean; saticiVkn
 }
 
 /** Kesilmiş faturaya iade/iptal için düzenlenen resmî belgeyi kaydeder (fatura silinmez, değiştirilmez; iz kalır). */
-export function faturaIadeKaydet(id: string, girdi: { tur: 'tam' | 'kismi'; yontem: 'iade-faturasi' | 'gider-pusulasi' | 'iade-bolumu' | 'diger'; belgeNo?: string; tutar?: number; not?: string; kaydeden?: string }) {
+export function faturaIadeKaydet(id: string, girdi: Omit<FaturaKaydi['iadeIslemleri'][number], 'tarih'>) {
   if (!idGecerli(id)) throw new Error('Fatura bulunamadı.');
+  const belgeNo = girdi.belgeNo?.trim().slice(0, 60) || undefined;
+  const belgeAnahtari = (no?: string) => no?.trim().normalize('NFKC').toUpperCase();
+  if (girdi.islemId && !idGecerli(girdi.islemId)) throw new Error('İade formunu yenileyip tekrar deneyin.');
   return sirala(async () => {
     const f = await finansOku();
     const k = f.faturalar.find((x) => x.id === id && !x.iptal);
     if (!k) throw new Error('Geçerli fatura kaydı bulunamadı.');
-    if (girdi.tutar !== undefined && (girdi.tutar <= 0 || girdi.tutar > k.toplam)) throw new Error('İade tutarı faturanın toplamını aşamaz.');
+    const onceki = k.iadeIslemleri.find((x) => (girdi.islemId && x.islemId === girdi.islemId)
+      || (belgeNo && belgeAnahtari(x.belgeNo) === belgeAnahtari(belgeNo)));
+    if (onceki) {
+      if (onceki.tur === girdi.tur && onceki.yontem === girdi.yontem && onceki.tutar === girdi.tutar
+        && onceki.belgeTarihi === girdi.belgeTarihi && onceki.kdv === girdi.kdv
+        && belgeAnahtari(onceki.belgeNo) === belgeAnahtari(belgeNo)) return k;
+      throw new Error('Bu belge veya işlem zaten farklı bilgilerle kaydedildi.');
+    }
+    if (k.iadeIslemleri.length >= 50) throw new Error('Bu faturaya daha fazla iade belgesi eklenemez.');
+    if (k.iadeIslemleri.some((x) => x.tur === 'tam')) throw new Error('Bu fatura için tam iade belgesi zaten kayıtlı.');
+    const kalan = k.toplam - k.iadeIslemleri.reduce((toplam, x) => toplam + (x.tutar ?? 0), 0);
+    const kayitliKdv = k.iadeIslemleri.reduce((toplam, x) => toplam + (x.kdv ?? 0), 0);
+    const tutar = girdi.tutar ?? (girdi.tur === 'tam' ? kalan : undefined);
+    if (tutar === undefined || !Number.isSafeInteger(tutar) || tutar <= 0 || tutar > kalan) {
+      throw new Error('İade tutarı sıfırdan büyük olmalı ve fatura toplamından kalan tutarı aşamaz.');
+    }
+    if (girdi.tur === 'tam' && tutar !== kalan) throw new Error('Tam iade, faturadan kalan tutarın tamamını kapsamalı.');
+    if (girdi.belgeTarihi && (!gecerliGun(girdi.belgeTarihi) || girdi.belgeTarihi < k.tarih || girdi.belgeTarihi > finansGunu())) {
+      throw new Error('İade belgesi tarihini fatura tarihi ile bugün arasında seçin.');
+    }
+    if (girdi.kdv !== undefined && (!belgeNo || !girdi.belgeTarihi || !Number.isSafeInteger(girdi.kdv)
+      || girdi.kdv < 0 || girdi.kdv > tutar || girdi.kdv + kayitliKdv > k.kdv)) {
+      throw new Error('KDV için belge no, gerçek belge tarihi ve faturayı aşmayan KDV tutarı gerekir.');
+    }
     const tarih = simdi();
-    k.iadeIslemleri.push({ tarih, tur: girdi.tur, yontem: girdi.yontem, ...(girdi.belgeNo ? { belgeNo: girdi.belgeNo.slice(0, 60) } : {}), ...(girdi.tutar !== undefined ? { tutar: girdi.tutar } : {}), ...(girdi.not ? { not: girdi.not.slice(0, 300) } : {}), ...(girdi.kaydeden ? { kaydeden: girdi.kaydeden } : {}) });
+    k.iadeIslemleri.push({ ...girdi, tarih, belgeNo, not: girdi.not?.trim().slice(0, 300) || undefined });
     f.olaylar.push({ tarih, islem: `fatura-iade-belgesi:${k.id}:${girdi.yontem}` });
     await kaydet(f);
     return k;

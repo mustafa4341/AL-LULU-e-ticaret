@@ -1,9 +1,11 @@
 /**
  * AL LULU HOME — Ön muhasebe testleri (alış faturası, parti maliyeti, cari, tahsilat, çetele, gün kapanışı, KDV, roller).
- * İzole çalışır: veritabanı ve pazaryeri ortam değişkenleri silinir, hiçbir yere yazılmaz.
+ * İzole çalışır: bağlantı ayarları yüklenmez, test kayıtları geçici dizine yazılır.
  * Çalıştırma: node tests/on-muhasebe.mjs
  */
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,11 +17,12 @@ for (const k of Object.keys(process.env)) {
 process.env.YONETIM_PAROLA = 'test-yonetici-parolasi-1';
 process.env.MUHASEBECI_PAROLA = 'test-muhasebeci-parolasi';
 process.env.OTURUM_GIZLI = 'x'.repeat(40);
+process.env.VERI_KLASORU = mkdtempSync(path.join(os.tmpdir(), 'al-lulu-on-muhasebe-'));
 
 const repoKoku = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(pathToFileURL(path.join(repoKoku, 'package.json')).href);
 const { createServer } = await import(pathToFileURL(require.resolve('vite')).href);
-const vite = await createServer({ root: repoKoku, logLevel: 'error', server: { middlewareMode: true }, appType: 'custom' });
+const vite = await createServer({ root: repoKoku, envFile: false, logLevel: 'error', server: { middlewareMode: true }, appType: 'custom' });
 
 let gecen = 0;
 let kalan = 0;
@@ -69,6 +72,7 @@ try {
   const defter = (finans, ek) => D.satisDefteri({ webSiparisleri: [], pazaryeriSiparisleri: [], magaza, finans, kanalDurumuBul: () => 'canli', ...ek });
   const envanter = { kanallar: { trendyol: { urunler: { u1: { komisyonBp: 360 }, u2: { komisyonBp: 1200 } }, ilanlar: {} }, hepsiburada: { urunler: {}, ilanlar: {} } } };
   const gider = (id, tarih, kategori, tutar, kdv) => ({ id, tarih, kategori, tutar, not: '', olusturma: '', ...(kdv !== undefined ? { kdv } : {}) });
+  const faturaEki = { ad: 'test-belge.pdf', tur: 'application/pdf', boyut: 1 };
 
   // ───────── Kupon, iade, tekrar eşitleme ─────────
   await test('T4 Ortak finansmanlı kupon: 600 TL satıcı + 400 TL platform → satıcı geliri 12.900 TL', () => {
@@ -164,6 +168,23 @@ try {
     assert.throws(() => O.ublOku('<html>değil</html>'));
   });
 
+  await test('Alış XML’i açık KDV oranını okur; eksik veya başka vergiye ait oranı kullanmaz', () => {
+    const satirOrani = '<cbc:Percent>20</cbc:Percent>';
+    const xmlOran = (oran) => xml.replace(satirOrani, `<cbc:Percent>${oran}</cbc:Percent>`);
+    const vergi = (oran, kod) => `<cac:TaxSubtotal><cbc:Percent>${oran}</cbc:Percent><cac:TaxCategory><cac:TaxScheme><cbc:TaxTypeCode>${kod}</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>`;
+    const farkliVergiler = xml.replace(
+      /<cac:TaxTotal><cac:TaxSubtotal>.*?<\/cac:TaxTotal>/,
+      '<cac:TaxTotal>' + vergi(20, '0071') + vergi(10, '0015') + '</cac:TaxTotal>',
+    );
+    assert.equal(O.ublOku(farkliVergiler).kalemler[0].kdvOrani, 10);
+    assert.equal(O.ublOku(xmlOran(0)).kalemler[0].kdvOrani, 0);
+    assert.equal(O.ublOku(xmlOran(18)).kalemler[0].kdvOrani, 18);
+    assert.throws(() => O.ublOku(xml.replace(satirOrani, '')), /1\. kalemin KDV oranı doğrulanamadı/);
+    assert.throws(() => O.ublOku(xmlOran(21)), /KDV oranı doğrulanamadı/);
+    assert.throws(() => O.ublOku(farkliVergiler.replace(vergi(10, '0015'), '')), /KDV oranı doğrulanamadı/);
+    assert.throws(() => O.ublOku(farkliVergiler.replace(vergi(20, '0071'), vergi(20, '0015'))), /KDV oranı doğrulanamadı/);
+  });
+
   await test('T8 Aynı alış faturası (aynı no ya da ETTN) ikinci kez kaydedilmez', () => {
     const f = finansYap({ alisFaturalari: [{ id: U2, tedarikciId: U1, no: 'A-1', tarih: '2026-11-20', ettn: 'ABC', kalemler: [{ ad: 'x', adet: 1, birimNet: 100, kdvOrani: 20, kdv: 20, toplamNet: 100 }], matrah: 100, kdv: 20, toplam: 120, olusturma: '' }] });
     assert.ok(O.mukerrerAlis(f, { tedarikciId: U1, no: ' a-1 ' }));
@@ -218,6 +239,28 @@ try {
   });
 
   // ───────── Giderler, reklam, KDV ─────────
+  await test('Kartla alış cariyi azaltır; banka ödemesi ve kart borcu ayrı çalışır, tekrar kayıt olmaz', async () => {
+    const t = await depo.tedarikciKaydet({ ad: 'Kart testi' });
+    const odeme = { tedarikciId: t.id, yontem: 'kart', tarih: '2026-11-05', tutar: 50_000, not: '' };
+    const islemId = '41414141-abcd-4000-8000-414141414141';
+    await Promise.all([depo.tedarikciOdemesiEkle(odeme, islemId), depo.tedarikciOdemesiEkle(odeme, islemId)]);
+    let f = await depo.finansOku();
+    const alis = O.ceteleHareketleri(f, [], '2026-11-05', '2026-11-05').find((x) => x.anahtar === 'o:' + islemId);
+    assert.deepEqual([alis.nakit, alis.borc, alis.kartBorc, alis.kar], [undefined, -50_000, 50_000, undefined]);
+    assert.equal(f.tedarikciOdemeleri.filter((x) => x.id === islemId).length, 1);
+    const ekstre = { tarih: '2026-11-20', tutar: 30_000, referans: 'BANKA-TEST' };
+    await Promise.all([depo.kartEkstreOdemesiEkle(ekstre), depo.kartEkstreOdemesiEkle({ ...ekstre, referans: ' banka-test ' })]);
+    await assert.rejects(() => depo.kartEkstreOdemesiEkle({ ...ekstre, tutar: 1 }), /zaten kayıtlı/);
+    await assert.rejects(() => depo.kartEkstreOdemesiEkle({ ...ekstre, referans: 'YENI', tutar: 20_001 }), /borcunu aşamaz/);
+    await assert.rejects(() => depo.kartEkstreOdemesiEkle({ ...ekstre, referans: 'ÖNCE', tarih: '2026-11-04', tutar: 1 }), /borcunu aşamaz/);
+    await assert.rejects(() => depo.tedarikciOdemesiSil(islemId), /ekstresi ödemesi/);
+    f = await depo.finansOku();
+    assert.deepEqual(O.tedarikciKartHesabi(f, '2026-11-20'), { alis: 50_000, odenen: 30_000, kalan: 20_000 });
+    const banka = O.ceteleHareketleri(f, [], '2026-11-20', '2026-11-20').filter((x) => x.tur === 'kart-ekstre-odemesi');
+    assert.equal(banka.length, 1);
+    assert.deepEqual([banka[0].nakit, banka[0].borc, banka[0].kartBorc, banka[0].kar], [-30_000, undefined, -30_000, undefined]);
+  });
+
   await test('T20 Reklam bakiyesi yükleme kârı düşürmez, yalnız harcanan reklam düşürür', () => {
     const f = finansYap({ giderler: [gider('00000000-0000-4000-8000-000000000001', '2026-11-10', 'reklam-bakiye', 100000), gider('00000000-0000-4000-8000-000000000002', '2026-11-12', 'reklam', 30000)] });
     const o = D.faaliyetOzeti([], f.giderler, '2026-11-01', '2026-11-30');
@@ -232,24 +275,53 @@ try {
     // kârından paketleme olarak düşülür, alım da düşülürse aynı para iki kez gider olurdu) — KDV'si yine indirilir.
     const f = finansYap({ giderler: [
       gider('00000000-0000-4000-8000-000000000003', '2026-11-10', 'diger', 12000),
-      gider('00000000-0000-4000-8000-000000000004', '2026-11-11', 'reklam', 12000, 2000),
-      gider('00000000-0000-4000-8000-000000000005', '2026-11-12', 'paket', 60000, 10000),
+      { ...gider('00000000-0000-4000-8000-000000000004', '2026-11-11', 'reklam', 12000, 2000), ek: faturaEki },
+      { ...gider('00000000-0000-4000-8000-000000000005', '2026-11-12', 'paket', 60000, 10000), ek: faturaEki },
     ] });
     const o = D.faaliyetOzeti([], f.giderler, '2026-11-01', '2026-11-30');
     assert.equal(o.faaliyetGideri, 12000 + 10000, 'ambalaj alımı faaliyet giderine girmez');
     const [k] = O.kdvTablosu(f, [], ['2026-11']);
     assert.equal(k.indirilecekGider, 2000 + 10000, 'ambalaj alımının KDV’si indirilir');
+    delete f.giderler[1].ek;
+    const [belgesiz] = O.kdvTablosu(f, [], ['2026-11']);
+    assert.equal(belgesiz.indirilecekGider, 10000);
+    assert.equal(belgesiz.bekleyenGiderKdv, 2000);
   });
 
-  await test('KDV tablosu: alış faturası KDV’si fatura ayında indirilir (ürün satılmasını beklemez), fazlası sonraki aya devreder', () => {
-    const f = finansYap({ alisFaturalari: [{ id: U2, tedarikciId: U1, no: 'A-1', tarih: '2026-10-15', kalemler: [{ ad: 'x', adet: 10, birimNet: 927500, kdvOrani: 20, kdv: 1855000, toplamNet: 9275000 }], matrah: 9275000, kdv: 1855000, toplam: 11130000, durum: 'onayli', olusturma: '' }] });
+  await test('Alış KDV’si kanuni kayıt ayında indirilir, satış beklenmez ve sonraki aya devreder', () => {
+    const f = finansYap({ alisFaturalari: [{ id: U2, tedarikciId: U1, no: 'A-1', tarih: '2026-09-30', kdvKayitTarihi: '2026-10-01', ek: faturaEki, kalemler: [{ ad: 'x', adet: 10, birimNet: 927500, kdvOrani: 20, kdv: 1855000, toplamNet: 9275000 }], matrah: 9275000, kdv: 1855000, toplam: 11130000, durum: 'onayli', olusturma: '' }] });
     const d = defter(f, { pazaryeriSiparisleri: [ty('k1', '2026-11-10T09:00:00Z', [{ urunId: 'u1', ad: 'T', adet: 1, tutar: 1350000 }])], envanter });
-    const [ekim, kasim] = O.kdvTablosu(f, d, ['2026-10', '2026-11']);
+    const [eylul, ekim, kasim] = O.kdvTablosu(f, d, ['2026-09', '2026-10', '2026-11']);
+    assert.equal(eylul.indirilecekAlis, 0);
     assert.equal(ekim.indirilecekAlis, 1855000);
     assert.equal(ekim.odenecek, 0);
     assert.equal(ekim.sonrakineDevir, 1855000);
     assert.equal(kasim.devreden, 1855000);
     assert.equal(kasim.hesaplananDefter, 225000);
+    assert.equal(O.kdvTablosu(f, d, ['2026-11'])[0].devreden, 1855000);
+    delete f.alisFaturalari[0].kdvKayitTarihi;
+    assert.equal(O.kdvTablosu(f, d, ['2026-09'])[0].bekleyenAlisKdv, 1855000);
+  });
+
+  await test('KDV: eksik satış faturaları tahminde kalır; iade ve iptal vergisi kendi ayında bir kez düşer', () => {
+    const fatura = { id: U1, kanal: 'trendyol', kayit: 'p1', siparisNo: 's1', paketNo: 'p1', no: 'GIB2026000000001',
+      tarih: '2026-11-30', alici: 'Test', matrah: 100_000, kdv: 20_000, toplam: 120_000, olusturma: '' };
+    const satis = (siparisNo, gun, paketNo, vergi, tur = 'satis') =>
+      ({ siparisNo, gun, paketNo, tur, kanal: 'trendyol', saticiGeliri: vergi * 6, kdvHaricGelir: vergi * 5, stopaj: 0 });
+    const kasimSatirlari = [satis('s1', '2026-11-30', 'p1', 20_000), satis('s1', '2026-11-30', 'p2', 20_000)];
+    const [eksik] = O.kdvTablosu(finansYap({ faturalar: [fatura] }), kasimSatirlari, ['2026-11']);
+    assert.deepEqual([eksik.hesaplananFatura, eksik.hesaplananDefter, eksik.hesaplanan, eksik.eksikFatura], [20_000, 40_000, 40_000, 1]);
+    const aralikFaturasi = { ...fatura, id: U2, kayit: 'p3', siparisNo: 's3', paketNo: 'p3', no: 'GIB2026000000002',
+      tarih: '2026-12-01', matrah: 200_000, kdv: 40_000, toplam: 240_000 };
+    for (const [tur, kdv] of [['tam', 20_000], ['kismi', 10_000]]) {
+      const belge = { tarih: '2026-12-03T00:00:00Z', belgeTarihi: '2026-12-02', tur, yontem: 'iade-faturasi', belgeNo: 'IADE-1', kdv };
+      const f = finansYap({ faturalar: [{ ...fatura, iadeIslemleri: [belge, belge] }, aralikFaturasi] });
+      const d = [kasimSatirlari[0], satis('s1', '2026-12-02', 'p1', -kdv, 'iade')];
+      const [kasim, aralik] = O.kdvTablosu(f, d, ['2026-11', '2026-12']);
+      assert.deepEqual([kasim.hesaplanan, aralik.hesaplanan], [20_000, 40_000 - kdv]);
+    }
+    const iptal = finansYap({ faturalar: [{ ...fatura, iptal: true, iptalTarihi: '2026-12-02' }, aralikFaturasi] });
+    assert.deepEqual(O.kdvTablosu(iptal, [], ['2026-11', '2026-12']).map((x) => x.hesaplanan), [20_000, 20_000]);
   });
 
   // ───────── Tahsilat, hakediş ─────────
@@ -461,7 +533,7 @@ try {
 
   await test('Excel: yeni sayfalar panel hesabıyla aynı (çetele, cari, KDV, alış faturaları, stok)', () => {
     const f = finansYap({
-      alisFaturalari: [{ id: U2, tedarikciId: U1, no: 'A-1', tarih: '2026-11-15', kalemler: [{ urunId: 'u1', ad: 'x', adet: 2, birimNet: 100000, kdvOrani: 20, kdv: 40000, toplamNet: 200000 }], matrah: 200000, kdv: 40000, toplam: 240000, durum: 'onayli', olusturma: '' }],
+      alisFaturalari: [{ id: U2, tedarikciId: U1, no: 'A-1', tarih: '2026-11-15', kdvKayitTarihi: '2026-11-20', ek: faturaEki, kalemler: [{ urunId: 'u1', ad: 'x', adet: 2, birimNet: 100000, kdvOrani: 20, kdv: 40000, toplamNet: 200000 }], matrah: 200000, kdv: 40000, toplam: 240000, durum: 'onayli', olusturma: '' }],
     });
     const py = [ty('ex', '2026-11-10T09:00:00Z', [{ urunId: 'u1', ad: 'T', adet: 1, tutar: 1350000 }])];
     const d = defter(f, { envanter, pazaryeriSiparisleri: py, bas: '2026-11-01', son: '2026-11-30' });
