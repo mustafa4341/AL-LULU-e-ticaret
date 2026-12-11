@@ -80,8 +80,11 @@ if (kip === 'sonra') {
   });
   await test('GİB’e hazır taslak ayrı onay istemez; eklenti yoksa kurulum ve ZIP görünür', async () => {
     await ac('AL-QA05-F');
-    const kutu = sayfa.locator('form:has(input[name="eylem"][value="taslak-onayla"])');
-    assert.equal(await kutu.count(), 0);
+    const eskiOnaylar = sayfa.locator('[name="eylem"]:is([value="taslak-onayla"], [value="taslak-onayla-toplu"], [value="uygun-taslaklari-onayla"])');
+    assert.equal(await eskiOnaylar.count(), 0);
+    assert.equal(await sayfa.getByRole('link', { name: 'İncele ve Onayla', exact: true }).count(), 0);
+    const satir = sayfa.getByRole('row').filter({ has: sayfa.getByRole('link', { name: 'AL-QA05-F', exact: true }) });
+    assert.equal(await satir.getByRole('link', { name: 'Aktarıma git', exact: true }).count(), 1);
     assert.equal(await sayfa.locator('#secili .y-ust-aksiyonlar').getByRole('button', { name: 'GİB’e Aktar', exact: true }).count(), 1);
     await sayfa.waitForTimeout(1500);
     const yardim = sayfa.locator('[data-gib-eklenti-yok]');

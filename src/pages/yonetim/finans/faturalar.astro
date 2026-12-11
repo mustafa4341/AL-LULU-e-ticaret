@@ -1335,6 +1335,11 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
               const gonderilebilir = a.fatura?.iletim.sonuc !== 'inceleme' && a.fatura?.iletim.sonuc !== 'isleniyor';
               const waLink = a.fatura && a.kanal === 'web' ? waFaturaLinki(a, a.fatura.no) : undefined;
               const ilk = faturaUrunu(a);
+              const durumBilgisi = adayDurumu(a);
+              const detayEtiketi = a.fatura ? 'Detay'
+                : a.taslak.durum === 'gib' ? 'GİB durumunu aç'
+                : planlar.get(a.anahtar)?.sorun ? 'Eksiği tamamla'
+                : aktarimHazir(a) ? 'Aktarıma git' : 'Taslağı aç';
               return (
                 <tr class:list={{ 'is-secili': a.anahtar === secili?.anahtar }}>
                   <td data-etiket="Ürün"><UrunHucre urun={ilk} ad={ilk ? undefined : a.satirlar[0]?.ad} href={null} kanal={a.kanal} adet={a.satirlar[0]?.adet} etiketler={[a.satirlar.length > 1 && `+${a.satirlar.length - 1} satır daha`]} /></td>
@@ -1375,7 +1380,7 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
                       </div>
                     ) : (
                       <div>
-                        <span class:list={['y-chip', 'y-chip--' + adayDurumu(a).ton]}>{adayDurumu(a).ad}</span>
+                        <span class:list={['y-chip', 'y-chip--' + durumBilgisi.ton]}>{durumBilgisi.ad}</span>
                         {ilkMesaj(a) && <small class:list={['y-table-note fm-durum-notu', { 'ft-not-kirmizi': ilkMesaj(a)!.seviye === 'engel' }]}>{ilkMesaj(a)!.mesaj}</small>}
 
                       </div>
@@ -1406,7 +1411,7 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
                         </form>
                       )}
                       <a class:list={['btn', 'btn--kucuk', !a.fatura ? 'btn--sepet' : 'btn--cizgi']} href={filtre({ sec: a.anahtar }) + '#secili'}>
-                        {a.fatura ? 'Detay' : ({ eksik: 'Eksiği Tamamla', inceleme: 'İncele ve Onayla', degisti: 'Yeniden İncele', onayli: 'GİB’de Kes ve Kaydet' } as Partial<Record<TaslakDurumu, string>>)[a.taslak.durum] ?? 'Aç'}
+                        {detayEtiketi}
                       </a>
                     </div>
                   </td>
@@ -1423,7 +1428,7 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
 
   <details class="y-kart ft-tasiyicilar" id="tasiyicilar" open={q.get('tasiyici') === '1'}>
     <summary><PIkon ad="paket-tik" boyut={18} /> Kargo firmaları — faturadaki taşıyıcı bilgileri</summary>
-    <p class="y-help">İnternet satışı faturasında gönderiyi taşıyan firmanın unvanı ve VKN’si yazılır (509 Sıra No’lu VUK Genel Tebliği). Firma, siparişe atanan gerçek kargodan bulunur; bilinmeyen firma başka bir firmaya yuvarlanmaz. Bilgiyi elinizdeki bir kargo faturasıyla karşılaştırıp “doğruladım” işaretlemeden o firmayla fatura onaylanmaz.</p>
+    <p class="y-help">İnternet satışı faturasında gönderiyi taşıyan firmanın unvanı ve VKN’si yazılır (509 Sıra No’lu VUK Genel Tebliği). Firma, siparişe atanan gerçek kargodan bulunur; bilinmeyen firma başka bir firmaya yuvarlanmaz. Taslağın GİB’e hazır olması için firma bilgisini kargo faturasıyla karşılaştırıp “doğruladım” kutusunu işaretleyin.</p>
     <div class="ft-tasiyici-liste">
       {tasiyicilar.map((t) => {
         const d = tasiyiciDurumu(t);
