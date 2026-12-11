@@ -124,11 +124,12 @@ await test('STAB01-OTO-FATURA-01', 'Otomatik fatura iletimi varsayılan olarak K
   assert.doesNotMatch(oku('src/pages/yonetim/finans/faturalar.astro'), /otomasyon\.faturaYenidenDene\b/);
 });
 
-await test('OPT02-TASLAK-01', 'Faturalar sayfasının açılması taslağı onaylamaz. Arka plan işi ve yönetici POST işlemi ayrı çalışır', () => {
+await test('OPT02-TASLAK-01', 'Faturalar GET isteği salt okunur; taslak arka planda veya açık GİB aktarımı isteğinde hazırlanır', () => {
   const sayfa = oku('src/pages/yonetim/finans/faturalar.astro');
   assert.doesNotMatch(sayfa, /Astro\.request\.method\s*===\s*'GET'/);
-  assert.match(sayfa, /if \(eylem === 'uygun-taslaklari-onayla'\) \{\s*if \(Astro\.locals\.rol !== 'yonetici'\)/);
-  assert.match(oku('src/lib/otomasyon.ts'), /faturaAdaylari\(f, web, py, ayar\)\.filter\(otoOnayaUygun\)/);
+  assert.doesNotMatch(sayfa, /(?:uygun-taslaklari-onayla|taslak-onayla)/);
+  assert.match(sayfa, /if \(eylem === 'gib-baslat'\)[\s\S]*?faturaTaslakPlani\(a, simdi\)[\s\S]*?faturaTaslaklariniOtoOnayla\(/);
+  assert.match(oku('src/lib/otomasyon.ts'), /faturaAdaylari\(f, web, py, ayar, simdi\)\.filter\(\(a\) => otoOnayaUygun\(a, simdi\)\)/);
 });
 
 await bitir('opt02-otomasyon-guvenli');

@@ -49,20 +49,41 @@ await test('QA06-CNL-03', 'Sipariş ekonomisi: KDV dahil kalemler + net KDV sat�
   assert.ok(k.includes('E-ticaret stopajı <small class="muted">(hakedişten kesilen vergi)'));
 });
 const FT = await yukle('/src/lib/faturaTaslak.ts');
-await test('QA06-CNL-04', 'Otomatik onay: yalnız engel/uyarısız, faturasız ve GİB’de açık taslağı olmayan taslaklar (uyarılı ve GİB’e gitmiş olan elle)', async () => {
-  const a = (durum, kontroller = [{ seviye: 'bilgi' }], ek = {}) => ({ fatura: undefined, taslak: { durum, kontroller, kayit: undefined, ...ek } });
+await test('QA06-CNL-04', 'Otomatik hazırlık: doğrulanmış ve aktarım günü gelmiş taslaklarda; açık GİB taslağı korunur', async () => {
+  const a = (durum, kontroller = [{ seviye: 'bilgi' }], ek = {}) => ({
+    tarih: '2026-12-01T12:00:00+03:00', fatura: undefined, internet: {},
+    taslak: { durum, kontroller, kayit: undefined, ...ek },
+  });
   assert.equal(FT.otoOnayaUygun(a('inceleme')), true);
   assert.equal(FT.otoOnayaUygun(a('degisti')), true, 'düzenlenen taslak yeniden otomatik onaylanır');
-  assert.equal(FT.otoOnayaUygun(a('inceleme', [{ seviye: 'uyari' }])), false, 'uyarılı taslak elle onaylanır');
+  assert.equal(FT.otoOnayaUygun(a('inceleme', [{ seviye: 'uyari', kod: 'tutar-farki-kanal' }])), false, 'tutar teyidi gerekir');
   assert.equal(FT.otoOnayaUygun(a('eksik', [{ seviye: 'engel' }])), false);
   assert.equal(FT.otoOnayaUygun(a('degisti', [], { kayit: { gib: { durum: 'taslak' } } })), false, 'GİB’de açık taslak varken onay yenilenmez (mükerrer koruması)');
   assert.equal(FT.otoOnayaUygun(a('degisti', [], { kayit: { gib: { durum: 'silindi' } } })), true);
   assert.equal(FT.otoOnayaUygun({ fatura: { no: 'X' }, taslak: { durum: 'inceleme', kontroller: [] } }), false);
-  assert.equal(FT.otoOnayaUygun(a('onayli')), false);
+  assert.equal(FT.otoOnayaUygun(a('onayli', [], { kayit: { onay: { icerik: {} } } })), false);
   const fd = oku('src/lib/finansDepo.ts');
   const govde = fd.slice(fd.indexOf('export function faturaTaslaklariniOtoOnayla'), fd.indexOf('/** Verilmiş onayı geri alır'));
   assert.ok(govde.includes('if (faturasiVar(f, x.anahtar)) continue;'));
   assert.ok(govde.includes("if (t.gib && t.gib.durum !== 'silindi') continue;"));
   assert.match(govde, /kaydeden: 'otomatik'/);
+});
+await test('QA06-CNL-05', 'İstanbul 15.00 sınırı, ertesi gün ve eksik gönderim bilgisi', () => {
+  assert.equal(FT.faturaTaslakGunu('2026-12-31T11:59:59Z'), '2026-12-31');
+  assert.equal(FT.faturaTaslakGunu('2026-12-31T12:00:00Z'), '2027-01-01');
+  assert.equal(FT.faturaTaslakGunu('2026-12-31T20:00:00+03:00'), '2027-01-01');
+  assert.equal(FT.faturaTaslakGunu('2026-12-31'), undefined);
+  const a = { tarih: '2026-12-31T12:00:00Z', internet: {}, taslak: { durum: 'inceleme', kontroller: [] } };
+  const once = Date.parse('2026-12-31T20:59:59Z');
+  const sonra = Date.parse('2026-12-31T21:00:00Z');
+  assert.equal(FT.otoOnayaUygun(a, once), false);
+  assert.equal(FT.otoOnayaUygun(a, sonra), true);
+  a.taslak.kontroller = [{ kod: 'sure', seviye: 'uyari', mesaj: 'Süre' }];
+  assert.equal(FT.otoOnayaUygun(a, sonra), true, 'süre uyarısı aktarımı geciktirmez');
+  a.taslak.kontroller = [{ kod: 'gonderim-planli', seviye: 'uyari', mesaj: 'Sevk günü' }];
+  a.internet = { gonderimPlanli: '2026-12-31' };
+  assert.equal(FT.otoOnayaUygun(a, sonra), false, 'geçmiş sevk planı yenilenmeli');
+  a.internet = { gonderimPlanli: '2027-01-01' };
+  assert.equal(FT.otoOnayaUygun(a, sonra), true);
 });
 await bitir('qa06-canli-duzeltmeler');

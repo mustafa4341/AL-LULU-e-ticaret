@@ -685,7 +685,7 @@ export function faturaTaslaklariniOtoOnayla(liste: { anahtar: string; ozet: stri
       const t = taslakKaydiBul(f, x.anahtar);
       if (JSON.stringify(t.duzeltme) !== x.beklenenDuzeltme) continue;
       if (t.gib && t.gib.durum !== 'silindi') continue;
-      if (t.onay?.ozet === x.ozet) continue;
+      if (t.onay?.ozet === x.ozet && t.onay.icerik) continue;
       t.surum += 1;
       t.onay = { tarih, ozet: x.ozet, surum: t.surum, icerik: TaslakIcerikSema.parse(x.icerik), kaydeden: 'otomatik' };
       t.onayGecmisi.push({ tarih, islem: 'onaylandi', surum: t.surum, ozet: x.ozet, kaydeden: 'otomatik' });

@@ -78,13 +78,11 @@ if (kip === 'sonra') {
     assert.doesNotMatch(adresMetni, /İzmit.*İzmit/i, adresMetni);
     assert.doesNotMatch(adresMetni, /Kocaeli\s*$/i, 'il adres metninin sonuna eklenmez: ' + adresMetni);
   });
-  await test('Onaylı taslakta eklenti yoksa kurulum adımları ve ZIP indirme bağlantısı görünür; ZIP eklenti dosyalarını içerir', async () => {
+  await test('GİB’e hazır taslak ayrı onay istemez; eklenti yoksa kurulum ve ZIP görünür', async () => {
     await ac('AL-QA05-F');
     const kutu = sayfa.locator('form:has(input[name="eylem"][value="taslak-onayla"])');
-    if (await kutu.count()) {
-      await kutu.locator('input[name="kontrol"]').first().check();
-      await Promise.all([sayfa.waitForNavigation(), kutu.locator('button[type="submit"]').click()]);
-    }
+    assert.equal(await kutu.count(), 0);
+    assert.equal(await sayfa.locator('#secili .y-ust-aksiyonlar').getByRole('button', { name: 'GİB’e Aktar', exact: true }).count(), 1);
     await sayfa.waitForTimeout(1500);
     const yardim = sayfa.locator('[data-gib-eklenti-yok]');
     assert.ok(await yardim.isVisible(), 'kurulum yardımı görünür');

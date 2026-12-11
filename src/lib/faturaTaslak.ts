@@ -2,15 +2,15 @@
  * Fatura taslağı — yarı otomatik faturalandırmanın 1. aşaması (03.12.2026).
  *
  * Akış: sipariş gelir → taslak siparişten kendiliğinden hesaplanır (alıcı, fatura adresi, kalemler, KDV, toplam) →
- * sistem eksik/hatalı bilgiyi kontrol eder → mağaza sahibi inceler, gerekirse alıcıyı düzeltir ve ONAYLAR →
- * GİB'de fatura kesilir (bu aşamada elle; 4. aşamada tarayıcı eklentisiyle taslak aktarımı) → numara kaydedilir → kanala iletilir.
+ * sistem eksik/hatalı bilgiyi kontrol eder ve uygun gün geldiğinde içeriği sabitler →
+ * mağaza sahibi taslağı GİB'e aktarır ve portalda imzalar → belge arşivlenir ve kanala iletilir.
  *
  * Taslak hiçbir yerde "kesilmiş fatura" sayılmaz: ciroya, KDV'ye, vergi ekranına yalnız kaydedilmiş fatura girer.
  * Onay, onaylanan içeriğin SHA-256 özetiyle sabitlenir; sipariş (ya da düzeltme) sonradan değişirse özet tutmaz, onay düşer.
  * Bu dosyadaki işlevler saftır (veritabanına dokunmaz) ve tests/fatura-taslak.mjs ile sınanır.
  */
 import { createHash } from 'node:crypto';
-import type { FaturaTaslakKaydi, TaslakDuzeltme, TaslakIcerik } from './finans';
+import { finansGunu, type FaturaTaslakKaydi, type TaslakDuzeltme, type TaslakIcerik } from './finans';
 import type { FaturaAdayi } from './faturaMerkezi';
 import { tasiyiciDurumu } from './tasiyici';
 import { tcknGecerli, vknGecerli } from './kimlikNo';
@@ -25,9 +25,9 @@ export type TaslakDurumu = 'eksik' | 'inceleme' | 'degisti' | 'onayli' | 'gib' |
 /** Durum adı, rozet rengi ve sıradaki iş (ekranda yalnız bu tek iş gösterilir) */
 export const TASLAK_DURUMLARI: Record<TaslakDurumu, { ad: string; ton: 'kirmizi' | 'turuncu' | 'mavi' | 'yesil' | 'gri'; is: string }> = {
   eksik: { ad: 'Eksik bilgi', ton: 'kirmizi', is: 'Eksik bilgiyi tamamlayın' },
-  inceleme: { ad: 'Taslak hazır', ton: 'turuncu', is: 'İnceleyip onaylayın' },
-  degisti: { ad: 'Onaydan sonra değişti', ton: 'turuncu', is: 'Yeniden inceleyip onaylayın' },
-  onayli: { ad: 'Onaylandı', ton: 'mavi', is: 'GİB’e aktarın' },
+  inceleme: { ad: 'Taslak hazır', ton: 'mavi', is: 'GİB’e aktarın' },
+  degisti: { ad: 'Taslak güncellendi', ton: 'mavi', is: 'GİB’e aktarın' },
+  onayli: { ad: 'GİB’e hazır', ton: 'mavi', is: 'GİB’e aktarın' },
   gib: { ad: 'GİB’de imza bekliyor', ton: 'mavi', is: 'GİB portalında imzalayıp numarayı kaydedin' },
   iletilecek: { ad: 'İletim bekliyor', ton: 'turuncu', is: 'Faturayı müşteriye / kanala iletin' },
   hata: { ad: 'İletim hatası', ton: 'kirmizi', is: 'İletimi yeniden deneyin' },
@@ -205,7 +205,7 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
       if (a.kanal === 'trendyol' && !iptal.length) {
         ekle('engel', 'tutar-farki', `Taslak toplamı (${tl(a.toplam.genel)}) Trendyol’un “faturalanacak tutar”ından (${tl(a.py.toplam)}) farklı. Siparişi Trendyol’dan yenileyin ya da satıcı panelinden kontrol edin.`);
       } else {
-        ekle('uyari', 'tutar-farki-kanal', `Taslak toplamı ${tl(a.toplam.genel)}, ${kanal}’un bildirdiği paket tutarı ${tl(a.py.toplam)}${iptal.length ? ' (iptal edilen kalemler nedeniyle olabilir)' : ''}. ${kanal} panelindeki faturalanacak tutarla karşılaştırın.`);
+        ekle(b.kanalTutarTeyidi === a.toplam.genel ? 'bilgi' : 'uyari', 'tutar-farki-kanal', `Taslak toplamı ${tl(a.toplam.genel)}, ${kanal}’un bildirdiği paket tutarı ${tl(a.py.toplam)}${iptal.length ? ' (iptal edilen kalemler nedeniyle olabilir)' : ''}. ${b.kanalTutarTeyidi === a.toplam.genel ? 'Faturalanacak tutar kanal paneliyle doğrulandı.' : `${kanal} panelindeki faturalanacak tutarla karşılaştırın.`}`);
       }
     }
     if (iptal.length) ekle('bilgi', 'kismi-iptal', `${iptal.length} kalem iptal ya da iade edildiği için faturaya alınmadı.`);
@@ -286,13 +286,40 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
 
 export const engelVar = (k: TaslakKontrol[]) => k.some((x) => x.seviye === 'engel');
 
+const istanbulSaati = new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', hourCycle: 'h23' });
+
+/** Siparişin İstanbul saatine göre panelde GİB aktarımına hazır olacağı gün. */
+export function faturaTaslakGunu(tarih: string): string | undefined {
+  if (!/[T ]\d{2}:\d{2}/.test(tarih)) return undefined;
+  const an = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(tarih) ? tarih : tarih + '+03:00');
+  if (!Number.isFinite(an)) return undefined;
+  const gun = finansGunu(an);
+  return Number(istanbulSaati.format(an)) < 15
+    ? gun
+    : new Date(Date.parse(gun) + 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Doğrulama ve aktarım günü, aynı kuralla arka planda ve yönetici isteğinde değerlendirilir. */
+export function faturaTaslakPlani(a: Pick<FaturaAdayi, 'tarih' | 'taslak' | 'internet'>, simdi = Date.now()) {
+  const gun = faturaTaslakGunu(a.tarih);
+  const bugun = finansGunu(simdi);
+  const sorun = a.taslak.kontroller.find((k) => k.seviye === 'engel'
+    || (k.seviye === 'uyari' && k.kod !== 'sure' && !(k.kod === 'gonderim-planli'
+      && (a.internet?.gonderimPlanli ?? '') >= bugun)));
+  return {
+    gun,
+    hazir: !!gun && gun <= bugun && !sorun,
+    sorun: sorun?.mesaj ?? (!gun ? 'Siparişin saat bilgisi doğrulanamadı.' : undefined),
+  };
+}
+
 /**
- * Otomatik onaya uygun mu (08.12.2026): faturası yok, incelemede ya da onaydan sonra değişmiş, yalnız "bilgi" seviyesinde
- * kontrol var (engel ya da işaret isteyen uyarı yok) ve GİB'de açık taslağı bulunmuyor. Uyarılı taslak elle onaylanır.
+ * Uygun gün geldiğinde geçerli içerik sabitlenir. Açık GİB taslağı veya kesilmiş fatura yeniden hazırlanmaz.
  */
-export const otoOnayaUygun = (a: Pick<FaturaAdayi, 'fatura' | 'taslak'>) =>
-  !a.fatura && (a.taslak.durum === 'inceleme' || a.taslak.durum === 'degisti')
-  && a.taslak.kontroller.every((k) => k.seviye === 'bilgi')
+export const otoOnayaUygun = (a: Pick<FaturaAdayi, 'fatura' | 'taslak' | 'tarih' | 'internet'>, simdi = Date.now()) =>
+  !a.fatura && (a.taslak.durum === 'inceleme' || a.taslak.durum === 'degisti'
+    || (a.taslak.durum === 'onayli' && !a.taslak.kayit?.onay?.icerik))
+  && faturaTaslakPlani(a, simdi).hazir
   && (!a.taslak.kayit?.gib || a.taslak.kayit.gib.durum === 'silindi');
 
 export function taslakDurumu(a: Pick<FaturaAdayi, 'fatura' | 'iade'>, kontroller: TaslakKontrol[], kayit: FaturaTaslakKaydi | undefined, ozet: string): TaslakDurumu {

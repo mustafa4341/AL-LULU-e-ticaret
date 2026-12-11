@@ -103,13 +103,14 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
     } catch { /* günlük notu yazılamadı; sipariş zaten güncel */ }
   }
 
-  // 2c. Fatura taslağı otomatik onayı (08.12.2026): engel/uyarı içermeyen taslaklar onaylanır; kullanıcı yalnız "GİB'e aktar" der.
-  //     Uyarılı taslak, GİB'de açık taslağı olan ya da faturası kesilmiş siparişe dokunulmaz. İmza/SMS her zaman kullanıcıda.
+  // 2c. Planlanan günü gelen ve doğrulamadan geçen taslakların içeriği sabitlenir.
+  // GİB aktarımı ve imza kullanıcıda kalır.
   if (kaldi() > 6000) {
     try {
       const f = await finansOku();
       const [web, py] = await Promise.all([siparisleriOku(true), pazaryeriSiparisleriOku()]);
-      const uygun = faturaAdaylari(f, web, py, ayar).filter(otoOnayaUygun);
+      const simdi = Date.now();
+      const uygun = faturaAdaylari(f, web, py, ayar, simdi).filter((a) => otoOnayaUygun(a, simdi));
       if (uygun.length) {
         const r = await faturaTaslaklariniOtoOnayla(uygun.map((a) => ({ anahtar: a.anahtar, ozet: a.taslak.ozet, icerik: taslakIcerigi(a), beklenenDuzeltme: JSON.stringify(a.taslak.kayit?.duzeltme ?? {}) })));
         if (r.length) ozet.push(`${r.length} fatura taslağı otomatik onaylandı; Faturalar’da “Hepsini GİB’e aktar” ile gönderilebilir`);
