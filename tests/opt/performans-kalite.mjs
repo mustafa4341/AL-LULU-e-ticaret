@@ -117,7 +117,9 @@ await test('OPT05-FONT-01', 'Fontlar: yalnız latin + latin-ext (woff2), her yü
 
 await test('OPT05-ODEME-01', 'Ödeme: fiyat ve toplam sunucuda yeniden hesaplanır, beklenen toplam tutmazsa sipariş durur; vitrine önbellek eklenmedi', async () => {
   const s = oku('src/pages/api/siparis.ts');
-  assert.match(s, /const hesap = sepetHesapla\(d\.kalemler, ik\);/);
+  assert.match(s, /k\.site\.kuponlar\?\.find\(x => x\.aktif && x\.kod === d\.kupon\)/, 'kupon tutarı sunucuda kayıtlı kuraldan alınır');
+  assert.match(s, /const hesap = sepetHesapla\(d\.kalemler, ik, kupon\);/);
+  assert.match(s, /d\.kupon && \(!hesap\.kuponIndirimi/, 'uygulanamayan kuponla sipariş alınmaz');
   assert.match(s, /if \(hesap\.toplam !== d\.beklenenToplam\)/);
   assert.match(oku('src/lib/depo.ts'), /if \(error\?\.code === 'PT422'\) throw new StokYetersiz\(\);/, 'stok veritabanı işlevinde kilitli kontrol');
   assert.ok(!/s-maxage|stale-while-revalidate/.test(oku('src/middleware.ts')), 'vitrin HTTP önbelleği eklenmedi');
