@@ -31,6 +31,16 @@ if (Astro.request.method === 'POST') {
   secim = metin(f, 'id');
   let yuklenen: string | undefined;
   try {
+    if (eylem === 'kupon') {
+      secim = null;
+      const kod = metin(f, 'kod');
+      await magazaGuncelle(m => {
+        const kupon = m.site.kuponlar?.find(x => x.kod === kod);
+        if (!kupon) throw new Error('Kupon bulunamadı.');
+        kupon.aktif = metin(f, 'aktif') === '1';
+      });
+      return Astro.redirect('/yonetim/setler?ok=Kupon+g%C3%BCncellendi#kuponlar', 303);
+    }
     if (eylem.startsWith('set-ilan-')) {
       const kanal = metin(f, 'kanal') as Kanal;
       if (!KANAL_LISTESI.includes(kanal)) throw new DogrulamaHatasi(['Kanal seçin.']);
@@ -298,6 +308,22 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
       <div class="y-metric"><PIkon ad="kalem" /><span>Taslak / gizli</span><strong>{m.setler.filter((x) => x.durum !== 'yayinda').length}</strong><small>Hazırlık veya yayın dışı</small></div>
       <div class:list={['y-metric', { 'y-metric--kirmizi': vitrinDisi > 0 }]}><PIkon ad="uyari" /><span>Vitrin dışında</span><strong>{vitrinDisi}</strong><small>Bileşen veya fiyat ayarı eksik</small></div>
     </div>
+    {!!m.site.kuponlar?.length && <section class="y-kart" id="kuponlar">
+      <h2>Kargo kartı kuponları</h2>
+      <p class="y-ipucu">Kuponlar yalnızca web mağazasında, tekil ürünün sepetteki fiyatına uygulanır. Her siparişte bir kod kullanılabilir.</p>
+      <div style="overflow-x:auto"><table class="y-tablo">
+        <thead><tr><th>Kod</th><th>Ürün</th><th>İndirim</th><th>Durum</th><th>İşlem</th></tr></thead>
+        <tbody>{m.site.kuponlar.map(k => <tr>
+          <td><strong>{k.kod}</strong></td><td>{m.urunler.find(u => u.id === k.urunId)?.kisaAd ?? k.urunId}</td>
+          <td>%{k.oran}</td><td>{k.aktif ? 'Açık' : 'Kapalı'}</td>
+          <td><form method="post">
+            <input type="hidden" name="kod" value={k.kod} />
+            <input type="hidden" name="aktif" value={k.aktif ? '0' : '1'} />
+            <button class="btn btn--cizgi btn--kucuk" name="eylem" value="kupon">{k.aktif ? 'Kapat' : 'Aç'}</button>
+          </form></td>
+        </tr>)}</tbody>
+      </table></div>
+    </section>}
     {m.setler.length ? <section class="y-kart">
       <div class="y-kart__bas"><div><h2><PIkon ad="set" /> Set listesi</h2><p class="y-kart__alt">Set fiyatı, ayrı ayrı alındığındaki tutar, müşteri kazancı ve bileşen stoklarına göre satılabilir set adedi.</p></div></div>
       <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo"><thead>

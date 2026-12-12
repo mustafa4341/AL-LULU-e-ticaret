@@ -6,7 +6,7 @@ import { HavaleSiniri, magazaOku, siparisGuncelle, siparisleriOku, siparisVeSozl
 import { semaSurumu } from '../../lib/surum';
 import { SOZLESME_SURUMU, mesafeliSatisSozlesmesi, onBilgilendirmeFormu, siparistenYasal } from '../../lib/yasal';
 import { siparisAlindi } from '../../lib/bildirim';
-import type { Siparis } from '../../lib/sema';
+import { KuponSema, type Siparis } from '../../lib/sema';
 import { Katalog } from '../../lib/katalog';
 import { paytrAyari, paytrFormUrl, paytrIstendi, PAYTR_SURE_DK } from '../../lib/paytr';
 import { istemciIp, sinirAsildi } from '../../lib/guvenlik';
@@ -16,6 +16,7 @@ const metin = (min = 1, max = 300) => z.string().trim().min(min).max(max);
 const Girdi = z.object({
   kalemler: z.array(z.object({ tip: z.enum(['urun', 'set']), id: z.string().regex(/^[a-z0-9-]+$/), adet: z.number().int().min(1).max(50) })).min(1).max(30),
   beklenenToplam: z.number().int().nonnegative(),
+  kupon: KuponSema.shape.kod.optional(),
   musteri: z.object({
     ad: metin(1, 60), soyad: metin(1, 60), tel: z.string().regex(/^05\d{9}$/),
     eposta: z.string().trim().email().max(120).optional().or(z.literal('')),
@@ -75,9 +76,14 @@ export const POST: APIRoute = async ({ request, locals, clientAddress: baglananA
     delete d.fatura.ad; delete d.fatura.il; delete d.fatura.ilce;
   }
 
-  const k = paytr ? new Katalog(await magazaOku(), new Map(), false) : locals.katalog;
+  const k = d.kupon ? new Katalog(await magazaOku(true), new Map(), false)
+    : paytr ? new Katalog(await magazaOku(), new Map(), false) : locals.katalog;
   const ik = k.istemci();
-  const hesap = sepetHesapla(d.kalemler, ik);
+  const kupon = d.kupon ? k.site.kuponlar?.find(x => x.aktif && x.kod === d.kupon) : undefined;
+  const hesap = sepetHesapla(d.kalemler, ik, kupon);
+  if (d.kupon && (!hesap.kuponIndirimi || hesap.toplam !== d.beklenenToplam)) {
+    return json({ hata: 'Kupon veya fiyat değişti. Sepetinizi kontrol edip kodu yeniden uygulayın.', kuponuSil: true, yenile: true }, 409);
+  }
   if (hesap.satirlar.length !== d.kalemler.length) {
     return json({ hata: 'Sepetinizdeki bazı ürünler artık satışta değil. Sayfayı yenileyin.', yenile: true }, 409);
   }
@@ -121,6 +127,7 @@ export const POST: APIRoute = async ({ request, locals, clientAddress: baglananA
     kalemler: hesap.satirlar.map((s) => ({
       tip: s.tip, id: s.id, ad: s.ad, sku: s.sku, icerik: s.icerik, parcalar: s.parcalar,
       adet: s.adet, birimFiyat: s.birimFiyat, indirim: s.indirim, toplam: s.toplam,
+      kuponKodu: s.kuponKodu, kuponIndirimi: s.kuponIndirimi,
       oncekiBirim: satirKampanyaIndirimi(s, ik) > 0 ? ik.urunler[s.id]!.onceki : undefined,
     })),
     urunlerToplami: hesap.urunlerToplami,

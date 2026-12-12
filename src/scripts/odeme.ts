@@ -1,5 +1,5 @@
 /* Al Lulu Home — tek sayfa ödeme: doğrulama, özet, ön bilgilendirme, sunucuya sipariş gönderimi */
-import { DEGISTI, adetAyarla, bosSepetOnerisi, odenecekFiyat, sepetKalemleri, sepetOzeti, satirHtml, toplamlarHtml } from './sepet';
+import { DEGISTI, adetAyarla, bosSepetOnerisi, odenecekFiyat, sepetKalemleri, sepetOzeti, satirHtml, toplamlarHtml, kuponIsleniyor, kuponKaydet } from './sepet';
 import { formatTL } from './katalog';
 import { satirlardanUrunler, track } from './analitik';
 import { mesafeliSatisSozlesmesi, onBilgilendirmeFormu, type YasalSite, type YasalSiparis } from '../lib/yasal';
@@ -193,12 +193,15 @@ function baslat(): void {
       return;
     }
     hataKutu.classList.remove('is-visible');
+    if (kuponIsleniyor()) { hataGoster('Kupon kontrolünün tamamlanmasını bekleyin.'); return; }
+    ozet.inert = true;
     gonderiliyor = true;
     btn.disabled = true;
     btn.classList.add('is-yukleniyor');
     $('[data-gonder-etiket]')!.textContent = 'Sipariş oluşturuluyor…';
     const o = sepetOzeti();
-    const sepet = localStorage.getItem('allulu_sepet_v2');
+    let sepet: string | null = null;
+    try { sepet = localStorage.getItem('allulu_sepet_v2'); } catch { /* Depolama kapalı */ }
     const kurumsal = (form.elements.namedItem('fatura_tipi') as RadioNodeList).value === 'kurumsal';
     const gaUrunler = satirlardanUrunler(o.satirlar);
     track('add_shipping_info', { currency: 'TRY', value: o.toplam, shipping_tier: o.kargo ? 'Ücretli kargo' : 'Ücretsiz kargo', items: gaUrunler });
@@ -208,6 +211,7 @@ function baslat(): void {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kalemler: sepetKalemleri(),
+          kupon: o.kuponKodu,
           beklenenToplam: o.toplam,
           musteri: { ad: deger('ad'), soyad: deger('soyad'), tel: rakam(deger('tel')), eposta: deger('eposta') },
           teslimat: { il: deger('il'), ilce: deger('ilce'), adres: deger('adres'), not: deger('not') || undefined },
@@ -223,6 +227,10 @@ function baslat(): void {
       });
       const veri = await yanit.json().catch(() => ({}));
       if (!yanit.ok) {
+        if (veri.kuponuSil) {
+          kuponKaydet();
+          document.querySelectorAll<HTMLFormElement>('[data-kupon]').forEach(form => form.hidden = true);
+        }
         hataGoster(veri.hata || 'Sipariş oluşturulamadı. Lütfen tekrar deneyin.');
         if (veri.yenile) window.setTimeout(() => location.reload(), 2500);
         throw new Error('red');
@@ -248,6 +256,8 @@ function baslat(): void {
         const ekran = $('[data-paytr-ekran]')!;
         ekran.hidden = false;
         document.removeEventListener(DEGISTI, ciz);
+        ozet.querySelector('[data-kupon]')?.remove();
+        ozet.inert = false;
         // Ödeme penceresi açıldıktan sonra sepet değiştirilemez: özet +/− düğmeleri olmadan yeniden çizilir (denetim AUD-027)
         $('[data-ozet-kalemler]')!.innerHTML = sepetOzeti().satirlar.map((x) => satirHtml(x, false)).join('');
         $('[data-paytr-baslik]')!.focus();
@@ -259,6 +269,7 @@ function baslat(): void {
     } catch (err) {
       if ((err as Error).message !== 'red') hataGoster('Bağlantı hatası. İnternetinizi kontrol edip tekrar deneyin.');
       gonderiliyor = false;
+      ozet.inert = false;
       btn.disabled = false;
       btn.classList.remove('is-yukleniyor');
       ciz();

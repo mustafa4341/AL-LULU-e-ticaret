@@ -29,6 +29,7 @@ const DERLE = arg.includes('--derle');
 
 /** Paket → { dosya, gruplar, vt (gerçek PostgreSQL gerekir), qa (ilişkili QA aşaması) } */
 const PAKETLER = [
+  { ad: 'kargo-kupon', dosya: 'tests/kargo-kupon.mjs', gruplar: ['unit', 'regression'], qa: 'Sepet' },
   { ad: 'satis-defteri', dosya: 'tests/satis-defteri.mjs', gruplar: ['unit', 'finance'], qa: 'QA-01/03' },
   { ad: 'on-muhasebe', dosya: 'tests/on-muhasebe.mjs', gruplar: ['unit', 'finance'], qa: 'QA-01' },
   { ad: 'qa01-kabul', dosya: 'tests/qa01-kabul.mjs', gruplar: ['finance', 'regression'], qa: 'QA-01' },

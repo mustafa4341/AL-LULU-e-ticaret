@@ -13,6 +13,7 @@ const { set, mevcutUrunId, kompakt = false } = Astro.props;
 const k = Astro.locals.katalog;
 const f = k.setFiyati(set);
 const indirimli = f.kazanc > 0;
+const urunIndirimi = f.dokum.reduce((t, d) => t + ((k.fiyatBilgisi(d.urun).onceki ?? d.birim) - d.birim) * d.adet, 0);
 const ikili = f.dokum.length === 2;
 // Yönetici önizlemesi: set veya içindeki bir ürün taslaksa müşteriler bu kutuyu görmez
 const taslakUrunler = f.dokum.filter((d) => d.urun.durum === 'taslak').map((d) => d.urun);
@@ -68,7 +69,8 @@ const satista = k.setEngelleri(set, Boolean(Astro.locals.vitrinOnizleme)).length
   <div class="birlikte__alt">
     <div class="birlikte__toplam">
       {indirimli && <span class="birlikte__yerine">Bugün ayrı ayrı {formatTL(f.ayriAyri)}</span>}
-      <span class="birlikte__fiyat-buyuk"><span class:list={{ 'birlikte__indirimli-fiyat': indirimli }}><span class="visually-hidden">Set fiyatı </span>{formatTL(f.fiyat)}</span> {indirimli && <span class="birlikte__kazanc">Set indirimi {formatTL(f.kazanc)}</span>}</span>
+      {urunIndirimi > 0 && <small>Ürün indirimi {formatTL(urunIndirimi)}</small>}
+      <span class="birlikte__fiyat-buyuk"><span class:list={{ 'birlikte__indirimli-fiyat': indirimli }}><span class="visually-hidden">Set fiyatı </span>{formatTL(f.fiyat)}</span> {indirimli && <span class="birlikte__kazanc">{urunIndirimi > 0 ? 'Ek set indirimi' : 'Set indirimi'} {formatTL(f.kazanc)}</span>}</span>
     </div>
     {satista ? (
       <button class="btn btn--sepet" type="button" data-sepete-ekle data-tip="set" data-id={set.id} data-konum="birlikte-al" aria-describedby={`set-sepet-${set.id}`}>

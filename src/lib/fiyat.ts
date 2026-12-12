@@ -2,7 +2,7 @@
  * Fiyat hesapları — hem sunucuda hem tarayıcıda AYNI kod çalışır,
  * böylece sepette gördüğünüz tutar ile siparişe yazılan tutar asla ayrışmaz.
  */
-import type { FiyatKaydi } from './sema';
+import type { FiyatKaydi, Kupon } from './sema';
 
 const GUN = 24 * 60 * 60 * 1000;
 
@@ -112,6 +112,8 @@ export type KalemTipi = 'urun' | 'set';
 export interface SepetKalemi { tip: KalemTipi; id: string; adet: number }
 
 export interface HesapSatiri extends SepetKalemi {
+  kuponIndirimi?: number;
+  kuponKodu?: string;
   ad: string;
   sku?: string;
   gorsel?: string;
@@ -157,20 +159,37 @@ export function satirCozumle(k: SepetKalemi, ik: IstemciKatalog): HesapSatiri | 
   };
 }
 
-export function sepetHesapla(kalemler: readonly SepetKalemi[], ik: IstemciKatalog) {
+export function sepetHesapla(kalemler: readonly SepetKalemi[], ik: IstemciKatalog, kupon?: Kupon) {
   const satirlar = kalemler.map((k) => satirCozumle(k, ik)).filter((x): x is HesapSatiri => !!x);
+  // Tek ürün kuponu mevcut sepet indiriminin ardından, setlere dokunmadan uygulanır.
+  // Sipariş, iade ve PayTR aynı tam TL birim tutarını kullanır.
+  let kuponIndirimi = 0;
+  if (kupon?.aktif) for (const s of satirlar) {
+    if (s.tip !== 'urun' || s.id !== kupon.urunId) continue;
+    const birim = s.toplam / s.adet;
+    const fark = (birim - sepetteFiyat(birim, kupon.oran)) * s.adet;
+    if (fark <= 0) continue;
+    s.kuponKodu = kupon.kod;
+    s.kuponIndirimi = fark;
+    s.indirim += fark;
+    s.toplam -= fark;
+    kuponIndirimi += fark;
+  }
   /** İndirimsiz liste fiyatları toplamı (setler ayrı ayrı fiyatla) */
   const urunlerToplami = satirlar.reduce((t, s) => t + (s.birimAyriAyri ?? s.birimFiyat) * s.adet, 0);
   const setIndirimi = satirlar.reduce((t, s) => t + (s.birimAyriAyri ? (s.birimAyriAyri - s.birimFiyat) * s.adet : 0), 0);
   const sepetIndirimi = satirlar.reduce((t, s) => t + s.indirim, 0);
   const araToplam = urunlerToplami - setIndirimi - sepetIndirimi;
-  const kargo = musteriKargoUcreti(araToplam, ik.kargo);
+  // Kupon, daha önce kazanılan ücretsiz kargoyu geri almamalı.
+  const kargoMatrahi = araToplam + kuponIndirimi;
+  const kargo = musteriKargoUcreti(kargoMatrahi, ik.kargo);
   return {
     satirlar,
     adet: satirlar.reduce((t, s) => t + s.adet, 0),
-    urunlerToplami, setIndirimi, sepetIndirimi, araToplam, kargo,
+    urunlerToplami, setIndirimi, sepetIndirimi, araToplam, kargo, kuponIndirimi,
+    kuponKodu: kuponIndirimi ? kupon?.kod : undefined,
     toplam: araToplam + kargo,
-    kargoyaKalan: Math.max(0, ik.kargo.ucretsizEsik - araToplam),
+    kargoyaKalan: Math.max(0, ik.kargo.ucretsizEsik - kargoMatrahi),
   };
 }
 

@@ -1,8 +1,10 @@
 ---
 import Base from '../layouts/Base.astro';
 import SetListesi from '../components/SetListesi.astro';
+import { setKartlari } from '../lib/setKartlari';
 const k = Astro.locals.katalog;
 const setler = k.vitrinSetleri();
+const kartlar = setKartlari.filter(kart => setler.some(s => s.id === kart.setId && s.kalemler.length === 2));
 const amiral = k.urunBul(k.anaSayfa.hero.urunId);
 ---
 <Base baslik={`Setler & Fırsatlar | ${k.site.ad}`} aciklama="Birlikte alındığında set fiyatıyla daha avantajlı ürün kombinasyonları." aktif="setler" indekslenmesin={setler.length === 0} kirinti={[['Setler & Fırsatlar', '/setler']]}>
@@ -12,6 +14,10 @@ const amiral = k.urunBul(k.anaSayfa.hero.urunId);
       <h1>Setler & Fırsatlar</h1>
       <p>Birlikte kullanılan ürünlerin set fiyatlarını ve ayrı ayrı alıma göre tasarrufu karşılaştırın.</p>
     </header>
+    {kartlar.length > 0 && <details class="kartlar">
+      <summary>Setinizi tamamlayın · Elinizdeki ürünü seçin</summary>
+      <div>{kartlar.map(kart => <a href={`/setini-tamamla/${kart.kart}`}>{kart.sizde} →</a>)}</div>
+    </details>}
     {setler.length ? <SetListesi {setler} kompakt /> : (
       <div class="bos-durum">
         <h2>Setler çok yakında</h2>
@@ -24,6 +30,11 @@ const amiral = k.urunBul(k.anaSayfa.hero.urunId);
 
 <style>
   .setler-sayfasi { padding-bottom: 48px; }
+  .kartlar { margin:0 0 24px; border:1px solid #cde1d6; background:#f2f8f5; color:#18563c; border-radius:12px; }
+  summary { padding:16px; cursor:pointer; font-weight:600; }
+  .kartlar div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr)); gap:8px; padding:0 16px 16px; }
+  .kartlar a { padding:12px; font-size:14px; background:white; border-radius:8px; }
+  .kartlar a:hover { text-decoration:underline; }
   @media (max-width: 759px) {
     .setler-sayfasi { padding-bottom: 24px; }
     .setler-sayfasi :global(.liste-bas) { padding-block: 8px 12px; }

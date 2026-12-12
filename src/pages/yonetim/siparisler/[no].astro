@@ -123,6 +123,8 @@ const parcaAdi = (id: string) => { const u = urunBilgi(id); return u ? `${u.mark
    "Ürünler" satırı gösterilmezse indirim iki kez düşülmüş gibi görünür. */
 const listeToplami = s.urunlerToplami + s.kampanyaIndirimi;
 const indirimVar = s.kampanyaIndirimi + s.setIndirimi + s.sepetIndirimi > 0;
+const kupon = s.kalemler.find(k => k.kuponKodu)?.kuponKodu;
+const kuponTutar = s.kalemler.reduce((t, k) => t + (k.kuponIndirimi ?? 0), 0);
 const belgeler = finansKaydi ? finansKaydi.belgeler.filter((b) => b.siparisNo === no) : [];
 const kesilenFatura = finansKaydi?.faturalar.find((x) => x.kanal === 'web' && x.kayit === no && !x.iptal);
 /* Ayrıntılı adımlar (stok, fatura kesimi/iletimi dahil): lib/siparisAdimlari.ts */
@@ -347,7 +349,8 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
         {indirimVar && <div><dt>Ürünler (liste fiyatı)</dt><dd>{formatTL(listeToplami)}</dd></div>}
         {s.kampanyaIndirimi > 0 && <div><dt>Kampanya indirimi</dt><dd>−{formatTL(s.kampanyaIndirimi)}</dd></div>}
         {s.setIndirimi > 0 && <div><dt>Set indirimi</dt><dd>−{formatTL(s.setIndirimi)}</dd></div>}
-        {s.sepetIndirimi > 0 && <div><dt>Sepette indirim</dt><dd>−{formatTL(s.sepetIndirimi)}</dd></div>}
+        {s.sepetIndirimi > kuponTutar && <div><dt>Sepette indirim</dt><dd>−{formatTL(s.sepetIndirimi - kuponTutar)}</dd></div>}
+        {kupon && <div><dt>Kupon · {kupon}</dt><dd>−{formatTL(kuponTutar)}</dd></div>}
         <div><dt>Kargo</dt><dd>{s.kargo ? formatTL(s.kargo) : 'Ücretsiz'}</dd></div>
         <div><dt><strong>Toplam</strong></dt><dd><strong>{formatTL(s.toplam)}</strong></dd></div>
       </dl>

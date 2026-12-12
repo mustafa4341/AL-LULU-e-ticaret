@@ -13,6 +13,8 @@ const k = Astro.locals.katalog;
 const s = await siparisOku(Astro.params.no ?? ''); // tek satır (P0-3)
 const token = Astro.url.searchParams.get('t');
 if (!s || !sabitSureliEsit(token, s.token)) return Astro.rewrite('/404');
+const kupon = s.kalemler.find(k => k.kuponKodu)?.kuponKodu;
+const kuponTutar = s.kalemler.reduce((t, k) => t + (k.kuponIndirimi ?? 0), 0);
 const yeni = Astro.url.searchParams.has('yeni');
 
 /* Değerlendirme (yalnız teslim edilmiş siparişte; lib/yorum.ts) */
@@ -191,7 +193,8 @@ const gaSatinAlma = odendi && !iade && (!s.paytr || (!s.paytr.test && s.paytr.so
         {(s.kampanyaIndirimi + s.setIndirimi + s.sepetIndirimi) > 0 && <div><span>Ürünler</span><span>{formatTL(s.urunlerToplami + s.kampanyaIndirimi)}</span></div>}
         {s.kampanyaIndirimi > 0 && <div class="kazanc"><span>Ürün indirimi</span><span>−{formatTL(s.kampanyaIndirimi)}</span></div>}
         {s.setIndirimi > 0 && <div class="kazanc"><span>Set indirimi</span><span>−{formatTL(s.setIndirimi)}</span></div>}
-        {s.sepetIndirimi > 0 && <div class="kazanc"><span>Sepette indirim</span><span>−{formatTL(s.sepetIndirimi)}</span></div>}
+        {s.sepetIndirimi > kuponTutar && <div class="kazanc"><span>Sepette indirim</span><span>−{formatTL(s.sepetIndirimi - kuponTutar)}</span></div>}
+        {kupon && <div class="kazanc"><span>Kupon · {kupon}</span><span>−{formatTL(kuponTutar)}</span></div>}
         <div><span>Kargo</span><span>{s.kargo ? formatTL(s.kargo) : 'Bedava'}</span></div>
         <div class="genel"><span>Toplam</span><span>{formatTL(s.toplam)}</span></div>
       </div>
@@ -242,6 +245,7 @@ const gaSatinAlma = odendi && !iade && (!s.paytr || (!s.paytr.test && s.paytr.so
         const paytrTakip = paytrRef && JSON.parse(sessionStorage.getItem('allulu_paytr_takip') || 'null');
         if (!paytrRef || (paytrTakip?.ref === paytrRef && paytrTakip.sepet === localStorage.getItem('allulu_sepet_v2'))) {
           localStorage.removeItem('allulu_sepet_v2');
+          localStorage.removeItem('allulu_kupon_v1');
         }
         if (paytrTakip?.ref === paytrRef) sessionStorage.removeItem('allulu_paytr_takip');
       }

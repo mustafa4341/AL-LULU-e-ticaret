@@ -11,7 +11,7 @@
  */
 import { formatTL, YASAL_INDIRIM_GUN } from './fiyat';
 
-export const SOZLESME_SURUMU = '2026-11-18';
+export const SOZLESME_SURUMU = '2026-12-12';
 
 export interface YasalSite {
   ad: string;
@@ -123,7 +123,7 @@ function urunTablosu(sip?: YasalSiparis): string {
 
 function kargoMetni(s: YasalSite): string {
   const k = s.kargo;
-  return `${formatTL(k.ucretsizEsik)} ve üzeri siparişlerde kargo ücretsizdir; bu tutarın altındaki siparişlerde kargo ücreti ${formatTL(k.ucret)}'dir ve ödeme adımında toplam tutara ayrıca eklenerek gösterilir`;
+  return `${formatTL(k.ucretsizEsik)} ve üzeri siparişlerde kargo ücretsizdir. Ücretsiz kargo sınırı kupon uygulanmadan önceki sepet tutarına göre hesaplanır. Bu tutarın altındaki siparişlerde ${formatTL(k.ucret)} kargo ücreti ödeme adımında toplam tutara ayrıca eklenerek gösterilir`;
 }
 
 /* ---------------- Ortak bölümler ---------------- */

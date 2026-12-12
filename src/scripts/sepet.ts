@@ -5,6 +5,7 @@
 import { formatTL, katalog, setBul, urunBul } from './katalog';
 import { gecerliSepetteIndirim, kampanyaIndirimi, satirKampanyaIndirimi, sepetHesapla, sepetteFiyat, urunKullanimi, type HesapSatiri, type IstemciUrun, type KalemTipi, type SepetKalemi } from '../lib/fiyat';
 import { cekmeceAc, toast } from './ui';
+import type { Kupon } from '../lib/sema';
 import { satirlardanUrunler, track } from './analitik';
 
 export type { KalemTipi, SepetKalemi };
@@ -25,13 +26,63 @@ function oku(): SepetKalemi[] {
   } catch { return []; }
 }
 let kalemler: SepetKalemi[] = oku();
+const KUPON = 'allulu_kupon_v1';
+const kuponFormlari = document.querySelectorAll<HTMLFormElement>('[data-kupon]');
+function kuponOku(): Kupon | undefined {
+  try {
+    const k = JSON.parse(localStorage.getItem(KUPON) || 'null');
+    if (k?.aktif === true && typeof k.kod === 'string' && /^[A-Z0-9]{4,24}$/.test(k.kod)
+      && typeof k.urunId === 'string' && Number.isInteger(k.oran) && k.oran > 0 && k.oran <= 80) return k;
+  } catch { /* Depolama kapalı */ }
+}
+let kupon = kuponOku();
+let kuponBekliyor = false;
+export const kuponIsleniyor = () => kuponBekliyor;
+export function kuponKaydet(k?: Kupon) {
+  kupon = k;
+  try {
+    if (k) localStorage.setItem(KUPON, JSON.stringify(k));
+    else localStorage.removeItem(KUPON);
+  } catch { /* Depolama kapalı */ }
+}
+kuponFormlari.forEach(form => form.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (kuponBekliyor) return;
+  if (kupon) { kuponKaydet(); kaydet(); return; }
+  const kod = String(new FormData(form).get('kod')).trim().toUpperCase();
+  const bilgi = form.querySelector('p')!;
+  kuponBekliyor = true;
+  bilgi.textContent = 'Kod kontrol ediliyor…';
+  try {
+    const cevap = await fetch('/api/kupon', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kod }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const sonuc = await cevap.json();
+    if (!cevap.ok) { bilgi.textContent = sonuc.hata || 'Kod kontrol edilemedi.'; return; }
+    if (!sepetHesapla(kalemler, katalog, sonuc).kuponIndirimi) {
+      bilgi.textContent = 'Bu kod yalnızca ' + (katalog.urunler[sonuc.urunId]?.kisaAd || 'karttaki ürün') + ' için tekli alımda geçerli.';
+      return;
+    }
+    kuponKaydet(sonuc);
+    kaydet();
+  } catch { bilgi.textContent = 'Kod kontrol edilemedi. Lütfen tekrar deneyin.'; }
+  finally { kuponBekliyor = false; }
+}));
 
 function kaydet(): void {
   try { localStorage.setItem(ANAHTAR, JSON.stringify(kalemler)); } catch { /* gizli sekme */ }
   yansit();
   document.dispatchEvent(new CustomEvent(DEGISTI));
 }
-window.addEventListener('storage', (e) => { if (e.key === ANAHTAR) { kalemler = oku(); yansit(); document.dispatchEvent(new CustomEvent(DEGISTI)); } });
+window.addEventListener('storage', (e) => {
+  if (e.key === ANAHTAR || e.key === KUPON || e.key === null) {
+    kalemler = oku();
+    kupon = kuponOku();
+    yansit();
+    document.dispatchEvent(new CustomEvent(DEGISTI));
+  }
+});
 
 export const sepetKalemleri = (): readonly SepetKalemi[] => kalemler;
 
@@ -42,7 +93,7 @@ export function bosSepetOnerisi(): IstemciUrun | undefined {
 }
 /** Ürünün sepette ödenecek birim fiyatı (sepette indirim dahil) */
 export const odenecekFiyat = (u: IstemciUrun) => sepetteFiyat(u.fiyat, gecerliSepetteIndirim(u));
-export const sepetOzeti = () => sepetHesapla(kalemler, katalog);
+export const sepetOzeti = () => sepetHesapla(kalemler, katalog, kupon);
 export function sepetiBosalt(): void { kalemler = []; kaydet(); }
 
 export function eklenebilir(tip: KalemTipi, id: string, taban: readonly SepetKalemi[] = kalemler): number {
@@ -95,7 +146,8 @@ function dokumHtml(s: HesapSatiri): string {
   return `<ul class="kalem__dokum" aria-label="Fiyat dökümü">
     ${satir(`${s.adet} × ${formatTL(indirimsizBirim)}`, formatTL(indirimsizBirim * s.adet))}
     ${kampanya ? satir('Ürün indirimi', `−${formatTL(kampanya)}`, 'kalem__dokum-indirim') : ''}
-    ${s.indirim ? satir(`Sepette %${s.sepetteYuzde} indirim`, `−${formatTL(s.indirim)}`, 'kalem__dokum-indirim') : ''}
+    ${s.sepetteYuzde ? satir(`Sepette %${s.sepetteYuzde} indirim`, `−${formatTL(s.indirim - (s.kuponIndirimi ?? 0))}`, 'kalem__dokum-indirim') : ''}
+    ${s.kuponIndirimi ? satir('Kupon indirimi', `−${formatTL(s.kuponIndirimi)}`, 'kalem__dokum-indirim') : ''}
   </ul>`;
 }
 
@@ -175,7 +227,8 @@ export function toplamlarHtml(o: ReturnType<typeof sepetOzeti>): string {
     <div class="toplamlar__detay"><span>Ürünler</span><span>${formatTL(o.urunlerToplami + kampanya)}</span></div>
     ${kampanya ? `<div class="kazanc toplamlar__detay"><span>Ürün indirimi</span><span>−${formatTL(kampanya)}</span></div>` : ''}
     ${o.setIndirimi ? `<div class="kazanc toplamlar__detay"><span>Set indirimi</span><span>−${formatTL(o.setIndirimi)}</span></div>` : ''}
-    ${o.sepetIndirimi ? `<div class="kazanc toplamlar__detay"><span>Sepette indirim</span><span>−${formatTL(o.sepetIndirimi)}</span></div>` : ''}
+    ${o.sepetIndirimi > o.kuponIndirimi ? `<div class="kazanc toplamlar__detay"><span>Sepette indirim</span><span>−${formatTL(o.sepetIndirimi - o.kuponIndirimi)}</span></div>` : ''}
+    ${o.kuponKodu ? `<div class="kazanc toplamlar__detay"><span>Kupon · ${esc(o.kuponKodu)}</span><span>−${formatTL(o.kuponIndirimi)}</span></div>` : ''}
     <div class="toplamlar__kargo"><span>Kargo</span><span>${o.kargo ? formatTL(o.kargo) : '<strong class="yesil">Bedava</strong>'}</span></div>
     <div class="genel"><span>Toplam${!o.kargo ? ' <small class="toplamlar__kargo-etiket">· Kargo bedava</small>' : ''}</span><span>${formatTL(o.toplam)}</span></div>
     ${avantaj > 0 ? `<p class="toplam-kazanc">${ikonSvg('etiket', 16)}<span>Toplam <strong>${formatTL(avantaj)}</strong> indirim kazandınız</span></p>` : ''}`;
@@ -242,6 +295,15 @@ function odagiGeriVer(kok: HTMLElement, anahtar: string | undefined): void {
 
 function yansit(): void {
   const o = sepetOzeti();
+  if (kupon && !o.kuponKodu) kuponKaydet();
+  kuponFormlari.forEach(form => {
+    form.hidden = !o.satirlar.some(s => s.tip === 'urun');
+    const alan = form.querySelector('input')!;
+    alan.value = o.kuponKodu || '';
+    alan.readOnly = !!o.kuponKodu;
+    form.querySelector('button')!.textContent = o.kuponKodu ? 'Kaldır' : 'Uygula';
+    form.querySelector('p')!.textContent = '';
+  });
   setleriYansit();
   document.querySelectorAll<HTMLElement>('[data-sepet-sayi]').forEach((el) => {
     const once = el.textContent;
@@ -274,7 +336,7 @@ function yansit(): void {
   alt.hidden = false;
   const esik = katalog.kargo.ucretsizEsik;
   const kargoKutusu = o.kargoyaKalan > 0
-    ? `<div class="kargo-ilerleme"><span>${ikonSvg('kargo', 18)} Kargo bedava için <strong>${formatTL(o.kargoyaKalan)}</strong> daha ekleyin</span><div class="kargo-ilerleme__bar"><span style="width:${Math.min(100, Math.round((o.araToplam / esik) * 100))}%"></span></div></div>`
+    ? `<div class="kargo-ilerleme"><span>${ikonSvg('kargo', 18)} Kargo bedava için <strong>${formatTL(o.kargoyaKalan)}</strong> daha ekleyin</span><div class="kargo-ilerleme__bar"><span style="width:${Math.min(100, Math.round(((esik - o.kargoyaKalan) / esik) * 100))}%"></span></div></div>`
     : `<div class="kargo-ilerleme is-tamam">${ikonSvg('tik', 18)} <span><strong>Kargo bedava!</strong></span></div>`;
   const oneri = oneriBul();
   const oneriHtml = oneri ? `

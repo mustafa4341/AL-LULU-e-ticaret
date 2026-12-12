@@ -47,6 +47,7 @@ export const SINIRLAR = {
   girisGenel: { limit: 30, pencereSn: 60 * 60 },
   /** Sipariş oluşturma: IP başına saatte 10 */
   siparis: { limit: 10, pencereSn: 60 * 60 },
+  kupon: { limit: 20, pencereSn: 10 * 60 },
   /** Sipariş takip formu: IP başına 10 dakikada 10 */
   takip: { limit: 10, pencereSn: 10 * 60 },
   /** Müşteri değerlendirmesi gönderme: IP başına saatte 10 */

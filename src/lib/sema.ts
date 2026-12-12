@@ -154,7 +154,16 @@ export const SOSYAL_ADLARI: Record<SosyalAg, string> = {
 };
 const sosyalAdres = z.union([z.string().trim().url().startsWith('https://').max(300), z.literal('')]).default('');
 
+export const KuponSema = z.object({
+  kod: z.string().regex(/^[A-Z0-9]{4,24}$/),
+  urunId: id,
+  oran: z.number().int().min(1).max(80),
+  aktif: z.boolean(),
+});
+export type Kupon = z.infer<typeof KuponSema>;
+
 export const SiteSema = z.object({
+  kuponlar: z.array(KuponSema).refine((liste) => new Set(liste.map(k => k.kod)).size === liste.length).optional(),
   ad: metin.min(1),
   slogan: metin.default(''),
   url: metin.url(),
@@ -250,6 +259,8 @@ export const SiparisKalemSema = z.object({
   adet: z.number().int().min(1),
   birimFiyat: tl,
   indirim: tl.default(0),
+  kuponKodu: KuponSema.shape.kod.optional(),
+  kuponIndirimi: tl.optional(),
   toplam: tl,
   /** Sipariş anındaki kampanya öncesi birim fiyat (yalnız gerçek indirimde; üstü çizili gösterim için) */
   oncekiBirim: tl.optional(),
