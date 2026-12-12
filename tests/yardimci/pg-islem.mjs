@@ -11,7 +11,13 @@ const [kok, islem, ham, basla] = process.argv.slice(2);
 const veri = JSON.parse(ham ?? '{}');
 const require = createRequire(pathToFileURL(path.join(kok, 'package.json')).href);
 const { createServer } = await import(pathToFileURL(require.resolve('vite')).href);
-const vite = await createServer({ root: kok, logLevel: 'silent', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
+// Her süreç tek işlem yapıp kapanır. Dosya izleyicisi ve bağımlılık ön taraması
+// yarış testinde her sunucu için bütün proje ağacını tekrar dolaşmasın.
+const vite = await createServer({
+  root: kok, logLevel: 'silent', appType: 'custom', envDir: false,
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  optimizeDeps: { noDiscovery: true },
+});
 const ac = (x) => vite.ssrLoadModule(x);
 console.error = () => {};
 console.warn = () => {};

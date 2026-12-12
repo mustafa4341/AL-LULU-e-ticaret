@@ -126,16 +126,26 @@ try {
 
   let tur = 0;
   /** Bir tur: stok = n; web + TY + HB aynı anda; web siparişi kabul edildiyse sonra ödemesi onaylanır */
-  async function tur3(n, webGecikme = 0) {
+  async function tur3(n, { pazaryeriOnce = false } = {}) {
     tur++;
     await psql(DB, `update public.siparisler set rezervasyon_bitis = 0 where durum = 'odeme-bekliyor';`); // önceki turun rezervasyonu düşsün
     await stokAyarla(n);
     const w = webSiparis(urun); const t = tySiparis(tur); const h = hbSiparis(tur);
-    const [rw, rt, rh] = await birlikte(sunucu, [
-      ['havale', { siparis: w, belge: belge(w.no) }, webGecikme],
+    const web = { siparis: w, belge: belge(w.no) };
+    const aktarmalar = [
       ['pyAktar', { kanal: 'trendyol', siparisler: [t] }],
       ['pyAktar', { kanal: 'hepsiburada', siparisler: [h] }],
-    ]);
+    ];
+    let rw, rt, rh;
+    if (pazaryeriOnce) {
+      // Süreye bakarak işlem sırasını tahmin etme. İki aktarım yarışır, web
+      // isteği ancak son ürünün stoktan düştüğü doğrulandığında başlar.
+      [rt, rh] = await birlikte(sunucu, aktarmalar);
+      assert.equal(await stokOku(urun), 0, 'web talebinden önce stok tükenmeli');
+      rw = await islem(sunucu, 'havale', web);
+    } else {
+      [rw, rt, rh] = await birlikte(sunucu, [['havale', web], ...aktarmalar]);
+    }
     assert.equal(rt.tamam, true, 'Trendyol aktarımı reddedilmez: ' + JSON.stringify(rt));
     assert.equal(rh.tamam, true, 'Hepsiburada aktarımı reddedilmez: ' + JSON.stringify(rh));
     assert.ok(rw.tamam || rw.tur === 'StokYetersiz', 'web ya kabul ya stok yetersiz: ' + JSON.stringify(rw));
@@ -175,8 +185,8 @@ try {
     }
     return notlar.join(' | ');
   });
-  await test('F2b Sıra tersine: pazaryeri aktarımları önce, web siparişi 4 sn sonra (stok 1) — web reddedilir, tek adet bir pazaryerine düşer', async () => {
-    const r = await tur3(1, 4000);
+  await test('F2b Pazaryeri son ürünü stoktan düştükten sonra web siparişi reddedilir', async () => {
+    const r = await tur3(1, { pazaryeriOnce: true });
     assert.equal(r.rw.tamam, false, 'stok pazaryerine gittikten sonra web siparişi açılmamalı: ' + JSON.stringify(r.rw));
     assert.equal(r.py.dusulen, 1);
     assert.equal(r.py.eksik, 1);
