@@ -68,7 +68,7 @@ try {
     for (const t of ['web', 'ty', 'hb']) assert.match(s, new RegExp(`data-fkm-kdv-not="${t}"`));
     assert.match(s, /Liste fiyatı/);
     assert.match(s, /KDV dahil \(TL\)/);
-    assert.match(s, /Alış <small>TL, KDV hariç<\/small>/);
+    assert.match(s, /Alış \(TL\) <small>KDV hariç \/ dahil<\/small>/);
     assert.match(s, /kdvNotu\(webInput, 'web'\); kdvNotu\(tyInput, 'ty'\); kdvNotu\(hbInput, 'hb'\);/, 'yazarken güncellenir');
   });
 
@@ -80,9 +80,9 @@ try {
 
   await test('Alış hücresi: kutu "Alış · KDV hariç", KDV dahil tutar oranıyla birlikte ayrı yazılır', () => {
     const s = oku('src/pages/yonetim/fiyatlar.astro');
-    assert.match(s, /<span>Alış · KDV hariç<\/span>/);
+    assert.match(s, /<span>Alış · KDV hariç \(TL\)<\/span>/);
     // 10.12 (QA-07): kutu KDV hariç; altında KDV dahil tutar ve oran ("KDV dahil 9.500 TL (%20 KDV)"), maliyet yoksa "Alış girilmedi"
-    assert.ok(s.includes('KDV dahil <b>{para(Math.round(s.maliyet * (100 + s.urunKdv) / 100))}</b> <span class="muted">(%{s.urunKdv} KDV)</span>'));
+    assert.ok(s.includes('KDV dahil <b>{para(s.alis.dahil)}</b> · {s.alis.aciklama}'));
     assert.ok(s.includes('Alış girilmedi'));
     assert.doesNotMatch(s, /<small class="y-table-note">KDV dahil \{s\.maliyet/);
   });

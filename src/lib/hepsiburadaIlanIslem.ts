@@ -8,7 +8,7 @@
  *    Talep onayı/reddi ve müşteri sorusu cevabı: hepsiburadaTalep.ts + Hepsiburada iade ve sorular ekranı.
  */
 import { setKoduMu } from './setKalem';
-import { ilanKodlari, kodNormal } from './pazaryeri';
+import { ilanKodlari, kodNormal, stokOnayiBekliyor } from './pazaryeri';
 import { PazaryeriApiHatasi, hbTumIlanlar, hbYazmaKodu, hepsiburadaCagir, type HbIlani } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
 import { magazaOku } from './depo';
@@ -217,7 +217,7 @@ export async function hbAnaIlaniSec(urunId: string, merchantSku: string): Promis
   const digerleri = satirlar.filter((s) => s.urunId === urunId && s.merchantSku !== merchantSku && s.satista && (s.stok ?? 0) > 0);
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.hepsiburada;
-    if (k.bekleyenStok) throw new Error('Hepsiburada’nın önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).');
+    if (stokOnayiBekliyor(k, urunId, merchantSku)) throw new Error('Bu ürünün stok işlemi Hepsiburada’da onaylanınca tekrar deneyin (birkaç dakika).');
     if (setKoduMu(k, merchantSku)) throw new Error('Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).');
     const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && e.kod === merchantSku);
     if (baska) throw new Error(`Bu ilan başka bir site ürününe (${baska[0]}) bağlı.`);
@@ -242,17 +242,10 @@ export async function hbEkIlanBagla(urunId: string, merchantSku: string): Promis
 
 /* ---------------- Müşteri soruları (Satıcıya Sor) ---------------- */
 
-/**
- * Cevap bekleyen müşteri sorusu sayısı: GET /api/v1.0/issues/count?merchantId=… → { waitingForAnswer, answered, reported, autoClosedInLastWeek }
- * (belge "Satıcıya Sor Entegrasyonu"). İş Merkezi sayısı; sorular ve cevap: hepsiburadaTalep.ts.
- * Bu servis için ayrı yetki gerekebilir (SIT hesabımızda 401 döndü): 401/403'te `undefined` döner, hata sayılmaz.
- */
-export async function hbSoruSayisi(): Promise<number | undefined> {
-  try {
-    const { govde } = await hepsiburadaCagir('soru', '/api/v1.0/issues/count?merchantId={M}', 'Hepsiburada müşteri soruları', AbortSignal.timeout(15_000));
-    return sayi(ilk(nesne(govde), 'waitingForAnswer'));
-  } catch (e) {
-    if (e instanceof PazaryeriApiHatasi && (e.status === 401 || e.status === 403)) return undefined;
-    throw e;
-  }
+/** İş Merkezi sayacı. Okuma hatasında otomasyon önceki sayıyı korur ve hatayı bildirir. */
+export async function hbSoruSayisi(): Promise<number> {
+  const { govde } = await hepsiburadaCagir('soru', '/api/v1.0/issues/count', 'Hepsiburada soru sayısı', AbortSignal.timeout(15_000));
+  const bekleyen = sayi(ilk(nesne(govde), 'waitingForAnswer'));
+  if (bekleyen === undefined || !Number.isSafeInteger(bekleyen) || bekleyen < 0) throw new PazaryeriApiHatasi('Hepsiburada soru sayısı beklenen biçimde gelmedi.');
+  return bekleyen;
 }

@@ -11,7 +11,7 @@ import { finansGunu, finansPara, gecerliGun, paraOku, type FaturaKaydi } from '.
 import { faturaTaslaklariniOtoOnayla, faturaAyarKaydet, faturaBelgesiKaydet, faturaIadeKaydet, faturaTaslagiGibBaslat, faturaTaslagiGibSilindi, faturaDosyaKaydet, faturaEki, faturaGuncelle, faturaKaydet, faturaTaslagiDuzelt, faturaTaslagiGibSonucu, finansOku, tasiyiciKaydet } from '../../../lib/finansDepo';
 import { belgeArsivKontrolu, belgeHedefiBul, belgeKaynaklari, pdfFaturaEslestir, satisBelgesiOku, xmlMetni } from '../../../lib/faturaBelge';
 import { FATURA_KANAL_ADLARI, GENEL_TCKN, GIB_PORTAL, faturaAdaylari, sayiYaz, tlYaz, type FaturaAdayi, type FaturaKanali } from '../../../lib/faturaMerkezi';
-import { IZ_ALAN_ADLARI, otoOnayaUygun, adresTemizle, taslakDurumBilgisi, duzeltmeOku, faturaBilgisiOku, faturaTaslakPlani, otomatikKontroller, taslakIcerigi, type KontrolSeviyesi, type TaslakDurumu } from '../../../lib/faturaTaslak';
+import { IZ_ALAN_ADLARI, faturaAktarimGrubu, gibTaslagiEski, otoOnayaUygun, adresTemizle, taslakDurumBilgisi, duzeltmeOku, faturaBilgisiOku, faturaTaslakPlani, otomatikKontroller, taslakIcerigi, type KontrolSeviyesi, type TaslakDurumu } from '../../../lib/faturaTaslak';
 import { GIB_ADRESLERI, ettnGecerli, gibBelgeNoGecerli, gibPaketi } from '../../../lib/gibPortal';
 import { TASIYICI_DURUM_ADLARI, kargoAdiSade, tasiyiciDurumu, tasiyiciListesi } from '../../../lib/tasiyici';
 import { SATIS_DURUMLARI } from '../../../lib/pazaryeri';
@@ -421,8 +421,8 @@ if (Astro.request.method === 'POST') {
 const { adaylar, finans, ayar } = await veriOku();
 const planAni = Date.now();
 const planlar = new Map(adaylar.filter((a) => !a.fatura).map((a) => [a.anahtar, faturaTaslakPlani(a, planAni)]));
-const aktarimHazir = (a: FaturaAdayi) => !a.fatura && planlar.get(a.anahtar)?.hazir
-  && (a.taslak.durum === 'onayli' || otoOnayaUygun(a, planAni));
+const grup = new Map(adaylar.map((a) => [a.anahtar, faturaAktarimGrubu(a, planAni)]));
+const aktarimHazir = (a: FaturaAdayi) => grup.get(a.anahtar) === 'hazir';
 const urunBul = urunBulucu((await magazaOku()).urunler, ayar);
 /** Satırda gösterilecek ilk ürün (fotoğraf için): siparişin kendi kaleminden */
 const faturaUrunu = (a: FaturaAdayi) => {
@@ -445,10 +445,9 @@ const filtreyeUyar = (a: FaturaAdayi, d: DurumFiltresi) => {
   if (d === 'kesildi') return !!a.fatura;
   if (d === 'tumu') return true;
   if (d === 'iptal') return false;
-  const plan = planlar.get(a.anahtar);
-  if (d === 'inceleme') return !!plan && !plan.hazir && !plan.sorun && a.taslak.durum !== 'gib';
-  if (d === 'eksik') return !!plan?.sorun && a.taslak.durum !== 'gib';
-  if (d === 'onayli') return !!aktarimHazir(a) || a.taslak.durum === 'gib';
+  if (d === 'inceleme') return grup.get(a.anahtar) === 'planli';
+  if (d === 'eksik') return grup.get(a.anahtar) === 'eksik';
+  if (d === 'onayli') return ['hazir', 'gib'].includes(grup.get(a.anahtar) ?? '');
   return FILTRE_DURUMLARI[d].includes(a.taslak.durum);
 };
 const say = (d: DurumFiltresi) => kanaldaki.filter((a) => filtreyeUyar(a, d)).length;
@@ -458,6 +457,7 @@ const iletilecek = kanaldaki.filter((a) => filtreyeUyar(a, 'iletilecek'));
 const liste = kanaldaki.filter((a) => filtreyeUyar(a, durum)).slice(0, 300);
 const secili = adaylar.find((a) => a.anahtar === q.get('sec'));
 const adayDurumu = (a: FaturaAdayi) => {
+  if (gibTaslagiEski(a)) return { ad: 'GİB’deki taslak eski', ton: 'kirmizi', is: 'Portaldaki taslağı imzalamayın, silip yeniden aktarın' };
   const plan = planlar.get(a.anahtar);
   if (plan && a.taslak.durum !== 'gib' && !plan.hazir) return plan.sorun
     ? { ad: 'Bilgi gerekli', ton: 'kirmizi', is: 'Eksik bilgiyi düzeltin' }
@@ -538,7 +538,7 @@ const seciliKontroller = secili ? secili.taslak.kontroller.filter((k) => k.kod !
 const ALAN_ADI = IZ_ALAN_ADLARI;
 const seciliGecmis = secili?.taslak.kayit ? [
   ...secili.taslak.kayit.iz.map((x) => ({ tarih: x.tarih, metin: `${ALAN_ADI[x.alan] ?? IZ_ALAN_ADLARI[x.alan] ?? x.alan}: ${x.eski || '—'} → ${x.yeni || '—'} · ${x.neden}`, kim: x.kaydeden })),
-  ...secili.taslak.kayit.onayGecmisi.map((x) => ({ tarih: x.tarih, metin: x.islem === 'onaylandi' ? `Onaylandı (sürüm ${x.surum})` : `Onay geri alındı (sürüm ${x.surum})${x.neden ? ' · ' + x.neden : ''}`, kim: x.kaydeden })),
+  ...secili.taslak.kayit.onayGecmisi.map((x) => ({ tarih: x.tarih, metin: x.islem === 'onaylandi' ? `${x.kaydeden === 'otomatik' ? 'Taslak içeriği hazırlandı' : 'Onaylandı'} (sürüm ${x.surum})` : `Onay geri alındı (sürüm ${x.surum})${x.neden ? ' · ' + x.neden : ''}`, kim: x.kaydeden })),
 ].sort((a, b) => b.tarih.localeCompare(a.tarih)) : [];
 const tarih = (t: string) => yTarih.format(new Date(t));
 const filtre = (ek: Record<string, string | undefined>) => yol + '?' + new URLSearchParams(Object.entries({ durum, kanal, ...ek }).filter(([, v]) => v) as [string, string][]);
@@ -779,18 +779,8 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
               <div><dt>Ödeme tarihi</dt><dd>{gunYaz(secili.internet.odemeTarihi)}</dd></div>
               <div><dt>Kargo firması</dt><dd>{secili.internet.tasiyici?.ad ?? secili.internet.kargoAdi ?? '—'}{secili.internet.tasiyici && secili.internet.kargoAdi && kargoAdiSade(secili.internet.kargoAdi) !== kargoAdiSade(secili.internet.tasiyici.ad) && <small class="muted"> (siparişte: {secili.internet.kargoAdi})</small>}</dd></div>
               <div><dt>Taşıyıcı unvan / VKN</dt><dd>{secili.internet.tasiyici?.vkn ? <>{secili.internet.tasiyici.unvan}<br />VKN {secili.internet.tasiyici.vkn} <span class:list={['y-chip', 'y-chip--' + TASIYICI_DURUM_ADLARI[tasiyiciDurumu(secili.internet.tasiyici)][1]]}>{TASIYICI_DURUM_ADLARI[tasiyiciDurumu(secili.internet.tasiyici)][0]}</span></> : '—'}</dd></div>
-              <div><dt>Gönderim tarihi</dt><dd>{secili.internet.gonderimGercek ? `${gunYaz(secili.internet.gonderimGercek)} (kargoya verildi)` : secili.internet.gonderimPlanli ? `${gunYaz(secili.internet.gonderimPlanli)} (planlanan)` : '—'}</dd></div>
+              <div><dt>Gönderim tarihi</dt><dd>{secili.internet.gonderimGercek ? `${gunYaz(secili.internet.gonderimGercek)} (kargoya verildi)` : secili.internet.gonderimPlanli ? `${gunYaz(secili.internet.gonderimPlanli)} (planlanan)` : 'Kargoya verilince gelir'}</dd></div>
             </dl>
-            {!secili.fatura && yonetici && !secili.internet.gonderimGercek && !secili.internet.gonderimPlanli && (
-              <form method="post" class="ft-hizli">
-                <input type="hidden" name="eylem" value="taslak-duzelt" />
-                <input type="hidden" name="anahtar" value={secili.anahtar} />
-                <input type="hidden" name="planliGonderim" value={bugunGun} />
-                <input type="hidden" name="neden" value="Bugün kargoya verilecek (planlanan sevk günü)" />
-                <button class="btn btn--cizgi btn--kucuk" type="submit"><PIkon ad="takvim" boyut={15} />Bugün kargoya verilecek</button>
-                <small class="muted">Gerçek gönderim tarihi kargoya verilince siparişten gelir; planlanan gün ayrıca saklanır.</small>
-              </form>
-            )}
           </div>
 
           <div class="ft-satirlar">

@@ -1,4 +1,5 @@
 ---
+import { alisGosterimi } from '../../../lib/alisGosterimi';
 import { z } from 'astro/zod';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
@@ -308,12 +309,12 @@ const maliyetliler = magaza.urunler.filter((u) => finans.hbUrunler[u.id]?.maliye
       </thead>
       <tbody>{magaza.urunler.map((u) => {
         const m = finans.hbUrunler[u.id]?.maliyet;
-        const kdv = finans.hbUrunler[u.id]?.kdv ?? 20;
+        const alis = alisGosterimi(finans, u.id);
         const kayit = finans.maliyetGecmisi[u.id]?.at(-1);
         return <tr>
           <td data-etiket="Ürün"><UrunHucre urun={u} etiketler={[u.sku, u.durum !== 'yayinda' && 'Taslak']} href={YOL.fiyatlar + '#f-' + encodeURIComponent(u.id)} /></td>
           <td data-etiket="KDV hariç" class="y-sayi bolge--gider">{m === undefined ? <a class="y-chip y-chip--turuncu" href={YOL.fiyatlar + '#f-' + encodeURIComponent(u.id)}>Maliyet girin</a> : <strong class="y-tutar">{finansPara(m)}</strong>}</td>
-          <td data-etiket="KDV dahil" class="y-sayi bolge--gider">{m === undefined ? '—' : finansPara(Math.round(m * (100 + kdv) / 100))}</td>
+          <td data-etiket="KDV dahil" class="y-sayi bolge--gider"><span title={alis.aciklama}>{alis.dahil === undefined ? '—' : (alis.tahmini ? '≈ ' : '') + finansPara(alis.dahil)}</span></td>
           <td data-etiket="Stok" class="y-sayi bolge--stok"><span class:list={['y-stok-rozet', u.stok === 0 ? 'y-stok-rozet--tukendi' : 'y-stok-rozet--normal']}>{u.stok} adet</span></td>
           <td data-etiket="Stok maliyeti" class="y-sayi bolge--stok">{m === undefined ? '—' : finansPara(m * u.stok)}</td>
           <td data-etiket="Son kayıt" class="bolge--islem">{kayit ? <>{kayit.kaynak === 'alis' ? 'Alış faturası' : kayit.kaynak === 'duzeltme' ? 'Geçmiş düzeltmesi' : 'Elle'}<small class="y-table-note">{gun(finansGunu(Date.parse(kayit.kayitAni ?? kayit.an)))}</small></> : <span class="muted">Kayıt yok</span>}</td>

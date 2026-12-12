@@ -18,6 +18,11 @@ export function formatTL(n: number): string {
   return new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 0 }).format(Math.round(n)) + ' TL';
 }
 
+/** Panel tutarı (TL): tam tutarda kuruş yazılmaz, kuruş varsa iki hane yazılır ("1.628,20", "1.628,2" değil). */
+export const tutarYaz = (tl: number): string => tl.toLocaleString('tr-TR', {
+  minimumFractionDigits: Math.round(tl * 100) % 100 ? 2 : 0, maximumFractionDigits: 2,
+});
+
 /** [bas, son) aralığında yürürlükte olan fiyatlar (aralığın başında geçerli olan fiyat dahil).
  *  tamKapsam: ürün aralığın tamamında satıştaysa (ilk kayıt aralık başından önceyse) fiyatları, değilse null döner. */
 export function pencereFiyatlari(gecmis: FiyatKaydi[], bas: number, son: number, tamKapsam: true): number[] | null;
@@ -158,6 +163,13 @@ export function satirCozumle(k: SepetKalemi, ik: IstemciKatalog): HesapSatiri | 
     indirim: 0, toplam: s.fiyat * k.adet,
   };
 }
+
+/**
+ * Karttan elle yazılan kupon kodu. Türkçe klavye "vita45" yazarken "VİTA45" üretir; boşluk ve tire de eklenebilir.
+ * Kodlar yalnız A-Z ve 0-9 içerdiği için harf işaretleri ve ayraçlar atılır.
+ */
+export const kuponKoduTemizle = (v: string) =>
+  v.normalize('NFKD').replace(/\p{M}/gu, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 export function sepetHesapla(kalemler: readonly SepetKalemi[], ik: IstemciKatalog, kupon?: Kupon) {
   const satirlar = kalemler.map((k) => satirCozumle(k, ik)).filter((x): x is HesapSatiri => !!x);

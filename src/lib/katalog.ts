@@ -218,9 +218,11 @@ export class Katalog {
 
   /* ---------------- Setler ---------------- */
   vitrinSetleri(): UrunSeti[] {
+    // Önce satın alınabilen ve avantajlı setler; ayrı almaktan pahalı olan ve stokta olmayan sona kalır (panel sırası kendi içinde korunur)
+    const puan = (s: UrunSeti) => Number(this.setEngelleri(s, this.taslaklarGorunur).length === 0) * 2 + Number(this.setFiyati(s).kazanc > 0);
     return this.magaza.setler.filter(
       (s) => this.gorunur(s.durum) && this.setEngelleri(s, this.taslaklarGorunur, { stokGerekli: false }).length === 0,
-    );
+    ).sort((a, b) => puan(b) - puan(a));
   }
   tumSetler(): UrunSeti[] {
     return this.magaza.setler.filter((s) => this.gorunur(s.durum) && this.setEngelleri(s, this.taslaklarGorunur).length === 0);
@@ -259,10 +261,7 @@ export class Katalog {
     return { ...setToplamlari(dokum, f), dokum };
   }
   urunuIcerenSetler(urunId: string): UrunSeti[] {
-    return this.vitrinSetleri()
-      .filter((s) => s.kalemler.some((k) => k.urunId === urunId))
-      .map((set) => ({ set, satista: this.setEngelleri(set, this.taslaklarGorunur).length === 0 }))
-      .sort((a, b) => Number(b.satista) - Number(a.satista)).map(({ set }) => set);
+    return this.vitrinSetleri().filter((s) => s.kalemler.some((k) => k.urunId === urunId));
   }
 
   /* ---------------- Tarayıcıya giden özet ----------------

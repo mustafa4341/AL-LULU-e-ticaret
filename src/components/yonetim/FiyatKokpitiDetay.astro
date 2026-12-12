@@ -12,6 +12,7 @@ interface Props {
   urunId: string;
   gorsel?: string;
   maliyet?: number;
+  alis?: { dahil?: number; tahmini: boolean; aciklama: string };
   depo: number;
   rezerve: number;
   kanalaGiden: string;
@@ -20,7 +21,7 @@ interface Props {
   desi: number;
   kdv: number;
 }
-const { kanallar, ad, marka, urunId, gorsel, maliyet, depo, rezerve, kanalaGiden, bilerekSifir, bilgi, desi, kdv } = Astro.props;
+const { kanallar, ad, marka, urunId, gorsel, maliyet, alis, depo, rezerve, kanalaGiden, bilerekSifir, bilgi, desi, kdv } = Astro.props;
 const tutar = (kurus?: number) => kurus === undefined ? '—' : finansPara(kurus);
 const yuzde = (oran?: number) => oran === undefined ? '—' : `${oran < 0 ? '−' : ''}%${Math.abs(oran).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}`;
 const satisVerisiTam = kanallar.every(k => k.satisOkundu) && kanallar.length === 3;
@@ -114,6 +115,7 @@ const oneriler = [
                   : kalem.ad === 'Kampanyalar ve kuponlar'
                     ? <span data-kokpit-indirim={k.bolge}>{k.kampanya?.sonuc.uygulanan.map(x => `${x.ad} −${tutar(x.indirim)}`).join(' · ') || '—'}</span>
                     : <span class:list={{ 'is-zarar': (deger ?? 0) < 0 }} data-kokpit-matris={k.bolge + ':' + kalem.ad}>{tutar(deger)}</span>}
+                {kalem.ad === 'Alış (KDV hariç)' && alis && <small title={alis.aciklama} data-alis-dahil-detay>{alis.dahil === undefined ? '' : 'KDV dahil ' + (alis.tahmini ? '≈ ' : '') + tutar(alis.dahil)}</small>}
                 {kalem.ad === 'Komisyon' && <small title={k.oranKaynak}><strong data-kokpit-ozet={k.bolge + '-oran'}>{k.oranBp === undefined ? 'Oran okunmadı' : yuzde(k.oranBp / 100)}</strong>{k.oranKaynak && ` · ${k.oranKaynak}`}</small>}
               </td>;
             })}

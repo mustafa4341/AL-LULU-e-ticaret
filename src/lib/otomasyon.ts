@@ -113,7 +113,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       const uygun = faturaAdaylari(f, web, py, ayar, simdi).filter((a) => otoOnayaUygun(a, simdi));
       if (uygun.length) {
         const r = await faturaTaslaklariniOtoOnayla(uygun.map((a) => ({ anahtar: a.anahtar, ozet: a.taslak.ozet, icerik: taslakIcerigi(a), beklenenDuzeltme: JSON.stringify(a.taslak.kayit?.duzeltme ?? {}) })));
-        if (r.length) ozet.push(`${r.length} fatura taslağı otomatik onaylandı; Faturalar’da “Hepsini GİB’e aktar” ile gönderilebilir`);
+        if (r.length) ozet.push(`${r.length} fatura taslağı GİB’e aktarıma hazır (Finans › Faturalar › GİB’e Aktar)`);
       }
     } catch (e) { ozet.push(`Taslak otomatik onayı: ${mesaj(e)}`); }
   }
@@ -288,11 +288,9 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
     // Cevap bekleyen HB müşteri sorusu sayısı (İş Merkezi'nde görünür; cevap Siparişler › Müşteri soruları ekranından)
     try {
       const bekleyen = await hbSoruSayisi();
-      if (bekleyen !== undefined) {
-        const onceki = ayar.kanallar.hepsiburada.soru.bekleyen;
-        await envanterAyarlariGuncelle((a) => { a.kanallar.hepsiburada.soru = { bekleyen, tarih: new Date().toISOString() }; });
-        if (bekleyen > onceki) ozet.push(`Hepsiburada’da cevap bekleyen ${bekleyen} müşteri sorusu var (Siparişler › Müşteri soruları)`);
-      }
+      const onceki = ayar.kanallar.hepsiburada.soru.bekleyen;
+      await envanterAyarlariGuncelle((a) => { a.kanallar.hepsiburada.soru = { bekleyen, tarih: new Date().toISOString() }; });
+      if (bekleyen > onceki) ozet.push(`Hepsiburada’da cevap bekleyen ${bekleyen} müşteri sorusu var (Siparişler › Müşteri soruları)`);
     } catch (e) {
       const m = `Hepsiburada soruları: ${mesaj(e)}`;
       if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);

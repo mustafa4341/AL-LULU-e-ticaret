@@ -12,7 +12,7 @@
  */
 import { setKoduMu } from './setKalem';
 import { magazaOku } from './depo';
-import { KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kodNormal, type Kanal, type KanalAyari, ilanKodlari } from './pazaryeri';
+import { KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kodNormal, type Kanal, type KanalAyari, ilanKodlari, stokOnayiBekliyor } from './pazaryeri';
 import { PazaryeriApiHatasi, hbTumIlanlar, kanalFiyatGonder, kanalFiyatSonucu, kanalStokOku, pazaryeriApiDurumu, trendyolTumIlanlar, type FiyatKalemi } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, sonKargoFirmalari } from './pazaryeriDepo';
 import { finansOku } from './finansDepo';
@@ -369,11 +369,10 @@ export async function trendyolIlanlariniEsle(bagla: boolean, yalniz?: string[]):
     await envanterAyarlariGuncelle((a) => {
       baglananlar.clear(); // güncelleme çakışınca yeniden çalışabilir
       const kanal = a.kanallar.trendyol;
-      if (kanal.bekleyenStok) throw new PazaryeriApiHatasi('Trendyol’un önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).');
       const kullanilan = new Set(Object.values(kanal.urunler).flatMap(ilanKodlari));
       const tarih = new Date().toISOString();
       for (const s of yeniler) {
-        if (kanal.urunler[s.urunId!]?.kod || kullanilan.has(s.barkod)) continue;
+        if (kanal.urunler[s.urunId!]?.kod || kullanilan.has(s.barkod) || stokOnayiBekliyor(kanal, s.urunId, s.barkod)) continue;
         // Yalnız bağlantı: fiyat takibi kapalı başlar, Trendyol'daki fiyat olduğu gibi kalır.
         kanal.urunler[s.urunId!] = {
           ...kanal.urunler[s.urunId!], kod: s.barkod, satista: true, fiyatTakip: false,

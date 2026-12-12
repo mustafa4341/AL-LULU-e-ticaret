@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import { KANALLAR, hepsiburadaSatirlari, tarihOku, trendyolPaketi, trendyolPaketiHenuzYok, type GelenSiparis, type Kanal } from './pazaryeri';
+import { KANALLAR, hbPaketlerFaturaliMi, hepsiburadaSatirlari, tarihOku, trendyolPaketi, trendyolPaketiHenuzYok, type GelenSiparis, type Kanal } from './pazaryeri';
 
 export const pazaryeriOrtam = (ad: string) =>
   (process.env[ad] ?? (import.meta.env as Record<string, string | undefined> | undefined)?.[ad])?.trim() || undefined;
@@ -382,7 +382,9 @@ export async function hbFaturaYukluMu(siparisNo: string, sinyal: AbortSignal): P
   const yol = hbYol(a, 'orders', `/ordernumber/${encodeURIComponent(siparisNo)}`);
   const kalemler = liste(nesne(await istek(a, new URL(yol, hbAdres(a, 'oms')), islem, sinyal)), islem, 'items', 'lineItems');
   if (!kalemler.length) return undefined;
-  return kalemler.some((k) => { const v = alan(k, 'hasInvoice'); return v === true || v === 'true'; });
+  return hbPaketlerFaturaliMi(kalemler.map((k) => ({
+    packageNumber: alan(k, 'packageNumber'), status: alan(k, 'status') ?? alan(k, 'lineItemStatus'), hasInvoice: alan(k, 'hasInvoice'),
+  })));
 }
 
 export function kanalSiparisAl(kanal: Kanal, baslangic: number, bitis: number, sinyal: AbortSignal) {
@@ -683,13 +685,19 @@ export async function kanalStokSonucu(
     const islenen = kalem.filter((k) => ['SUCCESS', 'FAILED'].includes(String(k.status)));
     if (islenen.length < kalemler.length || yanit.status === 'IN_PROGRESS') return { bekliyor: true, basarili: new Set() };
     const basarili = new Set<string>();
+    // Ret sebebi (failureReasons) saklanır: 13.12'de Stanley'nin 1 adedi günlerce reddedildi, panel yalnız "doğrulanamadı" yazıyordu
+    const hatalar: string[] = [];
     for (const x of islenen) {
       const istekKalemi = nesne(x.requestItem);
       const kod = metin(istekKalemi.barcode);
       const adet = tamsayi(istekKalemi.quantity);
       if (x.status === 'SUCCESS' && kod && kalemler.some((k) => k.kod === kod && k.stok === adet)) basarili.add(kod);
+      else if (x.status === 'FAILED') {
+        const sebep = (Array.isArray(x.failureReasons) ? x.failureReasons : []).map((r) => metin(r) ?? metin(nesne(r).message)).filter(Boolean).join('; ');
+        hatalar.push(`${kod ?? 'barkodsuz satır'}: ${sebep || 'istek reddedildi, sebep bildirilmedi'}`.slice(0, 300));
+      }
     }
-    return { bekliyor: false, basarili };
+    return { bekliyor: false, basarili, ...(hatalar.length ? { hatalar } : {}) };
   }
   const url = new URL(hbYol(a, 'listings', `/stock-uploads/id/${encodeURIComponent(id)}`), hbAdres(a, 'listing'));
   const yanit = nesne(await istek(a, url, islem, sinyal));
@@ -869,10 +877,13 @@ export async function hepsiburadaCagir(
       ? new URL(yolTam, `https://api-asktoseller-merchant${a.canli ? '' : '-sit'}.hepsiburada.com`)
       : new URL(yolTam, hbAdres(a, servis));
   const yontem = secenek.yontem ?? (secenek.json !== undefined || secenek.form ? 'POST' : 'GET');
+  // Satıcıya Sor, mağaza kimliğini hem Basic Auth kullanıcı adında hem de ayrı başlıkta ister.
+  const kullanici = servis === 'soru' ? a.kimlik : a.kullanici;
   const headers: Record<string, string> = {
     Accept: 'application/json', 'User-Agent': a.temsilci,
-    Authorization: `Basic ${Buffer.from(`${a.kullanici}:${a.sifre}`).toString('base64')}`,
+    Authorization: `Basic ${Buffer.from(`${kullanici}:${a.sifre}`).toString('base64')}`,
   };
+  if (servis === 'soru') headers.merchantId = a.kimlik;
   if (secenek.json !== undefined) headers['Content-Type'] = 'application/json';
   for (let deneme = 0; ; deneme++) {
     if (sinyal.aborted) throw new PazaryeriApiHatasi(`${islem} zaman sınırını aştı.`);
@@ -902,6 +913,16 @@ export async function hepsiburadaCagir(
     let govde: unknown = {};
     try { govde = JSON.parse(metinGovde); } catch { govde = { metin: metinGovde.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) }; }
     const h = nesne(govde);
+    // 4040 yalnız soru okumalarında "kayıt yok" demektir. Diğer 404'leri ve cevap hatalarını gizleme.
+    if (servis === 'soru' && yontem === 'GET' && yanit.status === 404) {
+      const hatalar = [govde, h.error, ...(Array.isArray(h.errors) ? h.errors : [])];
+      const bos = hatalar.some((e) => metin(e) === '4040' || metin(alan(nesne(e), 'errorCode') ?? alan(nesne(e), 'code')) === '4040');
+      if (bos && url.pathname === '/api/v1.0/issues/count') return { status: 404, govde: { waitingForAnswer: 0 } };
+      if (bos && url.pathname === '/api/v1.0/issues') return { status: 404, govde: { data: [], totalPageCount: 0 } };
+    }
+    if (servis === 'soru' && (yanit.status === 401 || yanit.status === 403)) {
+      throw new PazaryeriApiHatasi(`Satıcıya Sor isteği reddedildi (HTTP ${yanit.status}). Mağaza ID’sini, merchantId başlığını, servis anahtarını ve User-Agent değerini kontrol edin.`, yanit.status);
+    }
     const hatalar = Array.isArray(h.errors) ? h.errors.map((x) => metin(nesne(x).message) ?? metin(x)).filter(Boolean).join(' ') : '';
     const ayrinti = (metin(h.messageTR) ?? metin(h.message) ?? metin(h.defaultMessage) ?? (hatalar || metin(h.metin)) ?? '').slice(0, 400);
     const genel = yanit.status === 401 || yanit.status === 403 ? ' API bilgilerini ve yetkisini kontrol edin.'

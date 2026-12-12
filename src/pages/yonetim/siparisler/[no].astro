@@ -23,7 +23,7 @@ import { gonderildi, havaleRezervasyonu, IADE_ISLEMI, iadeEdildi, iptalEdilebili
 import { randomUUID } from 'node:crypto';
 import { finansPara } from '../../../lib/finans';
 import { kartIadesiDogrula, kartIadesiYap, paytrKesintiCek } from '../../../lib/kartIadesi';
-import { odemeEtiketi, yTarih } from '../../../lib/yonetimRapor';
+import { onayliSatis, odemeEtiketi, yTarih } from '../../../lib/yonetimRapor';
 import { SIPARIS_DURUM_ADLARI, faturaAdresMetni, type Siparis } from '../../../lib/sema';
 import { EPOSTA_TUR_ADLARI, epostaKayitlari, epostaYenidenGonder } from '../../../lib/bildirim';
 import { EPOSTA_GIDEN_DURUMLAR } from '../../../lib/epostaSablon';
@@ -309,7 +309,7 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
         <div><dt>Teslimat adresi</dt><dd>{s.teslimat.adres}<br /><strong>{s.teslimat.ilce} / {s.teslimat.il}</strong></dd></div>
         {s.teslimat.not && <div><dt>Teslimat notu</dt><dd class="musteri-not">{s.teslimat.not}</dd></div>}
         <div><dt>Fatura türü</dt><dd>{s.fatura.tip === 'kurumsal' ? [s.fatura.firma, s.fatura.vd, s.fatura.vno].filter(Boolean).join(' · ') : 'Bireysel'}{faturaAdresMetni(s.fatura) && <> · {[s.fatura.ad, faturaAdresMetni(s.fatura)].filter(Boolean).join(', ')}</>}</dd></div>
-        <div><dt>e-Arşiv fatura</dt><dd>{kesilenFatura ? <span class="y-chip y-chip--yesil">{kesilenFatura.no}</span> : <span class="y-chip y-chip--turuncu">Kesilmedi</span>} · <a class="y-link" href={'/yonetim/finans/faturalar?sec=' + encodeURIComponent('web:' + s.no) + '#secili'}>{kesilenFatura ? 'Faturayı görüntüle' : 'Fatura bilgileri'}</a></dd></div>
+        <div><dt>e-Arşiv fatura</dt><dd>{kesilenFatura ? <span class="y-chip y-chip--yesil">{kesilenFatura.no}</span> : onayliSatis(s) ? <span class="y-chip y-chip--turuncu">Kesilmedi</span> : <span class="y-chip y-chip--gri">Gerekmez</span>}{(kesilenFatura || onayliSatis(s)) && <> · <a class="y-link" href={'/yonetim/finans/faturalar?sec=' + encodeURIComponent('web:' + s.no) + '#secili'}>{kesilenFatura ? 'Faturayı görüntüle' : 'Fatura bilgileri'}</a></>}</dd></div>
       </dl>
     </section>
     <section class="y-kart" id="urunler">

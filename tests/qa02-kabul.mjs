@@ -65,6 +65,8 @@ try {
   const senkron = await vite.ssrLoadModule('/src/lib/pazaryeriSenkron.ts');
   const ek = await vite.ssrLoadModule('/src/lib/ekIlan.ts');
   const hbApi = await vite.ssrLoadModule('/src/lib/hepsiburadaApi.ts');
+  const hbIlan = await vite.ssrLoadModule('/src/lib/hepsiburadaIlanIslem.ts');
+  const { iadeSoruIslemi } = await vite.ssrLoadModule('/src/lib/iadeSoru.ts');
   const talep = await vite.ssrLoadModule('/src/lib/hepsiburadaTalep.ts');
   const katalogHb = await vite.ssrLoadModule('/src/lib/hepsiburadaKatalog.ts');
   const tyApi = await vite.ssrLoadModule('/src/lib/trendyolApi.ts');
@@ -109,12 +111,99 @@ try {
     assert.match(eksik[1].hata, /2\. koli/);
   }));
 
+  await test('HB harici fatura yalnız seçilen etkin pakete gider, eski paket numarasıyla gönderilmez', () => ortamla(HB, async () => {
+    const items = [
+      { id: 'a', quantity: 1, packageNumber: 'P1', status: 'Delivered' },
+      { id: 'b', quantity: 2, packageNumber: 'P2', status: 'Packaged', hasInvoice: true },
+      { id: 'c', quantity: 1, packageNumber: 'P3', status: 'Cancelled' },
+      { id: 'd', quantity: 1, status: 'Open' },
+    ];
+    const link = 'https://example.org/fatura-p2.pdf';
+    await fetchIle((_u, o) => o.method === 'GET' ? json({ items }) : new Response(null, { status: 204 }), async (cagrilar) => {
+      const paketler = await hbApi.hbFaturaPaketleri('123');
+      assert.deepEqual([...paketler.keys()], ['P1', 'P2']);
+      assert.deepEqual(paketler.get('P2').map((k) => k.id), ['b']);
+      for (const no of ['', 'P3', 'eski']) await assert.rejects(hbApi.hbHariciFaturaLinki('123', no, link), /paket bu siparişte bulunamadı/);
+      await hbApi.hbHariciFaturaLinki('123', 'P2', link);
+      const yazilar = cagrilar.filter((c) => c.yontem !== 'GET');
+      assert.equal(yazilar.length, 1);
+      assert.equal(yazilar[0].yontem, 'PUT');
+      assert.equal(yazilar[0].url.href, `https://oms-external.hepsiburada.com/packages/merchantid/${HB.HEPSIBURADA_MERCHANT_ID}/packagenumber/P2/invoice`);
+      assert.deepEqual(JSON.parse(yazilar[0].govde), { invoiceLink: link });
+    });
+    await assert.rejects(fetchIle((_u, o) => o.method === 'GET' ? json({ items }) : json({ message: 'Invoice already exists' }, 409),
+      () => hbApi.hbHariciFaturaLinki('123', 'P2', link)), /Yeni bağlantı doğrulanamadı/);
+  }));
+
   await test('R03 101 açık müşteri sorusu eksiksiz çekilir; yarım sayfa başarı sayılmaz', () => ortamla(HB, async () => {
     const hepsi = Array.from({ length: 101 }, (_, i) => ({ issueNumber: i + 1, createdAt: '2026-12-01T10:00:00', lastContent: 'Soru ' + (i + 1), conversations: [] }));
-    const r = await fetchIle((u) => { const p = Number(u.searchParams.get('page')); return json({ data: hepsi.slice((p - 1) * 50, p * 50), totalPageCount: 3 }); }, () => talep.hbSorular(1));
+    const sayfalar = [];
+    const r = await fetchIle((u) => {
+      const p = Number(u.searchParams.get('page'));
+      sayfalar.push(u.search);
+      return json({ data: hepsi.slice((p - 1) * 25, p * 25), totalPageCount: 5 });
+    }, () => talep.hbSorular(1));
+    assert.deepEqual(sayfalar, [1, 2, 3, 4, 5].map((p) => `?status=1&page=${p}&size=25`));
     assert.equal(r.length, 101);
     assert.equal(new Set(r.map((x) => x.no)).size, 101);
-    await assert.rejects(fetchIle(() => json({ data: hepsi.slice(0, 50), totalPageCount: 9 }), () => talep.hbSorular(1)), /aynı sayfayı tekrarladı/);
+    await assert.rejects(fetchIle(() => json({ data: hepsi.slice(0, 25), totalPageCount: 9 }), () => talep.hbSorular(1)), /aynı sayfayı tekrarladı/);
+    await assert.rejects(fetchIle(() => json({ data: [], totalPageCount: 2 }), () => talep.hbSorular()), /eksik geldi/);
+  }));
+
+  await test('HB Satıcıya Sor liste, geçmiş, sayaç ve yanıt mağaza kimliğiyle gider. OMS başlıkları değişmez', () => ortamla(HB, async () => {
+    const istekler = [];
+    const soru = { issueNumber: 45, conversations: [{ from: 'Customer', content: 'Soru metni' }] };
+    const cevap = 'A'.repeat(2000);
+    let cevaplandi = false;
+    await fetchIle((u, o) => {
+      istekler.push({ u, ...o, headers: new Headers(o.headers) });
+      if (u.pathname.endsWith('/count')) return json({ waitingForAnswer: 1 });
+      if (u.pathname.endsWith('/answer')) { cevaplandi = true; return new Response(null, { status: 204 }); }
+      if (u.hostname.startsWith('oms-')) return json({ items: [] });
+      return json({ data: cevaplandi ? [] : [soru] });
+    }, async () => {
+      assert.equal(await hbIlan.hbSoruSayisi(), 1);
+      assert.equal((await talep.hbSorular('gecmis', 1))[0].metin, 'Soru metni');
+      await assert.rejects(talep.hbSoruCevapla(45, cevap + 'x', 'Soru metni'), /2000/);
+      const form = new FormData();
+      for (const [ad, deger] of Object.entries({ eylem: 'soru-cevapla', kanal: 'hepsiburada', soru: '45', gorulen: 'Soru metni', cevap })) form.set(ad, deger);
+      // Testte sayaç deposu bağlı değil. Kanal yanıtı kabul ettiyse form başarı adresini döndürmeli.
+      const donus = new URL(await iadeSoruIslemi(form), 'http://localhost');
+      assert.match(donus.searchParams.get('ok'), /^Cevap Hepsiburada’ya gönderildi\./);
+      await hbApi.hbSiparisKalemleri('123');
+    });
+    const oms = istekler.pop();
+    const basic = (ad) => 'Basic ' + Buffer.from(ad + ':' + HB.HEPSIBURADA_PAROLA).toString('base64');
+    assert.equal(oms.headers.has('merchantId'), false);
+    assert.equal(oms.headers.get('Authorization'), basic(HB.HEPSIBURADA_KULLANICI));
+    for (const { u, headers } of istekler) {
+      assert.equal(u.origin, 'https://api-asktoseller-merchant.hepsiburada.com');
+      assert.equal(headers.get('merchantId'), HB.HEPSIBURADA_MERCHANT_ID);
+      assert.equal(headers.get('Authorization'), basic(HB.HEPSIBURADA_MERCHANT_ID));
+      assert.equal(headers.get('User-Agent'), HB.HEPSIBURADA_USER_AGENT);
+      assert.equal(u.searchParams.has('merchantId'), false);
+    }
+    assert.deepEqual(istekler.map((x) => x.method), ['GET', 'GET', 'GET', 'POST', 'GET']);
+    assert.equal(istekler[0].u.pathname + istekler[0].u.search, '/api/v1.0/issues/count');
+    assert.deepEqual(istekler[1].u.searchParams.getAll('status'), ['1', '2', '3', '4']);
+    const post = istekler[3];
+    assert.equal(post.u.pathname, '/api/v1.0/issues/45/answer');
+    assert.equal(post.headers.has('Content-Type'), false, 'multipart sınırını fetch oluşturur');
+    assert.ok(post.body instanceof FormData);
+    assert.deepEqual([...post.body], [['Answer', cevap]]);
+  }));
+
+  await test('HB 404/4040 boş liste ve sıfır sayaçtır. Diğer hatalar ve reddedilen cevap gizlenmez', () => ortamla(HB, async () => {
+    assert.deepEqual(await fetchIle(() => json({ code: '4040' }, 404), () => talep.hbSorular()), []);
+    assert.equal(await fetchIle(() => json({ errorCode: 4040 }, 404), () => hbIlan.hbSoruSayisi()), 0);
+    for (const status of [401, 403, 404]) {
+      for (const oku of [() => talep.hbSorular(), () => hbIlan.hbSoruSayisi()]) {
+        await assert.rejects(fetchIle(() => json({ code: 4041 }, status), oku), (e) => e.status === status);
+      }
+    }
+    await assert.rejects(fetchIle(() => json({}), () => hbIlan.hbSoruSayisi()), /beklenen biçimde/);
+    await assert.rejects(fetchIle((_u, o) => o.method === 'POST' ? json({ code: 4040 }, 404) : json({ data: [{ issueNumber: 45, lastContent: 'Soru' }] }),
+      () => talep.hbSoruCevapla(45, 'Örnek cevap', 'Soru')), (e) => e.status === 404);
   }));
 
   await test('R04 Eksik Trendyol komisyon/ilan sayfası başarı kabul edilmez', () => ortamla(TY, async () => {

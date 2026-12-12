@@ -1,4 +1,6 @@
 ---
+import AlisBilgisi from '../../../components/yonetim/AlisBilgisi.astro';
+import { finansOku } from '../../../lib/finansDepo';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
@@ -8,7 +10,7 @@ import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
 import { sayi } from '../../../lib/form';
 import { YOL } from '../../../lib/panelNavigasyon';
-import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalMi, kanalUrunHedefStok, kritikEsik, rutinStokUyarisiVarMi, stokTavaniUygula } from '../../../lib/pazaryeri';
+import { KANALLAR, KANAL_LISTESI, bosAyarlar, ilanBulunamadi, kanalMi, kanalUrunHedefStok, kritikEsik, rutinStokUyarisiVarMi, stokTavaniUygula } from '../../../lib/pazaryeri';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, stokHareketleriOku } from '../../../lib/pazaryeriDepo';
 import { stokDegisimiKuyrugaAl } from '../../../lib/pazaryeriSenkron';
 import { stokSebebi, yTarih } from '../../../lib/yonetimRapor';
@@ -101,8 +103,9 @@ if (Astro.request.method === 'POST') {
   }
 }
 const urunId = q.get('urun') ?? '';
-const [m, siparisler, envanter, hareketler] = await Promise.all([
+const [m, siparisler, finans, envanter, hareketler] = await Promise.all([
   magazaOku(), siparisleriOku(),
+  finansOku().catch(() => { hatalar.push('Alış tutarları yüklenemedi.'); return undefined; }),
   envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı; uyarı eşikleri varsayılan gösteriliyor.'); return bosAyarlar(); }),
   stokHareketleriOku(urunId ? { urunId } : {}, 200).catch(() => { hatalar.push('Stok hareketleri okunamadı.'); return []; }),
 ]);
@@ -123,7 +126,7 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
 <Yonetim baslik="Depo Stoğu" altBaslik="Üç kanalın satışları aynı depodan düşer. Buradan gerçek adedi ve ilan limitlerini yönetirsiniz." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
   <div class="operasyon-alani stok-alani">
   <Olculer etiket="Stok özeti" kutular={[
-    { ad: 'Depodaki adet', deger: String(m.urunler.reduce((t, u) => t + u.stok, 0)), not: `${m.urunler.length} ürün`, ikon: 'kutu' },
+    { ad: 'Depodaki adet', deger: String(stokUrunleri.reduce((t, u) => t + u.stok, 0)), not: `${stokUrunleri.length} ürün`, ikon: 'kutu' },
     { ad: 'Web siparişlerine ayrılan', deger: String(ayrilanToplam), not: 'Ödeme rezervi', ikon: 'katman' },
     { ad: 'Tükenen (yayında)', deger: String(yayinda.filter((u) => u.stok === 0).length), ikon: 'carpi-daire', ton: yayinda.some((u) => u.stok === 0 && !envanter.bilerekStoktaYok[u.id]) ? 'kirmizi' : undefined, href: '/yonetim/urunler?filtre=kritik' },
     { ad: 'Stok uyarısı', deger: String(uyari.length), not: `Eşik ${envanter.kritikVarsayilan} adet`, ikon: 'uyari', ton: uyari.length ? 'turuncu' : undefined, href: '/yonetim/urunler?filtre=kritik' },
@@ -156,6 +159,7 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
         <tbody>{stokUrunleri.map((u) => <tr data-stok-satir={`${u.kisaAd} ${u.marka} ${u.sku ?? ''}`.toLocaleLowerCase('tr-TR')} class:list={{ 'stok-secili': u.id === urunId }}>
           <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk">
             {(u.sku || u.durum === 'taslak') && <small>{u.sku}{u.sku && u.durum === 'taslak' && ' · '}{u.durum === 'taslak' && 'Taslak'}</small>}
+            {u.durum !== 'gizli' && <AlisBilgisi {finans} id={u.id} />}
           </UrunHucre></td>
           <td data-etiket="Depoda sayılan" class="y-sayi y-nowrap"><input class="y-girdi stk-depo" name={'depo:' + u.id} type="number" min="0" max="100000" step="1" inputmode="numeric" value={u.stok} aria-label={`${u.marka} ${u.kisaAd} depodaki gerçek adet`} /><input type="hidden" name={'depoEski:' + u.id} value={u.stok} /></td>
           <td data-etiket="Satılabilir" class="y-sayi y-nowrap"><span class:list={['stok-adet', { 'stok-adet--yok': satilabilir(u.id, u.stok) === 0 }]}>{satilabilir(u.id, u.stok)}</span>{(ayrilan.get(u.id) ?? 0) > 0 && <small class="y-table-note">Web rezervi {ayrilan.get(u.id)}</small>}</td>
@@ -169,6 +173,7 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
                 <input type="hidden" name={`tavanEski:${k}:${u.id}`} value={e.stokTavani ?? ''} />
                 <dl><div><dt>Hedef</dt><dd>{giden}</dd></div><div><dt>Son bildirilen</dt><dd>{e.bildirilen ?? '—'}</dd></div></dl>
                 {e.satista === false && <small class="y-table-note">Satışa kapalı</small>}
+                {ilanBulunamadi(envanter.kanallar[k], e) && <a class="y-table-note y-yazi-turuncu" href={YOL.eslestirme + '?kanal=' + k + '#' + encodeURIComponent('u-' + u.id)}>İlan bulunamadı</a>}
               </div>
             </td>;
           })}

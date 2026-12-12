@@ -3,7 +3,7 @@
  * Hesap lib/fiyat.ts → sepetHesapla ile yapılır; sunucu siparişi alırken AYNI fonksiyonla yeniden hesaplar.
  */
 import { formatTL, katalog, setBul, urunBul } from './katalog';
-import { gecerliSepetteIndirim, kampanyaIndirimi, satirKampanyaIndirimi, sepetHesapla, sepetteFiyat, urunKullanimi, type HesapSatiri, type IstemciUrun, type KalemTipi, type SepetKalemi } from '../lib/fiyat';
+import { gecerliSepetteIndirim, kampanyaIndirimi, kuponKoduTemizle, satirKampanyaIndirimi, sepetHesapla, sepetteFiyat, urunKullanimi, type HesapSatiri, type IstemciUrun, type KalemTipi, type SepetKalemi } from '../lib/fiyat';
 import { cekmeceAc, toast } from './ui';
 import type { Kupon } from '../lib/sema';
 import { satirlardanUrunler, track } from './analitik';
@@ -49,24 +49,26 @@ kuponFormlari.forEach(form => form.addEventListener('submit', async e => {
   e.preventDefault();
   if (kuponBekliyor) return;
   if (kupon) { kuponKaydet(); kaydet(); return; }
-  const kod = String(new FormData(form).get('kod')).trim().toUpperCase();
+  const kod = kuponKoduTemizle(String(new FormData(form).get('kod') ?? ''));
   const bilgi = form.querySelector('p')!;
+  const hata = (m: string) => { bilgi.textContent = m; bilgi.classList.add('is-hata'); };
   kuponBekliyor = true;
   bilgi.textContent = 'Kod kontrol ediliyor…';
+  bilgi.classList.remove('is-hata');
   try {
     const cevap = await fetch('/api/kupon', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kod }),
       signal: AbortSignal.timeout(10000),
     });
     const sonuc = await cevap.json();
-    if (!cevap.ok) { bilgi.textContent = sonuc.hata || 'Kod kontrol edilemedi.'; return; }
+    if (!cevap.ok) { hata(sonuc.hata || 'Kod kontrol edilemedi.'); return; }
     if (!sepetHesapla(kalemler, katalog, sonuc).kuponIndirimi) {
-      bilgi.textContent = 'Bu kod yalnızca ' + (katalog.urunler[sonuc.urunId]?.kisaAd || 'karttaki ürün') + ' için tekli alımda geçerli.';
+      hata('Bu kod yalnızca ' + (katalog.urunler[sonuc.urunId]?.kisaAd || 'karttaki ürün') + ' için tekli alımda geçerli.');
       return;
     }
     kuponKaydet(sonuc);
     kaydet();
-  } catch { bilgi.textContent = 'Kod kontrol edilemedi. Lütfen tekrar deneyin.'; }
+  } catch { hata('Kod kontrol edilemedi. Lütfen tekrar deneyin.'); }
   finally { kuponBekliyor = false; }
 }));
 

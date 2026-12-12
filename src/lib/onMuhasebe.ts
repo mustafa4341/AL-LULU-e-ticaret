@@ -687,6 +687,23 @@ export function kdvTablosu(f: Finans, defter: DefterSatiri[], aylar: string[]): 
   }).filter((x) => istenen.has(x.ay));
 }
 
+/**
+ * "Bekleyen alış ve gider belgeleri tamamlanırsa" hesabı. Aynı tabloyu, belgesi veya defter kayıt günü eksik alışları fatura
+ * tarihinde indirilmiş sayarak çalıştırır. Yalnız bilgi içindir: kayıtlara yazılmaz, resmî tutarın yerine geçmez.
+ * Bekleyen belge yoksa `undefined` döner.
+ */
+export function kdvBelgelerTamamsa(f: Finans, defter: DefterSatiri[], aylar: string[], ay: string): KdvAyi | undefined {
+  const bekleyenAlis = f.alisFaturalari.some((x) => x.durum === 'onayli' && x.kdv > 0 && (!x.ek || !x.kdvKayitTarihi));
+  const bekleyenGider = f.giderler.some((g) => g.kategori !== 'reklam-bakiye' && !g.ek && (g.kdv ?? 0) > 0);
+  if (!bekleyenAlis && !bekleyenGider) return undefined;
+  const ek = { ad: 'varsayim', tur: 'application/pdf', boyut: 0 };
+  return kdvTablosu({
+    ...f,
+    alisFaturalari: f.alisFaturalari.map((x) => ({ ...x, ek: x.ek ?? ek, kdvKayitTarihi: x.kdvKayitTarihi ?? x.tarih })),
+    giderler: f.giderler.map((g) => ({ ...g, ek: g.ek ?? ek })),
+  } as Finans, defter, aylar).find((x) => x.ay === ay);
+}
+
 /* ─────────────────────────── Yapılacak işler ─────────────────────────── */
 
 export type Gorev = { kod: string; seviye: 'kirmizi' | 'turuncu' | 'bilgi'; metin: string; href: string; /** Sayılabilir işte kayıt sayısı (İş Merkezi rozeti) */ sayi?: number };

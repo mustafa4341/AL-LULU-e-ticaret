@@ -1,7 +1,8 @@
 /** Set ilanının panelden bağlanması / durdurulması (ayar kopyasını düzenler). Sipariş ve stok mantığı: lib/setKalem.ts */
 import { DogrulamaHatasi } from './depo';
-import { ilanKodlari, kodNormal, type EnvanterAyarlari, type Kanal } from './pazaryeri';
+import { ilanKodlari, kodNormal, stokOnayiBekliyor, type EnvanterAyarlari, type Kanal } from './pazaryeri';
 import type { Magaza } from './sema';
+import { setAnahtari } from './setKalem';
 import { urunGtin } from './urunKimlik';
 
 /** Kanalda bu kodu kullanan ürün ilanı ya da başka set var mı */
@@ -22,7 +23,7 @@ export function setIlanBagla(a: EnvanterAyarlari, kanal: Kanal, setId: string, k
   if (!kod || kod.length > 120 || (kanal === 'trendyol' && /[,\s]/.test(kod))) throw new DogrulamaHatasi(['İlan kodu geçersiz.']);
   if (set.kalemler.some((k) => !m.urunler.some((u) => u.id === k.urunId))) throw new DogrulamaHatasi(['Setin parçalarından biri katalogda yok. Önce seti düzeltin.']);
   const k = a.kanallar[kanal];
-  if (k.bekleyenStok) throw new DogrulamaHatasi(['Önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
+  if (stokOnayiBekliyor(k, setAnahtari(setId), kod)) throw new DogrulamaHatasi(['Önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
   const n = kodNormal(kod);
   const parca = m.urunler.find((u) => urunGtin(u) === n || (u.sku && kodNormal(u.sku) === n));
   if (parca) throw new DogrulamaHatasi([`Bu kod ${parca.marka} ${parca.kisaAd} ürününe ait. Pazaryerinde setin kendi barkodu/stok kodu olmalı; parçanın kodu kullanılamaz.`]);
@@ -45,7 +46,7 @@ export function setIlanKaldir(a: EnvanterAyarlari, kanal: Kanal, setId: string):
   const k = a.kanallar[kanal];
   const e = k.setIlanlari[setId];
   if (!e) throw new DogrulamaHatasi(['Bu setin bağlı ilanı yok.']);
-  if (k.bekleyenStok) throw new DogrulamaHatasi(['Önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
+  if (stokOnayiBekliyor(k, setAnahtari(setId), e.kod)) throw new DogrulamaHatasi(['Önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
   if (e.satista || (e.bildirilen ?? 0) > 0) throw new DogrulamaHatasi(['Önce satışı durdurun ve kanaldaki adedin 0 olmasını bekleyin, sonra bağlantıyı kaldırın.']);
   delete k.setIlanlari[setId];
 }

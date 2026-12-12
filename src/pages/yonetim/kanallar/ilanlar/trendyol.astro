@@ -13,7 +13,7 @@ import { trendyolIlanlariniEsle } from '../../../../lib/kanalFiyat';
 import { bosAyarlar, kanalUrunHedefStok } from '../../../../lib/pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../../lib/pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi } from '../../../../lib/pazaryeriDepo';
-import {
+import { OTOMATIK_KATEGORI, kategoriTahmini,
   kanalFiyatlariniKaydet, trendyolAnaIlaniSec, trendyolEkIlanBagla, tyKomisyonlariniGuncelle, trendyolIlaniniBagla, trendyolIlaniSatistanKaldir, trendyolKatalogu,
   trendyoldanUrunCek, type TyKatalogSatiri,
 } from '../../../../lib/trendyolIceAktar';
@@ -239,14 +239,14 @@ const ciftGruplari = (() => {
         <summary>Seçilen “sitede yok” ilanları siteye ürün olarak çek {say('yeni') > 0 ? `(${say('yeni')} uygun ilan)` : ''}</summary>
         <div class="tyi-toplu__satir">
           <label class="y-alan">Site kategorisi
-            <select name="kategori" required>{magaza.kategoriler.map((c) => <option value={c.id}>{c.ad}</option>)}</select>
+            <select name="kategori" required><option value={OTOMATIK_KATEGORI}>Otomatik (ilandan belirle)</option>{magaza.kategoriler.map((c) => <option value={c.id}>{c.ad}</option>)}</select>
           </label>
           <label class="y-secim"><input type="checkbox" name="stokAl" checked /> Depo stoğunu satırdaki adetle başlat</label>
-          <label class="y-secim"><input type="checkbox" name="hemenYayinla" checked /> Fotoğraf ve fiyat tamsa sitede hemen yayınla</label>
+          <label class="y-secim"><input type="checkbox" name="hemenYayinla" /> Fotoğraf ve fiyat tamsa sitede hemen yayınla</label>
           <label class="y-secim"><input type="checkbox" name="hbKapat" checked /> Hepsiburada’ya gönderme (yalnız Web + Trendyol)</label>
           <button class="btn btn--sepet btn--kucuk" type="submit" name="eylem" value="cek">Siteye çek (en fazla 6)</button>
         </div>
-        <p class="y-help">Depo stoğu varsayılan olarak Trendyol’daki adettir; satırdaki kutudan değiştirebilirsiniz. “Sitede hemen yayınla” işaretliyse çekilen ürün müşterilere anında açılır.</p>
+        <p class="y-help">Ürünler önce taslak olarak kaydedilir. Hemen yayınlamayı seçerseniz bilgileri tam olan ürünler müşterilere açılır. Depo adedini ve kategoriyi çekmeden önce kontrol edin.</p>
       </details>
     </form>
     <div class="y-toolbar" data-tyi-filtre hidden>
@@ -264,7 +264,10 @@ const ciftGruplari = (() => {
         const u = s.urunId ? urunMap.get(s.urunId) : undefined;
         const e = s.urunId ? k.urunler[s.urunId] : undefined;
         const fiyatFarkli = s.durum === 'bagli' && s.siteFiyat !== undefined && s.fiyat !== undefined && Math.abs(s.siteFiyat - s.fiyat) >= 0.005;
-        return <tr data-tyi-kayit={s.durum} data-tyi-aranan={[s.baslik, s.barkod, s.stokKodu ?? '', s.marka?.ad ?? '', u?.kisaAd ?? ''].join(' ')}>
+        // Form tam genişlikte, satırın altında açılır: dar "İşlem" hücresinde seçenek yazıları ve düğme kesiliyordu (13.12)
+        const formAcilir = s.durum === 'yeni' || (s.durum === 'cakisma' && !s.cift && !s.fazlaKapali);
+        const tahmin = s.durum === 'yeni' ? kategoriTahmini(magaza.kategoriler, s.kategori?.ad, s.baslik) : '';
+        return <><tr data-tyi-kayit={s.durum} data-tyi-aranan={[s.baslik, s.barkod, s.stokKodu ?? '', s.marka?.ad ?? '', u?.kisaAd ?? ''].join(' ')}>
           <td data-etiket="Seç" class="tyi-sec"><input type="checkbox" name="secili" value={s.barkod} form="toplu" aria-label={'Seç: ' + s.baslik} data-tyi-secim /></td>
           <td data-etiket="Trendyol ilanı" class="tyi-ilan">
             <UrunHucre ad={s.baslik} marka={s.marka?.ad} gorsel={s.gorseller[0] ?? u?.gorseller[0]?.src} href={null} etiketler={[`Barkod ${s.barkod}`, s.stokKodu && s.stokKodu !== s.barkod && `Stok kodu ${s.stokKodu}`, s.kategori?.ad]}>
@@ -297,32 +300,40 @@ const ciftGruplari = (() => {
             {s.cift && <form method="post"><input type="hidden" name="barkod" value={s.barkod} /><button class="btn btn--cizgi btn--kucuk" name="eylem" value="ilan-kapat" data-onayla={`${s.barkod} barkodlu fazla ilanın Trendyol stoğu 0 yapılsın mı?`}>Fazlayı kapat (stok 0)</button></form>}
             {s.durum === 'eslesir' && <form method="post"><input type="hidden" name="barkod" value={s.barkod} /><button class="btn btn--sepet btn--kucuk" name="eylem" value="bagla">Bağla</button></form>}
             {s.durum === 'bagli' && s.urunId && <a class="btn btn--cizgi btn--kucuk" href={`${YOL.fiyatlar}?gorunum=trendyol#f-${encodeURIComponent(s.urunId)}`}>{fiyatFarkli ? 'Fiyat farkını aç' : 'Fiyatı aç'}</a>}
-            {(s.durum === 'yeni' || (s.durum === 'cakisma' && !s.cift && !s.fazlaKapali)) && <details class="tyi-elle">
-              <summary class:list={['btn', s.durum === 'yeni' ? 'btn--sepet' : 'btn--cizgi', 'btn--kucuk']}>{s.durum === 'yeni' ? 'Siteye Çek / Bağla' : 'Elle bağla'}</summary>
-              {s.durum === 'yeni' && <form method="post" class="tyi-mini">
-                <input type="hidden" name="barkod" value={s.barkod} />
-                <input type="hidden" name={'fiyat-' + s.barkod} value={s.fiyat ?? ''} />
-                <label class="y-alan">Site kategorisi<select name="kategori">{magaza.kategoriler.map((c) => <option value={c.id}>{c.ad}</option>)}</select></label>
-                <label class="y-alan">Depo stoğu<input name={'stok-' + s.barkod} inputmode="numeric" value={s.stok ?? 0} data-tyi-stok={s.barkod} /></label>
-                <label class="y-secim"><input type="checkbox" name="hemenYayinla" checked /> Sitede hemen yayınla</label>
-                <label class="y-secim"><input type="checkbox" name="hbKapat" checked /> Hepsiburada’ya gönderme</label>
-                <input type="hidden" name="stokAl" value="on" />
-                <button class="btn btn--sepet btn--kucuk" name="eylem" value="cek">Siteye Çek ve Bağla</button>
-              </form>}
-              <form method="post" class="tyi-mini">
-                <input type="hidden" name="barkod" value={s.barkod} />
-                <label class="y-alan">Ya da mevcut ürüne bağla<select name="urun" required><option value="">Ürün seçin</option>
-                  {urunler.map((x) => <option value={x.id}>{x.marka} {x.kisaAd}{bagliUrunler.has(x.id) ? ' (başka ilana bağlı)' : ''}</option>)}
-                </select></label>
-                <button class="btn btn--cizgi btn--kucuk" name="eylem" value="elle-bagla">Bağla</button>
-              </form>
-            </details>}
+            {formAcilir && <button type="button" class:list={['btn', s.durum === 'yeni' ? 'btn--sepet' : 'btn--cizgi', 'btn--kucuk']} aria-expanded="false" aria-controls={'tyi-form-' + s.barkod} data-tyi-ac>{s.durum === 'yeni' ? 'Siteye çek / bağla' : 'Elle bağla'}</button>}
             {s.durum === 'yeni' && <>
               <input type="hidden" form="toplu" name={'stok-' + s.barkod} value={s.stok ?? 0} data-tyi-toplu-stok={s.barkod} />
               <input type="hidden" form="toplu" name={'fiyat-' + s.barkod} value={s.fiyat ?? ''} />
             </>}
           </td>
-        </tr>;
+        </tr>
+        {formAcilir && <tr class="tyi-form-satiri" id={'tyi-form-' + s.barkod} data-tyi-ek hidden><td colspan="6">
+          <div class="tyi-formlar">
+            {s.durum === 'yeni' && <form method="post" class="tyi-mini">
+              <h3>Siteye yeni ürün olarak çek</h3>
+              <input type="hidden" name="barkod" value={s.barkod} />
+              <input type="hidden" name={'fiyat-' + s.barkod} value={s.fiyat ?? ''} />
+              <input type="hidden" name="stokAl" value="on" />
+              <div class="tyi-mini__alanlar">
+                <label class="y-alan">Site kategorisi<select name="kategori">{magaza.kategoriler.map((c) => <option value={c.id} selected={c.id === tahmin}>{c.ad}</option>)}</select></label>
+                <label class="y-alan">Depo stoğu<input name={'stok-' + s.barkod} inputmode="numeric" value={s.stok ?? 0} data-tyi-stok={s.barkod} /></label>
+              </div>
+              <label class="y-secim"><input type="checkbox" name="hemenYayinla" /> Bilgiler tamsa taslak beklemeden sitede yayınla</label>
+              <label class="y-secim"><input type="checkbox" name="hbKapat" checked /> Hepsiburada’ya gönderme</label>
+              <div class="tyi-mini__alt"><button class="btn btn--sepet btn--kucuk" name="eylem" value="cek">Siteye çek ve bağla</button>
+                <small class="y-help">Seçmezseniz taslak kaydedilir; müşteri görmez. Kategori ilandan tahmin edildi, kontrol edin.</small></div>
+            </form>}
+            <form method="post" class="tyi-mini">
+              <h3>Sitede zaten var: mevcut ürüne bağla</h3>
+              <input type="hidden" name="barkod" value={s.barkod} />
+              <label class="y-alan">Sitedeki ürün<select name="urun" required><option value="">Ürün seçin</option>
+                {urunler.map((x) => <option value={x.id}>{x.marka} {x.kisaAd}{bagliUrunler.has(x.id) ? ' (başka ilana bağlı)' : ''}</option>)}
+              </select></label>
+              <div class="tyi-mini__alt"><button class="btn btn--cizgi btn--kucuk" name="eylem" value="elle-bagla">Bağla</button>
+                <small class="y-help">Yalnız stok ortak olur; Trendyol fiyatı ve site bilgileri değişmez.</small></div>
+            </form>
+          </div>
+        </td></tr>}</>;
       })}</tbody>
     </table></div>
     {!satirlar.length && <p>Trendyol’da onaylı ilan bulunamadı.</p>}
@@ -332,9 +343,9 @@ const ciftGruplari = (() => {
     <summary>İlan işlemleri nasıl çalışır?</summary>
     <ol class="tyi-kural">
       <li><strong>Bağla:</strong> Trendyol ilanı sitedeki ürüne bağlanır. Stok ortak olur: hangi kanaldan satılırsa satılsın depodaki adet düşer, Trendyol stoğu 5 dakikada bir depodaki satılabilir adede {k.guvenlikPayi > 0 ? `− ${k.guvenlikPayi} (güvenlik payı)` : ''} eşitlenir (ürüne Stok Hareketleri ekranında satış limiti verildiyse en fazla o kadar). <strong>Fiyata dokunulmaz.</strong></li>
-      <li><strong>Stok ve fiyat iki yönlü:</strong> adedi sitede değiştirirseniz Trendyol’a gider. Bağlı ilanın adedini Trendyol panelinden elle değiştirirseniz sistem bunu geri ezmez; aradaki siparişler aktarıldıktan sonra (yaklaşık 5–10 dakika) sitedeki toplam stoğa alır ve diğer kanallara da yansıtır. Trendyol’da elle değiştirdiğiniz fiyat da 5 dakika içinde bu ürünün Trendyol fiyatı olarak panele alınır (Fiyatlar › “Kanallardaki fiyatları çek” ile hemen).</li>
+      <li><strong>Stok ve fiyat iki yönlü:</strong> adedi sitede değiştirirseniz Trendyol’a gider. Bağlı ilanın adedini Trendyol panelinden elle değiştirirseniz sistem bunu geri ezmez; aradaki siparişler aktarıldıktan sonra (yaklaşık 5–10 dakika) sitedeki toplam stoğa alır ve diğer kanallara da yansıtır. Trendyol’da elle değiştirdiğiniz fiyat da 5 dakika içinde bu ürünün Trendyol fiyatı olarak panele alınır (Fiyatlandırma › “Kanallardan güncelle” ile hemen).</li>
       <li><strong>Çift ilan:</strong> aynı ürün Trendyol’da iki ayrı ilanla (farklı barkodla) açıldıysa “Çift ilanlar” bölümünden kalacak ilanı seçin (diğerinin stoğu 0 yapılır) ya da “İkisi de kalsın” deyip stoklarını ortak yapın.</li>
-      <li><strong>Siteye çek:</strong> Sitede olmayan ilan; başlık, açıklama, özellikler, barkod ve görselleriyle sitede <strong>taslak</strong> ürün olur ve aynı anda bağlanır. Kontrol edip yayınlayana kadar sitede görünmez.</li>
+      <li><strong>Siteye çek</strong> seçeneği ilanı taslak olarak kaydeder ve Trendyol’a bağlar. Hemen yayınlamayı seçerseniz bilgileri tam olan ürünler sitede satışa açılır.</li>
       <li><strong>Fiyat:</strong> ilan ekranından fiyat değiştirilmez; <a class="y-link" href={YOL.fiyatlar + '?gorunum=trendyol'}>Fiyatlandırma</a> ekranından gönderilir.</li>
       <li><strong>Buybox:</strong> aynı ürünü başka mağazalar da satıyorsa “Sepete ekle” en uygun teklife gider. “Buybox durumunu getir” hangi üründe kaçıncı sırada olduğunuzu ve en iyi fiyatı gösterir; fiyatı siz karar verip değiştirirsiniz (otomatik düşürme yok). Her gün kendiliğinden kontrol edilir, kaybedilen buybox İş Merkezi’ne yazılır.</li>
     </ol>
@@ -352,6 +363,16 @@ const ciftGruplari = (() => {
   const durum = filtre?.querySelector<HTMLSelectElement>('[data-tyi-durum]');
   const bos = document.querySelector<HTMLElement>('[data-tyi-bos]');
   const kayitlar = [...document.querySelectorAll<HTMLElement>('[data-tyi-kayit]')];
+  // Çekme / bağlama formu satırın altında açılır; süzgeçte gizlenen satırın formu da gizlenir
+  const formGoster = (satir: HTMLElement | null) => {
+    const dugme = satir?.querySelector<HTMLButtonElement>('[data-tyi-ac]');
+    const form = dugme && document.getElementById(dugme.getAttribute('aria-controls')!);
+    if (form) form.hidden = satir!.hidden || dugme.getAttribute('aria-expanded') !== 'true';
+  };
+  document.querySelectorAll<HTMLButtonElement>('[data-tyi-ac]').forEach((dugme) => dugme.addEventListener('click', () => {
+    dugme.setAttribute('aria-expanded', String(dugme.getAttribute('aria-expanded') !== 'true'));
+    formGoster(dugme.closest('tr'));
+  }));
   if (filtre && ara && durum && bos && kayitlar.length) {
     filtre.hidden = false;
     const guncelle = () => {
@@ -360,6 +381,7 @@ const ciftGruplari = (() => {
       for (const k of kayitlar) {
         k.hidden = !(k.dataset.tyiAranan ?? '').toLocaleLowerCase('tr').includes(sorgu) || (!!durum.value && k.dataset.tyiKayit !== durum.value);
         if (!k.hidden) adet++;
+        formGoster(k);
       }
       bos.hidden = adet > 0;
     };
@@ -395,10 +417,14 @@ const ciftGruplari = (() => {
   .tyi-tablo .tyi-durum :global(.y-chip) { white-space: normal; height: auto; }
   .tyi-islemler form { margin: 0; }
   .tyi-islemler :global(.btn) { width: 100%; white-space: normal; text-align: center; justify-content: center; line-height: 1.25; }
-  .tyi-elle > summary { list-style: none; display: flex; }
-  .tyi-elle > summary::-webkit-details-marker { display: none; }
-  .tyi-mini { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--y-border); text-align: left; }
-  .tyi-mini :is(select, input) { width: 100%; max-width: 100%; min-width: 0; }
+  .tyi-form-satiri > td { padding: 14px !important; background: #fdf8f0 !important; }
+  .tyi-formlar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; }
+  .tyi-mini { display: grid; align-content: start; gap: 10px; padding: 14px; border: 1px solid var(--y-border); border-radius: 12px; background: #fff; text-align: left; }
+  .tyi-mini h3 { margin: 0; font-size: 15px; }
+  .tyi-mini__alanlar { display: grid; grid-template-columns: minmax(0, 2fr) minmax(90px, 1fr); gap: 10px; }
+  .tyi-mini__alt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .tyi-mini__alt small { flex: 1 1 200px; margin: 0; }
+  .tyi-mini .y-alan :is(select, input) { width: 100%; max-width: 100%; min-width: 0; }
   .tyi-mini .y-alan { min-width: 0; }
 
   /* Dar ekranda (tablet, küçük dizüstü, telefon) her ilan bir kart */

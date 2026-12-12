@@ -77,6 +77,16 @@ try {
     assert.equal(py.hepsiburadaSatirlari([hbSatir({ hasInvoice: false })])[0].faturaYuklu, undefined);
   });
 
+  await test('HB siparişi ancak her etkin paket için fatura görüldüğünde tamamlanır', () => {
+    const ilk = hbSatir({ packageNumber: 'P1', hasInvoice: true });
+    const ikinci = hbSatir({ lineItemId: 'l2', packageNumber: 'P2', hasInvoice: false });
+    const kontrol = (ek) => py.hepsiburadaSatirlari([ilk, { ...ikinci, ...ek }])[0].faturaYuklu;
+    assert.equal(kontrol({}), undefined);
+    assert.equal(kontrol({ hasInvoice: 'true' }), true);
+    assert.equal(kontrol({ status: 'Cancelled' }), true);
+    assert.equal(kontrol({ status: 'Open', packageNumber: undefined }), undefined);
+  });
+
   await test('Trendyol paketi cargoDeci verirse tek ürünlü pakette birim desi olur; vermezse dokunulmaz', () => {
     const paket = (ek = {}) => ({
       shipmentPackageId: 4409539388, orderNumber: '11898419292', orderDate: Date.parse('2026-12-02T15:49:00Z'),
@@ -113,6 +123,10 @@ try {
       assert.equal(await sor(), true);
       yanit = { items: [{ lineItemId: 'a', hasInvoice: 'true' }, { lineItemId: 'b', hasInvoice: false }] };
       assert.equal(await sor(), true, 'pakette bir kalem yüklüyse paketin faturası yüklü');
+      yanit = { items: [{ packageNumber: 'P1', hasInvoice: true }, { packageNumber: 'P2', hasInvoice: false }] };
+      assert.equal(await sor(), false, 'ikinci paketin faturası eksik');
+      yanit.items[1].hasInvoice = true;
+      assert.equal(await sor(), true);
       yanit = { items: [{ lineItemId: 'a', hasInvoice: false }] };
       assert.equal(await sor(), false);
       yanit = { totalCount: 0, items: null };

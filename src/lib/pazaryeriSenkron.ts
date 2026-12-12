@@ -327,7 +327,8 @@ async function stokYayimla(
       throw new PazaryeriApiHatasi('Stok gönderim kaydı eşzamanlı değişti. Bir sonraki senkron bekleniyor.');
     }
     k.bekleyenStok = { ...bekleyen, id };
-    k.sonStokHata = uyariMetni;
+    // Aynı ilan yeniden deneniyorsa önceki ret sebebi sonuç gelene kadar görünür kalır (her turda silinip geri gelmesin)
+    k.sonStokHata = uyariMetni ?? (degisen.some((d) => k.sonStokHata?.includes(d.kod)) ? k.sonStokHata : undefined);
     k.sonStokNot = notMetni ?? undefined;
   });
   return undefined;

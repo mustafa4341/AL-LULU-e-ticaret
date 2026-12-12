@@ -9,7 +9,7 @@
 import { setKoduMu } from './setKalem';
 import { DogrulamaHatasi, gorselKaydet, gorselSil, magazaGuncelle, magazaOku } from './depo';
 import { benzersizKod } from './form';
-import { kanalHedefFiyati, kodNormal, ilanKodlari } from './pazaryeri';
+import { kanalHedefFiyati, kodNormal, ilanKodlari, stokOnayiBekliyor } from './pazaryeri';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from './pazaryeriApi';
 import { ekIlanEkle } from './ekIlan';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
@@ -234,7 +234,7 @@ export async function trendyolIlaniniBagla(barkod: string, urunId: string): Prom
   if (!m.urunler.some((u) => u.id === urunId)) throw new DogrulamaHatasi(['Bağlanacak site ürünü bulunamadı.']);
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.trendyol;
-    if (k.bekleyenStok) throw new DogrulamaHatasi(['Trendyol’un önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
+    if (stokOnayiBekliyor(k, urunId, kod)) throw new DogrulamaHatasi(['Bu ürünün stok işlemi Trendyol’da onaylanınca tekrar deneyin (birkaç dakika).']);
     if (setKoduMu(k, kod)) throw new DogrulamaHatasi(['Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).']);
     const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && ilanKodlari(e).includes(kod));
     if (baska) throw new DogrulamaHatasi(['Bu barkod başka bir site ürününe bağlı. Önce o bağlantıyı değiştirin.']);
@@ -264,7 +264,7 @@ export async function trendyolAnaIlaniSec(urunId: string, barkod: string): Promi
   let eskiKod: string | undefined;
   await envanterAyarlariGuncelle((a) => {
     const k = a.kanallar.trendyol;
-    if (k.bekleyenStok) throw new DogrulamaHatasi(['Trendyol’un önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
+    if (stokOnayiBekliyor(k, urunId, kod)) throw new DogrulamaHatasi(['Bu ürünün stok işlemi Trendyol’da onaylanınca tekrar deneyin (birkaç dakika).']);
     if (setKoduMu(k, kod)) throw new DogrulamaHatasi(['Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).']);
     const baska = Object.entries(k.urunler).find(([id, e]) => id !== urunId && ilanKodlari(e).includes(kod));
     if (baska) throw new DogrulamaHatasi([`Bu ilan başka bir site ürününe (${baska[0]}) bağlı. Önce o bağlantıyı değiştirin.`]);
@@ -361,6 +361,15 @@ export function kategoriTahmini(kategoriler: { id: string }[], ...metinler: (str
 }
 export type CekmeSonucu = { eklenen: { urunId: string; ad: string; gorsel: number; durum: 'yayinda' | 'taslak' }[]; atlanan: string[] };
 
+/** Liste açıldıktan sonra ilan bağlanmış veya ikinci kez seçilmiş olabilir. */
+export function cekmeEngeli(barkod: string, kullanilan: ReadonlySet<string>, satir?: IlanEslesmesi) {
+  if (!barkod.trim()) return 'barkod eksik';
+  if (kullanilan.has(barkod)) return 'ilan zaten bağlı veya bu aktarımda seçildi';
+  if (satir && (satir.durum !== 'yok' || satir.cift || satir.fazlaKapali)) {
+    return 'mevcut ürünle eşleşme var. İlanı yenileyip bağlantıyı kontrol edin';
+  }
+}
+
 /**
  * Trendyol'da açılan ve sitede karşılığı olmayan yeni ilanları siteye TASLAK ürün olarak ekler (zamanlayıcıdan saatte bir).
  * Ürün yayına kendiliğinden girmez; kategori tahmin edilir ve "kontrol edin" notu taşır. Her ilan yalnız bir kez denenir:
@@ -409,7 +418,7 @@ export async function trendyoldanUrunCek(secimler: CekmeSecimi[], secenek: { bit
   const eslesmeMap = new Map(eslesme?.satirlar.map((x) => [x.barkod, x]) ?? []);
   const k = ayar.kanallar.trendyol;
   const kategoriler = new Set(m.kategoriler.map((x) => x.id));
-  const bagliKodlar = new Set(Object.values(k.urunler).map((e) => e.kod).filter(Boolean));
+  const bagliKodlar = new Set(Object.values(k.urunler).flatMap(ilanKodlari));
   const sonuc: CekmeSonucu = { eklenen: [], atlanan: [] };
   const kullanilanId = new Set(m.urunler.map((u) => u.id));
   const yeniUrunler: { urun: Urun; c: TyIcerik; kanalFiyati?: number; hbKapat: boolean }[] = [];
@@ -420,7 +429,8 @@ export async function trendyoldanUrunCek(secimler: CekmeSecimi[], secenek: { bit
 
   for (const s of secimler) {
     if (Date.now() > ilanSiniri) { sonuc.atlanan.push(`${s.barkod}: süre doldu, tekrar seçin`); continue; }
-    if (bagliKodlar.has(s.barkod)) { sonuc.atlanan.push(`${s.barkod}: zaten bir site ürününe bağlı`); continue; }
+    const engel = cekmeEngeli(s.barkod, bagliKodlar, eslesmeMap.get(s.barkod));
+    if (engel) { sonuc.atlanan.push(`${s.barkod}: ${engel}`); continue; }
     if (s.kategori !== OTOMATIK_KATEGORI && !kategoriler.has(s.kategori)) { sonuc.atlanan.push(`${s.barkod}: site kategorisi seçilmedi`); continue; }
     const eslesenSatir = eslesmeMap.get(s.barkod);
     let c: TyIcerik | undefined;
@@ -483,6 +493,7 @@ export async function trendyoldanUrunCek(secimler: CekmeSecimi[], secenek: { bit
       urun.durum = 'yayinda';
     }
     yeniUrunler.push({ urun, c, kanalFiyati: hamFiyat, hbKapat: s.hbKapat !== false });
+    bagliKodlar.add(c.barkod);
   }
   if (!yeniUrunler.length) return sonuc;
 

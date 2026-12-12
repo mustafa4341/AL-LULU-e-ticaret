@@ -4,7 +4,7 @@
  */
 import { DogrulamaHatasi } from './depo';
 import { setKoduMu } from './setKalem';
-import { ilanKodlari, kodNormal, type EnvanterAyarlari, type Kanal } from './pazaryeri';
+import { ilanKodlari, kodNormal, stokOnayiBekliyor, type EnvanterAyarlari, type Kanal } from './pazaryeri';
 
 export function ekIlanEkle(a: EnvanterAyarlari, kanal: Kanal, urunId: string, kod: string, esKodlar: string[] = []): void {
   const k = a.kanallar[kanal];
@@ -12,7 +12,7 @@ export function ekIlanEkle(a: EnvanterAyarlari, kanal: Kanal, urunId: string, ko
   const temiz = kod.trim();
   if (!u?.kod) throw new DogrulamaHatasi(['Önce bu ürünün ana ilanını bağlayın; ek ilan ana ilanın yanına eklenir.']);
   if (!temiz || temiz.length > 120 || (kanal === 'trendyol' && /[,\s]/.test(temiz))) throw new DogrulamaHatasi(['İlan kodu geçersiz.']);
-  if (k.bekleyenStok) throw new DogrulamaHatasi(['Önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
+  if (stokOnayiBekliyor(k, urunId, temiz)) throw new DogrulamaHatasi(['Önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
   if (setKoduMu(k, temiz)) throw new DogrulamaHatasi(['Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).']);
   const normal = kodNormal(temiz);
   const sahip = Object.entries(k.urunler).find(([, e]) => ilanKodlari(e).some((x) => kodNormal(x) === normal));
@@ -29,7 +29,7 @@ export function ekIlanEkle(a: EnvanterAyarlari, kanal: Kanal, urunId: string, ko
 export function ekIlanKaldir(a: EnvanterAyarlari, kanal: Kanal, urunId: string, kod: string): void {
   const u = a.kanallar[kanal].urunler[urunId];
   if (!u?.ekIlanlar?.some((e) => e.kod === kod)) throw new DogrulamaHatasi(['Bu kodla bağlı ek ilan yok.']);
-  if (a.kanallar[kanal].bekleyenStok) throw new DogrulamaHatasi(['Önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
+  if (stokOnayiBekliyor(a.kanallar[kanal], urunId, kod)) throw new DogrulamaHatasi(['Önceki stok işlemi onaylanınca tekrar deneyin (birkaç dakika).']);
   u.ekIlanlar = u.ekIlanlar.filter((e) => e.kod !== kod);
   if (!u.ekIlanlar.length) delete u.ekIlanlar;
 }

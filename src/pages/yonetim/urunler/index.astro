@@ -1,4 +1,6 @@
 ---
+import AlisBilgisi from '../../../components/yonetim/AlisBilgisi.astro';
+import { finansOku } from '../../../lib/finansDepo';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
@@ -121,8 +123,9 @@ if (Astro.request.method === 'POST') {
   }
   }
 }
-const [m, siparisler, envanter] = await Promise.all([
+const [m, siparisler, finans, envanter] = await Promise.all([
   magazaOku(), siparisleriOku(),
+  finansOku().catch(() => { hatalar.push('Alış tutarları yüklenemedi.'); return undefined; }),
   envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı; kanal uyarıları ve kritik stok eşikleri geçici olarak varsayılan gösteriliyor.'); return bosAyarlar(); }),
 ]);
 const k = new Katalog(m);
@@ -244,6 +247,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
                   <div class="ur-bilgi">
                     <span class="ur-marka">{u.marka}</span>
                     <a class="ur-ad" href={'/yonetim/urunler/' + u.id}>{u.kisaAd}</a>
+                    {u.durum !== 'gizli' && <AlisBilgisi {finans} id={u.id} />}
                     <div class="ur-etiketler">
                       <span class="ur-etiket">{u.gorseller.length ? (u.sku || 'SKU yok') : '⚠ Fotoğraf eksik'}</span>
                       {gtin && gtin !== u.sku && <span class="ur-etiket">Barkod: {gtin}</span>}

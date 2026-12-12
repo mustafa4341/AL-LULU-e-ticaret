@@ -68,7 +68,7 @@ const GRUP_KODLARI: [string, string[]][] = [
   ['Alıcı, fatura adresi ve belge türü tam', ['alici-ad', 'fatura-adresi', 'vkn-yok', 'vkn-bicim', 'vd-yok', 'tckn-gecersiz', 'efatura-teyit', 'efatura-gerekli']],
   ['Tutar siparişle tutarlı', ['tutar-farki', 'satir-yok', 'kanal-indirimi-teyit']],
   ['KDV oranları doğrulandı', ['kdv-yok', 'kdv-celiski']],
-  ['Ödeme, taşıyıcı ve gönderim bilgisi tam', ['odeme-tarihi', 'tasiyici-yok', 'tasiyici-taninmadi', 'tasiyici-eksik', 'tasiyici-dogrulanmadi', 'gonderim-yok']],
+  ['Ödeme bilgisi tam', ['odeme-tarihi']],
 ];
 export function otomatikKontroller(a: Pick<FaturaAdayi, 'fatura' | 'taslak'>): { ad: string; tamam: boolean }[] {
   const engeller = new Set(a.taslak.kontroller.filter((k) => k.seviye === 'engel').map((k) => k.kod));
@@ -131,12 +131,14 @@ export function taslakIcerigi(a: Pick<FaturaAdayi, 'kanal' | 'siparisNo' | 'pake
   if (a.paketNo) icerik.paketNo = a.paketNo;
   if (a.internet) {
     const i = a.internet;
-    const gonderim = i.gonderimGercek ?? i.gonderimPlanli;
+    // GİB'e aktarılmış taslağın özeti, sipariş sonradan kargoya verilince değişmesin (yoksa portaldaki taslak "eski içerik" sayılırdı)
+    const gonderim = i.gonderimSabit ? i.gonderimSabit.gun : i.gonderimGercek ?? i.gonderimPlanli;
+    const tur = i.gonderimSabit ? i.gonderimSabit.tur : i.gonderimGercek ? 'gercek' as const : 'planli' as const;
     icerik.internet = {
       webAdresi: i.webAdresi, odemeSekli: i.odemeSekli,
       ...(i.odemeTarihi ? { odemeTarihi: i.odemeTarihi } : {}),
       ...(i.tasiyici ? { tasiyiciUnvan: i.tasiyici.unvan, tasiyiciVkn: i.tasiyici.vkn } : {}),
-      ...(gonderim ? { gonderimTarihi: gonderim, gonderimTuru: i.gonderimGercek ? 'gercek' as const : 'planli' as const } : {}),
+      ...(gonderim ? { gonderimTarihi: gonderim, ...(tur ? { gonderimTuru: tur } : {}) } : {}),
     };
   }
   return icerik;
@@ -244,26 +246,27 @@ export function taslakKontrolleri(a: FaturaAdayi, b: KontrolBaglami = {}): Tasla
     else ekle('bilgi', 'efatura-degil', 'Alıcının e-Fatura kayıtlı kullanıcı olmadığını teyit ettiniz: e-Arşiv düzenlenir.');
   }
 
-  // İnternet satışı bilgileri (509 Sıra No'lu VUK GT): ödeme tarihi, taşıyıcı unvan/VKN, gönderim tarihi
+  // İnternet satışı bilgileri (509 Sıra No'lu VUK GT): ödeme tarihi, taşıyıcı unvan/VKN, gönderim tarihi.
+  // Taşıyıcı ve gönderim günü faturanın GİB'deki not alanına yazılmıyor (kısa not, 04.12 kararı); eksikliği aktarımı durdurmaz (13.12).
   const i = a.internet;
   if (i && !a.fatura) {
     if (!i.odemeTarihi) ekle('engel', 'odeme-tarihi', 'Ödeme tarihi siparişte bulunamadı.');
     if (!i.tasiyici) {
-      if (i.kargoAdi) ekle('engel', 'tasiyici-taninmadi', `Siparişteki kargo firması (“${i.kargoAdi}”) Kargo firmaları tablosunda yok. Tabloya unvan ve VKN’siyle ekleyin; başka bir firma varsayılmaz.`);
-      else ekle('engel', 'tasiyici-yok', 'Kargo firması henüz belli değil. Kanal kargo firmasını bildirince ya da “Bilgileri düzelt” bölümünden taşıyıcı seçince tamamlanır.');
+      if (i.kargoAdi) ekle('uyari', 'tasiyici-taninmadi', `Siparişteki kargo firması (“${i.kargoAdi}”) Kargo firmaları tablosunda yok. Tabloya unvan ve VKN’siyle ekleyin; başka bir firma varsayılmaz.`);
+      else ekle('uyari', 'tasiyici-yok', 'Kargo firması henüz belli değil. Kanal kargo firmasını bildirince ya da “Bilgileri düzelt” bölümünden taşıyıcı seçince tamamlanır.');
     } else {
       const td = tasiyiciDurumu(i.tasiyici);
-      if (td === 'eksik') ekle('engel', 'tasiyici-eksik', `${i.tasiyici.ad}: ticari unvan ve VKN Kargo firmaları tablosunda eksik.`);
-      else if (td === 'vkn-hatali') ekle('engel', 'tasiyici-eksik', `${i.tasiyici.ad}: kayıtlı VKN’nin kontrol hanesi tutmuyor.`);
-      else if (td === 'dogrulanmadi') ekle('engel', 'tasiyici-dogrulanmadi', `${i.tasiyici.ad} unvan/VKN bilgisi kargo faturasıyla doğrulanmadı. Kargo firmaları tablosunda bir kargo faturanızla karşılaştırıp “Doğruladım” deyin.`);
+      if (td === 'eksik') ekle('uyari', 'tasiyici-eksik', `${i.tasiyici.ad}: ticari unvan ve VKN Kargo firmaları tablosunda eksik.`);
+      else if (td === 'vkn-hatali') ekle('uyari', 'tasiyici-eksik', `${i.tasiyici.ad}: kayıtlı VKN’nin kontrol hanesi tutmuyor.`);
+      else if (td === 'dogrulanmadi') ekle('uyari', 'tasiyici-dogrulanmadi', `${i.tasiyici.ad} unvan/VKN bilgisi kargo faturasıyla doğrulanmadı. Kargo firmaları tablosunda bir kargo faturanızla karşılaştırıp “Doğruladım” deyin.`);
       if (i.tasiyiciElle && i.kargoAdi) ekle('bilgi', 'tasiyici-elle', `Taşıyıcı elle seçildi (siparişte “${i.kargoAdi}” yazıyor).`);
     }
     if (i.gonderimGercek) {
       if (i.gonderimPlanli && i.gonderimPlanli !== i.gonderimGercek) ekle('bilgi', 'gonderim-gercek', `Gerçek gönderim tarihi (${gunYaz(i.gonderimGercek)}) planlanandan (${gunYaz(i.gonderimPlanli)}) farklı; faturaya gerçek tarih yazılır.`);
     } else if (i.gonderimPlanli) {
-      ekle('uyari', 'gonderim-planli', `Henüz kargoya verilmedi; faturaya planlanan sevk günü (${gunYaz(i.gonderimPlanli)}) yazılır. Kargo bu gün verilmezse faturayı kesmeden önce düzeltin.`);
+      ekle('bilgi', 'gonderim-planli', `Henüz kargoya verilmedi. Planlanan sevk günü ${gunYaz(i.gonderimPlanli)}; gerçek gün kargoya verilince siparişten gelir.`);
     } else {
-      ekle('engel', 'gonderim-yok', 'Gönderim tarihi yok. Kargoya verildiyse sipariş durumunu güncelleyin; vermeden kesecekseniz planlanan sevk gününü girin (gerçek tarih uydurulmaz).');
+      ekle('bilgi', 'gonderim-yok', 'Henüz kargoya verilmedi. Gönderim günü kargoya verilince siparişten gelir; faturayı şimdi GİB’e aktarabilirsiniz.');
     }
   }
 
@@ -299,13 +302,15 @@ export function faturaTaslakGunu(tarih: string): string | undefined {
     : new Date(Date.parse(gun) + 86_400_000).toISOString().slice(0, 10);
 }
 
+/** Panelde onay adımı yoktur: faturanın içeriğini değiştirmeyen uyarı (süre, kısmi iade, taşıyıcı bilgisi) taslakta görünür ama aktarımı bekletmez */
+const BEKLETMEYEN_UYARILAR = /^(sure|kismi-iade|tasiyici-.+)$/;
+
 /** Doğrulama ve aktarım günü, aynı kuralla arka planda ve yönetici isteğinde değerlendirilir. */
 export function faturaTaslakPlani(a: Pick<FaturaAdayi, 'tarih' | 'taslak' | 'internet'>, simdi = Date.now()) {
   const gun = faturaTaslakGunu(a.tarih);
   const bugun = finansGunu(simdi);
   const sorun = a.taslak.kontroller.find((k) => k.seviye === 'engel'
-    || (k.seviye === 'uyari' && k.kod !== 'sure' && !(k.kod === 'gonderim-planli'
-      && (a.internet?.gonderimPlanli ?? '') >= bugun)));
+    || (k.seviye === 'uyari' && !BEKLETMEYEN_UYARILAR.test(k.kod)));
   return {
     gun,
     hazir: !!gun && gun <= bugun && !sorun,
@@ -321,6 +326,22 @@ export const otoOnayaUygun = (a: Pick<FaturaAdayi, 'fatura' | 'taslak' | 'tarih'
     || (a.taslak.durum === 'onayli' && !a.taslak.kayit?.onay?.icerik))
   && faturaTaslakPlani(a, simdi).hazir
   && (!a.taslak.kayit?.gib || a.taslak.kayit.gib.durum === 'silindi');
+
+/** GİB'e aktarıldıktan sonra siparişin fatura içeriği değişmiş: portaldaki imzasız taslak eski bilgiyi taşıyor. */
+export const gibTaslagiEski = (a: Pick<FaturaAdayi, 'fatura' | 'taslak'>) =>
+  !a.fatura && a.taslak.durum === 'degisti' && !!a.taslak.kayit?.gib && a.taslak.kayit.gib.durum !== 'silindi';
+
+/** Faturalar ekranı ve İş Merkezi aynı grupları sayar. `hazir`: "GİB'e Aktar" düğmesi doğrudan çalışır, ayrıca onay istenmez. */
+export function faturaAktarimGrubu(a: Pick<FaturaAdayi, 'fatura' | 'taslak' | 'tarih' | 'internet'>, simdi = Date.now()): 'gib' | 'eksik' | 'planli' | 'hazir' | undefined {
+  if (a.fatura) return undefined;
+  if (a.taslak.durum === 'gib') return 'gib';
+  // Portalda eski içerikli taslak duruyor: yeniden aktarılmaz, önce portaldaki silinir. İş listesinden de düşmez.
+  if (gibTaslagiEski(a)) return 'eksik';
+  const plan = faturaTaslakPlani(a, simdi);
+  if (plan.sorun) return 'eksik';
+  if (!plan.hazir) return 'planli';
+  return a.taslak.durum === 'onayli' || otoOnayaUygun(a, simdi) ? 'hazir' : undefined;
+}
 
 export function taslakDurumu(a: Pick<FaturaAdayi, 'fatura' | 'iade'>, kontroller: TaslakKontrol[], kayit: FaturaTaslakKaydi | undefined, ozet: string): TaslakDurumu {
   if (a.fatura && a.iade?.belgeGerekli) return 'iade-gerekli';

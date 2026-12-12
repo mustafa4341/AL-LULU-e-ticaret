@@ -49,6 +49,8 @@ export type InternetBilgisi = {
   kargoAdi?: string; tasiyici?: Tasiyici; tasiyiciElle: boolean;
   /** Gerçek gönderim (kargoya verildiği gün) ve kullanıcının girdiği planlanan sevk günü ayrı tutulur */
   gonderimGercek?: string; gonderimPlanli?: string;
+  /** GİB'de açık taslağı olan siparişte, aktarım anında sabitlenen gönderim bilgisi */
+  gonderimSabit?: { gun?: string; tur?: 'gercek' | 'planli' };
 };
 export type FaturaAdayi = {
   anahtar: string; kanal: FaturaKanali; kayit: string; siparisNo: string; paketNo?: string;
@@ -295,6 +297,7 @@ function internetBilgisi(h: HamAday, kayit: FaturaTaslakKaydi | undefined, tasiy
     webAdresi: WEB_ADRESLERI[h.kanal], odemeSekli, odemeTarihi, kargoAdi,
     tasiyici: elle ?? tasiyiciBul(tasiyicilar, kargoAdi), tasiyiciElle: !!elle,
     gonderimGercek, gonderimPlanli: d.planliGonderim,
+    ...(kayit?.gib && kayit.gib.durum !== 'silindi' && kayit.onay?.icerik ? { gonderimSabit: { gun: kayit.onay.icerik.internet?.gonderimTarihi, tur: kayit.onay.icerik.internet?.gonderimTuru } } : {}),
   };
 }
 

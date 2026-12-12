@@ -327,18 +327,18 @@ try {
     assert.throws(() => ft.faturaBilgisiOku((ad) => (ad === 'kdv:' + kdvsiz.satirlar[0].anahtar ? '18' : undefined), kdvsiz), /%0, %1, %10 ya da %20/);
   });
 
-  await test('Taşıyıcı: siparişin gerçek firması; bilinmeyen firma DHL sayılmaz; doğrulanmamış bilgi onayı engeller', () => {
+  await test('Taşıyıcı: siparişin gerçek firması; bilinmeyen firma DHL sayılmaz; eksik bilgi uyarıdır, GİB aktarımını durdurmaz (faturaya yazılmıyor)', () => {
     const tanimsiz = aday(null, [], [py({ kargoFirma: 'Horoz Lojistik' })])[0];
     assert.equal(tanimsiz.internet.tasiyici, undefined);
-    assert.ok(kodlar(tanimsiz, 'engel').includes('tasiyici-taninmadi'));
+    assert.ok(kodlar(tanimsiz, 'uyari').includes('tasiyici-taninmadi'));
     const yok = aday(null, [], [py({ kargoFirma: undefined })])[0];
-    assert.ok(kodlar(yok, 'engel').includes('tasiyici-yok'));
+    assert.ok(kodlar(yok, 'uyari').includes('tasiyici-yok'));
     const dogrulanmamis = aday(finansYap({ tasiyicilar: [] }), [], [py()])[0];
     assert.equal(dogrulanmamis.internet.tasiyici.kod, 'dhl-ecommerce');
-    assert.ok(kodlar(dogrulanmamis, 'engel').includes('tasiyici-dogrulanmadi'), 'kargo faturasıyla doğrulanmadan onay yok');
+    assert.ok(kodlar(dogrulanmamis, 'uyari').includes('tasiyici-dogrulanmadi'));
     const hj = aday(null, [], [py({ kargoFirma: 'hepsiJET' })])[0];
     assert.equal(hj.internet.tasiyici.kod, 'hepsijet');
-    assert.ok(kodlar(hj, 'engel').includes('tasiyici-eksik'), 'unvan/VKN girilmemiş firma');
+    assert.ok(kodlar(hj, 'uyari').includes('tasiyici-eksik'), 'unvan/VKN girilmemiş firma');
     const a = aday(null, [], [py({ kargoFirma: undefined })])[0];
     const elle = aday(finansYap({ faturaTaslaklari: [{ anahtar: a.anahtar, duzeltme: { tasiyiciKod: 'dhl-ecommerce' } }] }), [], [py({ kargoFirma: undefined })])[0];
     assert.equal(elle.internet.tasiyici.kod, 'dhl-ecommerce');
@@ -348,16 +348,16 @@ try {
     assert.equal(ft.vknGecerli('6080712084'), true, 'DHL eCommerce (MNG Kargo) VKN kontrol hanesi');
   });
 
-  await test('Gönderim tarihi: gerçek tarih siparişten; yoksa onay engellenir; planlanan gün ayrı tutulur ve uyarılır', () => {
+  await test('Gönderim tarihi: gerçek tarih siparişten; yoksa uydurulmaz ve aktarımı durdurmaz; planlanan gün ayrı tutulur', () => {
     const g = aday(null, [], [py()])[0];
     assert.equal(g.internet.gonderimGercek, '2026-11-11');
     const kargosuz = py({ gecmis: [] });
     const yok = aday(null, [], [kargosuz])[0];
-    assert.ok(kodlar(yok, 'engel').includes('gonderim-yok'), 'gönderim tarihi uydurulmaz');
+    assert.ok(kodlar(yok, 'bilgi').includes('gonderim-yok') && !ft.engelVar(yok.taslak.kontroller));
     const plan = aday(finansYap({ faturaTaslaklari: [{ anahtar: yok.anahtar, duzeltme: { planliGonderim: '2026-11-13' } }] }), [], [kargosuz])[0];
-    assert.ok(kodlar(plan, 'uyari').includes('gonderim-planli'));
+    assert.equal(ft.taslakIcerigi(yok).internet.gonderimTarihi, undefined, 'gönderim tarihi uydurulmaz');
+    assert.ok(kodlar(plan, 'bilgi').includes('gonderim-planli'));
     assert.equal(ft.taslakIcerigi(plan).internet.gonderimTuru, 'planli');
-    assert.match(ft.onayDenetimi(plan, plan.taslak.ozet, ['incelendi']), /Turuncu uyarıları/, 'uyarı varsa ikinci kutu gerekir');
     assert.equal(ft.onayDenetimi(plan, plan.taslak.ozet, ['incelendi', 'uyarilar']), undefined);
     const ikisi = aday(finansYap({ faturaTaslaklari: [{ anahtar: g.anahtar, duzeltme: { planliGonderim: '2026-11-13' } }] }), [], [py()])[0];
     assert.ok(kodlar(ikisi, 'bilgi').includes('gonderim-gercek'));

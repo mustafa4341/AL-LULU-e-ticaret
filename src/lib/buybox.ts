@@ -10,6 +10,7 @@
  */
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from './pazaryeriDepo';
 import { magazaOku } from './depo';
+import { tutarYaz } from './fiyat';
 import { pazaryeriApiDurumu } from './pazaryeriApi';
 import type { Kanal, KanalAyari } from './pazaryeri';
 import type { HbBuybox } from './hepsiburadaIlanIslem';
@@ -120,7 +121,7 @@ export type BuyboxOneriGirdisi = {
   artisEsigi?: number;
 };
 
-const tlYaz = (n: number) => n.toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' TL';
+const tlYaz = (n: number) => tutarYaz(n) + ' TL';
 
 /** Buybox görüntüsünden kârı koruyan fiyat önerisi. Fiyat robotu değildir; sonuç yalnız gösterilir. */
 export function buyboxOnerisi(g: BuyboxOneriGirdisi): BuyboxOnerisi {

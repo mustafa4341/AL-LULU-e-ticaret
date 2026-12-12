@@ -1,4 +1,5 @@
 ---
+import { alisGosterimi } from '../../../lib/alisGosterimi';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import '../../../styles/panel-operasyon.css';
 import Filtre from '../../../components/yonetim/Filtre.astro';
@@ -130,7 +131,7 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
               <th class="y-sayi bolge--satis">Adet</th>
               <th class="y-sayi bolge--satis">Ort. fiyat</th>
               <th class="y-sayi bolge--satis">Toplam satış</th>
-              <th class="y-sayi bolge--gider">Maliyet</th>
+              <th class="y-sayi bolge--gider">Maliyet <small>(KDV hariç)</small></th>
               <th class="y-sayi bolge--gider">Komisyon, kargo, paketleme</th>
               <th class="y-sayi bolge--kar">Net kâr · marj</th>
               <th class="y-sayi bolge--kar">Adet başı</th>
@@ -186,7 +187,7 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
                 <th>Ürün</th>
                 <th>Sipariş</th>
                 <th class="y-sayi bolge--satis">Satış fiyatı</th>
-                <th class="y-sayi bolge--gider">Maliyet</th>
+                <th class="y-sayi bolge--gider">Maliyet <small>(KDV hariç)</small></th>
                 <th class="y-sayi bolge--gider">Komisyon</th>
                 <th class="y-sayi bolge--gider">Kargo, hizmet, paketleme</th>
                 <th class="y-sayi bolge--kar">Net kâr</th>
@@ -199,7 +200,12 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
                   <td data-etiket="Ürün"><UrunHucre urun={r.urunId ? urunBul.get(r.urunId) : undefined} ad={r.urunId && urunBul.has(r.urunId) ? undefined : r.urunAdi} kanal={r.kanal} adet={r.adet} boyut="kucuk">{r.tur === 'iade-kaybi' && <small class="sk-eksik">İade/iptal kaybı</small>}{r.tur === 'iade' && <small class="sk-eksik">İade: satışın ters kaydı</small>}</UrunHucre></td>
                   <td data-etiket="Sipariş"><strong>{r.siparisNo}</strong><small class="sk-alt">{tarih(r.gun)}</small></td>
                   <td data-etiket="Satış fiyatı" class="y-sayi bolge--satis">{finansPara(r.musteriOdedigi)}{r.kanalIndirimi > 0 && <small class="sk-alt">+{finansPara(r.kanalIndirimi)} pazaryeri kuponu</small>}</td>
-                  <td data-etiket="Maliyet" class="y-sayi bolge--gider">{r.maliyet === undefined ? '—' : finansPara(r.maliyet)}</td>
+                  <td data-etiket="Maliyet" class="y-sayi bolge--gider">{r.maliyet === undefined ? '—' : finansPara(r.maliyet)}
+                    {finans && r.tur === 'satis' && r.maliyet !== undefined && r.urunId && (() => {
+                      const alis = alisGosterimi(finans, r.urunId, { an: r.zamanMs, net: r.maliyet });
+                      return alis.dahil !== undefined && <small class="sk-alt" title={alis.aciklama}>KDV dahil {finansPara(alis.dahil)}</small>;
+                    })()}
+                  </td>
                   <td data-etiket="Komisyon" class="y-sayi bolge--gider">{finansPara(r.komisyon)}</td>
                   <td data-etiket="Kargo, hizmet, paketleme" class="y-sayi bolge--gider">{finansPara(r.kargo + r.hizmet + (r.paketleme ?? 0))}</td>
                   <td data-etiket="Net kâr" class="y-sayi bolge--kar"><span class:list={['y-kar-rozet', r.netKar === undefined ? 'y-kar-rozet--gri' : r.netKar < 0 && 'y-kar-rozet--zarar']}>{isaretli(r.netKar)}</span>{r.marj !== undefined && <small class="sk-alt">{yuzde(r.marj)}</small>}</td>
@@ -218,7 +224,7 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
     <summary>Kâr nasıl hesaplanıyor?</summary>
     <ul>
       <li><strong>Satış fiyatı</strong> siparişin kendi kaydından gelir. Ürünün fiyatını sonradan değiştirmeniz geçmiş satışları etkilemez.</li>
-      <li><strong>Alış maliyeti</strong> satışın yapıldığı andaki maliyettir. Maliyeti güncellediğinizde yalnız sonraki satışlar yeni maliyetle hesaplanır.</li>
+      <li><strong>Alış maliyeti</strong> satış anındaki KDV hariç tutardır. Alış faturasında tek bir oran doğrulanıyorsa satış satırında KDV dahil tutar da görünür. Maliyeti güncellediğinizde yalnız sonraki satışlar yeni maliyetle hesaplanır.</li>
       <li><strong>Net kâr</strong> = KDV hariç satış geliri − ürün maliyeti − komisyon, kargo ve hizmet bedeli (KDV hariç; bu KDV'ler indirilebilir).</li>
       <li>Trendyol/Hepsiburada'nın kendi bütçesinden verdiği kupon sizin gelirinizi düşürmez; satıcı indirimi düşürür.</li>
       <li><strong>Kesinleşti</strong>: pazaryeri ekstresindeki gerçek kesintiler. <strong>Tahmini</strong>: ekstre gelene kadar kayıtlı komisyon oranı ve kargo tarifesi. <strong>Eksik bilgi</strong>: maliyet veya komisyon girilmemiş; kâr gösterilmez.</li>

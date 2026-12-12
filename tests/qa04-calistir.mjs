@@ -65,6 +65,8 @@ const PAKETLER = [
   { ad: 'qa04-zigon-zincir', dosya: 'tests/qa04/zigon-zincir.mjs', gruplar: ['integration', 'invoice', 'finance', 'marketplace'], vt: true, qa: 'QA-04 Senaryo A' },
   { ad: 'qa04-uc-kanal-son-urun', dosya: 'tests/qa04/uc-kanal-son-urun.mjs', gruplar: ['integration', 'stock', 'marketplace'], vt: true, qa: 'QA-04 Senaryo F' },
   { ad: 'stab01-webhook-409', dosya: 'tests/opt/webhook-409-eszamanlilik.mjs', gruplar: ['integration', 'stock', 'marketplace'], vt: true, qa: 'STAB-01 Paket 3' },
+  { ad: 'qa07-duzeltmeler-1312', dosya: 'tests/qa07/duzeltmeler-1312.mjs', gruplar: ['unit', 'invoice', 'stock', 'regression'], qa: 'QA-07 denetim 13.12' },
+  { ad: 'qa07-urun-cekme', dosya: 'tests/qa07/urun-cekme.mjs', gruplar: ['integration', 'stock', 'marketplace'], vt: true, qa: 'QA-07 ürün çekme 13.12' },
   { ad: 'stab01-stok-tavani', dosya: 'tests/opt/stok-tavani.mjs', gruplar: ['integration', 'stock', 'marketplace'], vt: true, qa: 'STAB-01 Paket 5' },
   { ad: 'stab01-buybox', dosya: 'tests/opt/buybox.mjs', gruplar: ['unit', 'marketplace', 'finance'], qa: 'STAB-01 Paket 6' },
   { ad: 'stab01-paytr-huni', dosya: 'tests/opt/paytr-huni.mjs', gruplar: ['unit', 'finance', 'regression'], qa: 'STAB-01 Paket 7' },

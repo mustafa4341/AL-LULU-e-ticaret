@@ -6,7 +6,7 @@ import { setKoduMu } from './setKalem';
 import { bekleyenBildirimler } from './kanalBildirim';
 import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from './depo';
 import { fiyatOzeti, hepsiburadaIlanlariniEsle, pazaryeriFiyatlariEsitle, trendyolIlanlariniEsle } from './kanalFiyat';
-import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalMi, kanalUrunHedefStok, kodNormal, tarihOku, testKaydiMi, type EnvanterAyarlari, type Kanal } from './pazaryeri';
+import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalMi, kanalUrunHedefStok, kodNormal, stokOnayiBekliyor, tarihOku, testKaydiMi, type EnvanterAyarlari, type Kanal } from './pazaryeri';
 import { BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, otomatikStokYazmaAcik, pazaryeriApiDurumu, pazaryeriApiNedeni, pazaryeriOrtam } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi, pazaryeriSiparisleriOku, stokHareketleriOku } from './pazaryeriDepo';
 import { pazaryeriSenkron } from './pazaryeriSenkron';
@@ -218,7 +218,7 @@ export async function kanalIslemi(f: FormData, ctx: { ayar: EnvanterAyarlari; ma
     }
     await envanterAyarlariGuncelle((a) => {
       const k = a.kanallar[kanal];
-      if (k.bekleyenStok) throw new DogrulamaHatasi(['Kanalın stok güncellemesi onaylanınca ürün kodunu düzenleyebilirsiniz.']);
+      if (stokOnayiBekliyor(k, urunId, kod)) throw new DogrulamaHatasi(['Bu ürünün stok güncellemesi kanalda onaylanınca ürün kodunu düzenleyebilirsiniz.']);
       if (!kod && k.urunler[urunId]?.kod) throw new DogrulamaHatasi(['Kayıtlı ilanı sıfıra çekmek için kodunu koruyup “Satışa açık” seçimini kaldırın.']);
       if (!kod) throw new DogrulamaHatasi(['Satıcı panelindeki ilan kodunu girin.']);
       if (setKoduMu(k, kod)) throw new DogrulamaHatasi(['Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).']);

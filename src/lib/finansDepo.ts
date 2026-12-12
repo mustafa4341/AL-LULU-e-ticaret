@@ -1597,7 +1597,7 @@ export function faturaTaslagiGibBaslat(anahtar: string, ozet: string, zorla: boo
     const f = await finansOku();
     if (faturasiVar(f, anahtar)) return { tamam: false, neden: 'Bu siparişin faturası zaten kayıtlı; GİB’e yeniden aktarılmaz.' };
     const t = f.faturaTaslaklari.find((x) => x.anahtar === anahtar);
-    if (!t?.onay || t.onay.ozet !== ozet || !t.onay.icerik) return { tamam: false, neden: 'Taslak onayı geçerli değil ya da onaydan sonra değişti. Sayfayı yenileyip taslağı yeniden onaylayın.' };
+    if (!t?.onay || t.onay.ozet !== ozet || !t.onay.icerik) return { tamam: false, neden: 'Sipariş bilgisi değişti. Sayfayı yenileyip GİB’e Aktar düğmesine yeniden basın.' };
     const g = t.gib;
     // 07.12: onay sonradan değiştiyse (ör. alıcı adı düzeltildi) portalda ESKİ içerikli taslak hâlâ durur; eklentinin mükerrer araması
     // adı değişmiş belgeyi bulamayabilir. Bu yüzden önceki taslak/belge "portalda silindi" kaydedilmeden yenisi gönderilmez.

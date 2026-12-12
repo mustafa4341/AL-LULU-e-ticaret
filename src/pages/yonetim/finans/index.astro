@@ -8,7 +8,7 @@ import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import { finansPara } from '../../../lib/finans';
 import { aySecimi, donemKari, finansPanelVerisi, isaretliPara, panelDefteri } from '../../../lib/finansPanel';
 import { gelirVergisiTahmini } from '../../../lib/gelirVergisi';
-import { bekleyenHakedis, cariHesaplar, kdvTablosu } from '../../../lib/onMuhasebe';
+import { bekleyenHakedis, cariHesaplar, kdvBelgelerTamamsa, kdvTablosu } from '../../../lib/onMuhasebe';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { DEFTER_KANAL_ADLARI } from '../../../lib/satisDefteri';
 import { stokSermayesi } from '../../../lib/sermaye';
@@ -33,6 +33,7 @@ const vadesiGecen = borc.reduce((t, c) => t + c.vadesiGecen, 0);
 const sermaye = stokSermayesi(v.magaza.urunler, finans, defter, bugun, 30);
 const aylar = [...new Set([...defter.map((r) => r.gun.slice(0, 7)), ...finans.giderler.map((g) => g.tarih.slice(0, 7)), ...finans.alisFaturalari.map((x) => x.tarih.slice(0, 7)), ay.ay])];
 const kdv = kdvTablosu(finans, defter, aylar).find((x) => x.ay === ay.ay);
+const kdvTamamsa = kdvBelgelerTamamsa(finans, defter, aylar, ay.ay);
 const son6 = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(+ay.ay.slice(0, 4), +ay.ay.slice(5, 7) - 1 - i, 1)).toISOString().slice(0, 7)).map((a) => {
   const son = a === bugun.slice(0, 7) ? bugun : new Date(Date.UTC(+a.slice(0, 4), +a.slice(5, 7), 0)).toISOString().slice(0, 10);
   return { ay: a, ad: new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(a + '-01T00:00:00Z')), k: donemKari(finans, defter, a + '-01', son) };
@@ -72,7 +73,7 @@ const enCok = Math.max(1, ...son6.map((a) => Math.max((a.k.kanallar.web ?? 0) + 
         <dl class="y-hesap">
           <div><dt>Ödenecek KDV <small>{ay.ad} · tahmini</small></dt><dd>{kdv ? finansPara(kdv.odenecek) : '—'}</dd></div>
           {(kdv?.sonrakineDevir ?? 0) > 0 && <div><dt>Sonraki aya tahmini devir</dt><dd>{finansPara(kdv!.sonrakineDevir)}</dd></div>}
-          {kdv && (kdv.bekleyenAlisKdv > 0 || kdv.bekleyenGiderKdv > 0 || kdv.eksikFatura > 0 || kdv.eksikDuzeltme > 0) && <div><dt>Belge veya dönem teyidi bekleniyor</dt><dd><a class="y-link" href={YOL.vergi}>KDV tablosu</a></dd></div>}
+          {kdv && (!kdvTamamsa || kdvTamamsa.odenecek !== kdv.odenecek) && (kdv.bekleyenAlisKdv > 0 || kdv.bekleyenGiderKdv > 0 || kdv.eksikFatura > 0 || kdv.eksikDuzeltme > 0) && <div><dt>{kdvTamamsa ? <>Alış belgeleri tamamlanırsa <small>{finansPara(kdv.bekleyenAlisKdv + kdv.bekleyenGiderKdv)} alış/gider KDV’si bekliyor</small></> : 'Belge veya dönem teyidi bekleniyor'}</dt><dd>{kdvTamamsa ? <a class="y-link" href={YOL.vergi}>{finansPara(kdvTamamsa.odenecek)}</a> : <a class="y-link" href={YOL.vergi}>KDV tablosu</a>}</dd></div>}
           <div><dt>Pazaryerinin kestiği stopaj <small>gerçekleşen kesinti · vergiden mahsup edilir</small></dt><dd>{finansPara(kdv?.stopaj ?? 0)}</dd></div>
           <div><dt>{vergi.yil} tahmini gelir vergisi <small>yıl başından bugüne{vergi.kaynak ? '' : ' · tarife tanımlı değil'}</small></dt><dd>{vergi.vergi === undefined ? '—' : finansPara(vergi.vergi)}</dd></div>
         </dl>

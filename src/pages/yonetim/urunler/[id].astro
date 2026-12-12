@@ -1,4 +1,5 @@
 ---
+import AlisBilgisi from '../../../components/yonetim/AlisBilgisi.astro';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import StokGecmisi from '../../../components/yonetim/StokGecmisi.astro';
@@ -16,7 +17,7 @@ import { stokDegisimiKuyrugaAl } from '../../../lib/pazaryeriSenkron';
 import Onizleme from '../../../components/yonetim/Onizleme.astro';
 import Sekmeler from '../../../components/yonetim/Sekmeler.astro';
 import { finansOku, urunKargoPaketKaydet } from '../../../lib/finansDepo';
-import { kategoriOnerisi } from '../../../lib/hepsiburadaTarife';
+import { kategoriOnerisi, kanalKargoFirmasi } from '../../../lib/hepsiburadaTarife';
 import { hacimselDesi, kargoTahmini } from '../../../lib/kargoTarife';
 import { KOLI_ADLARI, onerilenPaketleme } from '../../../lib/paketleme';
 import { gercekDesiler, onerilenDesi } from '../../../lib/tyKargoFatura';
@@ -204,7 +205,11 @@ const kpOneriPaket = kp?.paketleme === undefined ? onerilenPaketleme(u.sku) : un
 const kpHacimsel = hacimselDesi(kp?.paketOlcu);
 const kpGercek = finans && !yeni ? (gercekDesiler(finans, pySiparisleri).get(u.id) ?? []) : [];
 const kpOneriDesi = onerilenDesi(kpGercek);
-const kpTyKargo = kp?.desi === undefined ? undefined : kargoTahmini({ kanal: 'trendyol', firma: 'dhl', desi: kp.desi });
+const kpTarifeler = (['trendyol', 'hepsiburada'] as const).map(kanal => {
+  const son = pySiparisleri.filter(s => s.kanal === kanal && s.kargoFirma?.trim()).sort((a, b) => Date.parse(b.tarih) - Date.parse(a.tarih))[0];
+  const firma = kanalKargoFirmasi(kanal, { [kanal]: son?.kargoFirma }, { tyKargoFirmasi: finans?.onMuhasebe.tyKargoFirmasi, hbKargoFirmasi: finans?.hbAyar.kargoFirmasi });
+  return { ad: kanal === 'trendyol' ? 'Trendyol' : 'Hepsiburada', ...kargoTahmini({ kanal, firma, desi: kp?.desi }) };
+});
 const tlYaz = (kurus?: number) => kurus === undefined ? '' : String(kurus / 100).replace('.', ',');
 const ayrilanStok = u.id ? (webAyrilanAdetleri(siparisler, Date.now(), m.paytrStokIslemleri).get(u.id) ?? 0) : 0;
 const satilabilirStok = Math.max(0, u.stok - ayrilanStok);
@@ -376,6 +381,7 @@ const fotoTamam = u.gorseller.length > 0;
       <!-- 2. FİYAT VE İNDİRİM -->
       <section class="y-kart" id="bolum-fiyat" data-bolum="fiyat" hidden data-fiyat-kutu data-mevcut={kayitli?.fiyat ?? 0} data-gun={m.site.indirimReferansGun} data-aktif-onceki={bilgi?.onceki ?? ''}>
         <h2><PIkon ad="etiket" /> Fiyat ve İndirim Yönetimi</h2>
+        {!yeni && u.durum !== 'gizli' && <AlisBilgisi {finans} id={u.id} />}
 
 
         <div class="y-izgara y-izgara--2">
@@ -623,7 +629,7 @@ const fotoTamam = u.gorseller.length > 0;
           <div class="y-alan">
             <label for="kp_desi">Gönderi desisi</label>
             <input id="kp_desi" name="kp_desi" form="kargo-paket-form" inputmode="decimal" value={kp?.desi === undefined ? '' : String(kp.desi).replace('.', ',')} placeholder="Girilmedi" data-kp-desi />
-            {kpTyKargo?.net !== undefined && <small class="y-help">Trendyol DHL: {finansPara(kpTyKargo.net)} + KDV</small>}
+            {kp?.desi !== undefined && kpTarifeler.map(t => <small class="y-help">{t.ad} · {t.firmaAdi} · {kp.desi} desi · {t.net === undefined ? (t.uyari ?? 'Tarife bulunamadı') : <>tahmini {finansPara(t.net)} + KDV ({finansPara(t.net + Math.round(t.net / 5))} dahil)</>}</small>)}
           </div>
           <div class="y-alan">
             <label for="kp_desi_kaynak">Desinin dayanağı</label>
@@ -1148,6 +1154,7 @@ const fotoTamam = u.gorseller.length > 0;
   .seo-onizleme-kutu p { margin: 0; color: #4d5156; font-size: 14px; line-height: 1.45; }
   .urun-kontrol-listesi { list-style: none; margin: 10px 0 !important; padding: 0 !important; display: grid; gap: 8px; }
   .urun-kontrol-listesi li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--y-border); font-size: 13.5px; }
-  .urun-kontrol-listesi button { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-align: left; }
+  .urun-kontrol-listesi button:is(:hover,:focus-visible) { text-decoration: underline; background: var(--y-soft); border-radius: 6px; }
+  .urun-kontrol-listesi button { min-height: 36px; flex: 1; background: none; border: 0; padding: 6px 4px; font: inherit; cursor: pointer; text-align: left; }
   @media (max-width: 760px) { .urun-adim-cubugu { grid-template-columns: 1fr; } }
 </style>

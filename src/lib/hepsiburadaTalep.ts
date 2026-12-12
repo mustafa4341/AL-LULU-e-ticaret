@@ -200,23 +200,38 @@ function soruOku(x: Ham): HbSoru | undefined {
   };
 }
 
-/** Müşteri soruları. status: 1 = cevap bekleyen (varsayılan), 2 = cevaplanmış. Bütün sayfalar okunur. */
-export async function hbSorular(status: 1 | 2 = 1, enFazlaSayfa = 40): Promise<HbSoru[]> {
+/** Bekleyenler (1) eksiksiz okunur. Cevaplananlar (2) ve tüm durumların geçmişi son sayfalarla sınırlanabilir. */
+export async function hbSorular(status: 1 | 2 | 'gecmis' = 1, enFazlaSayfa = 80): Promise<HbSoru[]> {
   const s = sinyal(25_000);
+  const boyut = 25;
+  // Canlıda virgüllü status=1,2,3,4 boş döndü. Aynı parametreyi tekrarlayınca yanıtlanan kayıt geldi.
+  const sorgu = new URLSearchParams();
+  for (const kod of status === 'gecmis' ? [1, 2, 3, 4] : [status]) sorgu.append('status', String(kod));
+  if (status !== 1) {
+    sorgu.set('sortBy', 'CreatedAt');
+    sorgu.set('desc', 'true');
+  }
   const sonuc = new Map<number, HbSoru>();
   for (let sayfa = 1; ; sayfa++) {
     if (sayfa > enFazlaSayfa) {
-      if (status === 2) return [...sonuc.values()]; // cevaplanmış geçmişte son sayfalar yeterli
+      if (status !== 1) return [...sonuc.values()];
       throw new PazaryeriApiHatasi('Hepsiburada soru listesi sayfa sınırını aştı; liste eksik olduğu için kullanılmadı.');
     }
-    const { govde } = await hepsiburadaCagir('soru', `/api/v1.0/issues?status=${status}&page=${sayfa}&size=50&sortBy=CreatedAt&desc=${status === 2}`, 'Hepsiburada müşteri soruları', s);
+    sorgu.set('page', String(sayfa));
+    sorgu.set('size', String(boyut));
+    const { govde } = await hepsiburadaCagir('soru', `/api/v1.0/issues?${sorgu}`, 'Hepsiburada müşteri soruları', s);
     const g = nesne(govde);
     if (!Array.isArray(g.data)) throw new PazaryeriApiHatasi('Hepsiburada soru listesi beklenen biçimde gelmedi.');
     const once = sonuc.size;
-    for (const x of g.data.map(nesne)) { const q = soruOku(x); if (q) sonuc.set(q.no, q); }
+    for (const x of g.data.map(nesne)) {
+      const q = soruOku(x);
+      if (!q) throw new PazaryeriApiHatasi('Hepsiburada soru numarası okunamadı.');
+      sonuc.set(q.no, q);
+    }
     const toplam = Number(g.totalPageCount);
-    if (g.data.length < 50 || (Number.isFinite(toplam) && toplam > 0 && sayfa >= toplam)) return [...sonuc.values()];
-    if (sonuc.size === once) throw new PazaryeriApiHatasi('Hepsiburada soru listesi aynı sayfayı tekrarladı; liste eksik olduğu için kullanılmadı.');
+    if (g.data.length && sonuc.size === once) throw new PazaryeriApiHatasi('Hepsiburada soru listesi aynı sayfayı tekrarladı; liste eksik olduğu için kullanılmadı.');
+    if (Number.isSafeInteger(toplam) && toplam > 0 ? sayfa >= toplam : g.data.length < boyut) return [...sonuc.values()];
+    if (!g.data.length) throw new PazaryeriApiHatasi('Hepsiburada soru listesi eksik geldi.');
   }
 }
 

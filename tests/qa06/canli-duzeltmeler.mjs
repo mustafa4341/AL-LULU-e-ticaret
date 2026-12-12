@@ -80,11 +80,10 @@ await test('QA06-CNL-05', 'İstanbul 15.00 sınırı, ertesi gün ve eksik gönd
   assert.equal(FT.otoOnayaUygun(a, sonra), true);
   a.taslak.kontroller = [{ kod: 'sure', seviye: 'uyari', mesaj: 'Süre' }];
   assert.equal(FT.otoOnayaUygun(a, sonra), true, 'süre uyarısı aktarımı geciktirmez');
-  a.taslak.kontroller = [{ kod: 'gonderim-planli', seviye: 'uyari', mesaj: 'Sevk günü' }];
-  a.internet = { gonderimPlanli: '2026-12-31' };
-  assert.equal(FT.otoOnayaUygun(a, sonra), false, 'geçmiş sevk planı yenilenmeli');
-  a.internet = { gonderimPlanli: '2027-01-01' };
-  assert.equal(FT.otoOnayaUygun(a, sonra), true);
+  a.taslak.kontroller = [{ kod: 'tasiyici-eksik', seviye: 'uyari', mesaj: 'Taşıyıcı' }];
+  assert.equal(FT.otoOnayaUygun(a, sonra), true, 'faturaya yazılmayan taşıyıcı bilgisi bekletmez (13.12)');
+  a.taslak.kontroller = [{ kod: 'vkn-kontrol', seviye: 'uyari', mesaj: 'VKN' }];
+  assert.equal(FT.otoOnayaUygun(a, sonra), false, 'hatalı vergi numarası bekletir');
 });
 await test('HB-VADE', 'Ödenmiş satıştan sonraki kesintiler ilk açık vadede görünür, saat dilimi günü değiştirmez', async () => {
   const hb = await yukle('/src/lib/hepsiburadaFinans.ts');

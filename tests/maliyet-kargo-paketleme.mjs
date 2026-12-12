@@ -29,6 +29,36 @@ try {
   const K = await vite.ssrLoadModule('/src/lib/tyKargoFatura.ts');
   const P = await vite.ssrLoadModule('/src/lib/paketleme.ts');
   const H = await vite.ssrLoadModule('/src/lib/hepsiburadaTarife.ts');
+  const { alisGosterimi, kdvliAlis } = await vite.ssrLoadModule('/src/lib/alisGosterimi.ts');
+
+  await test('Alış görünümü: eksik tutar, sıfır KDV ve kuruş yuvarlaması', () => {
+    assert.equal(kdvliAlis(undefined, 20), undefined);
+    assert.equal(kdvliAlis(10000, undefined), undefined);
+    assert.equal(kdvliAlis(0, 20), 0);
+    assert.equal(kdvliAlis(10001, 0), 10001);
+    assert.equal(kdvliAlis(10005, 10), 11006);
+  });
+  await test('Geçmiş satışta kendi alış faturası kullanılır, güncel KDV geçmişe taşınmaz', () => {
+    const f = {
+      hbUrunler: { u: { maliyet: 15000, kdv: 20 } },
+      maliyetGecmisi: { u: [
+        { an: '2025-06-01', kaynak: 'elle', maliyet: 15000 },
+        { an: '2025-01-01', kaynak: 'alis', belgeId: 'a', maliyet: 10000 },
+      ] },
+      alisFaturalari: [{ id: 'a', durum: 'onayli', maliyeteIslendi: true,
+        kalemler: [{ urunId: 'u', kdvOrani: 10 }, { urunId: 'b', kdvOrani: 0 }] }],
+    };
+    const satis = { an: Date.parse('2025-03-01'), net: 20000 };
+    assert.equal(alisGosterimi(f, 'u', satis).dahil, 22000);
+    assert.equal(alisGosterimi(f, 'u').dahil, 18000);
+    assert.equal(alisGosterimi(f, 'u').tahmini, true);
+    assert.equal(alisGosterimi(f, 'u', { ...satis, an: Date.parse('2024-10-01') }).dahil, undefined);
+    f.alisFaturalari[0].durum = 'iptal';
+    assert.equal(alisGosterimi(f, 'u', satis).dahil, undefined);
+    f.alisFaturalari[0].durum = 'onayli';
+    f.alisFaturalari[0].kalemler[1].urunId = 'u';
+    assert.equal(alisGosterimi(f, 'u', satis).dahil, undefined);
+  });
 
   const magaza = { urunler: [{ id: 'z1', marka: 'Genel', kisaAd: 'Zigon', kategoriler: [], sku: 'ALH-ZIG-5234-CVZ' }, { id: 'u2', marka: 'Tefal', kisaAd: 'Tava', kategoriler: [] }], setler: [] };
   const finansYap = (ek = {}, urunEk = {}) => F.FinansSema.parse({

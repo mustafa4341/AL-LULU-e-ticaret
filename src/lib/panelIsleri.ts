@@ -14,6 +14,7 @@ import { envanterAyarlariOku, pazaryeriSiparisleriOku } from './pazaryeriDepo';
 import { pazaryeriApiDurumu } from './pazaryeriApi';
 import { pazaryeriDurumu } from '../components/yonetim/pazaryeriGorunumu';
 import { faturaAdaylari, type FaturaAdayi } from './faturaMerkezi';
+import { faturaAktarimGrubu } from './faturaTaslak';
 import { webAyrilanAdetleri } from './depo';
 import { hataliEpostalariOku } from './bildirim';
 import { ONCELIK, ozTanilama, pazaryeriKargoAcil, webKargoAcil, type OncelikGrubu } from './ozTanilama';
@@ -49,7 +50,8 @@ export async function panelIsleriniOku() {
   const belgesiz = siparisler.filter((s) => onayliSatis(s) && !finans.belgeler.some((b) => b.siparisNo === s.no && belgeGecerli(b)));
   const faturaListesi = faturaAdaylari(finans, siparisler, pazar, envanter);
   const faturasiz = faturaListesi.filter((x) => !x.fatura);
-  const faturaTaslagi = (...d: FaturaAdayi['taslak']['durum'][]) => faturasiz.filter((x) => d.includes(x.taslak.durum));
+  /** Faturalar ekranının kartlarıyla aynı gruplar (lib/faturaTaslak.ts); panelde taslak onayı yoktur */
+  const faturaGrubu = (...g: NonNullable<ReturnType<typeof faturaAktarimGrubu>>[]) => faturasiz.filter((x) => { const gr = faturaAktarimGrubu(x, simdiAn); return !!gr && g.includes(gr); });
   const sureYaklasan = faturasiz.filter((x) => x.taslak.kontroller.some((k) => k.kod === 'sure'));
   // Tekilleştirme (P1-1): süresi dolan fatura ayrı satırda ikinci kez sayılmaz; ilgili taslak grubunun rengi yükselir.
   // Yalnız hiçbir taslak grubuna girmeyenler (taslağı henüz yok) ayrı satırda kalır.
@@ -139,9 +141,9 @@ export async function panelIsleriniOku() {
     { ad: 'Hazırlanacak web siparişleri', aciklama: 'Sipariş çalışma panelinden tek tıkla hazırlamaya alın.', eylem: 'Siparişleri Hazırla', kanal: 'web', sayi: hazirlanacak.filter((s) => !webAcilNo.has(s.no)).length, url: '/yonetim/siparisler?durum=hazirlanacak&kanal=web', ton: 'turuncu', grup: 'kargo' },
     { ad: 'Kargoya verilecek web siparişleri', aciklama: 'Paketi teslim edin ve kargo takip numarasını kaydedin.', eylem: 'Kargoya Ver', kanal: 'web', sayi: kargolanacak.filter((s) => !webAcilNo.has(s.no)).length, url: '/yonetim/siparisler?durum=hazirlaniyor&kanal=web', ton: 'turuncu', grup: 'kargo' },
     // Fatura taslakları: her iş Faturalar ekranının filtreli görünümüne gider (form burada tekrarlanmaz). Süresi dolanlar ayrı satır değil, grubun rengini yükseltir.
-    { ad: 'Eksik bilgili fatura taslakları', aciklama: 'Fatura adresi, vergi bilgisi ya da tutarı eksik/hatalı; onaydan önce tamamlayın.' + sureNotu(faturaTaslagi('eksik')), eylem: 'Eksiği Tamamla', sayi: faturaTaslagi('eksik').length, url: '/yonetim/finans/faturalar?durum=eksik', ton: 'kirmizi', grup: 'sureli' },
-    { ad: 'İncelenecek fatura taslakları', aciklama: 'Taslak siparişten hazırlandı; kontrol edip onaylayın.' + sureNotu(faturaTaslagi('inceleme', 'degisti')), eylem: 'İncele ve Onayla', sayi: faturaTaslagi('inceleme', 'degisti').length, url: '/yonetim/finans/faturalar?durum=inceleme', ton: sureTonu(faturaTaslagi('inceleme', 'degisti'), 'turuncu'), grup: 'sureli' },
-    { ad: 'Onaylı, GİB’e aktarılacak / imzalanacak faturalar', aciklama: 'GİB’e aktarın, portalda imzalayın, numarasını Faturalar ekranına kaydedin.' + sureNotu(faturaTaslagi('onayli', 'gib')), eylem: 'GİB’e Aktar', sayi: faturaTaslagi('onayli', 'gib').length, url: '/yonetim/finans/faturalar?durum=onayli', ton: sureTonu(faturaTaslagi('onayli', 'gib'), 'turuncu'), grup: 'sureli' },
+    { ad: 'Bilgi gereken fatura taslakları', aciklama: 'Fatura adresi, vergi, sevk veya tutar bilgisi eksik ya da uyuşmuyor. Tamamlanınca GİB’e Aktar düğmesi açılır.' + sureNotu(faturaGrubu('eksik')), eylem: 'Eksiği Tamamla', sayi: faturaGrubu('eksik').length, url: '/yonetim/finans/faturalar?durum=eksik', ton: 'kirmizi', grup: 'sureli' },
+    { ad: 'GİB’e aktarılacak / imzalanacak faturalar', aciklama: 'GİB’e Aktar düğmesine basın ve portalda imzalayın. Panelde ayrıca onay gerekmez.' + sureNotu(faturaGrubu('hazir', 'gib')), eylem: 'GİB’e Aktar', sayi: faturaGrubu('hazir', 'gib').length, url: '/yonetim/finans/faturalar?durum=onayli', ton: sureTonu(faturaGrubu('hazir', 'gib'), 'turuncu'), grup: 'sureli' },
+    { ad: 'Aktarım günü bekleyen fatura taslakları', aciklama: '15.00 ve sonrasında gelen siparişin taslağı ertesi gün kendiliğinden hazır olur.' + sureNotu(faturaGrubu('planli')), eylem: 'Taslakları Gör', sayi: faturaGrubu('planli').length, url: '/yonetim/finans/faturalar?durum=inceleme', ton: sureKiyas(faturaGrubu('planli')).length ? 'kirmizi' : 'gri', grup: sureKiyas(faturaGrubu('planli')).length ? 'sureli' : 'diger' },
     { ad: 'Fatura kesildikten sonra iade/iptal: belge gerekli', aciklama: 'Kesilmiş fatura silinmez; iade için düzenlenen/alınan resmî belgeyi Faturalar ekranında kaydedin.', eylem: 'Belgeyi Kaydet', sayi: faturaListesi.filter((x) => x.taslak.durum === 'iade-gerekli').length, url: '/yonetim/finans/faturalar?durum=iade', ton: 'kirmizi', grup: 'sureli' },
     { ad: 'Fatura süresi dolmak üzere (taslağı henüz yok)', aciklama: 'Sipariş 4+ gün önce verildi; fatura teslimden itibaren en geç 7 gün içinde düzenlenmeli.', eylem: 'Faturaları Aç', sayi: sureliKalan.length, url: '/yonetim/finans/faturalar?durum=kesilecek', ton: sureliKalan.some((x) => Date.now() - Date.parse(x.tarih) >= 7 * 86_400_000) ? 'kirmizi' : 'turuncu', grup: 'sureli' },
     // Tekilleştirme: HB'ye yüklenecekler "iletilmedi" kümesinin alt kümesi; tek satırda, kanal kırılımı açıklamada

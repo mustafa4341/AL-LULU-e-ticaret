@@ -3,7 +3,7 @@ import Yonetim from '../../../layouts/Yonetim.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
-import { KANALLAR, KANAL_LISTESI, type Kanal } from '../../../lib/pazaryeri';
+import { ilanBulunamadi, stokOnayiBekliyor, KANALLAR, KANAL_LISTESI, type Kanal } from '../../../lib/pazaryeri';
 import { kanalApiHazir, kanalHatalari, kanalIslemi, kanalPanelVerisi } from '../../../lib/kanalPanel';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { urunGtin } from '../../../lib/urunKimlik';
@@ -27,14 +27,14 @@ if (Astro.request.method === 'POST') {
 const { depoHazir, ayar, urunler } = v;
 const kanalParam = q.get('kanal');
 const kanal = KANAL_LISTESI.find((k) => k === kanalParam);
-const FILTRELER = { tumu: 'Tümü', bekliyor: 'Eşleşme bekleyen', bagli: 'Eşleşen', fark: 'Stok farkı', kapali: 'Satılmayan' } as const;
+const FILTRELER = { tumu: 'Tümü', bekliyor: 'Eşleşme bekleyen', bagli: 'Eşleşen', fark: 'Stok farkı', yok: 'İlan bulunamayan', kapali: 'Satılmayan' } as const;
 type Filtre = keyof typeof FILTRELER;
 const filtre: Filtre = Object.hasOwn(FILTRELER, q.get('filtre') ?? '') ? q.get('filtre') as Filtre : 'tumu';
 const kanallar = kanal ? [kanal] : KANAL_LISTESI;
 const durum = new Map(KANAL_LISTESI.map((k) => [k, v.durum(k)]));
 const urunDurumu = (k: Kanal, id: string): Exclude<Filtre, 'tumu'> => {
   const e = ayar.kanallar[k].urunler[id];
-  if (e?.kod) return durum.get(k)!.stokFarkli.some((u) => u.id === id) ? 'fark' : 'bagli';
+  if (e?.kod) return durum.get(k)!.stokFarkli.some((u) => u.id === id) ? 'fark' : ilanBulunamadi(ayar.kanallar[k], e) ? 'yok' : 'bagli';
   return e?.satista === false ? 'kapali' : 'bekliyor';
 };
 const uyar = (k: Kanal, id: string, f: Filtre) => f === 'tumu' || (f === 'bagli' ? ['bagli', 'fark'].includes(urunDurumu(k, id)) : urunDurumu(k, id) === f);
@@ -73,7 +73,7 @@ const oneri = (k: Kanal, u: (typeof urunler)[number]) => k === 'trendyol' ? urun
     </div>
   </div>
   {!depoHazir && <p class="y-uyari" role="status">Veritabanına ulaşılamadığı için eşleştirme değiştirilemiyor.</p>}
-  {kanallar.some((k) => ayar.kanallar[k].bekleyenStok) && <p class="y-uyari" role="status">Kanal stok onayı beklenirken ilan kodu değiştirilemez. Durum: <a class="y-link" href={YOL.senkron}>Senkronizasyon ve hatalar</a>.</p>}
+  {kanallar.some((k) => ayar.kanallar[k].bekleyenStok) && <p class="y-uyari" role="status">{kanallar.flatMap((k) => ayar.kanallar[k].bekleyenStok?.kalemler.map((x) => urunler.find((u) => u.id === x.urunId)?.kisaAd ?? x.kod) ?? []).slice(0, 4).join(', ')} için kanalın stok onayı bekleniyor; bu sürede yalnız bu ürünlerin kodu değiştirilemez. Durum: <a class="y-link" href={YOL.senkron}>Senkronizasyon ve hatalar</a>.</p>}
 
   {liste.length ? (
     <div class="y-tablo-kap y-tablo-kap--kart">
@@ -93,7 +93,8 @@ const oneri = (k: Kanal, u: (typeof urunler)[number]) => k === 'trendyol' ? urun
               const e = ks.urunler[u.id];
               const d = urunDurumu(k, u.id);
               const hedef = v.hedefStok(k, u.id);
-              const kilit = !depoHazir || Boolean(ks.bekleyenStok);
+              const kilit = !depoHazir || stokOnayiBekliyor(ks, u.id, e?.kod);
+              const bulunamadi = ilanBulunamadi(ks, e);
               const gizli = <>
                 <input type="hidden" name="kanal" value={k} /><input type="hidden" name="urunId" value={u.id} />
                 <input type="hidden" name="suzKanal" value={kanal ?? ''} /><input type="hidden" name="suzDurum" value={filtre} />
@@ -102,9 +103,9 @@ const oneri = (k: Kanal, u: (typeof urunler)[number]) => k === 'trendyol' ? urun
                 <td data-etiket={KANALLAR[k]} class:list={['es-kanal', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>
                   {e?.kod ? <>
                     <div class="es-ust"><strong>{e.kod}</strong>
-                      {!e.satista ? <span class="y-chip y-chip--gri">Satışa kapalı</span> : d === 'fark' ? <span class="y-chip y-chip--kirmizi">Stok farkı</span> : <span class="y-chip y-chip--yesil">Eşleşti</span>}
+                      {!e.satista ? <span class="y-chip y-chip--gri">Satışa kapalı</span> : d === 'fark' ? <span class="y-chip y-chip--kirmizi">Stok farkı</span> : bulunamadi ? <span class="y-chip y-chip--turuncu">İlan bulunamadı</span> : <span class="y-chip y-chip--yesil">Eşleşti</span>}
                     </div>
-                    <small class="y-table-note">Kanalda {e.bildirilen ?? '—'} adet · olması gereken {hedef ?? '—'}{(e.ekIlanlar?.length ?? 0) > 0 ? ` · ${e.ekIlanlar!.length} ek ilan` : ''}</small>
+                    <small class="y-table-note">{bulunamadi ? `Bu kodla onaylı ${KANALLAR[k]} ilanı yok, stok gönderilmiyor` : `Kanalda ${e.bildirilen ?? '—'} adet`} · olması gereken {hedef ?? '—'}{(e.ekIlanlar?.length ?? 0) > 0 ? ` · ${e.ekIlanlar!.length} ek ilan` : ''}</small>
                     <details class="y-aciklama">
                       <summary>Düzenle</summary>
                       <form method="post" class="y-izgara">{gizli}

@@ -203,6 +203,11 @@ const formAcik = Boolean(duzenle || q.get('yeni') || (taslak && metin(taslak, 'e
 const cari = cariHesaplar(finans, bugun);
 const kartHesabi = tedarikciKartHesabi(finans, bugun);
 const faturalar = [...finans.alisFaturalari].sort((a, b) => b.tarih.localeCompare(a.tarih) || b.olusturma.localeCompare(a.olusturma));
+/** Onaylı alışın KDV'si, asıl belge dosyası ve deftere kayıt günü girilene kadar indirilecek KDV'ye katılmaz (lib/onMuhasebe.ts) */
+const kdvBekliyor = (x: AlisFaturasi) => x.durum === 'onayli' && x.kdv > 0 && (!x.ek || !x.kdvKayitTarihi);
+const kdvEksikleri = faturalar.filter(kdvBekliyor);
+const yalnizKdvBekleyen = q.get('kdv') === 'bekleyen';
+const listelenen = yalnizKdvBekleyen ? kdvEksikleri : faturalar;
 const toplamBorc = cari.reduce((t, c) => t + c.kalan, 0);
 const vadesiGecen = cari.reduce((t, c) => t + c.vadesiGecen, 0);
 const stokDegeri = magaza.urunler.reduce((t, u) => t + Math.max(0, u.stok) * (finans.hbUrunler[u.id]?.maliyet ?? 0), 0);
@@ -440,8 +445,10 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
     )}
 
     <section class="y-kart">
-      <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> Alış faturaları</h2></div></div>
-      {faturalar.length ? (
+      <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> Alış faturaları{yalnizKdvBekleyen && ' · KDV kaydı bekleyen'}</h2>
+        {kdvEksikleri.length > 0 && <p class="y-kart__alt">{kdvEksikleri.length} faturanın {finansPara(kdvEksikleri.reduce((t, x) => t + x.kdv, 0))} KDV’si düşülmeyi bekliyor. Faturayı açıp dosyasını ve deftere kayıt gününü girin.</p>}
+      </div>{(kdvEksikleri.length > 0 || yalnizKdvBekleyen) && <a class="y-link" href={yalnizKdvBekleyen ? '/yonetim/finans/alis' : '/yonetim/finans/alis?kdv=bekleyen'}>{yalnizKdvBekleyen ? 'Tümünü göster' : 'Yalnız bekleyenler'}</a>}</div>
+      {listelenen.length ? (
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo">
             <thead>
@@ -449,7 +456,7 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
               <tr><th>Tedarikçi ve fatura</th><th>Ürünler</th><th class="y-sayi bolge--gider">KDV hariç</th><th class="y-sayi bolge--gider">KDV</th><th class="y-sayi bolge--gider">Toplam</th><th class="bolge--islem">Vade</th><th class="bolge--islem">Durum</th></tr>
             </thead>
             <tbody>
-              {faturalar.map((x) => (
+              {listelenen.map((x) => (
                 <tr>
                   <td data-etiket="Fatura"><div class="y-ikonlu"><span class="y-harf">{harf(tedarikciAdi.get(x.tedarikciId))}</span><div><a class="uh__ad" href={'/yonetim/finans/alis?fatura=' + x.id + '#fatura-detay'}>{tedarikciAdi.get(x.tedarikciId) ?? '—'}</a><small>{x.no} · {gun(x.tarih)}{x.kaynak === 'xml' ? ' · XML' : ''}</small></div></div></td>
                   <td data-etiket="Ürünler"><div class="uh-dizi">{x.kalemler.slice(0, 3).map((k) => { const u = k.urunId ? urunBul.get(k.urunId) : undefined; return <span class="uh-dizi__oge" title={k.ad}>{u?.gorseller[0] ? <img src={u.gorseller[0].src} alt="" width="36" height="36" loading="lazy" /> : <span class="uh-dizi__bos"><PIkon ad="kutu" boyut={16} /></span>}<span>{k.adet}×</span></span>; })}{x.kalemler.length > 3 && <small class="muted">+{x.kalemler.length - 3}</small>}</div></td>
@@ -457,13 +464,13 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
                   <td data-etiket="KDV" class="y-sayi bolge--gider">{finansPara(x.kdv)}</td>
                   <td data-etiket="Toplam" class="y-sayi bolge--gider"><strong class="y-tutar">{finansPara(x.toplam)}</strong></td>
                   <td data-etiket="Vade" class="bolge--islem">{gun(x.vade)}</td>
-                  <td data-etiket="Durum" class="bolge--islem"><span class:list={['y-chip', RENK[x.durum]]}>{DURUM[x.durum]}</span></td>
+                  <td data-etiket="Durum" class="bolge--islem"><span class:list={['y-chip', RENK[x.durum]]}>{DURUM[x.durum]}</span>{kdvBekliyor(x) && <small class="y-table-note y-yazi-turuncu">KDV kaydı eksik: {[!x.ek && 'dosya', !x.kdvKayitTarihi && 'kayıt günü'].filter(Boolean).join(', ')}</small>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      ) : <p class="y-bos">Henüz alış faturası yok. İthalatçıdan gelen e-Fatura XML’ini yükleyin ya da faturayı elle girin.</p>}
+      ) : yalnizKdvBekleyen ? <p class="y-bos">KDV kaydı bekleyen alış faturası yok.</p> : <p class="y-bos">Henüz alış faturası yok. İthalatçıdan gelen e-Fatura XML’ini yükleyin ya da faturayı elle girin.</p>}
     </section>
   </>}
 

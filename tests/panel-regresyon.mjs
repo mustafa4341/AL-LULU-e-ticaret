@@ -53,6 +53,14 @@ try {
   const siparisMerkezi = await vite.ssrLoadModule('/src/lib/siparisMerkezi.ts');
   const hbApiMod = await vite.ssrLoadModule('/src/lib/hepsiburadaApi.ts');
   const tyIceAktar = await vite.ssrLoadModule('/src/lib/trendyolIceAktar.ts');
+  await test('Trendyol içe aktarma mükerrer seçimi, ek ilanı ve sonradan eşleşen ürünü atlar', () => {
+    const kullanilan = new Set(['ana', 'ek', 'ayni-turda-secildi']);
+    const kontrol = tyIceAktar.cekmeEngeli;
+    for (const kod of [...kullanilan, '  ']) assert.ok(kontrol(kod, kullanilan));
+    for (const durum of ['bagli', 'yeni', 'cakisma']) assert.ok(kontrol('x', kullanilan, { durum }));
+    assert.ok(kontrol('x', kullanilan, { durum: 'yok', fazlaKapali: true }));
+    assert.equal(kontrol('x', kullanilan, { durum: 'yok' }), undefined);
+  });
   const yonetimUrun = await vite.ssrLoadModule('/src/lib/yonetimUrun.ts');
   const semaMod = await vite.ssrLoadModule('/src/lib/sema.ts');
   const fiyatMod = await vite.ssrLoadModule('/src/lib/fiyat.ts');

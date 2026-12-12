@@ -17,6 +17,16 @@ const sonucYazisi = (r: HbIslemSonucu, tamam: string) => r === 'dogrulandi' ? ta
 const hbYazma = () => { const n = kanalYazmaKapaliNedeni('hepsiburada'); if (n) throw new PazaryeriApiHatasi(n); };
 const tyAcik = () => { if (!['canli', 'test'].includes(pazaryeriApiDurumu('trendyol'))) throw new PazaryeriApiHatasi('Bu sunucuda Trendyol bağlantısı kapalı.'); };
 
+/** Depo bağlantısı kurulurken de hata çıkabilir. Sayaç hatası, gönderilen yanıtı başarısız göstermemeli. */
+async function soruSayisiniAzalt(kanal: Kanal) {
+  try {
+    await envanterAyarlariGuncelle((a) => {
+      const s = a.kanallar[kanal].soru;
+      s.bekleyen = Math.max(0, s.bekleyen - 1);
+    });
+  } catch { /* Sonraki liste okuması sayacı yeniler. */ }
+}
+
 /** İşler ve dönülecek adresi verir. `kanal` yalnız eski ekranlardan gelen (kanal alanı olmayan) formlar için varsayılandır. */
 export async function iadeSoruIslemi(f: FormData, kanalVarsayilan?: Kanal): Promise<string> {
   const eylem = metin(f, 'eylem');
@@ -57,13 +67,13 @@ export async function iadeSoruIslemi(f: FormData, kanalVarsayilan?: Kanal): Prom
       const soruId = Number(metin(f, 'soru'));
       if (!Number.isSafeInteger(soruId) || soruId <= 0) throw new PazaryeriApiHatasi('Soru bulunamadı.');
       await tySoruCevapla(soruId, metin(f, 'cevap'));
-      await envanterAyarlariGuncelle((a) => { const s = a.kanallar.trendyol.soru; s.bekleyen = Math.max(0, s.bekleyen - 1); }).catch(() => undefined);
+      await soruSayisiniAzalt(kanal);
       return don(YOL.sorular, 'Cevap Trendyol’a gönderildi. Trendyol kontrol ettikten sonra ürün sayfasında yayınlar.');
     }
     if (kanal === 'hepsiburada') {
       hbYazma();
       const r = await hbSoruCevapla(Number(metin(f, 'soru')), metin(f, 'cevap'), metin(f, 'gorulen'));
-      if (r === 'dogrulandi') await envanterAyarlariGuncelle((a) => { const s = a.kanallar.hepsiburada.soru; s.bekleyen = Math.max(0, s.bekleyen - 1); }).catch(() => undefined);
+      if (r === 'dogrulandi') await soruSayisiniAzalt(kanal);
       return don(YOL.sorular, sonucYazisi(r, 'Cevap Hepsiburada’ya gönderildi. Hepsiburada kontrol ettikten sonra müşteriye iletir.'));
     }
   }
@@ -86,6 +96,8 @@ export const kalanSure = (ms?: number): string => {
 };
 
 /** Ürüne özel iddia içermeyen hazır cevaplar (ürün bilgisi gerekiyorsa siz eklersiniz) */
+/** CEVAP_SABLONLARI ile aynı sırada: düğmede sayı yerine konusu yazar */
+export const CEVAP_SABLON_ADLARI = ['Orijinal ve faturalı', 'Stokta var', 'Teknik özellikler'];
 export const CEVAP_SABLONLARI = [
   'Merhaba, ilginiz için teşekkür ederiz. Ürünümüz orijinal ve faturalı olarak gönderilir. İyi alışverişler dileriz.',
   'Merhaba, ürün stoklarımızda mevcuttur; siparişiniz en kısa sürede özenle paketlenip kargoya verilir. İyi alışverişler dileriz.',

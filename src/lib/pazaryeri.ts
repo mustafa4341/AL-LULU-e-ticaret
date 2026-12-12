@@ -948,6 +948,18 @@ function hbFaturaAlicisi(l: Ham): FaturaAlicisi | undefined {
   );
 }
 
+/** hasInvoice paket bazlıdır. İlk paketin faturası diğer paketleri tamamlamaz. */
+export function hbPaketlerFaturaliMi(kalemler: Ham[]): boolean {
+  const paketler = new Map<string, boolean>();
+  for (const k of kalemler) {
+    if (/^cancel/i.test(yazi(k.status) ?? '')) continue;
+    // Eski yanıtlarda paket numarası yoksa aynı sipariş içindeki satırlar tek grup olarak kalır.
+    const paket = yazi(k.packageNumber) ?? '';
+    paketler.set(paket, paketler.get(paket) === true || k.hasInvoice === true || k.hasInvoice === 'true');
+  }
+  return paketler.size > 0 && [...paketler.values()].every(Boolean);
+}
+
 /**
  * Hepsiburada OMS sipariş listesi kalem kalem gelir (her satır bir ürün satırı). Sipariş numarasına göre gruplanır.
  * Alan adları kaynaklar arasında farklı yazılabildiği için birden çok aday okunur.
@@ -955,6 +967,7 @@ function hbFaturaAlicisi(l: Ham): FaturaAlicisi | undefined {
  */
 export function hepsiburadaSatirlari(satirlar: Ham[]): GelenSiparis[] {
   const gruplar = new Map<string, GelenSiparis>();
+  const faturaSatirlari = new Map<string, Ham[]>();
   for (const l of satirlar) {
     const siparisNo = yazi(l.orderNumber, nesne(l.order).orderNumber);
     const tarih = tarihOku(yazi(l.orderDate, l.createdDate));
@@ -978,6 +991,7 @@ export function hepsiburadaSatirlari(satirlar: Ham[]): GelenSiparis[] {
         fatura: hbFaturaAlicisi(l),
       };
       gruplar.set(siparisNo, g);
+      faturaSatirlari.set(siparisNo, []);
     }
     const guncelleme = tarihOku(yazi(l.lastStatusUpdateDate, l.lastModifiedDate));
     if (guncelleme && (!g.guncelleme || guncelleme > g.guncelleme)) g.guncelleme = guncelleme;
@@ -994,7 +1008,7 @@ export function hepsiburadaSatirlari(satirlar: Ham[]): GelenSiparis[] {
     const kdvOrani = hamKdv !== undefined && [0, 1, 10, 20].includes(Math.round(hamKdv)) ? Math.round(hamKdv) : undefined;
     // HB'nin bu ürün için kullandığı birim desi (kargo ücreti buna göre kesilir); panelde elle girilen desiden önce gelir
     const hbDesi = sayi(l.deci);
-    if (l.hasInvoice === true || l.hasInvoice === 'true') g.faturaYuklu = true;
+    faturaSatirlari.get(siparisNo)!.push(l);
     g.kalemler.push({
       stokKodu: yazi(l.merchantSKU, l.merchantSku), barkod: yazi(l.productBarcode, l.ean),
       satirId: yazi(l.lineItemId, l.id),
@@ -1009,6 +1023,7 @@ export function hepsiburadaSatirlari(satirlar: Ham[]): GelenSiparis[] {
     });
   }
   for (const siparis of gruplar.values()) {
+    if (hbPaketlerFaturaliMi(faturaSatirlari.get(siparis.siparisNo)!)) siparis.faturaYuklu = true;
     const ilk = siparis.kalemler[0]?.hamDurum ?? '';
     // Hepsiburada siparişinde bir paket iptal olurken başka bir paket kargoda olabilir.
     siparis.hamDurum = siparis.kalemler.every((k) => k.hamDurum === ilk) ? ilk : 'Karma';
@@ -1406,6 +1421,17 @@ export function ilanKaydi(a: Pick<KanalAyari, 'urunler'> & Partial<Pick<KanalAya
   return u.kod === kod ? u : u.ekIlanlar?.find((e) => e.kod === kod);
 }
 /** Kanalda stoğu ortak tutulan bütün ilan kodları (ana + ek) */
+/**
+ * Sonucu beklenen stok isteği bu ürünü ya da ilan kodunu kapsıyor mu? Bağlantı yalnız o ürün için bekler: sonuçlandırma adımı
+ * yalnız gönderilen kalemlere yazar (pazaryeriSenkron.ts). Eskiden tek bir ilanın bekleyen isteği bütün kanalın eşleştirmesini kilitliyordu.
+ */
+export const stokOnayiBekliyor = (a: Pick<KanalAyari, 'bekleyenStok'>, urunId?: string, ...kodlar: (string | undefined)[]): boolean =>
+  Boolean(a.bekleyenStok?.kalemler.some((x) => x.urunId === urunId || kodlar.some((kod) => kod && kodNormal(kod) === kodNormal(x.kod))));
+
+/** Satışa açık bağlı kod kanalda hiç okunamadı: ilan yok, onaysız ya da kod yanlış. Kanal hiç eşitlenmediyse karar verilmez. */
+export const ilanBulunamadi = (a: Pick<KanalAyari, 'sonApi' | 'sonOtomatikApi'>, e?: Pick<KanalAyari['urunler'][string], 'kod' | 'satista' | 'bildirilen'>): boolean =>
+  Boolean(e?.kod && e.satista && e.bildirilen === undefined && (a.sonOtomatikApi || a.sonApi));
+
 export const ilanKodlari = (u: Pick<KanalAyari['urunler'][string], 'kod' | 'ekIlanlar'>): string[] =>
   [u.kod, ...(u.ekIlanlar ?? []).map((e) => e.kod)].filter((x): x is string => !!x);
 

@@ -30,9 +30,30 @@ export async function hbSiparisKalemleri(siparisNo: string): Promise<HbKalemDuru
   })).filter((k) => k.id && k.adet > 0);
 }
 
-/** Siparişin paket numaraları (fatura bağlantısı ve etiket için). */
+/** Siparişin kargo etiketi alınabilecek paket numaraları. */
 export async function hbSiparisPaketleri(siparisNo: string): Promise<string[]> {
   return [...new Set((await hbSiparisKalemleri(siparisNo)).map((k) => k.paketNo).filter((x): x is string => !!x))];
+}
+
+/** Harici fatura formunda her paket yalnız kendi etkin kalemleriyle gösterilir. */
+export async function hbFaturaPaketleri(siparisNo: string) {
+  const paketler = new Map<string, HbKalemDurumu[]>();
+  for (const k of await hbSiparisKalemleri(siparisNo)) {
+    if (!k.paketNo || /^cancel/i.test(k.durum)) continue;
+    const kalemler = paketler.get(k.paketNo) ?? [];
+    kalemler.push(k);
+    paketler.set(k.paketNo, kalemler);
+  }
+  return paketler;
+}
+
+/** Paket bölünmüş, bozulmuş veya iptal edilmiş olabilir. Başka bir pakete otomatik geçilmez. */
+export async function hbHariciFaturaLinki(siparisNo: string, paketNo: string, link: string) {
+  if (!paketNo || !(await hbFaturaPaketleri(siparisNo)).has(paketNo)) {
+    throw new PazaryeriApiHatasi('Seçilen paket bu siparişte bulunamadı. Paketleri yenileyip faturanın kalemlerini kontrol edin.');
+  }
+  const sonuc = await hbFaturaLinki(paketNo, link);
+  if (sonuc === 'zaten-var') throw new PazaryeriApiHatasi('Pakette fatura var. Yeni bağlantı doğrulanamadı. Mevcut belgeyi Hepsiburada panelinden kontrol edin.', 409);
 }
 
 /**
@@ -105,12 +126,12 @@ export async function hbSiparisEtiketleri(paketler: string[]): Promise<HbEtiket[
 
 /**
  * Faturanın bağlantısını pakete ekler. Bağlantı herkese açık olmalı ve "application/pdf" ya da "text/html" döndürmeli.
- * 409'un "bu pakete fatura zaten eklenmiş" olduğu hata iletisinden anlaşılıyorsa tamamlanmış sayılır; başka bir çakışma
- * (ör. paket bozulmuş, sipariş iptal) hata olarak gösterilir (QA02-008 / 13.6).
+ * Yeni bağlantı aynı paketin önceki bağlantısını değiştirir. 409 ile bildirilen mevcut belge
+ * yeni bağlantının kabul edildiğini kanıtlamaz (QA02-008 / 13.6).
  */
 export async function hbFaturaLinki(paketNo: string, link: string): Promise<'gonderildi' | 'zaten-var'> {
   const url = new URL(link);
-  if (url.protocol !== 'https:') throw new PazaryeriApiHatasi('Fatura bağlantısı https:// ile başlamalı.');
+  if (url.protocol !== 'https:' || url.username || url.password) throw new PazaryeriApiHatasi('Fatura bağlantısı https:// ile başlamalı ve kullanıcı bilgisi içermemeli.');
   try {
     await hepsiburadaCagir('oms', `/packages/merchantid/{M}/packagenumber/${kod(paketNo)}/invoice`, 'Hepsiburada fatura bağlantısı', sinyal(30_000),
       { yontem: 'PUT', json: { invoiceLink: url.toString() } });
