@@ -98,8 +98,28 @@ try {
     const kopya = JSON.stringify(f);
     assert.equal(om.kdvBelgelerTamamsa(f, satis, ['2026-12'], '2026-12').odenecek, 243317 - 158333);
     assert.equal(JSON.stringify(f), kopya);
-    f.alisFaturalari[0].ek = { ad: 'f.pdf', tur: 'application/pdf', boyut: 1 }; f.alisFaturalari[0].kdvKayitTarihi = '2026-12-07';
+    f.alisFaturalari[0].kdvKayitTarihi = '2026-12-07';
+    assert.equal(om.kdvTablosu(f, satis, ['2026-12'])[0].indirilecekAlis, 158333, 'dosya yüklenmeden, kayıt günüyle indirilir');
     assert.equal(om.kdvBelgelerTamamsa(f, satis, ['2026-12'], '2026-12'), undefined, 'bekleyen yoksa ikinci hesap gösterilmez');
+  });
+
+  await test('KDV-02 Giderin KDV’si dosya yüklenmeden de "faturası bende" denince indirilir; denmezse bekler', () => {
+    const g = (ek) => fi.FinansSema.parse({ belgeler: [], trendyol: [], olaylar: [], giderler: [{ id: '33333333-3333-4333-8333-333333333333', tarih: '2026-12-05', tutar: 12000, kdv: 2000, kategori: 'diger', not: '', olusturma: '', ...ek }] });
+    const ay = (ek) => { const [x] = om.kdvTablosu(g(ek), [], ['2026-12']); return [x.indirilecekGider, x.bekleyenGiderKdv]; };
+    assert.deepEqual(ay({}), [0, 2000]);
+    assert.deepEqual(ay({ belgeElde: true }), [2000, 0]);
+  });
+
+  await test('KANAL-01 Kanaldan kaldır: adet 0 görülmeden ve bekleyen istek bitmeden bağlantı kalkmaz', () => {
+    const a = (e, bekleyen) => ({ sonApi: '2026-12-13T00:00:00Z', urunler: { s: { satista: false, kaldir: true, kod: '693', ...e }, b: { satista: true, kod: 'B', bildirilen: 0 } },
+      ...(bekleyen ? { bekleyenStok: { id: 'q', tarih: '', kalemler: [{ urunId: 's', kod: '693', stok: 1 }] } } : {}) });
+    let k = a({ bildirilen: 2 }); assert.deepEqual(py.kaldirilanlariAyir(k), [], 'kanalda 2 adet açık'); assert.equal(k.urunler.s.kod, '693');
+    k = a({ bildirilen: 0 }, true); assert.deepEqual(py.kaldirilanlariAyir(k), [], 'stok isteği sonuçlanmadı');
+    k = a({ bildirilen: 0, ekIlanlar: [{ kod: 'E', satista: true, bildirilen: 1 }] }); assert.deepEqual(py.kaldirilanlariAyir(k), [], 'ek ilan satışta');
+    k = a({ bildirilen: 0 }); assert.deepEqual(py.kaldirilanlariAyir(k), ['s']);
+    assert.deepEqual(k.urunler, { s: { satista: false }, b: { satista: true, kod: 'B', bildirilen: 0 } }, 'diğer ürünlere dokunulmaz');
+    k = a({}); assert.deepEqual(py.kaldirilanlariAyir(k), ['s'], 'kanalda hiç bulunamayan ilan');
+    assert.match(oku('src/lib/kanalPanel.ts'), /urunler\[urunId\]\?\.kod !== kod && stokOnayiBekliyor/, 'aynı kodla satışa kapatma kilitlenmez');
   });
 
   await test('BICIM-01 Panel tutarı: tam tutarda kuruş yok, kuruş varsa iki hane', () => {

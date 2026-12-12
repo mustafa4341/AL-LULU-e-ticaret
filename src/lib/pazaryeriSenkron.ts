@@ -2,7 +2,7 @@ import { SET_ON, setAnahtari, setSatilabilir } from './setKalem';
 import { randomUUID } from 'node:crypto';
 import { arkaPlanda } from './arkaPlan';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku, siparisleriOku, supabaseIstemci, webAyrilanAdetleri } from './depo';
-import { eslesmeyenVar, fazlaSatisVar, ilanKaydi, KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kanalHedefStok, kanalUrunHedefStok, testKaydiMi, type EnvanterAyarlari, type Kanal, type KanalAyari } from './pazaryeri';
+import { eslesmeyenVar, fazlaSatisVar, ilanKaydi, kaldirilanlariAyir, KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kanalHedefStok, kanalUrunHedefStok, testKaydiMi, type EnvanterAyarlari, type Kanal, type KanalAyari } from './pazaryeri';
 import {
   kanalSiparisAl, kanalStokGonder, kanalStokOku, kanalStokSonucu, otomatikStokYazmaAcik, pazaryeriApiDurumu, pazaryeriApiNedeni,
   PazaryeriApiHatasi, pazaryeriOrtam, type StokKalemi,
@@ -528,6 +528,7 @@ export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bi
             const stok = a.bekleyenStok ? await stokSonuclandir(kanal, a.bekleyenStok, sinyal)
               : hazir ? await stokYayimla(kanal, a, hazir, artisEngeli, sinyal, tetikleyen === 'panel', bekletilen.get(kanal), disOzet, tetikleyen) : undefined;
             if (stok !== undefined) kanallar[kanal] = { ...kanallar[kanal], stok };
+            if (Object.values(a.urunler).some((e) => e.kaldir)) await kanalAyariYaz(kanal, (k) => { kaldirilanlariAyir(k); });
           } catch (e) {
             await stokHatasiniKaydet(kanal, e);
           }

@@ -664,9 +664,10 @@ export function kdvTablosu(f: Finans, defter: DefterSatiri[], aylar: string[]): 
     const hesaplananFatura = faturaDonemleri.kdv.get(ay) ?? 0;
     const hesaplanan = hesaplananFatura + satisKdv(belgesiz);
     const eksikFatura = new Set(belgesiz.filter((r) => r.tur === 'satis').map(siparisKdvAnahtari)).size;
+    // İndirim için deftere kayıt günü yeterlidir; belge dosyasını panele yüklemek isteğe bağlıdır (kullanıcı kararı 13.12)
     const alislar = f.alisFaturalari.filter((x) => x.durum === 'onayli' && ayda(x.kdvKayitTarihi ?? x.tarih));
-    const indirilecekAlis = alislar.reduce((t, x) => t + (x.ek && x.kdvKayitTarihi ? x.kdv : 0), 0);
-    const bekleyenAlisKdv = alislar.reduce((t, x) => t + (!x.ek || !x.kdvKayitTarihi ? x.kdv : 0), 0);
+    const indirilecekAlis = alislar.reduce((t, x) => t + (x.kdvKayitTarihi ? x.kdv : 0), 0);
+    const bekleyenAlisKdv = alislar.reduce((t, x) => t + (x.kdvKayitTarihi ? 0 : x.kdv), 0);
     const indirilecekKesinti = kesintiler.get(ay) ?? 0;
     let defterKesintiKdv = 0;
     for (const r of satirlar) {
@@ -674,8 +675,8 @@ export function kdvTablosu(f: Finans, defter: DefterSatiri[], aylar: string[]): 
       defterKesintiKdv += r.komisyon + r.kargo + r.hizmet - (r.kesintiKdvHaric - (r.paketlemeKdvHaric ?? 0));
     }
     const giderler = f.giderler.filter((g) => g.kategori !== 'reklam-bakiye' && ayda(g.tarih));
-    const indirilecekGider = giderler.reduce((t, g) => t + (g.ek ? g.kdv ?? 0 : 0), 0);
-    const bekleyenGiderKdv = giderler.reduce((t, g) => t + (!g.ek ? g.kdv ?? 0 : 0), 0);
+    const indirilecekGider = giderler.reduce((t, g) => t + (giderBelgeli(g) ? g.kdv ?? 0 : 0), 0);
+    const bekleyenGiderKdv = giderler.reduce((t, g) => t + (giderBelgeli(g) ? 0 : g.kdv ?? 0), 0);
     const stopaj = satirlar.reduce((t, r) => t + r.stopaj, 0);
     const net = hesaplanan - indirilecekAlis - indirilecekKesinti - indirilecekGider - devir;
     const sonuc = { ay, hesaplanan, hesaplananDefter, hesaplananFatura, faturaSayisi: faturaDonemleri.sayi.get(ay) ?? 0,
@@ -687,20 +688,22 @@ export function kdvTablosu(f: Finans, defter: DefterSatiri[], aylar: string[]): 
   }).filter((x) => istenen.has(x.ay));
 }
 
+/** Giderin KDV'si: fiş/fatura dosyası yüklenmiş ya da "faturası bende" denmiş olmalı */
+const giderBelgeli = (g: Finans['giderler'][number]) => Boolean(g.ek || g.belgeElde);
+
 /**
- * "Bekleyen alış ve gider belgeleri tamamlanırsa" hesabı. Aynı tabloyu, belgesi veya defter kayıt günü eksik alışları fatura
+ * "Bekleyen alış ve gider belgeleri tamamlanırsa" hesabı. Aynı tabloyu, defter kayıt günü girilmemiş alışları fatura
  * tarihinde indirilmiş sayarak çalıştırır. Yalnız bilgi içindir: kayıtlara yazılmaz, resmî tutarın yerine geçmez.
  * Bekleyen belge yoksa `undefined` döner.
  */
 export function kdvBelgelerTamamsa(f: Finans, defter: DefterSatiri[], aylar: string[], ay: string): KdvAyi | undefined {
-  const bekleyenAlis = f.alisFaturalari.some((x) => x.durum === 'onayli' && x.kdv > 0 && (!x.ek || !x.kdvKayitTarihi));
-  const bekleyenGider = f.giderler.some((g) => g.kategori !== 'reklam-bakiye' && !g.ek && (g.kdv ?? 0) > 0);
+  const bekleyenAlis = f.alisFaturalari.some((x) => x.durum === 'onayli' && x.kdv > 0 && !x.kdvKayitTarihi);
+  const bekleyenGider = f.giderler.some((g) => g.kategori !== 'reklam-bakiye' && !giderBelgeli(g) && (g.kdv ?? 0) > 0);
   if (!bekleyenAlis && !bekleyenGider) return undefined;
-  const ek = { ad: 'varsayim', tur: 'application/pdf', boyut: 0 };
   return kdvTablosu({
     ...f,
-    alisFaturalari: f.alisFaturalari.map((x) => ({ ...x, ek: x.ek ?? ek, kdvKayitTarihi: x.kdvKayitTarihi ?? x.tarih })),
-    giderler: f.giderler.map((g) => ({ ...g, ek: g.ek ?? ek })),
+    alisFaturalari: f.alisFaturalari.map((x) => ({ ...x, kdvKayitTarihi: x.kdvKayitTarihi ?? x.tarih })),
+    giderler: f.giderler.map((g) => ({ ...g, belgeElde: true })),
   } as Finans, defter, aylar).find((x) => x.ay === ay);
 }
 

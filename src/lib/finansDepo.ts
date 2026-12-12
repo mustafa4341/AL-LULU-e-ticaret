@@ -300,8 +300,9 @@ export function giderGuncelle(id: string, girdi: Omit<Gider, 'id' | 'olusturma' 
     const f = await finansOku();
     const g = f.giderler.find((x) => x.id === id);
     if (!g) throw new Error('Gider bulunamadı.');
-    Object.assign(g, giderSema.pick({ tarih: true, tutar: true, kategori: true, not: true, kdv: true, odeme: true }).parse(girdi));
+    Object.assign(g, giderSema.pick({ tarih: true, tutar: true, kategori: true, not: true, kdv: true, odeme: true, belgeElde: true }).parse(girdi));
     if (girdi.kdv === undefined) delete g.kdv;
+    if (!girdi.belgeElde) delete g.belgeElde;
     if (girdi.odeme === undefined) delete g.odeme;
     delete g.kdvOrani;
     f.olaylar.push({ tarih: simdi(), islem: 'gider-duzenlendi:' + id });
@@ -949,7 +950,7 @@ export function alisFaturasiKaydet(girdi: AlisGirdisi, dosya?: File, id?: string
   });
 }
 
-/** Belge ve defter tarihini kaydeder. Onaylı alışın tutarını, maliyet tarihçesini veya stok miktarını değiştirmez. */
+/** Defter kayıt gününü (varsa belge dosyasını) kaydeder; dosya isteğe bağlıdır. Onaylı alışın tutarını, maliyet tarihçesini veya stok miktarını değiştirmez. */
 export function alisKdvKaydiniGuncelle(id: string, tarih: string, dosya?: File) {
   return sirala(async () => {
     const f = await finansOku();
@@ -958,7 +959,6 @@ export function alisKdvKaydiniGuncelle(id: string, tarih: string, dosya?: File) 
     if (!gecerliGun(tarih) || tarih < x.tarih || tarih > finansGunu()) {
       throw new Error('Kanuni deftere kayıt tarihini fatura tarihi ile bugün arasında seçin.');
     }
-    if (!x.ek && !dosya?.size) throw new Error('KDV kaydı için asıl alış belgesini ekleyin.');
     if (dosya?.size) {
       const e = await alisEkHazirla(dosya);
       await bulutYaz(bulutAlis(x.id), e.veri, e.tur);
@@ -969,6 +969,24 @@ export function alisKdvKaydiniGuncelle(id: string, tarih: string, dosya?: File) 
     f.olaylar.push({ tarih: simdi(), islem: 'alis-kdv-kayit-tarihi:' + x.id + ':' + tarih });
     await kaydet(f);
     return x;
+  });
+}
+
+/** Seçilen onaylı alışların defter kayıt gününü birlikte kaydeder. Biri geçersizse hiçbiri yazılmaz; daha önce girilmiş gün değişmez. */
+export function alisKdvKayitlariniGuncelle(idler: string[], tarih: string) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const secilen = f.alisFaturalari.filter((x) => idler.includes(x.id) && x.durum === 'onayli' && !x.kdvKayitTarihi);
+    if (!secilen.length) throw new Error('Kayıt günü bekleyen en az bir fatura seçin.');
+    if (!gecerliGun(tarih) || tarih > finansGunu()) throw new Error('Deftere kayıt gününü seçin; bugünden sonra olamaz.');
+    const erken = secilen.find((x) => tarih < x.tarih);
+    if (erken) throw new Error(`${erken.no} faturası ${erken.tarih.split('-').reverse().join('.')} tarihli; kayıt günü bundan önce olamaz.`);
+    for (const x of secilen) {
+      x.kdvKayitTarihi = tarih;
+      f.olaylar.push({ tarih: simdi(), islem: 'alis-kdv-kayit-tarihi:' + x.id + ':' + tarih });
+    }
+    await kaydet(f);
+    return secilen;
   });
 }
 

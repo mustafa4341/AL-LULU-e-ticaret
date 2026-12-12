@@ -9,7 +9,7 @@ import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../../lib/depo';
 import { stokDegisimiKuyrugaAl } from '../../../lib/pazaryeriSenkron';
 import { AlisKalemiSema, finansGunu, finansPara, gecerliGun, paraOku, type AlisFaturasi } from '../../../lib/finans';
 import {
-  alisFaturasiIptal, alisFaturasiKaydet, alisFaturasiOnayla, alisKdvKaydiniGuncelle, alisStogaIslendiIsaretle, alisXmlMetni, finansOku, kartEkstreOdemesiEkle, tedarikciKaydet, tedarikciOdemesiEkle, tedarikciOdemesiSil,
+  alisFaturasiIptal, alisFaturasiKaydet, alisFaturasiOnayla, alisKdvKaydiniGuncelle, alisKdvKayitlariniGuncelle, alisStogaIslendiIsaretle, alisXmlMetni, finansOku, kartEkstreOdemesiEkle, tedarikciKaydet, tedarikciOdemesiEkle, tedarikciOdemesiSil,
 } from '../../../lib/finansDepo';
 import { metin } from '../../../lib/form';
 import { kategoriOnerisi } from '../../../lib/hepsiburadaTarife';
@@ -144,6 +144,10 @@ if (Astro.request.method === 'POST') {
       await alisKdvKaydiniGuncelle(id, metin(f, 'kdvKayitTarihi'), dosya instanceof File ? dosya : undefined);
       return git('/yonetim/finans/alis?fatura=' + encodeURIComponent(id), 'Alış KDV’sinin defter kayıt tarihi kaydedildi.');
     }
+    if (eylem === 'kdv-kayit-toplu') {
+      const yazilan = await alisKdvKayitlariniGuncelle(f.getAll('kdvSec').map(String), metin(f, 'kdvKayitTarihi'));
+      return git('/yonetim/finans/alis?kdv=bekleyen', `${yazilan.length} faturanın ${finansPara(yazilan.reduce((t, x) => t + x.kdv, 0))} KDV’si indirilecek KDV’ye eklendi.`);
+    }
     if (eylem === 'fatura-onayla') {
       const faturaId = metin(f, 'id');
       const stokPolitikasi = metin(f, 'stokPolitikasi') === 'stoga-ekle' ? 'stoga-ekle' : 'dokunma';
@@ -203,8 +207,8 @@ const formAcik = Boolean(duzenle || q.get('yeni') || (taslak && metin(taslak, 'e
 const cari = cariHesaplar(finans, bugun);
 const kartHesabi = tedarikciKartHesabi(finans, bugun);
 const faturalar = [...finans.alisFaturalari].sort((a, b) => b.tarih.localeCompare(a.tarih) || b.olusturma.localeCompare(a.olusturma));
-/** Onaylı alışın KDV'si, asıl belge dosyası ve deftere kayıt günü girilene kadar indirilecek KDV'ye katılmaz (lib/onMuhasebe.ts) */
-const kdvBekliyor = (x: AlisFaturasi) => x.durum === 'onayli' && x.kdv > 0 && (!x.ek || !x.kdvKayitTarihi);
+/** Onaylı alışın KDV'si, deftere kayıt günü girilene kadar indirilecek KDV'ye katılmaz (lib/onMuhasebe.ts) */
+const kdvBekliyor = (x: AlisFaturasi) => x.durum === 'onayli' && x.kdv > 0 && !x.kdvKayitTarihi;
 const kdvEksikleri = faturalar.filter(kdvBekliyor);
 const yalnizKdvBekleyen = q.get('kdv') === 'bekleyen';
 const listelenen = yalnizKdvBekleyen ? kdvEksikleri : faturalar;
@@ -287,7 +291,7 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
             <label class="y-alan">Kanuni deftere kayıt tarihi
               <input type="date" name="kdvKayitTarihi" min={secili.tarih} max={bugun} value={secili.kdvKayitTarihi} required />
             </label>
-            {!secili.ek && <label class="y-alan">Asıl alış belgesi<input type="file" name="dosya" accept="application/pdf,image/jpeg,image/png,.xml" required /></label>}
+            {!secili.ek && <label class="y-alan">Fatura dosyası (isteğe bağlı)<input type="file" name="dosya" accept="application/pdf,image/jpeg,image/png,.xml" /></label>}
             <button class="btn btn--cizgi btn--kucuk" type="submit">KDV kayıt tarihini kaydet</button>
           </form>
         )}
@@ -446,8 +450,18 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
 
     <section class="y-kart">
       <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> Alış faturaları{yalnizKdvBekleyen && ' · KDV kaydı bekleyen'}</h2>
-        {kdvEksikleri.length > 0 && <p class="y-kart__alt">{kdvEksikleri.length} faturanın {finansPara(kdvEksikleri.reduce((t, x) => t + x.kdv, 0))} KDV’si düşülmeyi bekliyor. Faturayı açıp dosyasını ve deftere kayıt gününü girin.</p>}
+        {kdvEksikleri.length > 0 && <p class="y-kart__alt">{kdvEksikleri.length} faturanın {finansPara(kdvEksikleri.reduce((t, x) => t + x.kdv, 0))} KDV’si düşülmeyi bekliyor. Deftere kayıt gününü girince düşülür; dosya yüklemek zorunlu değil.</p>}
       </div>{(kdvEksikleri.length > 0 || yalnizKdvBekleyen) && <a class="y-link" href={yalnizKdvBekleyen ? '/yonetim/finans/alis' : '/yonetim/finans/alis?kdv=bekleyen'}>{yalnizKdvBekleyen ? 'Tümünü göster' : 'Yalnız bekleyenler'}</a>}</div>
+      {yalnizKdvBekleyen && kdvEksikleri.length > 0 && (
+        <form method="post" id="kdv-toplu" class="y-izgara y-izgara--2" style="margin-bottom:14px">
+          <input type="hidden" name="eylem" value="kdv-kayit-toplu" />
+          <label class="y-alan">İşaretli faturaların deftere kayıt günü
+            <input type="date" name="kdvKayitTarihi" min={kdvEksikleri.reduce((t, x) => x.tarih < t ? x.tarih : t, bugun)} max={bugun} required />
+          </label>
+          <div><button class="btn btn--sepet btn--kucuk" type="submit">Kayıt gününü kaydet</button>
+            <p class="y-help">Yalnız faturası elinizde veya muhasebecinizde olanları işaretli bırakın. KDV, seçtiğiniz günün ayında düşülür.</p></div>
+        </form>
+      )}
       {listelenen.length ? (
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo">
@@ -458,13 +472,13 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
             <tbody>
               {listelenen.map((x) => (
                 <tr>
-                  <td data-etiket="Fatura"><div class="y-ikonlu"><span class="y-harf">{harf(tedarikciAdi.get(x.tedarikciId))}</span><div><a class="uh__ad" href={'/yonetim/finans/alis?fatura=' + x.id + '#fatura-detay'}>{tedarikciAdi.get(x.tedarikciId) ?? '—'}</a><small>{x.no} · {gun(x.tarih)}{x.kaynak === 'xml' ? ' · XML' : ''}</small></div></div></td>
+                  <td data-etiket="Fatura"><div class="y-ikonlu">{yalnizKdvBekleyen && kdvBekliyor(x) && <input type="checkbox" name="kdvSec" value={x.id} form="kdv-toplu" checked aria-label={x.no + ' faturasını seç'} />}<span class="y-harf">{harf(tedarikciAdi.get(x.tedarikciId))}</span><div><a class="uh__ad" href={'/yonetim/finans/alis?fatura=' + x.id + '#fatura-detay'}>{tedarikciAdi.get(x.tedarikciId) ?? '—'}</a><small>{x.no} · {gun(x.tarih)}{x.kaynak === 'xml' ? ' · XML' : ''}</small></div></div></td>
                   <td data-etiket="Ürünler"><div class="uh-dizi">{x.kalemler.slice(0, 3).map((k) => { const u = k.urunId ? urunBul.get(k.urunId) : undefined; return <span class="uh-dizi__oge" title={k.ad}>{u?.gorseller[0] ? <img src={u.gorseller[0].src} alt="" width="36" height="36" loading="lazy" /> : <span class="uh-dizi__bos"><PIkon ad="kutu" boyut={16} /></span>}<span>{k.adet}×</span></span>; })}{x.kalemler.length > 3 && <small class="muted">+{x.kalemler.length - 3}</small>}</div></td>
                   <td data-etiket="KDV hariç" class="y-sayi bolge--gider">{finansPara(x.matrah)}</td>
                   <td data-etiket="KDV" class="y-sayi bolge--gider">{finansPara(x.kdv)}</td>
                   <td data-etiket="Toplam" class="y-sayi bolge--gider"><strong class="y-tutar">{finansPara(x.toplam)}</strong></td>
                   <td data-etiket="Vade" class="bolge--islem">{gun(x.vade)}</td>
-                  <td data-etiket="Durum" class="bolge--islem"><span class:list={['y-chip', RENK[x.durum]]}>{DURUM[x.durum]}</span>{kdvBekliyor(x) && <small class="y-table-note y-yazi-turuncu">KDV kaydı eksik: {[!x.ek && 'dosya', !x.kdvKayitTarihi && 'kayıt günü'].filter(Boolean).join(', ')}</small>}</td>
+                  <td data-etiket="Durum" class="bolge--islem"><span class:list={['y-chip', RENK[x.durum]]}>{DURUM[x.durum]}</span>{kdvBekliyor(x) && <small class="y-table-note y-yazi-turuncu">KDV’si için kayıt günü bekliyor</small>}</td>
                 </tr>
               ))}
             </tbody>

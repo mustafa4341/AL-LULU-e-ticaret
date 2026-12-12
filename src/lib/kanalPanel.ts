@@ -6,7 +6,7 @@ import { setKoduMu } from './setKalem';
 import { bekleyenBildirimler } from './kanalBildirim';
 import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from './depo';
 import { fiyatOzeti, hepsiburadaIlanlariniEsle, pazaryeriFiyatlariEsitle, trendyolIlanlariniEsle } from './kanalFiyat';
-import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalMi, kanalUrunHedefStok, kodNormal, stokOnayiBekliyor, tarihOku, testKaydiMi, type EnvanterAyarlari, type Kanal } from './pazaryeri';
+import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalMi, kaldirilanlariAyir, kanalUrunHedefStok, kodNormal, stokOnayiBekliyor, tarihOku, testKaydiMi, type EnvanterAyarlari, type Kanal } from './pazaryeri';
 import { BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, otomatikStokYazmaAcik, pazaryeriApiDurumu, pazaryeriApiNedeni, pazaryeriOrtam } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi, pazaryeriSiparisleriOku, stokHareketleriOku } from './pazaryeriDepo';
 import { pazaryeriSenkron } from './pazaryeriSenkron';
@@ -182,15 +182,22 @@ export async function kanalIslemi(f: FormData, ctx: { ayar: EnvanterAyarlari; ma
     // Ürün bu kanalda hiç satılmıyor (ilanı yok): eşleşme bekleyen sayılmaz. Geri alınabilir.
     const urunId = String(f.get('urunId') ?? '');
     const disarida = String(f.get('deger') ?? '') === 'ac';
+    let bekliyor = false;
     if (!urunVar(urunId)) throw new DogrulamaHatasi(['Ürün bulunamadı.']);
     await envanterAyarlariGuncelle((a) => {
       const k = a.kanallar[kanal];
-      if (k.urunler[urunId]?.kod) throw new DogrulamaHatasi(['Bu ürün bir ilana bağlı. Satışı durdurmak için satırdaki “Düzenle” ile “Kanalda satışa açık” seçimini kaldırın.']);
-      if (disarida) k.urunler[urunId] = { satista: false };
+      const e = k.urunler[urunId];
+      bekliyor = false;
+      if (e?.kod && disarida) {
+        // Bağlı ilan: önce satışa kapanır, kanalda adet kalmadığı görülünce bağlantı kalkar
+        k.urunler[urunId] = { ...e, satista: false, kaldir: true };
+        bekliyor = !kaldirilanlariAyir(k).includes(urunId);
+      } else if (e?.kod) throw new DogrulamaHatasi(['Bu ürün bir ilana bağlı.']);
+      else if (disarida) k.urunler[urunId] = { satista: false };
       else delete k.urunler[urunId];
     });
     const u = magaza.urunler.find((x) => x.id === urunId);
-    return adres(YOL.eslestirme, { ...eslestirmeSuzgeci(f), ok: `${u?.marka} ${u?.kisaAd}: ${disarida ? `${KANALLAR[kanal]}’da satılmıyor olarak işaretlendi.` : `yeniden ${KANALLAR[kanal]} eşleşmesi bekliyor.`}` }, '#' + encodeURIComponent('u-' + urunId));
+    return adres(YOL.eslestirme, { ...eslestirmeSuzgeci(f), ok: `${u?.marka} ${u?.kisaAd}: ${bekliyor ? `${KANALLAR[kanal]} satışına kapatıldı. Kanal 0 adedi onaylayınca bağlantı kendiliğinden kalkar.` : disarida ? `${KANALLAR[kanal]}’da satılmıyor olarak işaretlendi.` : `yeniden ${KANALLAR[kanal]} eşleşmesi bekliyor.`}` }, '#' + encodeURIComponent('u-' + urunId));
   }
 
   if (eylem === 'urun-ayari') {
@@ -218,7 +225,8 @@ export async function kanalIslemi(f: FormData, ctx: { ayar: EnvanterAyarlari; ma
     }
     await envanterAyarlariGuncelle((a) => {
       const k = a.kanallar[kanal];
-      if (stokOnayiBekliyor(k, urunId, kod)) throw new DogrulamaHatasi(['Bu ürünün stok güncellemesi kanalda onaylanınca ürün kodunu düzenleyebilirsiniz.']);
+      // Kod aynıysa satışa açma/kapama kilitlenmez: kanalın sürekli reddettiği istek yüzünden ilan kapatılamıyordu (Stanley, 13.12)
+      if (k.urunler[urunId]?.kod !== kod && stokOnayiBekliyor(k, urunId, kod)) throw new DogrulamaHatasi(['Bu ürünün stok güncellemesi kanalda onaylanınca ürün kodunu düzenleyebilirsiniz.']);
       if (!kod && k.urunler[urunId]?.kod) throw new DogrulamaHatasi(['Kayıtlı ilanı sıfıra çekmek için kodunu koruyup “Satışa açık” seçimini kaldırın.']);
       if (!kod) throw new DogrulamaHatasi(['Satıcı panelindeki ilan kodunu girin.']);
       if (setKoduMu(k, kod)) throw new DogrulamaHatasi(['Bu kod sitedeki bir setin ilanına bağlı; tekil ürüne bağlanamaz (Sanal setler ekranı).']);
@@ -231,6 +239,7 @@ export async function kanalIslemi(f: FormData, ctx: { ayar: EnvanterAyarlari; ma
       const fiyatTakip = takip === 'koru' ? onceki?.fiyatTakip ?? false : takip === 'on';
       const fiyat = fiyatAlaniGonderildi ? ozelFiyat : onceki?.ozelFiyat ?? k.ilanlar[urunId]?.fiyat;
       k.urunler[urunId] = onceki?.kod === kod ? { ...onceki, kod, satista, ozelFiyat: fiyat, fiyatTakip } : { kod, satista, ozelFiyat: fiyat, fiyatTakip };
+      if (satista) delete k.urunler[urunId]!.kaldir;
       if (fiyatAlaniGonderildi && k.ilanlar[urunId]) k.ilanlar[urunId].fiyat = ozelFiyat;
       a.eslesmeler[kodNormal(kod)] = urunId;
     });

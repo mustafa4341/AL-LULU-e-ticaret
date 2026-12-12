@@ -50,6 +50,8 @@ const gider = z.object({
   ek: dosya.optional(), olusturma: z.string(),
   /** Tutarın içindeki indirilebilir KDV (kuruş). Boşsa gider KDV'siz/belgesiz sayılır; KDV otomatik ayrıştırılmaz. */
   kdv: k.optional(),
+  /** Faturası işletmede veya muhasebecide, dosyası panele yüklenmedi: KDV'si yine indirilir (13.12) */
+  belgeElde: z.boolean().optional(),
   kdvOrani: z.number().int().min(0).max(20).optional(),
   /**
    * Gerçekleşen reklam harcaması önceden yüklenen reklam bakiyesinden düştüyse "reklam-bakiyesi": gider olur ama

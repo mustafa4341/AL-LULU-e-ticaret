@@ -452,6 +452,8 @@ const KanalAyarSema = z.object({
   /** Ürün bazında: pazaryerinde satışta mı, en son oraya hangi stok yazıldı */
   urunler: z.record(z.string(), z.object({
     satista: z.boolean().default(true),
+    /** "Kanaldan kaldır" istendi: kanal 0 adedi bildirince bağlantı kendiliğinden kalkar (kaldirilanlariAyir) */
+    kaldir: z.boolean().optional(),
     kod: z.string().trim().min(1).max(120).optional(),
     bildirilen: z.number().int().min(0).optional(),
     sonHedef: z.number().int().min(0).optional(),
@@ -1434,6 +1436,22 @@ export const ilanBulunamadi = (a: Pick<KanalAyari, 'sonApi' | 'sonOtomatikApi'>,
 
 export const ilanKodlari = (u: Pick<KanalAyari['urunler'][string], 'kod' | 'ekIlanlar'>): string[] =>
   [u.kod, ...(u.ekIlanlar ?? []).map((e) => e.kod)].filter((x): x is string => !!x);
+
+/**
+ * "Kanaldan kaldır" istenen ürünlerin bağlantısını, kanalda satılabilir adet kalmadığı görülünce kaldırır. Önce kaldırılsaydı
+ * kanalda açık kalan adet satılır, panel stoğu düşmezdi. Kod → ürün eşleşmesi (eslesmeler) durur: eski siparişler okunur.
+ */
+export function kaldirilanlariAyir(a: KanalAyari): string[] {
+  const kalkan: string[] = [];
+  for (const [id, e] of Object.entries(a.urunler)) {
+    if (!e.kaldir || stokOnayiBekliyor(a, id, ...ilanKodlari(e))) continue;
+    const sifir = (x: { kod?: string; bildirilen?: number }) => x.bildirilen === 0 || ilanBulunamadi(a, { kod: x.kod, satista: true, bildirilen: x.bildirilen });
+    if (![e, ...(e.ekIlanlar ?? [])].every(sifir)) continue;
+    a.urunler[id] = { satista: false };
+    kalkan.push(id);
+  }
+  return kalkan;
+}
 
 /** Pazaryerine yazılması gereken stok: gerçek stok − güvenlik payı (0'ın altına inmez) */
 export const kanalHedefStok = (stok: number, a: KanalAyari) => Math.max(0, stok - a.guvenlikPayi);

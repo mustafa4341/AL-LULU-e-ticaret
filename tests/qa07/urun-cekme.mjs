@@ -188,6 +188,48 @@ try {
     assert.deepEqual(r.hatalar, ['RED-1: Ürün kilitli olduğu için güncellenemez']);
   });
 
+  await test('KALDIR-01 Panelden kaldırılan ilan önce satışa kapanır; bekleyen istek bitip adet 0 görülünce bağlantı kalkar', async () => {
+    const { kanalIslemi } = await vite.ssrLoadModule('/src/lib/kanalPanel.ts');
+    const magaza = await depo.magazaOku(true);
+    const id = magaza.urunler[0].id;
+    const gonder = async (alanlar) => {
+      const f = new FormData();
+      for (const [k, v] of Object.entries({ kanal: 'trendyol', urunId: id, ...alanlar })) f.set(k, v);
+      return decodeURIComponent((await kanalIslemi(f, { ayar: await pd.envanterAyarlariOku(), magaza })).replace(/\+/g, ' '));
+    };
+    const oku = async () => (await pd.envanterAyarlariOku()).kanallar.trendyol;
+    await pd.envanterAyarlariGuncelle((a) => { a.kanallar.trendyol.urunler[id] = { satista: true, kod: 'BEKLEYEN-1', fiyatTakip: false, bildirilen: 0 }; });
+    assert.ok((await oku()).bekleyenStok, 'kanal isteği hâlâ beklemede');
+    await assert.rejects(gonder({ eylem: 'urun-ayari', kod: 'YENI-KOD', satista: 'on', fiyatTakip: 'koru' }), /onaylanınca/, 'kod değişmez');
+    await gonder({ eylem: 'urun-ayari', kod: 'BEKLEYEN-1', fiyatTakip: 'koru' });
+    assert.equal((await oku()).urunler[id].satista, false, 'istek beklerken de satışa kapatılabilir');
+    assert.match(await gonder({ eylem: 'kanal-disi', deger: 'ac' }), /satışına kapatıldı/);
+    assert.deepEqual([(await oku()).urunler[id].kod, (await oku()).urunler[id].kaldir], ['BEKLEYEN-1', true]);
+    await pd.envanterAyarlariGuncelle((a) => { delete a.kanallar.trendyol.bekleyenStok; py.kaldirilanlariAyir(a.kanallar.trendyol); });
+    assert.equal((await oku()).urunler[id].kod, undefined);
+    assert.equal((await oku()).urunler[id].satista, false);
+    assert.match(await gonder({ eylem: 'kanal-disi', deger: 'kapat' }), /yeniden Trendyol eşleşmesi bekliyor/, 'geri alınabilir');
+  });
+
+  await test('ALIS-01 Onaylı alışların defter günü dosyasız ve topluca kaydedilir; geçersiz gün hiçbirini yazmaz', async () => {
+    const fd = await vite.ssrLoadModule('/src/lib/finansDepo.ts');
+    const t = await fd.tedarikciKaydet({ ad: 'Test Tedarikçi' });
+    const idler = [];
+    for (const [no, tarih] of [['F-1', '2026-12-06'], ['F-2', '2026-12-08']]) {
+      const x = await fd.alisFaturasiKaydet({ tedarikciId: t.id, no, tarih, kalemler: [{ ad: 'Tencere', adet: 1, birimNet: 100000, kdvOrani: 20 }], ekMaliyet: 0, ekMaliyetKdv: 0 });
+      await fd.alisFaturasiOnayla(x.id, {}, false, () => 'elle');
+      idler.push(x.id);
+    }
+    const gunler = async () => (await fd.finansOku()).alisFaturalari.filter((x) => idler.includes(x.id)).map((x) => x.kdvKayitTarihi);
+    await assert.rejects(fd.alisKdvKayitlariniGuncelle(idler, '2026-12-07'), /F-2 faturası 08\.12\.2026/);
+    await assert.rejects(fd.alisKdvKayitlariniGuncelle(idler, '2999-01-01'), /bugünden sonra/);
+    await assert.rejects(fd.alisKdvKayitlariniGuncelle([], '2026-12-08'), /en az bir fatura/);
+    assert.deepEqual(await gunler(), [undefined, undefined], 'hata olunca hiçbiri yazılmaz');
+    assert.equal((await fd.alisKdvKayitlariniGuncelle(idler, '2026-12-08')).length, 2);
+    assert.deepEqual(await gunler(), ['2026-12-08', '2026-12-08']);
+    await assert.rejects(fd.alisKdvKayitlariniGuncelle(idler, '2026-12-09'), /en az bir fatura/, 'girilmiş gün topluca değiştirilmez');
+  });
+
   await test('ILAN-01 Kanalda hiç okunamayan kod "bulunamadı" sayılır; hiç eşitlenmemiş kanalda karar verilmez', () => {
     const k = { sonOtomatikApi: new Date().toISOString() };
     assert.equal(py.ilanBulunamadi(k, { kod: '22', satista: true }), true);

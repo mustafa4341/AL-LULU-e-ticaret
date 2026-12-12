@@ -103,18 +103,20 @@ const oneri = (k: Kanal, u: (typeof urunler)[number]) => k === 'trendyol' ? urun
                 <td data-etiket={KANALLAR[k]} class:list={['es-kanal', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>
                   {e?.kod ? <>
                     <div class="es-ust"><strong>{e.kod}</strong>
-                      {!e.satista ? <span class="y-chip y-chip--gri">Satışa kapalı</span> : d === 'fark' ? <span class="y-chip y-chip--kirmizi">Stok farkı</span> : bulunamadi ? <span class="y-chip y-chip--turuncu">İlan bulunamadı</span> : <span class="y-chip y-chip--yesil">Eşleşti</span>}
+                      {e.kaldir ? <span class="y-chip y-chip--gri">Kaldırılıyor</span> : !e.satista ? <span class="y-chip y-chip--gri">Satışa kapalı</span> : d === 'fark' ? <span class="y-chip y-chip--kirmizi">Stok farkı</span> : bulunamadi ? <span class="y-chip y-chip--turuncu">İlan bulunamadı</span> : <span class="y-chip y-chip--yesil">Eşleşti</span>}
                     </div>
                     <small class="y-table-note">{bulunamadi ? `Bu kodla onaylı ${KANALLAR[k]} ilanı yok, stok gönderilmiyor` : `Kanalda ${e.bildirilen ?? '—'} adet`} · olması gereken {hedef ?? '—'}{(e.ekIlanlar?.length ?? 0) > 0 ? ` · ${e.ekIlanlar!.length} ek ilan` : ''}</small>
                     <details class="y-aciklama">
                       <summary>Düzenle</summary>
                       <form method="post" class="y-izgara">{gizli}
                         <input type="hidden" name="eylem" value="urun-ayari" /><input type="hidden" name="fiyatTakip" value="koru" />
-                        <label class="y-alan">{KOD_ADI[k]} · {u.kisaAd}<input name="kod" value={e.kod} maxlength="120" required disabled={kilit} autocomplete="off" /></label>
-                        <label class="y-secim"><input type="checkbox" name="satista" checked={e.satista} disabled={kilit} /> Kanalda satışa açık</label>
-                        <div class="y-ust-aksiyonlar"><button class="btn btn--sepet btn--kucuk" type="submit" disabled={kilit}>Kaydet</button>
+                        <label class="y-alan">{KOD_ADI[k]} · {u.kisaAd}<input name="kod" value={e.kod} maxlength="120" required readonly={kilit} autocomplete="off" /></label>
+                        <label class="y-secim"><input type="checkbox" name="satista" checked={e.satista} disabled={!depoHazir} /> Kanalda satışa açık</label>
+                        <div class="y-ust-aksiyonlar"><button class="btn btn--sepet btn--kucuk" type="submit" disabled={!depoHazir}>Kaydet</button>
                           <a class="y-link" href={`${YOL.fiyatlar}?gorunum=${k}#f-${encodeURIComponent(u.id)}`}>Fiyatı aç</a></div>
                       </form>
+                      {!e.kaldir && <form method="post">{gizli}<input type="hidden" name="deger" value="ac" />
+                        <button class="y-link es-dugme" name="eylem" value="kanal-disi" type="submit" disabled={!depoHazir} data-onayla={`${u.kisaAd} ${KANALLAR[k]}’dan kaldırılsın mı?\nİlanın stoğu 0 yapılır ve bağlantısı kalkar. Sitedeki ürün ve diğer kanal değişmez.`}>{KANALLAR[k]}’dan kaldır</button></form>}
                     </details>
                   </> : d === 'kapali' ? (
                     <form method="post" class="es-ust">{gizli}<input type="hidden" name="deger" value="kapat" />

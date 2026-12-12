@@ -36,7 +36,7 @@ const yilOzet = faaliyetOzeti(defter.filter((r) => r.gun >= yil + '-01-01' && r.
 const gv = gelirVergisiTahmini(finans, defter, yil + '-01-01', yilSonu);
 const tarife = gelirVergisiTarifesi(yil);
 const buAy = kdv.find((x) => x.ay === bugun.slice(0, 7));
-// Alış KDV'si belge ve defter günü girilmeden indirilmez; ekran yalnız yüksek tutarı göstermesin diye ikinci hesap da yazılır
+// Alış KDV'si defter günü girilmeden indirilmez; ekran yalnız yüksek tutarı göstermesin diye ikinci hesap da yazılır
 const tamamsa = kdvBelgelerTamamsa(finans, defter, aylar, bugun.slice(0, 7));
 const bekleyenKdv = kdv.reduce((t, x) => t + x.bekleyenAlisKdv + x.bekleyenGiderKdv, 0);
 const stopajKanal = (['trendyol', 'hepsiburada', 'web'] as const).map((k) => ({ k, tutar: defter.filter((r) => r.kanal === k && r.gun.startsWith(yil)).reduce((t, r) => t + r.stopaj, 0) }));
@@ -52,9 +52,9 @@ const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
     { ad: 'Stopajdan sonra kalan', deger: gv.kalan === undefined ? '—' : finansPara(gv.kalan), not: 'Geçici vergi ödemeleri ayrıca düşülür', ikon: 'para' },
   ]} />
   {tamamsa && bekleyenKdv > 0 && <p class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>
-    Ürün alırken ödediğiniz <strong>{finansPara(bekleyenKdv)} KDV</strong> panelde kayıtlı ama henüz düşülmedi: alış faturasının dosyası veya deftere kayıt günü eksik.
+    Ürün alırken ödediğiniz <strong>{finansPara(bekleyenKdv)} KDV</strong> panelde kayıtlı ama henüz düşülmedi: deftere kayıt günü girilmemiş.
     Tamamlanırsa bu ay ödenecek KDV <strong>{finansPara(tamamsa.odenecek)}</strong>{tamamsa.sonrakineDevir > 0 && <>, sonraki aya devreden <strong>{finansPara(tamamsa.sonrakineDevir)}</strong></>} olur.
-    <a class="y-link" href="/yonetim/finans/alis?kdv=bekleyen">Eksik alış faturalarını aç</a>
+    <a class="y-link" href="/yonetim/finans/alis?kdv=bekleyen">Kayıt gününü gir</a>
   </span></p>}
   {yillar.length > 1 && <nav class="y-sekmeler">{yillar.map((y) => <a href={'?yil=' + y} aria-current={y === yil ? 'page' : undefined}>{y}</a>)}</nav>}
 
@@ -75,7 +75,7 @@ const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
                 <small class="vg-alt">Fatura ve düzeltme {finansPara(x.hesaplananFatura)} · Satış defteri {finansPara(x.hesaplananDefter)}</small>
                 {(x.eksikFatura > 0 || x.eksikDuzeltme > 0) && <small class="vg-alt">{x.eksikFatura > 0 && `${x.eksikFatura} sipariş fatura teyidi`}{x.eksikFatura > 0 && x.eksikDuzeltme > 0 && ' · '}{x.eksikDuzeltme > 0 && `${x.eksikDuzeltme} iade/iptal belge teyidi`}</small>}
               </td>
-              <td data-etiket="Alış" class="y-sayi bolge--kar">{finansPara(x.indirilecekAlis)}{x.bekleyenAlisKdv > 0 && <small class="vg-alt">{finansPara(x.bekleyenAlisKdv)} belge veya kayıt tarihi bekliyor</small>}</td>
+              <td data-etiket="Alış" class="y-sayi bolge--kar">{finansPara(x.indirilecekAlis)}{x.bekleyenAlisKdv > 0 && <small class="vg-alt">{finansPara(x.bekleyenAlisKdv)} kayıt günü bekliyor</small>}</td>
               <td data-etiket="Kesinti" class="y-sayi bolge--kar">{finansPara(x.indirilecekKesinti)}{x.tahminiKesintiKdv !== 0 && <small class="vg-alt">Sipariş hesabı {finansPara(x.tahminiKesintiKdv)}</small>}</td>
               <td data-etiket="Gider" class="y-sayi bolge--kar">{finansPara(x.indirilecekGider)}{x.bekleyenGiderKdv > 0 && <small class="vg-alt">{finansPara(x.bekleyenGiderKdv)} belge bekliyor</small>}</td>
               <td data-etiket="Devir" class="y-sayi bolge--kar">{finansPara(x.devreden)}</td>
