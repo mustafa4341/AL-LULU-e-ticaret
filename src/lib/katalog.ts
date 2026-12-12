@@ -27,6 +27,7 @@ export interface SetKalemDokumu {
   adet: number;
   /** Bu kalemin normal birim fiyatı */
   birim: number;
+  tekilSepetFiyati: number;
   /** "Belirli ürüne indirim" setlerinde bu kalemin indirimli birim fiyatı */
   indirimliBirim?: number;
   oran?: number;
@@ -237,8 +238,8 @@ export class Katalog {
       else if (stokGerekli && u.stok < adet) sorunlar.push(u.kisaAd + ' için yeterli stok yok.');
       else if (!u.gorseller.length && !s.gorsel && !taslakIzinli) sorunlar.push(u.kisaAd + ' için fotoğraf gerekli.');
     }
-    const { fiyat, ayriAyri } = this.setFiyati(s);
-    if (s.kalemler.length < 2 || fiyat <= 0 || fiyat > ayriAyri) sorunlar.push('En az iki ürün ve geçerli set fiyatı gerekli.');
+    const { fiyat, listeToplami } = this.setFiyati(s);
+    if (s.kalemler.length < 2 || fiyat <= 0 || fiyat > listeToplami) sorunlar.push('En az iki ürün ve geçerli set fiyatı gerekli.');
     return sorunlar;
   }
   setFiyati(s: UrunSeti) {
@@ -247,7 +248,8 @@ export class Katalog {
       .map((k) => ({ k, u: this.urunBul(k.urunId) ?? this.magaza.urunler.find((x) => x.id === k.urunId) }))
       .filter((x): x is { k: (typeof s.kalemler)[number]; u: Urun } => !!x.u)
       .map(({ k, u }) => {
-        const d: SetKalemDokumu = { urun: u, adet: k.adet, birim: u.fiyat };
+        const tekilSepetFiyati = sepetteFiyat(u.fiyat, gecerliSepetteIndirim({ sepetteIndirim: u.sepetteIndirim, firsatBitis: u.firsat?.bitis }));
+        const d: SetKalemDokumu = { urun: u, adet: k.adet, birim: u.fiyat, tekilSepetFiyati };
         if (f.tip === 'kalem' && f.urunId === u.id) {
           d.oran = f.oran;
           d.indirimliBirim = u.fiyat - Math.round((u.fiyat * f.oran) / 100);
@@ -285,7 +287,7 @@ export class Katalog {
     for (const s of this.tumSetler()) {
       const f = this.setFiyati(s);
       setler[s.id] = {
-        id: s.id, ad: s.ad, kalemler: s.kalemler, fiyat: f.fiyat, ayriAyri: f.ayriAyri,
+        id: s.id, ad: s.ad, kalemler: s.kalemler, fiyat: f.fiyat, ayriAyri: Math.max(f.fiyat, f.ayriAyri),
         gorsel: s.gorsel?.src ?? urunler[s.kalemler[0]!.urunId]?.gorsel,
       };
     }

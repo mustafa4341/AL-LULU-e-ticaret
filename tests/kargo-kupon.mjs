@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sepetHesapla } from '../src/lib/fiyat.ts';
+import { sepetHesapla, setToplamlari } from '../src/lib/fiyat.ts';
 
 const katalog = {
   kargo: { ucret: 149, ucretsizEsik: 1999 },
@@ -24,3 +24,9 @@ assert.equal(o.sepetIndirimi, 580);
 assert.equal(o.satirlar[0].kuponKodu, kupon.kod);
 assert.equal(o.toplam, 3418);
 console.log('PASS Ürün başına kupon, mevcut indirim düşüldükten sonra bir kez uygulanır.');
+const parcalar = [{ adet: 1, birim: 1000, tekilSepetFiyati: 900 }, { adet: 2, birim: 500 }];
+const pahali = setToplamlari(parcalar, { tip: 'sabit', fiyat: 1950 });
+assert.deepEqual([pahali.ayriAyri, pahali.fiyat, pahali.kazanc, pahali.yuzde], [1900, 1950, 0, 0]);
+const yuzde = setToplamlari(parcalar, { tip: 'yuzde', oran: 10 });
+assert.deepEqual([yuzde.ayriAyri, yuzde.fiyat, yuzde.kazanc], [1900, 1800, 100]);
+console.log('PASS Set avantajı tekil sepet fiyatlarını dikkate alır, setin satış fiyatı korunur.');

@@ -69,7 +69,7 @@ export const hbOrtakEtiketVar = (kargo?: string) => /aras|hepsi ?jet/i.test(karg
 export type HbEtiket = { paketNo: string; koli: number; bicim: 'pdf' | 'zpl'; veri?: Buffer; hata?: string };
 
 /**
- * Paketin bütün kolilerinin ortak kargo barkodu (QA02-008). HB `data` dizisinde her koli için ayrı base64 etiket döndürür;
+ * Paketin bütün kolilerinin ortak kargo barkodu (QA02-008). HB her koli için PDF'i Base64, ZPL'yi düz metin olarak da döndürür.
  * eskiden yalnız ilki alındığı için 2. ve sonraki kolilerin etiketi kayboluyordu. Koli sırası etiketle birlikte saklanır.
  * Hiç etiket gelmediyse hata; bazı koliler boş/bozuksa o koli `hata` ile işaretlenir (eksik koli sessizce düşmez).
  */
@@ -79,9 +79,9 @@ export async function hbOrtakEtiketler(paketNo: string, bicim: 'pdf' | 'zpl' = '
   const dizi: unknown[] = Array.isArray(veri) ? veri : typeof veri === 'string' ? [veri] : [];
   const etiketler = dizi.map((x, i): HbEtiket => {
     const temel = { paketNo, koli: i + 1, bicim };
-    const b64 = yazi(x) ?? yazi(nesne(x).label) ?? yazi(nesne(x).data);
-    if (!b64) return { ...temel, hata: `${i + 1}. kolinin etiketi boş geldi` };
-    const buf = Buffer.from(b64, 'base64');
+    const ham = yazi(x) ?? yazi(nesne(x).label) ?? yazi(nesne(x).data);
+    if (!ham) return { ...temel, hata: `${i + 1}. kolinin etiketi boş geldi` };
+    const buf = Buffer.from(ham, bicim === 'zpl' && ham.startsWith('^XA') ? 'utf8' : 'base64');
     const gecerli = bicim === 'pdf' ? buf.subarray(0, 4).toString('latin1') === '%PDF' : /\^XA[\s\S]*\^XZ/.test(buf.toString('utf8'));
     return gecerli ? { ...temel, veri: buf } : { ...temel, hata: `${i + 1}. kolinin etiketi ${bicim.toUpperCase()} olarak gelmedi` };
   });

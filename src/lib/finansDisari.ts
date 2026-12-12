@@ -1,6 +1,6 @@
 import { aralikta, belgeGecerli, finansGunu, hakEdis, hbIsaretli, hbKayitGunu, raporla, type Finans, type Gider } from './finans';
 import { KANALLAR, PY_DURUM_ADLARI, satisMi, satisTutari, testKaydiMi, type PazaryeriSiparisi } from './pazaryeri';
-import { HB_GRUPLAR, hbGrubu, odendi } from './hepsiburadaFinans';
+import { HB_GRUPLAR, hbFinansGunu, hbGrubu, odendi } from './hepsiburadaFinans';
 import { BELGE_DURUMLARI, BELGE_TURLERI, GIDER_KATEGORILERI } from './finans';
 import { SIPARIS_DURUM_ADLARI } from './sema';
 import { csvOlustur, zipOlustur } from './finansArsiv';
@@ -309,7 +309,7 @@ export const muhasebeTablolari = (
     { ad: 'Hepsiburada kayıtları', kod: 'hepsiburada', satirlar: [
       ['Kayıt no', 'Gün', 'Sipariş no', 'Paket no', 'Ürün', 'Kayıt türü', 'Grup', 'Tutar (TL, KDV dahil)', 'KDV (TL)', 'KDV hariç (TL)', 'Hakedişe etkisi (TL)', 'Durum', 'Vade', 'Ödeme tarihi', 'Fatura no'],
       ...r.hepsiburada.map((x) => [x.id, hbKayitGunu(x), x.siparisNo ?? '', x.paketNo ?? '', x.urun ?? '', x.tur, HB_GRUPLAR[hbGrubu(x.tur)], tl(x.tutar), tl(x.kdv), tl(x.net),
-        tl(hbIsaretli(x)), odendi(x) ? 'Ödendi' : 'Ödenecek', x.vade?.slice(0, 10) ?? '', x.odeme?.slice(0, 10) ?? '', x.fatura ?? '']),
+        tl(hbIsaretli(x)), odendi(x) ? 'Ödendi' : 'Ödenecek', hbFinansGunu(x.vade) ?? '', hbFinansGunu(x.odeme) ?? '', x.fatura ?? '']),
     ] },
     { ad: 'Belge listesi', kod: 'belgeler', satirlar: [
       ['Belge no', 'Sipariş no', 'Kanal', 'Belge tarihi', 'Tür', 'Durum', 'Belge niteliği'],

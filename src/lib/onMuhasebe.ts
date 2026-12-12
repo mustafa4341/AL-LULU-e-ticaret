@@ -13,7 +13,7 @@ import {
   AlisKalemiSema, finansGunu, gecerliGun, hakEdis, hbIsaretli, hbKayitGunu, hbKayitlariBul, tyEkstreBul,
   type AlisFaturasi, type AlisKalemi, type Finans, type GunKapanisi, type Gider, type TrendyolSatiri,
 } from './finans';
-import { hbGrubu, odendi } from './hepsiburadaFinans';
+import { hbFinansGunu, hbGrubu, odendi } from './hepsiburadaFinans';
 import { dogrulanmisKomisyonFaturasiMi } from './trendyolFinans';
 import { defterToplami, FAALIYET_GIDERLERI, paylastir, urunKarliligi, type DefterSatiri } from './satisDefteri';
 import type { Magaza } from './sema';
@@ -274,20 +274,21 @@ export function hakedisler(f: Finans, defter: DefterSatiri[], bas: string, son: 
     const gruplar = new Set(grup.map((x) => hbGrubu(x.tur)));
     if (gruplar.has('satis') && (!gruplar.has('komisyon') || !gruplar.has('kargo')) && hbDefter.has(sip) && grup.every((x) => !odendi(x))) hbEksikKesinti.add(sip);
   }
-  let hbOdenen = 0, hbBekleyen = 0;
+  let hbOdenen = 0, hbBekleyen = 0, hbTahmini = 0;
   const hbYazilan = new Set<string>();
   const hbTakvim = new Map<string, number>();
   for (const x of f.hepsiburada) {
     let etki = hbIsaretli(x);
-    if (odendi(x)) { if (aralikta(hbKayitGunu(x))) hbOdenen += etki; continue; }
+    if (odendi(x)) { if (aralikta(hbFinansGunu(x.odeme) ?? hbKayitGunu(x))) hbOdenen += etki; continue; }
     if (x.siparisNo && hbEksikKesinti.has(x.siparisNo)) {
       // Siparişin bütün kayıtları yerine tek tutar: defter hakedişi, yalnız ilk satış kaydında sayılır (diğer kayıtları atlanır)
       if (hbGrubu(x.tur) !== 'satis' || hbYazilan.has(x.siparisNo)) continue;
       etki = hbDefter.get(x.siparisNo)!;
       hbYazilan.add(x.siparisNo);
     }
-    hbBekleyen += etki;
-    const v = x.vade?.slice(0, 10);
+    if (x.siparisNo && hbEksikKesinti.has(x.siparisNo)) hbTahmini += etki;
+    else hbBekleyen += etki;
+    const v = hbFinansGunu(x.vade);
     if (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) hbTakvim.set(v < bugun ? bugun : v, (hbTakvim.get(v < bugun ? bugun : v) ?? 0) + etki);
   }
   // Web (PayTR): satıcı hakedişi = müşterinin ödediği − POS komisyonu; ayrı ekstre yok, tahsilat elle/CSV
@@ -297,7 +298,7 @@ export function hakedisler(f: Finans, defter: DefterSatiri[], bas: string, son: 
   return [
     { kanal: 'trendyol', platformOdenen: tyOdenen, bekleyenKesin: tyBekleyen, bekleyenTahmini: tahmini('trendyol'), tahsilat: tahsilat('trendyol'), fark: tahsilat('trendyol') - tyOdenen,
       takvim: [...tyTakvim].sort(([a], [b]) => a.localeCompare(b)).map(([tarih, tutar]) => ({ tarih, tutar })) },
-    { kanal: 'hepsiburada', platformOdenen: hbOdenen, bekleyenKesin: hbBekleyen, bekleyenTahmini: tahmini('hepsiburada'), tahsilat: tahsilat('hepsiburada'), fark: tahsilat('hepsiburada') - hbOdenen,
+    { kanal: 'hepsiburada', platformOdenen: hbOdenen, bekleyenKesin: hbBekleyen, bekleyenTahmini: hbTahmini + tahmini('hepsiburada'), tahsilat: tahsilat('hepsiburada'), fark: tahsilat('hepsiburada') - hbOdenen,
       takvim: [...hbTakvim].sort(([a], [b]) => a.localeCompare(b)).map(([tarih, tutar]) => ({ tarih, tutar })) },
     { kanal: 'web', platformOdenen: webTahsilat, bekleyenKesin: Math.max(0, webBeklenen - webTahsilat), bekleyenTahmini: 0, tahsilat: webTahsilat, fark: 0, takvim: [] },
   ];

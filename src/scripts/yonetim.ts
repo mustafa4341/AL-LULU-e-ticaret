@@ -615,7 +615,7 @@ if (setForm) {
           const birim = Number(kutu.dataset.fiyat);
           const adet = Math.max(1, Number(f.get('kalem_adet_' + kutu.value)) || 1);
           if (!kutu.value || !Number.isFinite(birim)) return [];
-          return [{ adet, birim, indirimliBirim: tip?.value === 'kalem' && kutu.value === hedefId ? birim - Math.round(birim * deger / 100) : undefined }];
+          return [{ adet, birim, tekilSepetFiyati: Number(kutu.dataset.tekilSepet ?? birim), indirimliBirim: tip?.value === 'kalem' && kutu.value === hedefId ? birim - Math.round(birim * deger / 100) : undefined }];
         })
       : (() => {
           const adetler = f.getAll('kalem_adet');
@@ -630,7 +630,7 @@ if (setForm) {
       : tip?.value === 'sabit' ? { tip: 'sabit' as const, fiyat: deger } : { tip: 'yuzde' as const, oran: deger };
     const { ayriAyri, fiyat, kazanc } = setToplamlari(satirlar, fiyatlama);
     if (ozet) ozet.textContent = satirlar.length >= 2 && Number.isFinite(fiyat) ?
-      'Ayrı ayrı ' + formatTL(ayriAyri) + ' · Set ' + formatTL(fiyat) + ' · Tasarruf ' + formatTL(kazanc) : 'Hesap için en az iki ürün seçin.';
+      'Ayrı ayrı ' + formatTL(ayriAyri) + ' · Set ' + formatTL(fiyat) + (fiyat > ayriAyri ? ' · Set ' + formatTL(fiyat - ayriAyri) + ' daha pahalı' : ' · Tasarruf ' + formatTL(kazanc)) : 'Hesap için en az iki ürün seçin.';
   }
   setForm.addEventListener('input', hesaplaSet);
   setForm.addEventListener('change', hesaplaSet);

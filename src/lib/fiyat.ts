@@ -214,13 +214,15 @@ export function urunKullanimi(kalemler: readonly SepetKalemi[], ik: IstemciKatal
   return m;
 }
 export function setToplamlari(
-  satirlar: { adet: number; birim: number; indirimliBirim?: number }[],
+  satirlar: { adet: number; birim: number; tekilSepetFiyati?: number; indirimliBirim?: number }[],
   fiyatlama: { tip: 'yuzde'; oran: number } | { tip: 'sabit'; fiyat: number } | { tip: 'kalem' },
 ) {
-  const ayriAyri = satirlar.reduce((t, d) => t + d.birim * d.adet, 0);
-  const fiyat = fiyatlama.tip === 'yuzde' ? Math.floor(ayriAyri * (100 - fiyatlama.oran) / 1000) * 10
+  // Setin satış kuralı liste fiyatına, tasarruf ise tek tek sepete eklenen ürünlerin bugünkü bedeline dayanır.
+  const listeToplami = satirlar.reduce((t, d) => t + d.birim * d.adet, 0);
+  const ayriAyri = satirlar.reduce((t, d) => t + (d.tekilSepetFiyati ?? d.birim) * d.adet, 0);
+  const fiyat = fiyatlama.tip === 'yuzde' ? Math.floor(listeToplami * (100 - fiyatlama.oran) / 1000) * 10
     : fiyatlama.tip === 'sabit' ? fiyatlama.fiyat
     : satirlar.reduce((t, d) => t + (d.indirimliBirim ?? d.birim) * d.adet, 0);
   const kazanc = Math.max(0, ayriAyri - fiyat);
-  return { ayriAyri, fiyat, kazanc, yuzde: ayriAyri ? Math.round(kazanc * 100 / ayriAyri) : 0 };
+  return { listeToplami, ayriAyri, fiyat, kazanc, yuzde: ayriAyri ? Math.round(kazanc * 100 / ayriAyri) : 0 };
 }

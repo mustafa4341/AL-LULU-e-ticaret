@@ -10,7 +10,7 @@ import { TAHSILAT_KANALLARI, finansGunu, finansPara, finansRaporSecimi, gecerliG
 import { hbFinansKaydet, tahsilatlariEkle, tahsilatSil, trendyolKaydet } from '../../../lib/finansDepo';
 import { finansPanelVerisi, isaretliPara, panelDefteri } from '../../../lib/finansPanel';
 import { metin } from '../../../lib/form';
-import { HB_GRUPLAR, hbKayitOku, hbOzet, hbPerformansOku, hbSiparisMutabakati, type HbGrup } from '../../../lib/hepsiburadaFinans';
+import { HB_GRUPLAR, hbFinansGunu, hbKayitOku, hbOzet, hbPerformansOku, hbSiparisMutabakati, type HbGrup } from '../../../lib/hepsiburadaFinans';
 import { bankaCsvOku, hakedisler, kanalOdemeBildirimleri, tyEkstreVadesi } from '../../../lib/onMuhasebe';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { PazaryeriApiHatasi, hepsiburadaFinansCek, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
@@ -142,7 +142,7 @@ const gosterHb = uygun('hepsiburada');
 const tyKargoKapsami = rapor.trendyol.some((x) => x.kargo !== 0);
 
 /* Kayıtlar: iki kanalın ekstresi tek listede */
-type Kayit = { kanal: 'trendyol' | 'hepsiburada'; no: string; tarih: string; brut: number; kesinti: number; net: number; odenen?: number; fark?: number; durum: 'bekliyor' | 'odendi'; vade?: string; not?: string };
+type Kayit = { kanal: 'trendyol' | 'hepsiburada'; no: string; tarih: string; brut: number; kesinti: number; net: number; performans?: number; odenen?: number; fark?: number; durum: 'bekliyor' | 'odendi'; vade?: string; not?: string };
 const kayitlar: Kayit[] = [
   ...(gosterTy ? rapor.trendyol.map((x): Kayit => {
     const net = hakEdis(x);
@@ -150,7 +150,7 @@ const kayitlar: Kayit[] = [
       vade: tyEkstreVadesi(x), not: [`Komisyon ${finansPara(x.komisyon)}`, `kargo ${finansPara(x.kargo)}`, x.iade ? `iade ${finansPara(x.iade)}` : ''].filter(Boolean).join(' · ') };
   }) : []),
   ...(gosterHb ? hbSiparisMutabakati(hbKayitlar, finans.hbPerformans.filter((p) => hbKayitlar.some((x) => x.siparisNo === p.siparisNo))).map((s): Kayit => ({
-    kanal: 'hepsiburada', no: s.siparisNo, tarih: s.tarih ? finansGunu(Date.parse(s.tarih)) : '', brut: s.satis, kesinti: -s.kesinti, net: s.kayitToplami, fark: s.fark, durum: s.odendi ? 'odendi' : 'bekliyor', vade: s.vade?.slice(0, 10), not: s.urun || undefined,
+    kanal: 'hepsiburada', no: s.siparisNo, tarih: hbFinansGunu(s.tarih) ?? '', brut: s.satis, kesinti: -s.kesinti, net: s.kayitToplami, performans: s.hakedis, fark: s.fark, durum: s.odendi ? 'odendi' : 'bekliyor', vade: hbFinansGunu(s.vade), not: s.urun || undefined,
   })) : []),
 ].sort((a, b) => b.tarih.localeCompare(a.tarih));
 const KAYIT_SINIRI = 200;
@@ -160,6 +160,7 @@ const siparisUrunu = new Map(defter.filter((x) => x.urunId).map((x) => [x.sipari
 // Trendyol ekstre kimliği "TY-<sipariş no>" biçiminde; satış defteri yalın sipariş numarasıyla tutar (08.12: hepsi "Ürün kaydı yok" görünüyordu)
 const kayitUrunu = (no: string) => { const id = siparisUrunu.get(no) ?? siparisUrunu.get(no.replace(/^TY-/i, '')); return id ? urunler.get(id) : undefined; };
 const farkli = kayitlar.filter((x) => x.fark !== undefined && x.fark !== 0).length;
+const hbFarkli = kayitlar.filter(x => x.kanal === 'hepsiburada' && x.fark);
 
 const tyBekleyen = gosterTy ? Object.values(finans.trendyolBekleyen).filter((p) => p.kaynak).sort((a, b) => b.tarih - a.tarih) : [];
 const siniflanmamis = tyBekleyen.filter((p) => p.kaynak!.durum === 'siniflandirilmadi').length;
@@ -222,9 +223,14 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
   {kanal !== 'web' && <>
     <section class="y-kart" id="kayitlar">
       <div class="y-kart__bas">
-        <div><h2><PIkon ad="liste" /> Ekstre kayıtları ({kayitlar.length})</h2><p class="y-kart__alt">{farkli ? `${farkli} kayıtta ödenen tutar hesaplanandan farklı.` : 'Kayıtlı ödemelerde hesaplanan tutardan farklı satır görünmüyor.'}</p></div>
+        <div><h2><PIkon ad="liste" /> Ekstre kayıtları ({kayitlar.length})</h2><p class="y-kart__alt">{farkli ? `${farkli} kayıtta karşılaştırılan tutarlar farklı.` : 'Karşılaştırılabilen kayıtlarda fark görünmüyor.'}</p></div>
         <span class="y-ust-aksiyonlar">{gosterTy && <a class="y-link" href={csv('trendyol')}>Trendyol CSV</a>}{gosterHb && <a class="y-link" href={csv('hepsiburada')}>Hepsiburada CSV</a>}</span>
       </div>
+      {hbFarkli.length > 0 && <p class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>
+        Hepsiburada’da {hbFarkli.length} siparişte ekstre toplamı ile performans raporundaki hakediş arasında fark var.
+        Ekstre eksi performans toplamı <strong>{para(hbFarkli.reduce((t, x) => t + (x.fark ?? 0), 0))}</strong>.
+        Komisyon, kargo ve ödeme hizmeti farklı günlerde kayda girebilir. Banka hareketlerini ayrıca karşılaştırın.
+      </span></p>}
       {kayitlar.length ? (
         <div class="y-tablo-kap y-tablo-kap--kart">
           <table class="y-tablo">
@@ -238,10 +244,14 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
                 <td data-etiket="Kayıt"><strong>{x.no}</strong><small class="y-table-note">{gun(x.tarih)}{x.not ? ' · ' + x.not : ''}</small></td>
                 <td data-etiket="Brüt" class="y-sayi y-nowrap bolge--satis">{para(x.brut)}</td>
                 <td data-etiket="Kesinti" class="y-sayi y-nowrap bolge--gider">{x.kesinti ? para(-x.kesinti) : '—'}</td>
-                <td data-etiket="Net hakediş" class="y-sayi y-nowrap bolge--kar"><strong class="y-tutar">{para(x.net)}</strong></td>
+                <td data-etiket="Net hakediş" class="y-sayi y-nowrap bolge--kar">
+                  {x.kanal === 'hepsiburada' && <small class="y-table-note">Ekstre</small>}
+                  <strong class="y-tutar">{para(x.net)}</strong>
+                  {x.performans !== undefined && <small class="y-table-note">Performans {para(x.performans)}</small>}
+                </td>
                 <td data-etiket="Ödeme" class="bolge--kar">
                   {x.durum === 'odendi' ? <span class="y-chip y-chip--yesil">Ödendi</span> : <span class="y-chip y-chip--turuncu">{x.vade ? gun(x.vade) : 'Vade bekliyor'}</span>}
-                  {!!x.fark && <small class="y-table-note y-yazi-kirmizi">Fark {para(x.fark)}</small>}
+                  {!!x.fark && <small class="y-table-note y-yazi-kirmizi">{x.kanal === 'hepsiburada' ? 'Ekstre farkı' : 'Ödeme farkı'} {para(x.fark)}</small>}
                 </td>
               </tr>
             ))}</tbody>

@@ -86,4 +86,50 @@ await test('QA06-CNL-05', 'İstanbul 15.00 sınırı, ertesi gün ve eksik gönd
   a.internet = { gonderimPlanli: '2027-01-01' };
   assert.equal(FT.otoOnayaUygun(a, sonra), true);
 });
+await test('HB-VADE', 'Ödenmiş satıştan sonraki kesintiler ilk açık vadede görünür, saat dilimi günü değiştirmez', async () => {
+  const hb = await yukle('/src/lib/hepsiburadaFinans.ts');
+  const om = await yukle('/src/lib/onMuhasebe.ts');
+  const kayit = (id, tur, value, gelir, durum, vade) => hb.hbKayitOku({
+    id, transactionType: tur, amount: { value }, isIncome: gelir, status: durum, orderNumber: 'T1',
+    orderDate: '2026-11-30T23:40:00', dueDate: vade, paymentDate: durum === 'Paid' ? '2026-12-08T00:00:00' : undefined,
+  });
+  const satirlar = [
+    kayit('p', 'Payment', 100, true, 'Paid', '2026-12-08T00:00:00'),
+    kayit('k', 'Commission', 10, false, 'WillBePaid', '2027-01-11T21:00:00Z'),
+    kayit('t', 'TotalPayment', 100, true, 'Paid', '2026-12-08T00:00:00'),
+  ];
+  assert.equal(satirlar[0].odeme, '2026-12-07T21:00:00.000Z');
+  assert.equal(hb.hbFinansGunu(satirlar[0].odeme), '2026-12-08');
+  const [satir] = hb.hbSiparisMutabakati(satirlar, [{ siparisNo: 'T1', hakedis: 9000 }]);
+  assert.equal(satir.odendi, false);
+  assert.equal(satir.fark, 0);
+  assert.equal(hb.hbFinansGunu(satir.vade), '2027-01-12');
+  assert.deepEqual(hb.hbOzet(satirlar).vadeler, [['2027-01-12', -1000]]);
+  const sonuc = om.hakedisler({ hepsiburada: satirlar, trendyol: [], tahsilatlar: [] }, [], '2026-12-08', '2026-12-08', '2026-12-12').find(x => x.kanal === 'hepsiburada');
+  assert.equal(sonuc.platformOdenen, 10000);
+  assert.deepEqual(sonuc.takvim, [{ tarih: '2027-01-12', tutar: -1000 }]);
+});
+await test('HB-TAHMIN', 'Ekstrede kesinti eksikse defter tahmini kesin tutara eklenmez', async () => {
+  const om = await yukle('/src/lib/onMuhasebe.ts');
+  const finans = { hepsiburada: [{ siparisNo: 'T2', tur: 'Payment', tutar: 10000, gelir: true, durum: 'WillBePaid' }], trendyol: [], tahsilatlar: [] };
+  const defter = [{ siparisNo: 'T2', kanal: 'hepsiburada', tur: 'satis', durum: 'tahmini', hakedis: 8100 }];
+  const h = om.hakedisler(finans, defter, '2026-12-01', '2026-12-31').find(x => x.kanal === 'hepsiburada');
+  assert.equal(h.bekleyenKesin, 0);
+  assert.equal(h.bekleyenTahmini, 8100);
+});
+await test('HB-ZPL', 'Düz ve Base64 ZPL kolileri birlikte okunur, eksik etiket işaretlenir', async () => {
+  const api = await yukle('/src/lib/hepsiburadaApi.ts');
+  const once = globalThis.fetch;
+  const zpl = '^XA^FO10,10^FDTEST^FS^XZ';
+  Object.assign(process.env, { HEPSIBURADA_ORTAM: 'test', HEPSIBURADA_MERCHANT_ID: '00000000-0000-0000-0000-000000000001', HEPSIBURADA_USER_AGENT: 'qa', HEPSIBURADA_KULLANICI: 'test', HEPSIBURADA_PAROLA: 'test' });
+  globalThis.fetch = async () => Response.json({ data: [zpl, Buffer.from(zpl).toString('base64'), ''] });
+  try {
+    const etiket = await api.hbOrtakEtiketler('TEST', 'zpl');
+    assert.deepEqual(etiket.map(e => e.veri?.toString()), [zpl, zpl, undefined]);
+    assert.match(etiket[2].hata, /3\. kolinin/);
+  } finally {
+    globalThis.fetch = once;
+    for (const k of Object.keys(process.env)) if (k.startsWith('HEPSIBURADA_')) delete process.env[k];
+  }
+});
 await bitir('qa06-canli-duzeltmeler');

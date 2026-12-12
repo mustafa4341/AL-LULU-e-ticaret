@@ -1,4 +1,4 @@
-import { hbIsaretli, hbKayitSema, hbPerformansSema, type HbKayit, type HbPerformans } from './finans';
+import { finansGunu, hbIsaretli, hbKayitSema, hbPerformansSema, type HbKayit, type HbPerformans } from './finans';
 
 /**
  * Hepsiburada muhasebe servisi (mpfinance) kayıtlarını okur ve gruplar.
@@ -22,8 +22,15 @@ const para = (v: unknown) => {
 };
 const tarih = (v: unknown) => {
   const t = metin(v, 40);
-  return t && !Number.isNaN(Date.parse(t)) ? new Date(Date.parse(t)).toISOString() : undefined;
+  if (!t) return undefined;
+  // HB saat dilimsiz tarih-saatleri Türkiye saatiyle gönderir. Sunucunun saat dilimini kullanma.
+  const an = Date.parse(/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(t) ? t + '+03:00' : t);
+  return Number.isFinite(an) ? new Date(an).toISOString() : undefined;
 };
+export function hbFinansGunu(t?: string) {
+  const iso = tarih(t);
+  return iso ? finansGunu(Date.parse(iso)) : undefined;
+}
 
 export const HB_GRUPLAR = {
   satis: 'Satış tutarı', iade: 'İade', komisyon: 'Komisyon', kampanya: 'Kampanya katkısı (komisyondan düşen)',
@@ -120,7 +127,7 @@ export function hbOzet(kayitlar: HbKayit[]) {
     if (odendi(x)) odenen += hbIsaretli(x);
     else {
       odenecek += hbIsaretli(x);
-      const gun = x.vade?.slice(0, 10) ?? 'vadesiz';
+      const gun = hbFinansGunu(x.vade) ?? 'vadesiz';
       vadeler.set(gun, (vadeler.get(gun) ?? 0) + hbIsaretli(x));
     }
   }
@@ -145,8 +152,11 @@ export function hbSiparisMutabakati(kayitlar: HbKayit[], performans: HbPerforman
     s.kayitSayisi++;
     s.urun ||= x.urun ?? '';
     s.tarih ??= x.siparisTarihi;
-    s.vade ??= x.vade;
-    if (!odendi(x)) s.odendi = false;
+    // Satış ödenmiş olsa da sonraki kesintilerin ayrı vadesi olabilir.
+    if (!odendi(x)) {
+      s.odendi = false;
+      if (x.vade && (!s.vade || x.vade < s.vade)) s.vade = x.vade;
+    }
   }
   for (const p of performans) {
     const s = al(p.siparisNo);
