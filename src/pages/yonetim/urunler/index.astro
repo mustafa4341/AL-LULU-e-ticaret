@@ -6,7 +6,7 @@ import { finansPara } from '../../../lib/finans';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
-import KanalEtiket from '../../../components/yonetim/KanalEtiket.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import Yapilacak from '../../../components/yonetim/Yapilacak.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { DogrulamaHatasi, gorselSil, magazaGuncelle, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
@@ -188,27 +188,18 @@ const acikEditor = liste.some((u) => u.id === duzenle);
 // Not: regex şablonun içinde yazılırsa Astro derleyicisi onu etiket sanıp sayfa açılmaz; burada kalmalı.
 const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
 ---
-<Yonetim baslik={filtre === 'taslak' ? 'Taslaklar' : 'Tüm Ürünler'} altBaslik="Ürün kataloğu ve depodaki adetler. Fiyat Fiyatlandırma ekranından değişir." aktif="urunler" basari={basari} hatalar={hatalar} genis>
+<Yonetim baslik={filtre === 'taslak' ? 'Taslaklar' : 'Tüm Ürünler'} altBaslik="Ürün kataloğunuzu yönetin; maliyet, fiyat, stok ve kanal durumunu tek ekranda takip edin." aktif="urunler" basari={basari} hatalar={hatalar} genis>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
     <a class="btn btn--cizgi" href="/yonetim/urunler/toplu-indir"><PIkon ad="indir" boyut={17} />Dışa aktar</a>
     <a class="btn btn--sepet" href="/yonetim/urunler/yeni"><PIkon ad="arti" boyut={18} />Yeni ürün</a>
   </div>
-  <div class="y-metrics y-metrics--finans">
-    <a class="y-metric" href="?filtre=tumu"><PIkon ad="kutu" /><span>Toplam ürün</span><strong>{sayim.tumu}</strong><small>Depoda {toplamStok} adet</small><PIkon ad="kutu" class="y-metric__hayalet" /></a>
-    <a class="y-metric y-metric--turuncu" href="?filtre=kritik"><PIkon ad="katman" /><span>Azalan stok</span><strong>{azalan - tukenenSayisi}</strong><small>Eşik {envanter.kritikVarsayilan} adet ve altı</small>
-      <span class="ur-cubuklar" aria-hidden="true">{m.urunler.filter((u) => u.durum === 'yayinda').map((u) => u.stok).sort((a, b) => a - b).slice(0, 6).map((n) => <i style={`height:${Math.max(10, Math.min(100, n * 8))}%`}></i>)}</span></a>
-    <a class="y-metric y-metric--kirmizi" href="?filtre=kritik&sira=stok"><PIkon ad="uyari" /><span>Tükenen</span><strong>{tukenenSayisi}</strong><small>Yayında ama satılamıyor</small></a>
-    <a class="y-metric y-metric--yesil" href="?filtre=yayinda"><PIkon ad="tik-daire" /><span>Yayında</span><strong>{sayim.yayinda}</strong><small>Müşteri görüyor</small></a>
+  <div class="y-metrics ur-kutular">
+    <a class="y-metric" href="?filtre=tumu"><PIkon ad="kutu" /><span>Toplam ürün</span><strong>{sayim.tumu}</strong><small>Depoda {toplamStok} adet</small></a>
+    <a class="y-metric y-metric--yesil" href="?filtre=yayinda"><PIkon ad="tik-daire" /><span>Yayında</span><strong>{sayim.yayinda}</strong><small>{sayim.taslak + sayim.gizli ? `${sayim.taslak} taslak · ${sayim.gizli} gizli` : 'Müşteri görüyor'}</small></a>
+    <a class="y-metric y-metric--altin" href="?filtre=kritik"><PIkon ad="uyari" /><span>Azalan stok</span><strong>{azalan - tukenenSayisi}</strong><small>Eşik {envanter.kritikVarsayilan} adet ve altı</small></a>
+    <a class="y-metric y-metric--kirmizi" href="?filtre=kritik&sira=stok"><PIkon ad="carpi-daire" /><span>Tükenen</span><strong>{tukenenSayisi}</strong><small>Yayında ama satılamıyor</small></a>
+    <a class="y-metric y-metric--mavi" href="/yonetim/setler"><PIkon ad="set" /><span>Sanal set</span><strong>{m.setler.length}</strong><small>Ortak stoktan satar</small></a>
   </div>
-  <BilgiKutusu baslik="Stok nasıl artar, nasıl azalır?" anahtar="urunler-stok" acik={false}>
-    <p>Stok <strong>tek</strong> sayıdır: web sitesi, Trendyol ve Hepsiburada aynı depodan satar.</p>
-    <ul>
-      <li><strong>Azalır:</strong> web siparişinin ödemesi alınınca, Trendyol/Hepsiburada siparişi gelince (kendiliğinden).</li>
-      <li><strong>Geri artar:</strong> sipariş iptal olunca (kendiliğinden). İade gelince ürünü kontrol edin; siparişin sayfasında iadeyi kaydedince (Trendyol/Hepsiburada’da “Satılabilir” seçince) stoğa eklenir.</li>
-      <li><strong>Elle:</strong> yeni mal gelince ya da sayım yapınca “Hızlı düzenle” ile stok sayısını yazın.</li>
-    </ul>
-    <p>Her değişiklik sebebiyle birlikte <a class="y-link" href="/yonetim/urunler/stok">Stok hareketleri</a> ekranına yazılır.</p>
-  </BilgiKutusu>
   <nav class="y-filtreler" aria-label="Ürün görünümleri">
     {([['tumu', 'Tüm ürünler', sayim.tumu], ['yayinda', 'Yayında', sayim.yayinda], ['gizli', 'Gizli', sayim.gizli], ['taslak', 'Taslak', sayim.taslak], ['kritik', 'Azalan / tükenen', azalan]] as const).map(([id, ad, n]) =>
       <a href={'?' + new URLSearchParams({ filtre: id, ...(kategori ? { kategori } : {}), ...(soru ? { q: soru } : {}) })} aria-current={filtre === id ? 'page' : undefined}><span>{ad}</span><b>{n}</b></a>)}
@@ -234,18 +225,30 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
   </form>
   {filtre === 'barkod' && <p class="y-help">Yayındaki ürünlerin barkodunu Detaylar → Teknik özellikler bölümüne “Barkod (EAN)” olarak girin.</p>}
   {liste.length ? <div class="y-liste-detay ur-calisma-duzeni" data-panel-secim>
-  <div class="y-liste-ana y-tablo-kap y-tablo-kap--kart urun-tablo">
+  <div class="y-liste-ana ur-liste" data-ur-liste>
+  {/* Toplu işlem çubuğu ve liste / ızgara görünümü */}
+  <div class="ur-cubuk" data-ur-toplu role="region" aria-label="Seçilen ürünler">
+    <strong data-ur-sayi>0 ürün seçildi</strong>
+    <a class="btn btn--cizgi btn--kucuk" href="/yonetim/urunler/toplu"><PIkon ad="yukle" boyut={17} />Excel ile fiyat ve stok</a>
+    <span class="ur-planli"><button class="btn btn--cizgi btn--kucuk" type="button" disabled><PIkon ad="goz" boyut={17} />Yayına al / gizle</button>
+    <button class="btn btn--cizgi btn--kucuk" type="button" disabled><PIkon ad="kategori" boyut={17} />Kategori değiştir</button>
+    <button class="btn btn--cizgi btn--kucuk" type="button" disabled><PIkon ad="barkod" boyut={17} />SKU etiketleri</button>
+    <Yapilacak aciklama="Seçilen ürünlerde toplu işlem düğmeleri henüz çalışmıyor; şimdilik Excel ile toplu işlem kullanılır." /></span>
+    <button class="btn btn--tehlike btn--kucuk" type="button" hidden data-ur-temizle><Ikon ad="kapat" boyut={15} />Seçimi temizle</button>
+    <span class="ur-gorunum" role="group" aria-label="Liste görünümü"><button type="button" data-ur-gorunum="liste" aria-pressed="true" title="Liste"><PIkon ad="liste" boyut={21} /></button><button type="button" data-ur-gorunum="izgara" aria-pressed="false" title="Izgara"><PIkon ad="kategori" boyut={21} /></button></span>
+  </div>
+  <div class="y-tablo-kap y-tablo-kap--kart urun-tablo">
     <table class="y-tablo ur-tablo">
       <thead>
         <tr>
           <th class="y-sec"><input type="checkbox" data-ur-tumu aria-label="Görünen ürünlerin tümünü seç" /></th>
           <th>Ürün</th>
-          <th>SKU</th>
-          <th>Kategori</th>
-          <th>Stok</th>
+          <th>SKU / Barkod</th>
+          <th class="y-sayi">Maliyet <small>KDV hariç</small></th>
+          <th class="y-sayi">Satış fiyatı</th>
+          <th>Stok <small>Ortak depo</small></th>
           <th>Kanallar</th>
-          <th class="y-sayi">Fiyat</th>
-          <th>Durum</th>
+          <th>Yayın durumu</th>
           <th class="y-sayi">İşlemler</th>
         </tr>
       </thead>
@@ -265,21 +268,29 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
                   </a>
                   <div class="ur-bilgi">
                     <a class="ur-ad" href={'/yonetim/urunler/' + u.id} title={`${u.marka} ${u.kisaAd}`}>{u.kisaAd}</a>
-                    <span class="ur-kimlik">{u.marka}{!u.gorseller.length && <> · <b class="y-yazi-turuncu">Fotoğraf eksik</b></>}</span>
-                    {alis && (alis.net === undefined ? <AlisBilgisi {finans} id={u.id} /> : <>
-                      <span class="ur-alis" data-kutucuk tabindex="0">Alış {finansPara(alis.net)}</span>
-                      <template data-kutucuk-icerik><strong>Alış maliyeti</strong><dl><div><dt>KDV hariç</dt><dd>{finansPara(alis.net)}</dd></div><div><dt>KDV dahil</dt><dd>{alis.dahil === undefined ? '—' : (alis.tahmini ? '≈ ' : '') + finansPara(alis.dahil)}</dd></div></dl><p>{alis.aciklama}</p></template>
-                    </>)}
+                    <span class="ur-kimlik">{u.marka} · {kategoriBul(u.kategoriler[0])?.ad ?? 'Kategorisiz'}{!u.gorseller.length && <> · <b class="y-yazi-turuncu">Fotoğraf eksik</b></>}</span>
                   </div>
                 </div>
               </td>
 
-              <td data-etiket="SKU">{u.sku ? <span class="y-etiket-kod ur-sku" title={gtin ? `SKU ${u.sku} · Barkod ${gtin}` : `SKU ${u.sku} · Barkod girilmemiş`}>{u.sku}</span> : <span class="y-yazi-turuncu">SKU yok</span>}</td>
+              <td data-etiket="SKU"><span class="ur-sku">{u.sku ? <strong title={'SKU ' + u.sku}>{u.sku}</strong> : <b class="y-yazi-turuncu">SKU yok</b>}<small><PIkon ad="barkod" boyut={16} />{gtin ?? <span class="y-yazi-turuncu">Barkod girilmemiş</span>}</small></span></td>
 
-              <td data-etiket="Kategori"><span class="ur-kategori"><PIkon ad={kategoriBul(u.kategoriler[0])?.ikon ?? 'kutu'} boyut={21} />{kategoriBul(u.kategoriler[0])?.ad ?? 'Kategorisiz'}</span></td>
+              <td data-etiket="Maliyet" class="y-sayi y-nowrap">
+                    {alis && (alis.net === undefined ? <AlisBilgisi {finans} id={u.id} /> : <>
+                      <span class="ur-alis" data-kutucuk tabindex="0">{finansPara(alis.net)}</span>
+                      <template data-kutucuk-icerik><strong>Alış maliyeti</strong><dl><div><dt>KDV hariç</dt><dd>{finansPara(alis.net)}</dd></div><div><dt>KDV dahil</dt><dd>{alis.dahil === undefined ? '—' : (alis.tahmini ? '≈ ' : '') + finansPara(alis.dahil)}</dd></div></dl><p>{alis.aciklama}</p></template>
+                    </>)}
+                {!alis && <span class="muted">—</span>}
+              </td>
+
+              <td class="y-sayi y-nowrap" data-etiket="Fiyat">
+                {fiyatGirilmedi(u) ? <span class="y-chip y-chip--turuncu">Fiyat girilmedi</span> : <strong class="ur-fiyat">{formatTL(u.fiyat)}</strong>}
+                {(fiyat.onceki || fiyat.yuzde) && <small class="ur-eski-fiyat">{fiyat.onceki && <s>{formatTL(fiyat.onceki)}</s>}{fiyat.yuzde ? <b>−%{fiyat.yuzde}</b> : null}</small>}
+                {fiyat.sepette && <small class="ur-eski-fiyat">Sepette {formatTL(fiyat.sepette.fiyat)} <b>−%{fiyat.sepette.yuzde}</b></small>}
+              </td>
 
               <td data-etiket="Stok" class="ur-stok-hucre">
-                <span class="ur-stok" data-kutucuk tabindex="0"><span>{u.stok} adet</span><i><em class={'is-' + stokCubugu(u).ton} style={`width:${stokCubugu(u).yuzde}%`}></em></i></span>
+                <span class="ur-stok" data-kutucuk tabindex="0"><span class={'is-' + stokCubugu(u).ton}>{u.stok} adet</span><i><em class={'is-' + stokCubugu(u).ton} style={`width:${stokCubugu(u).yuzde}%`}></em></i></span>
                 <template data-kutucuk-icerik>
                   <strong>{u.kisaAd}</strong>
                   <dl><div><dt>Depoda</dt><dd>{u.stok}</dd></div><div><dt>Uyarı eşiği</dt><dd>{esik(u.id)}</dd></div>{bagliKanallar.map(({ kanal, e }) => <div><dt>{KANALLAR[kanal]}’da görünen</dt><dd>{e.bildirilen ?? '—'}</dd></div>)}</dl>
@@ -289,20 +300,12 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
               </td>
 
               <td data-etiket="Kanallar">
-                {bagliKanallar.length ? <>
-                  <span class="ur-kanallar" data-kutucuk tabindex="0">{bagliKanallar.map(({ kanal }) => <KanalEtiket {kanal} />)}</span>
-                  <template data-kutucuk-icerik>
-                    <strong>Kanaldaki fiyat ve stok</strong>
-                    <dl>{bagliKanallar.map(({ kanal, e }) => <div><dt>{KANALLAR[kanal]}</dt><dd>{e.fiyat ? formatTL(e.fiyat) : '—'} · {e.bildirilen ?? '—'} adet</dd></div>)}</dl>
-                    <p>Kanala son bildirilen değerler.</p>
-                  </template>
-                </> : <span class="muted">Yalnız web</span>}
-              </td>
-
-              <td class="y-sayi y-nowrap" data-etiket="Fiyat">
-                {fiyatGirilmedi(u) ? <span class="y-chip y-chip--turuncu">Fiyat girilmedi</span> : <strong class="ur-fiyat">{formatTL(u.fiyat)}</strong>}
-                {(fiyat.onceki || fiyat.yuzde) && <small class="ur-eski-fiyat">{fiyat.onceki && <s>{formatTL(fiyat.onceki)}</s>}{fiyat.yuzde ? <b>−%{fiyat.yuzde}</b> : null}</small>}
-                {fiyat.sepette && <small class="ur-eski-fiyat">Sepette {formatTL(fiyat.sepette.fiyat)} <b>−%{fiyat.sepette.yuzde}</b></small>}
+                <span class="ur-kanallar" data-kutucuk tabindex="0">{bagliKanallar.map(({ kanal }) => <KanalLogo {kanal} boyut="kucuk" />)}{u.durum === 'yayinda' && <KanalLogo kanal="web" boyut="kucuk" />}{!bagliKanallar.length && u.durum !== 'yayinda' && <span class="muted">Satışta değil</span>}</span>
+                <template data-kutucuk-icerik>
+                  <strong>Kanaldaki fiyat ve stok</strong>
+                  <dl>{bagliKanallar.map(({ kanal, e }) => <div><dt>{KANALLAR[kanal]}</dt><dd>{e.fiyat ? formatTL(e.fiyat) : '—'} · {e.bildirilen ?? '—'} adet</dd></div>)}<div><dt>Web sitesi</dt><dd>{u.durum === 'yayinda' ? formatTL(u.fiyat) : 'Yayında değil'}</dd></div></dl>
+                  <p>Pazaryerine son bildirilen değerler.</p>
+                </template>
               </td>
 
               <td data-etiket="Durum"><span class={'y-chip y-chip--nokta y-chip--' + urunDurumu(u)[1]}>{urunDurumu(u)[0]}</span></td>
@@ -330,6 +333,8 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
         })}
       </tbody>
     </table>
+  </div>
+  <p class="ur-alt">Toplam {liste.length} ürün gösteriliyor</p>
   </div>
   <aside class="y-kart y-liste-secim y-urun-secim" aria-label="Hızlı ürün düzenleme">
     <div data-panel-bos hidden={acikEditor}>
@@ -384,7 +389,16 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
     </div>}
   </aside>
   </div> : <p class="y-kart muted">Bu görünümde ürün bulunamadı.</p>}
-  <details class="y-kart" id="urun-satis-raporu" style="margin-top:18px">
+  <BilgiKutusu baslik="Stok nasıl artar, nasıl azalır?" anahtar="urunler-stok" acik={false}>
+    <p>Stok <strong>tek</strong> sayıdır: web sitesi, Trendyol ve Hepsiburada aynı depodan satar.</p>
+    <ul>
+      <li><strong>Azalır:</strong> web siparişinin ödemesi alınınca, Trendyol/Hepsiburada siparişi gelince (kendiliğinden).</li>
+      <li><strong>Geri artar:</strong> sipariş iptal olunca (kendiliğinden). İade gelince ürünü kontrol edin; siparişin sayfasında iadeyi kaydedince (Trendyol/Hepsiburada’da “Satılabilir” seçince) stoğa eklenir.</li>
+      <li><strong>Elle:</strong> yeni mal gelince ya da sayım yapınca “Hızlı düzenle” ile stok sayısını yazın.</li>
+    </ul>
+    <p>Her değişiklik sebebiyle birlikte <a class="y-link" href="/yonetim/urunler/stok">Stok hareketleri</a> ekranına yazılır.</p>
+  </BilgiKutusu>
+  <details class="y-kart" id="urun-satis-raporu" style="margin-top:14px">
     <summary><strong>Web sitesi satış adetleri</strong> <small class="muted">· onaylı, kargolanan, bekleyen, iptal</small></summary>
         <div class="y-kaydir-kutu">
           <div class="y-tablo-kap y-tablo-kap--kart">
@@ -406,15 +420,6 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
         </div>
   </details>
   <PlanliOzellikler ekran="urunler" />
-  <div class="y-toplu ur-toplu" data-ur-toplu hidden role="region" aria-label="Seçilen ürünler">
-    <strong data-ur-sayi>0 ürün seçili</strong>
-    <a class="btn btn--cizgi" href="/yonetim/urunler/toplu"><PIkon ad="yukle" boyut={17} />Excel ile toplu fiyat ve stok</a>
-    <button class="btn btn--cizgi" type="button" disabled title="Bu özellik henüz çalışmıyor">Yayına al / gizle</button>
-    <button class="btn btn--cizgi" type="button" disabled title="Bu özellik henüz çalışmıyor">Kategori değiştir</button>
-    <button class="btn btn--cizgi" type="button" disabled title="Bu özellik henüz çalışmıyor">SKU etiketleri</button>
-    <Yapilacak aciklama="Seçilen ürünlerde toplu işlem düğmeleri henüz çalışmıyor; şimdilik Excel ile toplu işlem kullanılır." />
-    <button class="y-icon-button" type="button" data-ur-temizle aria-label="Seçimi temizle"><Ikon ad="kapat" boyut={16} /></button>
-  </div>
 </Yonetim>
 <script>
   const cubuk = document.querySelector<HTMLElement>('[data-ur-toplu]');
@@ -423,7 +428,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
   let son = -1;
   const yaz = () => {
     const n = kutular.filter((k) => k.checked).length;
-    if (cubuk) { cubuk.hidden = n === 0; cubuk.querySelector('[data-ur-sayi]')!.textContent = `${n} ürün seçili`; }
+    if (cubuk) { cubuk.classList.toggle('is-secili', n > 0); cubuk.querySelector('[data-ur-sayi]')!.textContent = `${n} ürün seçildi`; cubuk.querySelector<HTMLElement>('[data-ur-temizle]')!.hidden = n === 0; }
     if (tumu) { tumu.checked = n > 0 && n === kutular.length; tumu.indeterminate = n > 0 && n < kutular.length; }
     for (const k of kutular) k.closest('tr')?.classList.toggle('is-secili', k.checked);
   };
@@ -433,6 +438,12 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
     son = i; yaz();
   }));
   tumu?.addEventListener('change', () => { for (const k of kutular) k.checked = tumu.checked; yaz(); });
+  /* Liste / ızgara: tercih bu tarayıcıda hatırlanır */
+  const listeAlani = document.querySelector<HTMLElement>('[data-ur-liste]');
+  const gorunumler = [...document.querySelectorAll<HTMLButtonElement>('[data-ur-gorunum]')];
+  const gorunumSec = (ad: string) => { listeAlani?.classList.toggle('is-izgara', ad === 'izgara'); for (const g of gorunumler) g.setAttribute('aria-pressed', String(g.dataset.urGorunum === ad)); };
+  try { gorunumSec(localStorage.getItem('y-urun-gorunum') ?? 'liste'); } catch { /* depolama kapalı */ }
+  for (const g of gorunumler) g.addEventListener('click', () => { gorunumSec(g.dataset.urGorunum!); try { localStorage.setItem('y-urun-gorunum', g.dataset.urGorunum!); } catch { /* depolama kapalı */ } });
   document.querySelector('[data-ur-temizle]')?.addEventListener('click', () => { for (const k of kutular) k.checked = false; yaz(); });
 </script>
 
@@ -449,25 +460,55 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
   .ur-ad:hover { color: #d9480f; }
   .ur-kimlik { color: var(--y-muted); font-size: var(--yb-mini); }
   .ur-bilgi :global(.alis-bilgisi) { margin: 0; color: var(--y-muted); font-size: 12.5px; white-space: nowrap; }
-  .ur-alis { width: max-content; border-radius: 4px; color: var(--y-muted); font-size: var(--yb-mini); text-decoration: underline dotted #b5b0aa; text-underline-offset: 3px; }
-  .ur-sku { max-width: 150px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
-  .ur-kategori { display: flex; align-items: center; gap: 10px; font-size: var(--yb-kucuk); font-weight: 550; }
-  .ur-kategori :global(svg) { flex: none; color: var(--y-ink-2); }
-  .ur-stok-hucre { min-width: 130px; }
+  .ur-kutular { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+  .ur-liste { border: 1px solid var(--y-border); border-radius: var(--y-r3); background: #fff; box-shadow: var(--y-shadow); overflow: hidden; }
+  .ur-liste > .y-tablo-kap { border: 0; border-radius: 0; box-shadow: none; }
+  .ur-cubuk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--y-border); }
+  .ur-cubuk.is-secili { background: #fff9f3; }
+  .ur-cubuk > strong { min-width: 128px; padding-left: 4px; font-size: var(--yb-metin); font-weight: 600; }
+  .ur-planli { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .ur-gorunum { display: inline-flex; gap: 2px; margin-left: auto; padding: 3px; border: 1px solid var(--y-border); border-radius: var(--y-r2); }
+  .ur-gorunum button { display: grid; place-items: center; width: 42px; height: 34px; border: 0; border-radius: 7px; background: none; color: var(--y-ink-2); cursor: pointer; }
+  .ur-gorunum button[aria-pressed="true"] { background: var(--y-vurgu-zemin); color: #e85d00; }
+  .ur-alt { margin: 0; padding: 14px 18px; border-top: 1px solid var(--y-border); color: var(--y-ink-2); font-size: var(--yb-kucuk); }
+  .ur-tablo th small { display: block; color: var(--y-muted); font-size: 12px; font-weight: 500; }
+  .ur-sku { display: grid; gap: 4px; }
+  .ur-sku strong { max-width: 170px; overflow: hidden; font-size: var(--yb-kucuk); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .ur-sku small { display: flex; align-items: center; gap: 7px; color: var(--y-muted); font-size: var(--yb-mini); }
+  .ur-liste.is-izgara {
+    & .ur-tablo, & .ur-tablo tbody { display: block; }
+    & .ur-tablo thead { display: none; }
+    & .ur-tablo tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(272px, 1fr)); gap: 14px; padding: 16px; }
+    & .ur-tablo tr { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 8px 10px; padding: 15px; border: 1px solid var(--y-border); border-radius: var(--y-r3); background: #fff; }
+    & .ur-tablo tr:hover { border-color: var(--y-vurgu-2); }
+    & .ur-tablo td { padding: 0 !important; border: 0 !important; background: none !important; text-align: left; }
+    & .ur-tablo td:is(.urun-hucre, .urun-islem) { grid-column: 1 / -1; }
+    & .ur-tablo td.y-sec { position: absolute; z-index: 2; top: 13px; left: 13px; width: auto; }
+    & .ur-tablo td:is([data-etiket="SKU"], [data-etiket="Maliyet"]) { display: none; }
+    & .ur-tablo td:is([data-etiket="Kanallar"], [data-etiket="Durum"]) { align-self: center; }
+    & .ur-tablo td[data-etiket="Durum"] { justify-self: end; }
+    & .ur-tablo td.y-sayi { text-align: left !important; }
+    & .ur-urun { display: grid; gap: 11px; min-width: 0; }
+    & .ur-foto { width: 100%; height: 170px; }
+    & .ur-eski-fiyat { justify-content: flex-start; }
+    & .urun-islem { padding-top: 10px !important; border-top: 1px solid var(--y-border) !important; }
+    & .ur-stok-hucre { min-width: 0; }
+  }
+  .ur-alis { border-radius: 4px; color: var(--y-ink); font-size: var(--yb-metin); font-weight: 500; text-decoration: underline dotted #b5b0aa; text-underline-offset: 3px; }
+  .ur-stok-hucre { min-width: 104px; }
   .ur-stok { display: grid; gap: 7px; max-width: 150px; border-radius: 6px; font-size: var(--yb-metin); font-weight: 600; }
-  .ur-stok i { display: block; height: 7px; overflow: hidden; border-radius: 999px; background: #e7e5e2; }
+  .ur-stok > span { width: max-content; padding: 5px 13px; border-radius: 8px; background: var(--y-yesil-zemin); color: var(--y-yesil); font-size: var(--yb-kucuk); font-weight: 700; }
+  .ur-stok > span.is-turuncu { background: #fff1d6 !important; color: #b45309; }
+  .ur-stok > span.is-kirmizi { background: var(--y-kirmizi-zemin) !important; color: var(--y-kirmizi); }
+  .ur-stok i { display: block; width: 78px; height: 5px; overflow: hidden; border-radius: 999px; background: #e7e5e2; }
   .ur-stok em { display: block; height: 100%; border-radius: 999px; }
-  .ur-stok .is-yesil { background: #22b455; }
-  .ur-stok .is-turuncu { background: #ff8a24; }
-  .ur-stok .is-kirmizi { background: #ef4444; }
-  .ur-kanallar { display: inline-flex; flex-wrap: wrap; gap: 5px; border-radius: 6px; }
+  .ur-stok em.is-yesil { background: #22b455; }
+  .ur-stok em.is-turuncu { background: #ff8a24; }
+  .ur-stok em.is-kirmizi { background: #ef4444; }
+  .ur-kanallar { display: inline-flex; flex-wrap: nowrap; gap: 5px; border-radius: 6px; }
   .ur-fiyat { display: block; font-size: 16px; font-weight: 700; }
   .ur-eski-fiyat { display: flex; justify-content: flex-end; gap: 7px; margin-top: 2px; color: var(--y-muted); font-size: var(--yb-mini); }
   .ur-eski-fiyat b { color: var(--y-yesil); font-weight: 650; }
-  .ur-cubuklar { position: absolute; right: 18px; bottom: 16px; display: flex !important; align-items: flex-end; gap: 5px; height: 42px; }
-  .ur-cubuklar i { width: 13px; border-radius: 4px 4px 2px 2px; background: #ffc79a; }
-  .ur-cubuklar i:nth-child(n + 4) { background: #ff9c4d; }
-  .ur-toplu { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 
   .urun-tablo .urun-hucre { min-width: 240px; white-space: normal; overflow-wrap: break-word; }
   .urun-tablo :is(td[data-etiket="İndirim"], td[data-etiket="Depo stoku"], td[data-etiket="Durum"], small.y-table-note) { white-space: normal; overflow-wrap: break-word; }
@@ -491,4 +532,6 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
   .urun-yan-uyarilar li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--y-border); font-size: var(--yb-kucuk); }
   .urun-yan-uyarilar li a { color: var(--y-ink); text-decoration: none; font-weight: 600; }
   .urun-yan-uyarilar li a:hover { text-decoration: underline; }
+  @media (max-width: 1240px) { .ur-kutular { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important; } }
+  @media (max-width: 760px) { .ur-kutular { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } .ur-planli, .ur-gorunum { display: none; } .ur-liste { border: 0; background: none; box-shadow: none; } }
 </style>

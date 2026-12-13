@@ -57,7 +57,6 @@ export const PLANLI_OZELLIKLER: Record<PlanliEkran, readonly PlanliOzellik[]> = 
   urunler: [
     { ad: 'Seçilenlere toplu işlem', aciklama: 'Yayına al, gizle, kategori değiştir, SKU etiketi bas.', ikon: 'katman', oncelik: 'P1' },
     { ad: 'Satışa hazırlık denetimi', aciklama: 'Barkod, alış, KDV, görsel ve eşleşme eksikleri ürün başına puanlanır.', ikon: 'tik-daire', oncelik: 'P1' },
-    { ad: 'Izgara görünümü', aciklama: 'Ürünleri büyük fotoğraflı kartlarla gezme.', ikon: 'grid', oncelik: 'P2' },
   ],
   stok: [
     { ad: 'Sayım farkı', aciklama: 'Raftaki sayımı girin, panelle farkı ve nedeni kayda geçsin.', ikon: 'barkod', oncelik: 'P1' },
