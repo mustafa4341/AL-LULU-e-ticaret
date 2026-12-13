@@ -36,7 +36,7 @@ const ALT_ROZET: Record<string, { sayi: number; baslik: string }> = {
   [YOL.sorular]: { sayi: soru, baslik: `${soru} müşteri sorusu cevap bekliyor (Trendyol ve Hepsiburada)` },
   [YOL.senkron]: { sayi: kanalHata, baslik: `${kanalHata} satış kanalında eşitleme ya da stok gönderim hatası` },
 };
-const IKON: Record<MenuBolumu, PanelIkonAdi> = { ozet: 'ev', siparisler: 'sepet', urunler: 'kutu', kanallar: 'zincir', finans: 'grafik', site: 'magaza', ayarlar: 'ayar' };
+const IKON: Record<MenuBolumu, PanelIkonAdi> = { ozet: 'panel-izgara', siparisler: 'sepet', urunler: 'kutu', kanallar: 'zincir', finans: 'grafik', site: 'magaza', ayarlar: 'ayar' };
 /* Menü, alt sayfa ve konum tek kaynaktan: lib/panelNavigasyon.ts */
 const konum = panelKonumu(Astro.url);
 const AKTIF_BOLUM: Partial<Record<string, MenuBolumu>> = { setler: 'urunler', kategoriler: 'urunler', yorumlar: 'site' };
@@ -61,7 +61,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
     <meta name="robots" content="noindex, nofollow" />
     <title>{baslik} · Al Lulu Home</title>
     <link rel="icon" href="/img/logo/favicon-64.png" type="image/png" />
-    <script is:inline>try { document.documentElement.dataset.yMenu = localStorage.getItem('y-menu') || 'acik'; } catch {}</script>
+    <script is:inline>try { document.documentElement.dataset.yMenu = localStorage.getItem('y-menu') || 'acik'; document.documentElement.dataset.yYogunluk = localStorage.getItem('y-yogunluk') || 'rahat'; } catch {}</script>
   </head>
   <body class="yonetim y-panel" data-alan={bolum}>
     <Ikonlar />
@@ -70,9 +70,12 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
     <header class="y-top">
       <button type="button" class="y-icon-button y-menu-dugme" aria-label="Menüyü aç veya kapat" aria-controls="y-menu" aria-expanded="true" data-menu-ac><PIkon ad="menu" boyut={20} /></button>
       <a href="/yonetim" class="y-brand" aria-label="Al Lulu Home yönetimi"><img src="/img/logo/amblem.webp" alt="" width="30" height="24" /><span>AL LULU HOME</span></a>
-      <nav class="y-kirinti" aria-label="Bulunduğunuz yer">
-        <ol>{kirinti.map(([ad, adres], i) => <li>{i < kirinti.length - 1 && adres ? <a href={adres}>{ad}</a> : <span aria-current="page">{ad}</span>}</li>)}</ol>
-      </nav>
+      <div class="y-ust-baslik">
+        {kirinti.length > 2 && <nav class="y-kirinti" aria-label="Bulunduğunuz yer">
+          <ol>{kirinti.slice(0, -1).map(([ad, adres]) => <li>{adres ? <a href={adres}>{ad}</a> : <span>{ad}</span>}</li>)}</ol>
+        </nav>}
+        <h1 class="y-baslik" id="y-sayfa-baslik" title={baslik}>{baslik}</h1>
+      </div>
       <button type="button" class="y-arama-cubugu" data-panel-ara aria-label="Panelde ara" title="Ara · Ctrl/⌘ K"><PIkon ad="buyutec" boyut={18} /><span>Sipariş, ürün, müşteri veya telefon ara…</span><kbd>Ctrl K</kbd></button>
       <div class="y-top-end">
         {baglanti !== 'bagli' && <span class:list={['y-baglanti-uyari', { 'is-hata': baglanti === 'hata' }]} role="status" title={baglantiYazisi}><PIkon ad="veritabani" boyut={16} /><span>{baglanti === 'hata' ? 'Bağlantı hatası' : 'Yerel veri'}</span></span>}
@@ -84,6 +87,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
             <a href="/yonetim#otomasyon"><PIkon ad="takvim-tik" boyut={17} /><span>İş Merkezi &amp; Otomasyon<small>Yapılacak işler ve arka plan kontrolleri</small></span></a>
             <a href={YOL.kanallar}><PIkon ad="zincir" boyut={17} /><span>Satış kanalları<small>Bağlantı, eşitleme ve stok eşleştirme</small></span></a>
             <a href={YOL.servisKontrol} data-astro-prefetch="false"><PIkon ad="hedef" boyut={17} /><span>Servis kontrolü<small>Bağlantıları sınar, sorunları onarır</small></span></a>
+            <div class="y-yogunluk" role="group" aria-label="Tablo satır aralığı"><span>Tablo satırları</span><button type="button" data-yogunluk="rahat" aria-pressed="true">Rahat</button><button type="button" data-yogunluk="siki" aria-pressed="false">Sıkı</button></div>
             <p class:list={['y-baglanti-satir', 'is-' + baglanti]}><i></i>{baglantiYazisi}</p>
           </div>
         </details>
@@ -101,7 +105,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
           </div>
         </details>
         <details class="y-ust-menu y-account">
-          <summary aria-label="Hesap menüsü"><span class="y-avatar">AL</span><span class="y-account-label"><strong>AL LULU HOME</strong><small>Mağaza yöneticisi</small></span><PIkon ad="asagi" boyut={16} /></summary>
+          <summary aria-label="Hesap menüsü"><span class="y-avatar">AL</span><span class="y-account-label"><strong>Al Lulu Home</strong><small>Mağaza yöneticisi</small></span><PIkon ad="asagi" boyut={16} /></summary>
           <div>
             <a href="/" target="_blank" rel="noopener"><PIkon ad="dis-baglanti" boyut={17} /><span>Canlı siteyi aç</span></a>
             <a href="/yonetim/gorunum?m=1&amp;d=/"><PIkon ad="goz" boyut={17} /><span>Siteye müşteri gibi bak</span></a>
@@ -114,9 +118,10 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
     </header>
     <button type="button" class="y-mobile-scrim" aria-label="Menüyü kapat" data-menu-kapat hidden></button>
     <nav id="y-menu" class="y-sidebar" aria-label="Yönetim menüsü">
-      <a href="/yonetim" class="y-sidebar-brand" title="Al Lulu Home"><span class="y-logo-halka"><img src="/img/logo/amblem.webp" alt="" width="30" height="30" /></span><span><strong>AL LULU HOME</strong><small>Yönetim Paneli</small></span></a>
+      <a href="/yonetim" class="y-sidebar-brand" title="Al Lulu Home"><span class="y-logo-halka"><img src="/img/logo/amblem.webp" alt="" width="30" height="30" /></span><span><strong>Al Lulu Home</strong><small>Yönetim paneli</small></span></a>
       <div class="y-nav-liste">
         {menu.map(({ id, ad, adres }) => <>
+          {id === 'site' && <hr class="y-nav-ayrac" />}
           <a href={adres} aria-current={bolum === id && !secili ? 'page' : undefined} class:list={['y-nav-link', { 'is-grup': bolum === id, 'y-nav-settings': id === 'ayarlar' }]} title={ad}>
             <PIkon ad={IKON[id]} boyut={21} /><span>{ad}</span>
             {id === 'siparisler' && bekleyen > 0 && <b class="y-rozet" title={`${bekleyen} sipariş hazırlanacak veya kargolanacak (web ${bekleyenWeb}, pazaryeri ${bekleyenPazar})`}>{bekleyen}</b>}
@@ -141,15 +146,15 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
       {menu.filter((x) => x.mobil).map(({ id, adres, mobil }) => <a href={adres} aria-current={bolum === id ? 'location' : undefined}><PIkon ad={IKON[id]} boyut={20} /><span>{mobil}</span>{id === 'siparisler' && (bekleyen > 0 || onemli > 0) && <b class:list={['y-rozet', { 'y-rozet--onemli': onemli > 0 }]} title={onemli ? `${onemli} önemli bildirim (iade / geri dönen kargo / soru)` : undefined}>{bekleyen + onemli}</b>}{id === 'kanallar' && kanalHata > 0 && <b class="y-rozet y-rozet--onemli">!</b>}</a>)}
       <button type="button" data-menu-ac aria-controls="y-menu" aria-expanded="false" class:list={{ 'is-active': bolum === 'finans' || bolum === 'site' || bolum === 'ayarlar' }}><PIkon ad="menu" boyut={20} /><span>Diğer</span></button>
     </nav>
-    <main class:list={['y-workspace', { 'y-operasyon': operasyon }]} id="y-icerik" tabindex="-1">
+    <main class:list={['y-workspace', { 'y-operasyon': operasyon }]} id="y-icerik" tabindex="-1" aria-labelledby="y-sayfa-baslik">
       {altlar.length > 1 && <details class="y-bolum-secici">
         <summary><PIkon ad={secili?.ikon ?? (bolum ? IKON[bolum] : 'menu')} boyut={18} /><span><small>{bolumMenu?.ad}</small>{secili?.ad ?? baslik}</span><PIkon ad="asagi" boyut={16} /></summary>
         <nav aria-label={`${bolumMenu?.ad} bölümleri`}>{altlar.map((x) => <a href={x.adres} aria-current={secili === x ? 'page' : undefined}>{x.ad}</a>)}</nav>
       </details>}
-      <div class="y-sayfa-ust">
-        <div class="y-baslik-satiri"><slot name="baslik-onu"><span class="y-sayfa-ikon" aria-hidden="true"><PIkon ad={secili?.ikon ?? (bolum ? IKON[bolum] : 'pano')} boyut={26} /></span></slot><div><h1 class="y-baslik">{baslik}</h1>{altBaslik && <p class="y-alt-baslik">{altBaslik}</p>}</div></div>
+      {(altBaslik || Astro.slots.has('ust-sag') || Astro.slots.has('baslik-onu')) && <div class="y-sayfa-ust">
+        <div class="y-baslik-satiri"><slot name="baslik-onu" />{altBaslik && <p class="y-alt-baslik">{altBaslik}</p>}</div>
         <slot name="ust-sag" />
-      </div>
+      </div>}
       {basari && <p class="y-toast" role="status" data-y-toast><PIkon ad="tik" boyut={16} />{basari}</p>}
       {hatalar.length > 0 && <div class="y-bildirim y-bildirim--hata" role="alert"><PIkon ad="uyari" boyut={20} /><div><strong>İşlem tamamlanamadı</strong><ul>{hatalar.map((h) => <li>{h}</li>)}</ul></div></div>}
       <slot />
@@ -163,6 +168,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
     </dialog>
     <script>
       import '../scripts/yonetim';
+      import '../scripts/kutucuk';
     </script>
   </body>
 </html>

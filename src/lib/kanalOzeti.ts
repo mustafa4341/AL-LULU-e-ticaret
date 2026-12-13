@@ -15,18 +15,21 @@ export const KANAL_ADLARI: Record<SatisKanali, string> = { web: 'Web sitesi', ..
 export interface KanalToplami { kanal: SatisKanali; ad: string; adet: number; kurus: number }
 export interface KanalOzeti { kanallar: KanalToplami[]; toplam: { adet: number; kurus: number } }
 
+/** Sayılan satış kayıtları (iptal, iade, test ve ödemesi onaylanmamış hariç): toplamlar ve günlük grafik aynı listeden beslenir */
+export function satisKayitlari(web: Siparis[], pazaryeri: PazaryeriSiparisi[]): { kanal: SatisKanali; gun: string; kurus: number }[] {
+  const gun = (tarih: string) => finansGunu(new Date(tarih));
+  return [
+    ...web.filter((s) => !s.paytr?.test && onayliSatis(s)).map((s) => ({ kanal: 'web' as const, gun: gun(s.tarih), kurus: s.toplam * 100 })),
+    ...pazaryeri.filter((s) => satisMi(s)).map((s) => ({ kanal: s.kanal, gun: gun(s.tarih), kurus: satisTutari(s) })),
+  ];
+}
+
 export function kanalToplamlari(web: Siparis[], pazaryeri: PazaryeriSiparisi[], bas: string, son: string): KanalOzeti {
   const tablo = Object.fromEntries(SATIS_KANALLARI.map((k) => [k, { kanal: k, ad: KANAL_ADLARI[k], adet: 0, kurus: 0 }])) as Record<SatisKanali, KanalToplami>;
-  const aralikta = (tarih: string) => { const gun = finansGunu(new Date(tarih)); return gun >= bas && gun <= son; };
-  for (const s of web) {
-    if (s.paytr?.test || !onayliSatis(s) || !aralikta(s.tarih)) continue;
-    tablo.web.adet++;
-    tablo.web.kurus += s.toplam * 100;
-  }
-  for (const s of pazaryeri) {
-    if (!satisMi(s) || !aralikta(s.tarih)) continue;
+  for (const s of satisKayitlari(web, pazaryeri)) {
+    if (s.gun < bas || s.gun > son) continue;
     tablo[s.kanal].adet++;
-    tablo[s.kanal].kurus += satisTutari(s);
+    tablo[s.kanal].kurus += s.kurus;
   }
   const kanallar = SATIS_KANALLARI.map((k) => tablo[k]);
   return { kanallar, toplam: { adet: kanallar.reduce((t, k) => t + k.adet, 0), kurus: kanallar.reduce((t, k) => t + k.kurus, 0) } };

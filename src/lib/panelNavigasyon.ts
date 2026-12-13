@@ -89,7 +89,7 @@ export const ALT_MENU: Readonly<Record<MenuBolumu, readonly AltSayfa[]>> = {
   ],
   finans: [
     { ad: 'Finans özeti', ikon: 'grafik', adres: YOL.finans },
-    { ad: 'Satış ve kârlılık', ikon: 'trend', adres: YOL.karlilik },
+    { ad: 'Satış ve kârlılık', ikon: 'yukselis', adres: YOL.karlilik },
     { ad: 'Günlük çetele', ikon: 'takvim', adres: YOL.cetele },
     { ad: 'Hakediş ve mutabakat', ikon: 'banka', adres: YOL.hakedis },
     { ad: 'Alış ve tedarikçiler', ikon: 'kargo', adres: YOL.alis, kapsar: [YOL.maliyetGecmisi] },

@@ -33,6 +33,15 @@ for (const dugme of menuDugmeleri) dugme.addEventListener('click', () => {
   menuDurumu();
 });
 function mobilMenuKapat() { mobilMenu(false); menuOdak?.focus(); }
+/* Tablo satır aralığı (Rahat / Sıkı): cihaza özel, yalnız görünüm */
+const yogunlukDugmeleri = [...document.querySelectorAll<HTMLButtonElement>('[data-yogunluk]')];
+const yogunlukYaz = () => yogunlukDugmeleri.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.yogunluk === (root.dataset.yYogunluk ?? 'rahat'))));
+yogunlukYaz();
+for (const b of yogunlukDugmeleri) b.addEventListener('click', () => {
+  root.dataset.yYogunluk = b.dataset.yogunluk;
+  try { localStorage.setItem('y-yogunluk', b.dataset.yogunluk ?? 'rahat'); } catch {}
+  yogunlukYaz();
+});
 scrim?.addEventListener('click', mobilMenuKapat);
 document.querySelector('.y-sidebar')?.addEventListener('click', (e) => {
   if (dar.matches && (e.target as Element).closest('a')) mobilMenu(false);

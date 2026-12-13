@@ -193,5 +193,5 @@ export async function panelIsleriniOku() {
     }).map(({ kod: _k, kesinlik, ...t }) => ({ ...t, ad: kesinlik === 'supheli' ? t.ad + ' · şüphe' : t.ad })),
   ] satisfies Is[]).filter((x) => x.sayi !== 0);
   isler.sort((a, b) => isSirasi(a) - isSirasi(b));
-  return { magaza: m, siparisler, finans, pazar, envanter, defter, yedekGun, hazirlanacak, kargolanacak, faturasiz, kanalHatasi, kanalGecikti, tukenen, kritikStok, bilerekSifirSayisi, negatifVeyaYanlisStok, isler, pazarHazirlanacak };
+  return { magaza: m, siparisler, finans, pazar, envanter, defter, yedekGun, hazirlanacak, kargolanacak, faturasiz, kanalHatasi, kanalGecikti, tukenen, kritikStok, bilerekSifirSayisi, negatifVeyaYanlisStok, isler, pazarHazirlanacak, hakedis };
 }
