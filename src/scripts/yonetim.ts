@@ -241,7 +241,9 @@ if (toplu) {
   const secimDurumu = () => {
     const n = secili().length;
     toplu.hidden = n === 0;
-    if (sayac) sayac.textContent = n + ' sipariş seçili';
+    // Web belge ve adres etiketi tek seferde en çok 30 sipariş alır (sunucu sınırı); sayfa başına 50–100 kayıtta aşılabilir
+    if (sayac) sayac.textContent = n + ' sipariş seçili' + (n > 30 ? ' · belge için en çok 30' : '');
+    toplu.querySelectorAll<HTMLButtonElement>('[data-y-toplu-eylem]').forEach((x) => { x.disabled = n > 30; });
     if (onizleme) onizleme.textContent = secili().join(' · ');
     kutular.forEach((x) => x.closest('tr')?.classList.toggle('is-secili', x.checked));
     if (tumu) { tumu.checked = n > 0 && n === Math.min(30, kutular.length); tumu.indeterminate = n > 0 && !tumu.checked; }

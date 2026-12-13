@@ -87,7 +87,7 @@ export const PLANLI_OZELLIKLER: Record<PlanliEkran, readonly PlanliOzellik[]> = 
     { ad: 'Tek kaydı yeniden deneme', aciklama: 'Hatalı ürün ya da sipariş tek başına tekrar gönderilir.', ikon: 'yenile', oncelik: 'P1' },
   ],
   finans: [
-    { ad: 'Nakit tahmini', aciklama: '7, 15, 30, 60 ve 90 gün: girecek, çıkacak ve açık oluşacak gün.', ikon: 'cuzdan', oncelik: 'P0' },
+    { ad: '60 ve 90 günlük nakit tahmini', aciklama: 'İş Merkezi şimdi günü belli ödemelerle 4 haftayı gösteriyor; uzun vade ve banka bakiyesi eklenecek.', ikon: 'cuzdan', oncelik: 'P0' },
     { ad: 'Banka ve kasa bakiyesi', aciklama: 'Hesap bakiyeleriniz ve kart borcunuz tek satırda.', ikon: 'banka', oncelik: 'P0' },
     { ad: 'Aylık hedef', aciklama: 'Ciro ve kâr hedefinizi siz yazın, ilerleme burada görünsün.', ikon: 'hedef', oncelik: 'P2' },
   ],
