@@ -191,6 +191,13 @@ const filtreAdresi = (hedefSekme: string, tarihler = true) =>
 const sayfaBazAdresi = filtreAdresi(sekme) + (sayfa > 1 ? `&sayfa=${sayfa}` : '');
 const tarihAcik = Boolean(bas || son);
 
+/** Satırda kısa tarih (bugün/dün ya da gün-ay), tam tarih üstüne gelince */
+const gunAy = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', timeZone: 'Europe/Istanbul' });
+const saat = new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
+const [bugunGun, dunGun] = [finansGunu(new Date(simdi)), finansGunu(new Date(simdi - 86_400_000))];
+const kisaTarih = (iso: string) => { const t = new Date(iso); const g = finansGunu(t); return `${g === bugunGun ? 'bugün' : g === dunGun ? 'dün' : gunAy.format(t)} ${saat.format(t)}`; };
+const eksiTL = (k?: number) => k === undefined ? '—' : k === 0 ? '0 TL' : '−' + kurusTL(k);
+
 const acikIndeks = secParam
   ? gorunen.findIndex((x) => x.anahtar === secParam)
   : hizliParam !== null && /^\d+$/.test(hizliParam)
@@ -353,11 +360,11 @@ const acikIndeks = secParam
                       </label>
                     )}
                   </th>
-                  <th>Sipariş No &amp; Tarih</th>
-                  <th class="sm-bolge-urun">Sipariş İçeriği &amp; Müşteri</th>
-                  <th class="y-sayi sm-bolge-kar">Satış ve net kâr</th>
-                  <th class="sm-bolge-asama sm-gizle-acikken">Durum &amp; Eksikler</th>
-                  <th class="y-sayi sm-bolge-islem sm-gizle-acikken">İşlem</th>
+                  <th>Sipariş</th>
+                  <th class="sm-bolge-urun">Ürün ve müşteri</th>
+                  <th class="y-sayi sm-bolge-kar">Tutar ve net kâr</th>
+                  <th class="sm-bolge-asama sm-gizle-acikken">Durum</th>
+                  <th class="y-sayi sm-bolge-islem sm-gizle-acikken">Sıradaki işlem</th>
                 </tr>
               </thead>
               <tbody>
@@ -396,8 +403,8 @@ const acikIndeks = secParam
                           </button>
                         </div>
                         <div class="sm-no-alt">
-                          <span>{s.kanalAdi} · {yTarih.format(new Date(s.tarih))}</span>
-                          {s.paketNo && s.paketNo !== s.no && <span class="sm-paket-etiket">Pkt {s.paketNo}</span>}
+                          <span title={`${s.kanalAdi} · ${yTarih.format(new Date(s.tarih))}`}>{kisaTarih(s.tarih)}</span>
+                          {s.paketNo && s.paketNo !== s.no && <span class="sm-paket-etiket" title="Paket numarası">Pkt {s.paketNo}</span>}
                         </div>
                         {/* Panel açıkken aşama özeti burada kompakt rozet olarak görünür */}
                         <div class="sm-acikken-durum">
@@ -410,15 +417,14 @@ const acikIndeks = secParam
                         <a class="sm-urun-kart" href={secAdresi} data-astro-prefetch="false" data-panel-sec={panelId}>
                           <span class="sm-urun-foto">
                             {s.ilkGorsel ? (
-                              <img src={s.ilkGorsel} alt="" width="56" height="56" loading="lazy" decoding="async" />
+                              <img src={s.ilkGorsel} alt="" width="44" height="44" loading="lazy" decoding="async" />
                             ) : (
-                              <Ikon ad="kutu" boyut={20} />
+                              <Ikon ad="kutu" boyut={18} />
                             )}
                           </span>
                           <span class="sm-urun-bilgi">
-                            <strong class="sm-urun-ad">{s.kalemOzeti}</strong>
+                            <strong class="sm-urun-ad" title={s.kalemOzeti}>{s.kalemOzeti}</strong>
                             <span class="sm-musteri-satir">
-                              <PIkon ad="kullanici" boyut={13} />
                               <span>{s.musteriAdi}{s.konum ? ` · ${s.konum}` : ''}</span>
                             </span>
                           </span>
@@ -427,14 +433,22 @@ const acikIndeks = secParam
 
                       <td data-etiket="Tutar & Net Kâr" class:list={['y-sayi', 'sm-bolge-kar', s.kazanc.tahminiNetKar !== undefined ? (s.kazanc.tahminiNetKar < 0 ? 'is-zarar' : 'is-kar') : '']}>
                         <strong class="sm-tutar">{kurusTL(s.tutarKurus)}</strong>
-                        {s.kazanc.tahminiNetKar !== undefined ? (
-                          <span class:list={['sm-kar-etiket', s.kazanc.tahminiNetKar < 0 ? 'is-zarar' : 'is-kar']}>
-                            {s.kazanc.tahminiNetKar < 0 ? '−' : '+'}{kurusTL(Math.abs(s.kazanc.tahminiNetKar))}
+                        {s.kazanc.tahminiNetKar !== undefined ? <>
+                          <span class:list={['sm-kar-etiket', s.kazanc.tahminiNetKar < 0 ? 'is-zarar' : 'is-kar']} data-kutucuk tabindex="0">
+                            {s.kazanc.tahminiNetKar < 0 ? '−' : '+'}{kurusTL(Math.abs(s.kazanc.tahminiNetKar))}{!siparisKariKesinMi(s.kazanc) && <small> tahmini</small>}
                           </span>
-                        ) : null}
-                        {s.kazanc.tahminiNetKar !== undefined ? (
-                          <small class="sm-not">{siparisKariKesinMi(s.kazanc) ? 'Kesinleşen' : 'Tahmini'} · KDV hariç</small>
-                        ) : (
+                          <template data-kutucuk-icerik>
+                            <strong>{siparisKariKesinMi(s.kazanc) ? 'Kesinleşen kâr' : 'Tahmini kâr'}</strong>
+                            <dl>
+                              <div><dt>Müşterinin ödediği</dt><dd>{kurusTL(s.kazanc.musteriOdedigi)}</dd></div>
+                              {s.kazanc.kdvHaricGelir !== undefined && <div><dt>KDV hariç gelir</dt><dd>{kurusTL(s.kazanc.kdvHaricGelir)}</dd></div>}
+                              <div><dt>Ürün maliyeti</dt><dd>{eksiTL(s.kazanc.urunMaliyeti)}</dd></div>
+                              <div><dt>Komisyon, kargo, hizmet</dt><dd>{eksiTL(s.kazanc.kesintiKdvHaric)}</dd></div>
+                              <div class="toplam"><dt>Net kâr</dt><dd>{s.kazanc.tahminiNetKar < 0 ? '−' : ''}{kurusTL(Math.abs(s.kazanc.tahminiNetKar))}{s.kazanc.netMarj !== undefined && ` · %${(s.kazanc.netMarj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`}</dd></div>
+                            </dl>
+                            <p>KDV hariç. Ayrıntısı satırı açınca.</p>
+                          </template>
+                        </> : (
                           <small class="sm-not">{
                             s.kazanc.kaynak === 'test' ? 'Test kaydı' :
                               s.kazanc.kaynak === 'iptal-iade' ? 'Satış tamamlanmadı' :
@@ -448,9 +462,7 @@ const acikIndeks = secParam
                           <span class:list={['y-chip', 'y-chip--' + s.asamaRenk]}>{s.asamaEtiketi}</span>
                           {asamaDisiIsler.length > 0 ? (
                             <div class="durum-ozeti">
-                              {asamaDisiIsler.map((ek) => (
-                                <span class:list={['y-chip', 'y-chip--' + ek.renk]}>{ek.etiket}</span>
-                              ))}
+                              {asamaDisiIsler.map((ek) => <span class={'is-' + ek.renk}>{ek.etiket}</span>)}
                             </div>
                           ) : s.entegrasyon.testSiparisi ? (
                             <span class="muted">Test kaydı</span>
@@ -470,7 +482,7 @@ const acikIndeks = secParam
                               rel="noopener"
                               title="Barkodlu kargo etiketini aç ve yazdır"
                             >
-                              <PIkon ad="yazici" boyut={15} /> Etiket
+                              <PIkon ad="yazici" boyut={16} /><span>Etiket</span>
                             </a>
                           )}
                           <a
@@ -592,193 +604,87 @@ const acikIndeks = secParam
 </Yonetim>
 
 <style>
-  .sm-sekme-cubugu { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-  .sm-ana-sekmeler { flex: 1 1 auto; margin-bottom: 0 !important; }
-  .sm-diger-menu { position: relative; }
-  .sm-diger-menu > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; }
+  .sm-ozet { margin-bottom: 14px; }
+  .sm-ozet > summary { width: max-content; margin-bottom: 8px; padding: 2px 0; color: var(--y-muted); font-size: var(--yb-kucuk); font-weight: 600; cursor: pointer; }
+  .sm-ozet > summary > span { margin-inline-start: 4px; font-weight: 500; }
+  .sm-ozet > .y-metrics { margin: 0 !important; padding: 0 !important; }
+
+  .sm-sekme-cubugu { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 14px; border-bottom: 1px solid var(--y-border); }
+  .sm-ana-sekmeler { flex: 1 1 auto; min-width: 0; margin-bottom: -1px !important; border-bottom: 0 !important; }
+  .sm-diger-menu { position: relative; flex: none; margin-bottom: 6px; }
+  .sm-diger-menu > summary { list-style: none; }
   .sm-diger-menu > summary::-webkit-details-marker { display: none; }
-  .sm-diger-menu.is-secili > summary { border-color: var(--y-vurgu-canli); background: var(--y-surface-2); color: var(--y-ink); }
-  .sm-diger-uyari { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px; background: var(--y-kirmizi); color: #fff; font-size: var(--yb-mini); }
-  .sm-diger-liste { position: absolute; right: 0; top: calc(100% + 6px); min-width: 245px; padding: 6px; border-radius: var(--y-r3); background: var(--y-kutu); border: 1px solid var(--y-border); box-shadow: var(--y-shadow-pop); z-index: 45; display: grid; gap: 2px; }
-  .sm-diger-liste a { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: var(--y-r2); text-decoration: none; color: var(--y-ink); font-size: var(--yb-kucuk); font-weight: 500; }
-  .sm-diger-liste a:hover, .sm-diger-liste a[aria-current="page"] { background: var(--y-surface-2); font-weight: 600; }
-  .sm-diger-liste b { font-size: var(--yb-mini); color: var(--y-muted); font-variant-numeric: tabular-nums; }
-  .sm-toolbar { margin-bottom: 16px; }
+  .sm-diger-menu.is-secili > summary { border-color: var(--y-vurgu-canli); color: var(--y-vurgu-yazi); }
+  .sm-diger-uyari { display: inline-grid; place-items: center; min-width: 20px; height: 19px; padding: 0 5px; border-radius: 5px; background: #d92d20; color: #fff; font-size: 12px; font-weight: 700; }
+  .sm-diger-liste { min-width: 260px; }
+  .sm-diger-liste a { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; padding: 8px 10px; border-radius: 8px; color: var(--y-ink); font-size: var(--yb-kucuk); font-weight: 550; text-decoration: none; }
+  .sm-diger-liste a:is(:hover, [aria-current="page"]) { background: var(--y-surface-2); }
+  .sm-diger-liste b { color: var(--y-muted); font-weight: 600; }
 
-  /* Kârlılık tablosu estetiğinde ferah Sipariş Kuyruğu */
-  .sm-tablo-kap { border-radius: var(--y-r3); border: 1px solid var(--y-border); overflow-x: auto; }
-  .sm-tablo { width: 100%; border-collapse: separate; border-spacing: 0; }
-  .sm-tablo th, .sm-tablo td { padding: 15px 14px; vertical-align: middle; }
-  .sm-grup-baslik th {
-    padding: 8px 14px;
-    font-size: var(--yb-mini);
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--y-muted);
-    background: var(--y-soft);
-    border-bottom: 1px solid var(--y-border);
-    text-align: left;
+  .sm-tablo { width: 100%; }
+  .sm-tablo td { vertical-align: middle; }
+  @media (min-width: 1280px) {
+    .sm-calisma-duzeni:not(:has([data-panel-kayit]:not([hidden]))) .sm-tablo { table-layout: fixed;
+      & th:nth-child(2) { width: 236px; } & th:nth-child(4) { width: 178px; } & th:nth-child(5) { width: 27%; } & th:nth-child(6) { width: 218px; } }
   }
-  .sm-grup-baslik .sm-bolge-kar { background: var(--y-soft); color: var(--y-yesil); text-align: right; }
-  .sm-grup-baslik .sm-bolge-islem { background: var(--y-soft); color: var(--y-vurgu-yazi); text-align: right; }
-  .sm-bolge-urun { border-left: 1.5px solid var(--y-border); }
-  .sm-bolge-kar { border-left: 2px solid var(--y-border); white-space: nowrap; }
-  .sm-bolge-kar.is-kar { background: var(--y-surface-2); }
-  .sm-bolge-kar.is-zarar { background: var(--y-surface-2); }
-  .sm-bolge-asama { border-left: 1.5px solid var(--y-border); }
-  .sm-bolge-islem { border-left: 2px solid var(--y-border); background: var(--y-surface-2); }
+  .sm-tablo .y-sec { width: 40px; padding-right: 0 !important; }
+  .sm-no-ust { display: flex; align-items: center; gap: 9px; }
+  .sm-no-link { color: var(--y-ink); font-size: var(--yb-kucuk); font-weight: 650; text-decoration: none; }
+  .sm-no-link:hover { color: var(--y-vurgu-yazi); text-decoration: underline; text-underline-offset: 3px; }
+  .sm-no-ust .y-kopya { margin-left: -4px; opacity: 0; transition: opacity .12s; }
+  .sm-tablo tr:is(:hover, :focus-within) .y-kopya { opacity: 1; }
+  .sm-no-alt { display: flex; flex-wrap: wrap; gap: 0 10px; margin: 1px 0 0 32px; color: var(--y-muted); font-size: var(--yb-mini); }
+  .sm-acikken-durum { display: none; flex-wrap: wrap; gap: 5px; margin: 5px 0 0 32px; }
 
-  .sm-tablo tr.is-inceleme td { background: var(--y-surface-2) !important; }
-  .sm-tablo tr.is-inceleme td:first-child { box-shadow: inset 4px 0 0 var(--y-vurgu-canli); }
+  .sm-urun-kart { display: flex; align-items: center; gap: 12px; min-width: 220px; color: inherit; text-decoration: none; }
+  .sm-urun-foto { display: grid; place-items: center; flex: none; width: 44px; height: 44px; overflow: hidden; border: 1px solid var(--y-border); border-radius: var(--y-r2); background: #fff; color: var(--y-faint); }
+  .sm-urun-foto img { width: 100%; height: 100%; padding: 2px; object-fit: contain; }
+  .sm-urun-bilgi { display: grid; gap: 1px; min-width: 0; }
+  .sm-urun-ad { display: -webkit-box; overflow: hidden; color: var(--y-ink); font-size: var(--yb-kucuk); font-weight: 600; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+  .sm-urun-kart:hover .sm-urun-ad { color: var(--y-vurgu-yazi); }
+  .sm-musteri-satir { color: var(--y-muted); font-size: var(--yb-mini); }
 
-  /* Sipariş No Hücresi */
-  .sm-no-ust { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-  .sm-no-link {
-    font-size: var(--yb-metin);
-    font-weight: 700;
-    color: var(--y-ink);
-    text-decoration: none;
-    font-variant-numeric: tabular-nums;
-  }
-  .sm-no-link:hover { color: var(--y-vurgu-yazi); text-decoration: underline; }
-  .sm-no-alt {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin-top: 4px;
-    font-size: var(--yb-mini);
-    color: var(--y-muted);
-  }
-  .sm-paket-etiket {
-    background: var(--y-soft);
-    border-radius: var(--y-r1);
-    padding: 1px 6px;
-    font-size: var(--yb-mini);
-    font-weight: 600;
-    color: var(--y-ink-2);
-  }
-  .sm-acikken-durum { display: none; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .sm-tutar { display: block; color: var(--y-ink); font-size: var(--yb-metin); font-weight: 650; white-space: nowrap; }
+  .sm-kar-etiket { display: inline-block; border-radius: 4px; font-size: var(--yb-mini); font-weight: 600; white-space: nowrap; text-decoration: underline dotted; text-decoration-color: #11733f66; text-underline-offset: 3px; }
+  .sm-kar-etiket small { color: var(--y-muted); font-size: 12px; font-weight: 500; }
+  .sm-kar-etiket.is-kar { color: var(--y-yesil); }
+  .sm-kar-etiket.is-zarar { color: var(--y-kirmizi); text-decoration-color: #b4231866; }
+  .sm-not { display: block; max-width: 210px; margin-left: auto; color: var(--y-muted); font-size: 12.5px; line-height: 1.35; }
 
-  /* Ürün & Müşteri Hücresi */
-  .sm-urun-kart {
-    display: flex;
-    align-items: center;
-    gap: 13px;
-    text-decoration: none;
-    color: inherit;
-    min-width: 210px;
-  }
-  .sm-urun-foto {
-    width: 56px;
-    height: 56px;
-    border-radius: var(--y-r3);
-    border: 1px solid var(--y-border);
-    background: var(--y-kutu);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    flex: none;
-    color: var(--y-muted);
-  }
-  .sm-urun-foto img { width: 100%; height: 100%; object-fit: contain; padding: 3px; }
-  .sm-urun-bilgi { display: grid; gap: 4px; min-width: 0; }
-  .sm-urun-ad {
-    font-size: var(--yb-metin);
-    font-weight: 700;
-    color: var(--y-ink);
-    line-height: 1.32;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .sm-urun-kart:hover .sm-urun-ad { color: var(--y-vurgu-yazi); text-decoration: underline; }
-  .sm-musteri-satir {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: var(--yb-kucuk);
-    font-weight: 500;
-    color: var(--y-muted);
-  }
+  .sm-durum-yigin { display: grid; gap: 3px; justify-items: start; }
+  .durum-ozeti { color: var(--y-muted); font-size: var(--yb-mini); line-height: 1.4; }
+  .durum-ozeti span + span::before { content: '·'; margin-inline: 5px; color: var(--y-faint); }
+  .durum-ozeti .is-kirmizi { color: var(--y-kirmizi); font-weight: 600; }
+  .durum-ozeti .is-turuncu { color: var(--y-turuncu); }
+  .sm-durum-yigin > .muted { font-size: var(--yb-mini); }
 
-  /* Tutar & Net Kâr Hücresi */
-  .sm-tutar {
-    display: block;
-    font-size: var(--yb-baslik);
-    font-weight: 700;
-    color: var(--y-ink);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .sm-kar-etiket {
-    display: inline-block;
-    margin-top: 5px;
-    padding: 3px 9px;
-    border-radius: 999px;
-    font-size: var(--yb-mini);
-    font-weight: 700;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-  .sm-kar-etiket.is-kar { background: var(--y-yesil-zemin); color: var(--y-yesil); }
-  .sm-kar-etiket.is-zarar { background: var(--y-soft); color: var(--y-kirmizi); }
-  .sm-ozet { margin-bottom: 14px; border: 1px solid var(--y-border); border-radius: var(--y-r3); background: var(--y-surface); }
-  .sm-ozet > summary { padding: 10px 12px; min-height: 44px; cursor: pointer; font-weight: 600; }
-  .sm-ozet > summary > span { margin-inline-start: 6px; color: var(--y-muted); font-weight: 500; }
-  .sm-ozet[open] > .y-metrics { padding: 0 12px 12px; margin-bottom: 0; }
-  .sm-not { display: block; font-size: var(--yb-mini); color: var(--y-muted); margin-top: 3px; white-space: normal; overflow-wrap: anywhere; }
+  .sm-islem-butonlar { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
+  .sm-islem-butonlar .btn { max-width: none !important; white-space: nowrap !important; }
+  /* Satırdaki düğme sakin durur; satıra gelince ya da odaklanınca dolar */
+  .sm-tablo .sm-islem-butonlar .btn--sepet { border-color: var(--y-border-strong) !important; background: #fff !important; color: var(--y-vurgu-yazi) !important; }
+  .sm-tablo tr:hover .sm-islem-butonlar .btn--sepet, .sm-tablo .sm-islem-butonlar .btn--sepet:focus-visible { border-color: var(--y-accent) !important; background: var(--y-accent) !important; color: #fff !important; }
+  .sm-etiket-kisa { padding-inline: 9px !important; }
+  .sm-etiket-kisa span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sm-satir--test { opacity: .7; }
 
-  /* Durum ve İşlem Hücreleri */
-  .sm-durum-yigin { display: grid; gap: 6px; justify-items: start; }
-  .durum-ozeti { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
-  .sm-islem-butonlar { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
-  .sm-etiket-kisa { white-space: nowrap !important; }
-  .sm-satir--test { opacity: 0.76; }
   .sayfa-alt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0; }
   .sayfa-alt .y-help { margin: 0; }
-  .siparis-kanal-uyari { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 14px; background: var(--y-turuncu-zemin); color: var(--y-turuncu); border-color: var(--y-border); }
+  .siparis-kanal-uyari { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 14px; border-color: var(--y-turuncu-cizgi); background: #fff8f0; color: #6b3200; }
   .siparis-kanal-uyari > span { flex: 1 1 280px; }
 
-  /* Sağ çalışma paneli açıkken sol listeyi ferah tutan Master-Detail düzeni */
+  /* Sağ çalışma paneli açıkken liste daralır, aşama satır içine taşınır */
   @media (min-width: 1120px) {
     .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) {
-      grid-template-columns: minmax(420px, 46%) minmax(500px, 54%) !important;
-      gap: 20px;
+      grid-template-columns: minmax(400px, 42%) minmax(500px, 58%) !important; gap: 16px;
+      & .sm-gizle-acikken { display: none; }
+      & .sm-acikken-durum { display: flex; }
+      & .sm-urun-kart { min-width: 0; }
     }
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-gizle-acikken {
-      display: none;
-    }
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-acikken-durum {
-      display: flex;
-    }
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-urun-kart {
-      min-width: 0;
-    }
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-urun-foto {
-      width: 46px;
-      height: 46px;
-    }
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-tablo th,
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-tablo td {
-      padding: 13px 11px;
-    }
-    .sm-calisma-paneli {
-      padding: 22px 24px !important;
-      max-height: calc(100dvh - var(--y-top-height) - 28px);
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      border-color: var(--y-border-strong) !important;
-      box-shadow: var(--y-shadow-pop);
-    }
+    .sm-calisma-paneli { max-height: calc(100dvh - var(--y-top-height) - 24px); padding: 18px 20px !important; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   }
-
   @media (max-width: 1024px) {
-    .sm-grup-baslik { display: none; }
-    .sm-bolge-urun, .sm-bolge-kar, .sm-bolge-asama, .sm-bolge-islem { border-left: 0; background: transparent; }
     .sm-islem-butonlar { flex-wrap: wrap; justify-content: flex-start; }
+    .sm-sekme-cubugu { flex-wrap: wrap; gap: 0 10px; }
   }
+  @media (hover: none) { .sm-no-ust .y-kopya { opacity: 1; } }
 </style>
