@@ -571,16 +571,12 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
   </div>
 
 
-  <details class="y-kart">
-    <summary>Taslak ve GİB aktarımı nasıl çalışır?</summary>
-    <ol class="fm-adimlar">
-      <li><strong>Taslak kendiliğinden hazırlanır.</strong> Sipariş gelince alıcı, fatura adresi, ürünler, KDV ve toplam siparişten hesaplanır; eksik ya da hatalı bilgi kırmızıyla gösterilir.</li>
-      <li><strong>Sistem aktarım gününü belirler.</strong> İstanbul saatiyle 15.00’ten önceki siparişler aynı gün, 15.00 ve sonrasındaki siparişler ertesi takvim günü hazır olur. Eksik veri varsa “Bilgileri düzelt” bölümünden tamamlayın.</li>
-      <li><strong>GİB’e Aktar’a siz basarsınız.</strong> İmza portalda sizin oturumunuzda kalır.</li>
-      <li><strong>İmzalı belgeyi arşivlersiniz.</strong> GİB’den aldığınız dosyayı yükleyin. İletim durumunu fatura ayrıntısından takip edin.</li>
-    </ol>
-    <p class="y-help">Taslak resmî fatura değildir; ciroya, KDV’ye ve vergi ekranına yalnız kaydedilen fatura girer. Bireysel alıcının TC kimlik numarası bilinmiyorsa <strong>{GENEL_TCKN}</strong> kullanılır.</p>
-  </details>
+  <div class="y-metrics y-metrics--finans ft-metrikler">
+    <a class:list={['y-metric y-metric--turuncu', { 'ft-metrik-aktif': durum === 'inceleme' }]} href={filtre({ durum: 'inceleme' })}><PIkon ad="takvim" /><span>Aktarım günü bekleyenler</span><strong>{say('inceleme')}</strong><small>15.00 sonrası ertesi güne hazırlanır</small></a>
+    <a class:list={['y-metric y-metric--kirmizi', { 'ft-metrik-aktif': durum === 'eksik' }]} href={filtre({ durum: 'eksik' })}><PIkon ad="uyari" /><span>Bilgi gereken taslaklar</span><strong>{say('eksik')}</strong><small>Belge bilgilerini tamamlayın</small></a>
+    <a class:list={['y-metric y-metric--mavi', { 'ft-metrik-aktif': durum === 'onayli' }]} href={filtre({ durum: 'onayli' })}><PIkon ad="tik-daire" /><span>GİB’e hazır veya imza bekliyor</span><strong>{say('onayli')}</strong><small>Aktarım ve imza</small></a>
+    <a class:list={['y-metric y-metric--altin', { 'ft-metrik-aktif': durum === 'iletilecek' || durum === 'hata' }]} href={filtre({ durum: 'iletilecek' })}><PIkon ad="gonder" /><span>İletim bekleyenler</span><strong>{say('iletilecek')}</strong><small>{say('hata') ? `${say('hata')} tanesinde iletim hatası` : 'Müşteriye / kanala gönderilecek'}</small></a>
+  </div>
 
   <div id="gib-sonuclar" class="ft-gib-sonuclar" data-islendi={gibIslendi} hidden></div>
 
@@ -590,14 +586,28 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
       {gibTopluJson && (
         <div class="ft-gib-toplu-kutu">
           <script type="application/json" id="gib-toplu-paketler" is:inline set:html={gibTopluJson}></script>
-          <p><strong>{gibTopluListe.length} taslak</strong> GİB’e hazır{gibTopluListe.length >= GIB_TOPLU_SINIR ? ` (bir seferde en fazla ${GIB_TOPLU_SINIR})` : ''}.</p>
-          <p class="ft-gib-toplu-adlar">{gibTopluListe.map((a) => `${a.siparisNo} · ${a.alici.firma || a.alici.ad} · ${finansPara(a.toplam.genel)}`).join('  |  ')}</p>
-          <button type="button" class="btn btn--sepet ft-gib-dugme" data-gib-toplu="gib-toplu-paketler" data-gib-adres={GIB_ADRESLERI.canli}><PIkon ad="gonder" boyut={17} />Hepsini GİB’e aktar ({gibTopluListe.length})</button>
+          <div class="ft-toplu-satir">
+            <div>
+              <p><strong>{gibTopluListe.length} taslak</strong> GİB’e hazır{gibTopluListe.length >= GIB_TOPLU_SINIR ? ` (bir seferde en fazla ${GIB_TOPLU_SINIR})` : ''}.</p>
+              <p class="muted">Toplam {finansPara(gibTopluListe.reduce((t, a) => t + a.toplam.genel, 0))}</p>
+            </div>
+            <button type="button" class="btn btn--sepet ft-gib-dugme" data-gib-toplu="gib-toplu-paketler" data-gib-adres={GIB_ADRESLERI.canli}><PIkon ad="gonder" boyut={17} />Hepsini GİB’e aktar ({gibTopluListe.length})</button>
+          </div>
+          <div class="ft-toplu-acilir">
+            <details>
+              <summary>Aktarılacak siparişler ({gibTopluListe.length})</summary>
+              <div class="ft-toplu-liste y-tablo-kap"><table class="y-tablo"><thead><tr><th>Sipariş</th><th>Alıcı</th><th class="y-sayi">Tutar</th></tr></thead>
+                <tbody>{gibTopluListe.map((a) => <tr><td><a class="y-link" href={filtre({ sec: a.anahtar })}>{a.siparisNo}</a></td><td>{a.alici.firma || a.alici.ad}</td><td class="y-sayi">{finansPara(a.toplam.genel)}</td></tr>)}</tbody></table></div>
+            </details>
+            <details>
+              <summary>Nasıl yapılır?</summary>
           <ol class="ft-gib-adim">
             <li>Düğmeye basın: taslaklar eklentiye verilir. GİB sekmeniz açık ve girişliyse <strong>yeni sekme açılmaz</strong>; değilse bir kez açılır, bir kez giriş yaparsınız.</li>
             <li>GİB sekmesinde sağ alttaki kutuda <strong>“Hepsini sırayla oluştur”</strong>a basın. Her taslak oluşturulur, portaldan geri okunup panelle karşılaştırılır; bir sorun çıkarsa durur.</li>
             <li>Bu sayfaya dönüp üstteki <strong>“Tüm sonuçları panele işle”</strong>ye basın. Sonra portalda imzalayın.</li>
           </ol>
+            </details>
+          </div>
           <p class="ft-gib-kuyruk" data-gib-toplu-sonuc hidden></p>
           <div class="y-uyari ft-eklenti-kur" data-gib-toplu-eski hidden>
             <p><strong>Toplu aktarım için eklentinin 0.5.0 sürümü gerekiyor.</strong> <a class="y-link" href="/yonetim/finans/gib-eklentisi.zip" download>Yeni eklentiyi indirin (ZIP)</a>, sağ tıklayıp <strong>Tümünü ayıkla</strong> deyin; <code>brave://extensions</code> sayfasında eskisini <strong>Kaldır</strong>ıp <strong>Paketlenmemiş öğe yükle</strong> ile yeni klasörü seçin, bu sayfayı ve GİB sekmesini yenileyin.</p>
@@ -620,13 +630,17 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
     </section>
   )}
 
-  <div class="y-metrics y-metrics--finans ft-metrikler">
-    <a class:list={['y-metric y-metric--turuncu', { 'ft-metrik-aktif': durum === 'inceleme' }]} href={filtre({ durum: 'inceleme' })}><PIkon ad="takvim" /><span>Aktarım günü bekleyenler</span><strong>{say('inceleme')}</strong><small>15.00 sonrası ertesi güne hazırlanır</small></a>
-    <a class:list={['y-metric y-metric--kirmizi', { 'ft-metrik-aktif': durum === 'eksik' }]} href={filtre({ durum: 'eksik' })}><PIkon ad="uyari" /><span>Bilgi gereken taslaklar</span><strong>{say('eksik')}</strong><small>Belge bilgilerini tamamlayın</small></a>
-    <a class:list={['y-metric y-metric--mavi', { 'ft-metrik-aktif': durum === 'onayli' }]} href={filtre({ durum: 'onayli' })}><PIkon ad="tik-daire" /><span>GİB’e hazır veya imza bekliyor</span><strong>{say('onayli')}</strong><small>Aktarım ve imza</small></a>
-    <a class:list={['y-metric y-metric--altin', { 'ft-metrik-aktif': durum === 'iletilecek' || durum === 'hata' }]} href={filtre({ durum: 'iletilecek' })}><PIkon ad="gonder" /><span>İletim bekleyenler</span><strong>{say('iletilecek')}</strong><small>{say('hata') ? `${say('hata')} tanesinde iletim hatası` : 'Müşteriye / kanala gönderilecek'}</small></a>
-  </div>
-
+  <div class="ft-yan-yana">
+  <details class="y-kart">
+    <summary>Taslak ve GİB aktarımı nasıl çalışır?</summary>
+    <ol class="fm-adimlar">
+      <li><strong>Taslak kendiliğinden hazırlanır.</strong> Sipariş gelince alıcı, fatura adresi, ürünler, KDV ve toplam siparişten hesaplanır; eksik ya da hatalı bilgi kırmızıyla gösterilir.</li>
+      <li><strong>Sistem aktarım gününü belirler.</strong> İstanbul saatiyle 15.00’ten önceki siparişler aynı gün, 15.00 ve sonrasındaki siparişler ertesi takvim günü hazır olur. Eksik veri varsa “Bilgileri düzelt” bölümünden tamamlayın.</li>
+      <li><strong>GİB’e Aktar’a siz basarsınız.</strong> İmza portalda sizin oturumunuzda kalır.</li>
+      <li><strong>İmzalı belgeyi arşivlersiniz.</strong> GİB’den aldığınız dosyayı yükleyin. İletim durumunu fatura ayrıntısından takip edin.</li>
+    </ol>
+    <p class="y-help">Taslak resmî fatura değildir; ciroya, KDV’ye ve vergi ekranına yalnız kaydedilen fatura girer. Bireysel alıcının TC kimlik numarası bilinmiyorsa <strong>{GENEL_TCKN}</strong> kullanılır.</p>
+  </details>
   <details class="y-kart">
     <summary>Fatura arşivini indir</summary>
     <p><a class="y-link" href="/yonetim/finans/fatura-dosya?arsiv=1">Bugünkü faturalar</a> · <a class="y-link" href={`/yonetim/finans/fatura-dosya?arsiv=1&bas=${haftaBaslangici}&son=${bugun}`}>Bu haftaki faturalar</a></p>
@@ -638,6 +652,7 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
       <button class="btn btn--cizgi btn--kucuk" type="submit">Arşiv ZIP’ini indir</button>
     </form>
   </details>
+  </div>
 
   {yonetici && (
     <div class="ft-ust-araclar">
@@ -1784,4 +1799,10 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
 
   @media (max-width: 1024px) {
   }
+  .ft-yan-yana { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; align-items: start; }
+  .ft-toplu-satir { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+  .ft-toplu-satir p { margin: 0; }
+  .ft-toplu-acilir { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--y-border); }
+  .ft-toplu-acilir summary { width: max-content; color: var(--y-ink-2); font-size: var(--yb-kucuk); font-weight: 600; cursor: pointer; }
+  .ft-toplu-liste { max-height: 300px; margin-top: 8px; overflow: auto; }
 </style>
