@@ -271,7 +271,7 @@ export function fiyatOzeti(sonuclar: KanalFiyatSonucu[]): string[] {
     const degisim = (g: FiyatFarki) => yakin(g.kanalda, g.site) ? `${g.ad} üstü çizili fiyat kaldırıldı` : `${g.ad} ${para(g.kanalda)} → ${para(g.site)}`;
     for (const g of s.alinan ?? []) satir.push(disFiyatMesaji(s.kanal, { urunId: g.urunId, eski: g.eski, yeni: g.site }, g.ad));
     if (s.gonderilen.length) satir.push(`${ad}: ${s.gonderilen.length} ürünün fiyatı gönderildi (${s.gonderilen.slice(0, 3).map(degisim).join('; ')}${s.gonderilen.length > 3 ? '…' : ''})`);
-    if (s.onayBekleyen.length) satir.push(`${ad}: ${s.onayBekleyen.length} üründe fiyat otomatik gönderilmedi (${s.onayBekleyen.slice(0, 3).map((g) => `${g.ad}: ${g.neden ?? 'onay gerekli'}`).join('; ')}). Kontrol edip Satış kanalları › Ürün eşleştirme'de “Fiyatı şimdi gönder” düğmesine basın.`);
+    if (s.onayBekleyen.length) satir.push(`${ad}: ${s.onayBekleyen.length} üründe fiyat otomatik gönderilmedi (${s.onayBekleyen.slice(0, 3).map((g) => `${g.ad}: ${g.neden ?? 'onay gerekli'}`).join('; ')}). Kontrol edip Satış kanalları › Ürün Eşleştirme'de “Fiyatı şimdi gönder” düğmesine basın.`);
     if (s.reddedilen.length) satir.push(`${ad} ${s.reddedilen.length} ürünün fiyatını kabul etmedi (${s.reddedilen.slice(0, 3).map((r) => `${r.ad}: ${r.sebep}`).join('; ')}).`);
     if (s.bulunamayan.length) satir.push(`${ad}: ${s.bulunamayan.length} bağlı ilan kanalda bulunamadı (${s.bulunamayan.slice(0, 3).join(', ')}).`);
   }
