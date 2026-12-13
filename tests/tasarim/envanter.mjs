@@ -49,7 +49,7 @@ const ROTALAR = ['/yonetim', '/yonetim/siparisler', '/yonetim/siparisler?durum=t
   '/yonetim/kanallar', '/yonetim/kanallar/eslestirme', '/yonetim/kanallar/ilanlar/trendyol', '/yonetim/kanallar/ilanlar/hepsiburada', '/yonetim/kanallar/ilanlar/yeni/trendyol', '/yonetim/kanallar/ilanlar/yeni/hepsiburada', '/yonetim/kanallar/senkron',
   '/yonetim/finans', '/yonetim/finans/karlilik', '/yonetim/finans/cetele', '/yonetim/finans/hakedis', '/yonetim/finans/alis', '/yonetim/finans/maliyet-gecmisi', '/yonetim/finans/giderler', '/yonetim/finans/paketleme', '/yonetim/finans/faturalar', '/yonetim/finans/vergi', '/yonetim/finans/raporlar',
   '/yonetim/site-duzeni', '/yonetim/site-duzeni?bolum=duyuru', '/yonetim/site-duzeni?bolum=sss', '/yonetim/site-duzeni?bolum=iletisim', '/yonetim/site-duzeni?bolum=tadilat', '/yonetim/fiyat-onizleme', '/yonetim/yorumlar',
-  '/yonetim/ayarlar', '/yonetim/ayarlar?bolum=kargo', '/yonetim/ayarlar?bolum=bildirim', '/yonetim/ayarlar?bolum=guvenlik', '/yonetim/ayarlar?bolum=sistem', '/yonetim/servis-kontrol'].filter(Boolean).filter((x) => !suzgec || new RegExp(suzgec).test(x));
+  '/yonetim/ayarlar', '/yonetim/ayarlar?bolum=kargo', '/yonetim/ayarlar?bolum=bildirim', '/yonetim/ayarlar?bolum=guvenlik', '/yonetim/ayarlar?bolum=sistem', '/yonetim/servis-kontrol', '/yonetim/yapilacaklar'].filter(Boolean).filter((x) => !suzgec || new RegExp(suzgec).test(x));
 const sonuc = {};
 for (const rota of ROTALAR) {
   const hatalar = []; const d1 = (m) => m.type() === 'error' && hatalar.push(m.text().slice(0, 180)); const d2 = (e) => hatalar.push('sayfa: ' + e.message.slice(0, 180));
