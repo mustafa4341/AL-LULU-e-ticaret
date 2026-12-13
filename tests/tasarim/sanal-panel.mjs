@@ -156,5 +156,11 @@ const port = process.env.TASARIM_PORT ?? process.env.PORT ?? '4331';
 console.log(`[tasarim] YALITILMIŞ TEST KOPYASI · ${web.length} web + ${pazar.length} pazaryeri siparişi · http://127.0.0.1:${port}/yonetim`);
 if (sunucu.sayac.hata.length) console.log('[tasarim] veritabanı uyarıları:', [...new Set(sunucu.sayac.hata)].slice(0, 8));
 const yapilandirma = fs.existsSync(path.join(KOK, 'astro.yerel.config.mjs')) ? ['--config', 'astro.yerel.config.mjs'] : [];
-astro = spawn(process.execPath, [path.join(KOK, 'node_modules/astro/bin/astro.mjs'), 'dev', ...yapilandirma, '--port', port, '--host', '127.0.0.1'], { cwd: KOK, env: process.env, stdio: 'inherit' });
+// Trendyol ve Hepsiburada'nın TEST adresleri taklit edilir (sorular ve iade talepleri görünsün diye); dışarıya istek çıkmaz
+const ornekYolu = path.join(os.tmpdir(), 'tasarim-kanal-ornek.json');
+fs.writeFileSync(ornekYolu, JSON.stringify(pazar.map((s) => ({ kanal: s.kanal, siparisNo: s.siparisNo, paketNo: s.paketNo, musteri: s.musteri ?? '', urun: s.kalemler[0].ad, kod: s.kalemler[0].barkod ?? s.kalemler[0].stokKodu, tutar: s.toplam / 100 }))));
+const kanalOrtami = { TASARIM_KANAL_ORNEK: ornekYolu, PAZARYERI_TEST_VERITABANI: '1', TRENDYOL_SATICI_ID: '1', TRENDYOL_API_KEY: 'sentetik', TRENDYOL_API_SECRET: 'sentetik', TRENDYOL_ORTAM: 'stage',
+  HEPSIBURADA_MERCHANT_ID: '00000000-0000-0000-0000-000000000000', HEPSIBURADA_KULLANICI: 'sentetik', HEPSIBURADA_PAROLA: 'sentetik', HEPSIBURADA_USER_AGENT: 'sentetik', HEPSIBURADA_ORTAM: 'test',
+  NODE_OPTIONS: [process.env.NODE_OPTIONS, '--import ' + pathToFileURL(path.join(KOK, 'tests/tasarim/kanal-taklidi.mjs')).href].filter(Boolean).join(' ') };
+astro = spawn(process.execPath, [path.join(KOK, 'node_modules/astro/bin/astro.mjs'), 'dev', ...yapilandirma, '--port', port, '--host', '127.0.0.1'], { cwd: KOK, env: { ...process.env, ...kanalOrtami }, stdio: 'inherit' });
 astro.on('exit', kapat);

@@ -4,18 +4,19 @@ import KanalLogo from '../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../components/yonetim/UrunHucre.astro';
 import Degisim from '../../components/yonetim/Degisim.astro';
-import Kivilcim from '../../components/yonetim/Kivilcim.astro';
-import KanalEtiket from '../../components/yonetim/KanalEtiket.astro';
 import Yapilacak from '../../components/yonetim/Yapilacak.astro';
 import { finansGunu } from '../../lib/finans';
 import { kanalToplamlari } from '../../lib/kanalOzeti';
 import { panelIsleriniOku } from '../../lib/panelIsleri';
 import { faaliyetOzeti, karGosterilebilir, urunKarliligi } from '../../lib/satisDefteri';
-import { cariHesaplar, tyBilinenDefterden, tySiparisDisiKesinti } from '../../lib/onMuhasebe';
-import { KANALLAR, KANAL_LISTESI, kurusTL } from '../../lib/pazaryeri';
+import { hakedisler, tyBilinenDefterden, tySiparisDisiKesinti } from '../../lib/onMuhasebe';
+import { KANALLAR, KANAL_LISTESI, PY_DURUM_ADLARI, kurusTL } from '../../lib/pazaryeri';
 import { pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
+import type { PanelIkonAdi } from '../../components/yonetim/panelIkon';
+import { SIPARIS_DURUM_ADLARI } from '../../lib/sema';
+import { YOL } from '../../lib/panelNavigasyon';
 import { yTarih } from '../../lib/yonetimRapor';
-import { GRAFIK, cizgiGrafik, degisim, gecenAy, gelirDagilimi, gunlukSeri, halkaDilimi } from '../../lib/genelBakis';
+import { GRAFIK, acikAlislar, aySonu, cizgiGrafik, degisim, gecenAy, gelirDagilimi, gunEkle, gunlukSeri, halkaDilimi, nakitHaftalari } from '../../lib/genelBakis';
 
 const {
   magaza,
@@ -38,15 +39,21 @@ const {
 } = await panelIsleriniOku();
 
 const bugun = finansGunu();
-const ayBaslangici = bugun.slice(0, 7) + '-01';
+/* Dönem seçici (?ay=2026-11): satış, kâr ve dağılım kartları seçilen aya göre; iş, stok ve bağlantı kartları hep bugünkü durum */
+const buAy = bugun.slice(0, 7);
+const aySecenekleri = Array.from({ length: 12 }, (_, n) => { const t = new Date(buAy + '-01T00:00:00Z'); t.setUTCMonth(t.getUTCMonth() - n); return t.toISOString().slice(0, 7); });
+const istenenAy = Astro.url.searchParams.get('ay') ?? '';
+const secilenAy = aySecenekleri.includes(istenenAy) ? istenenAy : buAy;
+const ayBaslangici = secilenAy + '-01';
+const donemSonu = secilenAy === buAy ? bugun : aySonu(secilenAy);
 // Kâr tek kaynaktan: Satış ve Kârlılık, Finans Özeti ve Excel ile aynı satış defteri (KDV hariç, satış anındaki maliyet).
 // Defter panelIsleri'nde bir kez okunur (görevler ve hakediş de aynı satırlardan); burada yalnız dönem süzülür.
 const donemKari = (bas: string, son: string) => faaliyetOzeti(defter.filter((r) => r.gun >= bas && r.gun <= son), finans.giderler, bas, son,
   tySiparisDisiKesinti(finans, bas, son, tyBilinenDefterden(defter)));
-const ayKar = donemKari(ayBaslangici, bugun);
-const onceki = gecenAy(bugun);
+const ayKar = donemKari(ayBaslangici, donemSonu);
+const onceki = gecenAy(donemSonu);
 const gecenKar = donemKari(onceki.bas, onceki.ayniGun);
-const ayOzeti = kanalToplamlari(siparisler, pazar, ayBaslangici, bugun);
+const ayOzeti = kanalToplamlari(siparisler, pazar, ayBaslangici, donemSonu);
 const gecenAyniGun = kanalToplamlari(siparisler, pazar, onceki.bas, onceki.ayniGun);
 const gecenTam = kanalToplamlari(siparisler, pazar, onceki.bas, onceki.son);
 const bugunOzeti = kanalToplamlari(siparisler, pazar, bugun, bugun);
@@ -57,34 +64,39 @@ const saatYaz = (iso: string) => finansGunu(new Date(iso)) === bugun ? 'bugün '
 const tarihBaslik = new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Istanbul' }).format(new Date());
 const ayAdi = (gun: string) => new Intl.DateTimeFormat('tr-TR', { month: 'long', timeZone: 'UTC' }).format(new Date(gun + 'T00:00:00Z'));
 
-/* Grafik: son 90 gün hesaplanır, ilk açılışta 30 gün çizilir (aralık değişimi sunucuya gitmez) */
-const seri = gunlukSeri(siparisler, pazar, defter, bugun, 90);
+/* Grafik: son 12 ay bir kez hesaplanır; günlük, haftalık ve aylık görünüm tarayıcıda aynı veriden toplanır */
+const seri = gunlukSeri(siparisler, pazar, defter, donemSonu, 366);
 const seri30 = seri.slice(-30);
 const g = cizgiGrafik(seri30);
 const kisaTL = (kurus: number) => { const v = kurus / 100; return Math.abs(v) >= 1_000_000 ? `${(v / 1_000_000).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} Mn` : Math.abs(v) >= 1000 ? `${(v / 1000).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} B` : v.toLocaleString('tr-TR', { maximumFractionDigits: 0 }); };
 const gunAy = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const ayYil = (ay: string) => { const a = new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(ay + '-01T00:00:00Z')); return a.charAt(0).toLocaleUpperCase('tr') + a.slice(1); };
 const gunYaz = (gun: string) => gunAy.format(new Date(gun + 'T00:00:00Z'));
 
 /* Satış kanalları halkası: renk kanala bağlıdır, sıraya değil */
-const KANAL_RENGI: Record<string, string> = { trendyol: '#ff7a1a', hepsiburada: '#7c3aed', web: '#0d9488' };
+const KANAL_RENGI: Record<string, string> = { trendyol: '#ff7a1a', hepsiburada: '#7c3aed', web: '#2f95f5' };
 let birikim = 0;
 const toplamKurus = ayOzeti.toplam.kurus;
 const dilimler = ayOzeti.kanallar.filter((k) => k.kurus > 0).sort((a, b) => b.kurus - a.kurus).map((k) => {
   const pay = k.kurus / toplamKurus; const bas = birikim; birikim += pay;
-  return { ...k, pay, renk: KANAL_RENGI[k.kanal]!, yol: halkaDilimi(bas, bas + pay) };
+  return { ...k, pay, renk: KANAL_RENGI[k.kanal]!, yol: halkaDilimi(bas, bas + pay, 92, 25) };
 });
 
 /* Geçen aya göre ilerleme: uydurma hedef yok, ölçü geçen ayın kendi cirosu */
 const ilerleme = gecenTam.toplam.kurus > 0 ? toplamKurus / gecenTam.toplam.kurus : undefined;
 const yay = Math.PI * 78;
 
-const borc = cariHesaplar(finans, bugun).reduce((t, c) => t + Math.max(0, c.kalan), 0);
+/* Bilinen nakit akışı: kanalların bildirdiği ödeme günleri ve alış faturası vadeleri (önümüzdeki 4 hafta) */
+const odemeler = acikAlislar(finans);
+const yaklasan = odemeler.find((x) => x.vade >= bugun) ?? odemeler[0];
+const vadesiGecen = odemeler.filter((x) => x.vade < bugun).reduce((t, x) => t + x.tutar, 0);
+const takvim = hakedisler(finans, defter, buAy + '-01', bugun, bugun).flatMap((x) => x.takvim);
+const haftalar = nakitHaftalari(takvim, odemeler, bugun);
+const gunuBelirsiz = Math.max(0, hakedis.toplam - takvim.reduce((t, x) => t + x.tutar, 0));
+const nakitTavan = Math.max(1, ...haftalar.flatMap((x) => [x.giris, x.cikis]));
 const dagilim = gelirDagilimi(ayKar);
 const DAGILIM_RENGI: Record<string, string> = { urun: '#ffb277', komisyon: '#7c3aed', kargo: '#2f80ed', diger: '#c9c5bf', kar: '#22b455' };
-/* Kutulardaki küçük eğilim: son 14 gün, gerçek günlük seri */
-const son14 = seri.slice(-14);
-const cokSatanlar = urunKarliligi(defter.filter((r) => r.gun >= ayBaslangici && r.gun <= bugun)).filter((u) => u.musteriOdedigi > 0).sort((a, b) => b.musteriOdedigi - a.musteriOdedigi).slice(0, 5);
-const enCok = cokSatanlar[0]?.musteriOdedigi ?? 1;
+const cokSatanlar = urunKarliligi(defter.filter((r) => r.gun >= ayBaslangici && r.gun <= donemSonu)).filter((u) => u.musteriOdedigi > 0).sort((a, b) => b.musteriOdedigi - a.musteriOdedigi).slice(0, 5);
 
 const tadilat = Astro.locals.katalog?.site.tadilat.aktif;
 const pazarSayi = KANAL_LISTESI.reduce((n, k) => n + pazarHazirlanacak(k), 0);
@@ -113,16 +125,38 @@ const isSekmeleri = [
   { id: 'bilgi', ad: 'Bilgi · acil değil', sayi: bilgiIsleri.length },
 ];
 
-const azalanlar = [...tukenen, ...kritikStok].slice(0, 7);
+const azalanlar = [...tukenen, ...kritikStok].slice(0, 4);
+const yayindaki = magaza.urunler.filter((u) => u.durum === 'yayinda');
+const depoAdedi = magaza.urunler.reduce((t, u) => t + Math.max(0, u.stok), 0);
+const stokDilimleri = [
+  { ad: 'Satışa hazır', sayi: Math.max(0, yayindaki.length - tukenen.length - kritikStok.length - bilerekSifirSayisi), renk: '#1fa055' },
+  { ad: 'Azalan', sayi: kritikStok.length, renk: '#ff8a1f' },
+  { ad: 'Tükenen', sayi: tukenen.length, renk: '#e5484d' },
+  { ad: 'Bilerek 0', sayi: bilerekSifirSayisi, renk: '#b9b8c3' },
+].filter((x, n) => n < 3 || x.sayi > 0);
+const kanalSayisi = (alan: 'iade' | 'soru') => KANAL_LISTESI.reduce((t, k) => t + (envanter.kanallar[k][alan]?.bekleyen ?? 0), 0);
+
+/* Son işlemler: siparişlerin kendi geçmiş kayıtları ve kanal eşitlemeleri (yeni kayıt tutulmaz) */
+const dakikaOnce = (iso: string) => { const dk = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)); return dk >= 1440 ? `${Math.floor(dk / 1440)} gün önce` : dk >= 60 ? `${Math.floor(dk / 60)} sa önce` : dk ? `${dk} dk önce` : 'şimdi'; };
+const sonIslemler = [
+  ...siparisler.filter((x) => !x.paytr?.test).flatMap((x) => x.gecmis.slice(-2).map((h) => ({ tarih: h.tarih, kanal: 'web', ad: `${x.no} ${(SIPARIS_DURUM_ADLARI[h.durum] ?? h.durum).toLocaleLowerCase('tr')}`, href: '/yonetim/siparisler/' + x.no }))),
+  ...pazar.flatMap((x) => x.gecmis.slice(-2).map((h) => ({ tarih: h.tarih, kanal: x.kanal as string, ad: `${x.siparisNo} ${(PY_DURUM_ADLARI[h.durum] ?? h.durum).toLocaleLowerCase('tr')}`, href: '/yonetim/siparisler/pazaryeri/' + encodeURIComponent(x.id) }))),
+  ...KANAL_LISTESI.flatMap((k) => envanter.kanallar[k].sonApi ? [{ tarih: envanter.kanallar[k].sonApi!, kanal: k as string, ad: `${KANALLAR[k]} siparişleri eşitlendi`, href: '/yonetim/kanallar/senkron' }] : []),
+].filter((x) => Date.parse(x.tarih) <= Date.now()).sort((a, b) => Date.parse(b.tarih) - Date.parse(a.tarih)).slice(0, 7);
+
+/* Performans: seçilen ayın ortalama siparişi ve kâr oranı; depodaki adet son 30 günün satış hızına bölünür */
+const ortSiparis = (o: typeof ayOzeti) => (o.toplam.adet ? o.toplam.kurus / o.toplam.adet : 0);
+const satilan30 = urunKarliligi(defter.filter((r) => r.gun > gunEkle(bugun, -30) && r.gun <= bugun)).reduce((t, u) => t + u.adet, 0);
+const stokGunu = satilan30 > 0 ? Math.round(depoAdedi / (satilan30 / 30)) : undefined;
 const otomasyonHatasi = envanter.otomasyon.sonOzet.filter((x) => /hata|alınamadı|gönderilemedi|kabul etmedi/i.test(x)).length;
-const akis = [
-  { ad: 'Hazırlanacak', sayi: hazirlanacak.length + KANAL_LISTESI.reduce((n, k) => n + pazarHazirlanacak(k), 0), alt: `Web ${hazirlanacak.length} · Pazaryeri ${pazarSayi}`, href: '/yonetim/siparisler?durum=islem' },
-  { ad: 'Kargoya verilecek', sayi: kargolanacak.length, alt: 'Web, hazırlanan', href: '/yonetim/siparisler?durum=hazirlaniyor' },
-  { ad: 'Yolda', sayi: yolda, alt: 'Kargoda olan', href: '/yonetim/siparisler?durum=kargoda' },
-  { ad: 'Kesilecek fatura', sayi: faturasiz.length, alt: 'Faturalar ekranı', href: '/yonetim/finans/faturalar?durum=kesilecek' },
-  { ad: 'Stok uyarısı', sayi: stokUyariToplami, alt: `${tukenen.length} tükendi · ${kritikStok.length} azaldı${bilerekSifirSayisi > 0 ? ` · ${bilerekSifirSayisi} bilerek 0` : ''}`, href: '/yonetim/urunler?filtre=kritik' },
+const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIkonAdi; onemli?: boolean }[] = [
+  { ad: 'Hazırlanacak siparişler', sayi: hazirlanacak.length + pazarSayi, alt: `Web ${hazirlanacak.length} · Pazaryeri ${pazarSayi}`, href: '/yonetim/siparisler?durum=islem', ikon: 'kutu' },
+  { ad: 'Kargoya verilecekler', sayi: kargolanacak.length, alt: 'Web, hazırlanan', href: '/yonetim/siparisler?durum=hazirlaniyor', ikon: 'paket-tik' },
+  { ad: 'Yoldaki siparişler', sayi: yolda, alt: 'Kargoda olan', href: '/yonetim/siparisler?durum=kargoda', ikon: 'kargo' },
+  { ad: 'İade ve iptal talepleri', sayi: kanalSayisi('iade'), alt: 'Yanıtınızı bekleyen', href: YOL.iadeler, ikon: 'iade', onemli: true },
+  { ad: 'Müşteri soruları', sayi: kanalSayisi('soru'), alt: 'Cevap bekleyen', href: YOL.sorular, ikon: 'sohbet', onemli: true },
+  { ad: 'Kesilecek faturalar', sayi: faturasiz.length, alt: 'Faturalar ekranı', href: '/yonetim/finans/faturalar?durum=kesilecek', ikon: 'fatura' },
 ];
-const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
 ---
 
 <Yonetim
@@ -134,55 +168,56 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
   hatalar={Astro.url.searchParams.get('hata') ? [Astro.url.searchParams.get('hata')!] : []}
 >
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a class="btn btn--sepet" href="/yonetim/siparisler"><PIkon ad="sepet" boyut={17} />Siparişleri işle ({canliSiparisToplami})</a>
+    <details class="y-ust-menu gb-donem">
+      <summary class="btn btn--cizgi"><PIkon ad="takvim" boyut={19} /><span><b>{secilenAy === buAy ? 'Bu ay' : ayYil(secilenAy)}</b> ({gunYaz(ayBaslangici)} – {gunYaz(aySonu(secilenAy))})</span><PIkon ad="asagi" boyut={16} /></summary>
+      <div>{aySecenekleri.map((a) => <a href={a === buAy ? '/yonetim' : '/yonetim?ay=' + a} aria-current={a === secilenAy ? 'true' : undefined}><span>{ayYil(a)}</span>{a === secilenAy && <PIkon ad="tik" boyut={17} />}</a>)}</div>
+    </details>
+    <a class="btn btn--sepet" href="/yonetim/siparisler"><PIkon ad="sepet" boyut={18} />Siparişleri işle ({canliSiparisToplami})</a>
   </div>
 
-  <div class="gb">
-    {/* 1. Bu ayın üç rakamı (geçen ayın aynı günleriyle karşılaştırılır) */}
-    <a class="y-metric gb-kpi gb-kpi--ana" href="/yonetim/finans">
+  {/* Beş ana rakam */}
+  <section class="y-metrics gb-kpiler" aria-label="Dönem özeti">
+    <a class="y-metric" href="/yonetim/finans">
       <PIkon ad="para" />
-      <span>{ayAdi(bugun)} satışı</span>
+      <span>Toplam satış</span>
       <strong title={kurusTL(ayOzeti.toplam.kurus)}>{tamTL(ayOzeti.toplam.kurus)}</strong>
-      <Degisim oran={degisim(ayOzeti.toplam.kurus, gecenAyniGun.toplam.kurus)} />
-      <Kivilcim seri={son14.map((x) => x.satis)} />
+      <small><Degisim oran={degisim(ayOzeti.toplam.kurus, gecenAyniGun.toplam.kurus)} aciklama={`${ayOzeti.toplam.adet.toLocaleString('tr-TR')} sipariş`} /></small>
     </a>
-    <a class="y-metric gb-kpi y-metric--yesil" href="/yonetim/finans/karlilik">
+    <a class="y-metric y-metric--yesil" href="/yonetim/finans/karlilik">
       <PIkon ad="yukselis" />
-      <span>Net kâr</span>
+      <span>Net kâr <em>(KDV hariç)</em></span>
       <strong title={karGosterilebilir(ayKar) ? isaretli(ayKar.faaliyetKari) : undefined} class:list={{ 'y-yazi-kirmizi': karGosterilebilir(ayKar) && ayKar.faaliyetKari < 0 }}>{karGosterilebilir(ayKar) ? tamTL(ayKar.faaliyetKari) : 'Hesaplanamadı'}</strong>
-      {karGosterilebilir(ayKar) && <Degisim oran={degisim(ayKar.faaliyetKari, gecenKar.faaliyetKari)} aciklama={ayKar.eksikSatir > 0 ? `${ayKar.eksikSatir} satış eksik, katılmadı` : undefined} />}
-      <Kivilcim seri={son14.map((x) => x.kar)} renk="#22b455" />
+      <small>{karGosterilebilir(ayKar) ? <Degisim oran={degisim(ayKar.faaliyetKari, gecenKar.faaliyetKari)} aciklama={ayKar.eksikSatir > 0 ? `${ayKar.eksikSatir} satış eksik` : 'geçen aya göre'} /> : 'Maliyeti girilmemiş satış var'}</small>
     </a>
-    <a class="y-metric gb-kpi y-metric--mavi" href="/yonetim/siparisler?durum=tumu">
-      <PIkon ad="sepet" />
-      <span>{ayAdi(bugun)} siparişi</span>
-      <strong>{ayOzeti.toplam.adet.toLocaleString('tr-TR')}</strong>
-      <Degisim oran={degisim(ayOzeti.toplam.adet, gecenAyniGun.toplam.adet)} />
-      <Kivilcim seri={son14.map((x) => x.adet)} renk="#2f80ed" />
+    <a class="y-metric y-metric--altin" href={YOL.hakedis}>
+      <PIkon ad="cuzdan" />
+      <span>Beklenen hakediş</span>
+      <strong title={kurusTL(hakedis.toplam)}>{tamTL(hakedis.toplam)}</strong>
+      <small>Kanalların ödeyeceği</small>
     </a>
+    <div class="y-metric y-metric--mavi gb-planli-kutu">
+      <PIkon ad="banka" />
+      <span>Kullanılabilir nakit</span>
+      <strong>—</strong>
+      <small><Yapilacak aciklama="Banka bakiyesi panele bağlanınca burada görünecek. Şimdilik rakam uydurulmuyor." /></small>
+    </div>
+    <a class="y-metric y-metric--kirmizi" href={YOL.alis}>
+      <PIkon ad="kart" />
+      <span>Yaklaşan ödeme</span>
+      <strong class:list={{ 'y-yazi-kirmizi': !!yaklasan }}>{yaklasan ? tamTL(yaklasan.tutar) : '0 TL'}</strong>
+      <small>{yaklasan ? <><span class:list={['y-chip', yaklasan.vade < bugun ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{yaklasan.vade < bugun ? 'Vadesi geçti' : gunYaz(yaklasan.vade)}</span> {yaklasan.ad}</> : 'Açık alış borcu yok'}</small>
+    </a>
+  </section>
 
-    {/* 2. Satış kanalları */}
-    <section class="y-kart gb-kanallar" aria-labelledby="gb-kanal-b">
-      <div class="y-kart__bas"><h2 id="gb-kanal-b">Satış kanalları</h2><a class="y-link" href="/yonetim/finans/karlilik">Ayrıntı</a></div>
-      {dilimler.length ? <>
-        <svg class="gb-halka" viewBox="0 0 200 200" role="img" aria-label={`Bu ay satış: ${dilimler.map((d) => `${d.ad} ${kurusTL(d.kurus)}`).join(', ')}`}>
-          {dilimler.map((d) => <path d={d.yol} fill={d.renk} stroke="#fff" stroke-width="2.5"><title>{d.ad}: {kurusTL(d.kurus)} · %{Math.round(d.pay * 100)} · {d.adet} sipariş</title></path>)}
-          <text x="100" y="92" class="gb-halka__et">Bu ay</text>
-          <text x="100" y="114" class="gb-halka__sayi">{tamTL(toplamKurus)}</text>
-        </svg>
-        <ul class="gb-lejant">{dilimler.map((d) => <li><i style={`background:${d.renk}`}></i><span><KanalEtiket kanal={d.kanal} /></span><small>%{Math.round(d.pay * 100)}</small><b>{kurusTL(d.kurus)}</b></li>)}</ul>
-      </> : <p class="y-bos">Bu ay henüz satış yok.</p>}
-      <a class="gb-alt-satir" href="/yonetim/finans/hakedis"><span>Beklenen tahsilat</span><b>{kurusTL(hakedis.toplam)}</b></a>
-    </section>
-
-    {/* 3. Satış ve kâr grafiği */}
-    <section class="y-kart gb-grafik" aria-labelledby="gb-grafik-b" data-grafik>
+  <div class="gb">
+    {/* Satış ve kâr eğrisi */}
+    <section class="y-kart gb-grafik gb-7" aria-labelledby="gb-grafik-b" data-grafik>
       <div class="y-kart__bas">
-        <div><h2 id="gb-grafik-b">Satış ve ürün kârı</h2></div>
-        <div class="y-sekmeler gb-aralik" role="group" aria-label="Grafik aralığı">{[7, 30, 90].map((n) => <button type="button" data-aralik={n} aria-pressed={n === 30 ? 'true' : 'false'}>{n} gün</button>)}</div>
+        <h2 id="gb-grafik-b">Satış ve kâr eğrisi</h2>
+        <div class="y-sekmeler gb-aralik" role="group" aria-label="Grafik aralığı">{[['gun', 'Günlük'], ['hafta', 'Haftalık'], ['ay', 'Aylık']].map(([id, ad]) => <button type="button" data-aralik={id} aria-pressed={id === 'gun' ? 'true' : 'false'}>{ad}</button>)}</div>
       </div>
       <p class="gb-grafik__lejant"><span><i class="satis"></i>Satış (KDV dahil)</span><span><i class="kar"></i>Ürün kârı (KDV hariç)</span></p>
-      <div class="gb-grafik__alan" tabindex="0" role="img" aria-label={`Son 30 gün satış ve ürün kârı grafiği. Toplam satış ${kurusTL(seri30.reduce((t, x) => t + x.satis, 0))}. Ok tuşlarıyla gün gün gezin.`}>
+      <div class="gb-grafik__alan" tabindex="0" role="img" aria-label={`Son 30 gün satış ve ürün kârı grafiği. Toplam satış ${kurusTL(seri30.reduce((t, x) => t + x.satis, 0))}. Ok tuşlarıyla gezin.`}>
         <svg viewBox={`0 0 ${GRAFIK.en} ${GRAFIK.boy}`} data-cizim>
           {g.izgara.map((c) => <g><line x1={GRAFIK.sol} x2={GRAFIK.en - GRAFIK.sag} y1={c.y} y2={c.y} class:list={['izgara', { sifir: c.deger === 0 }]} /><text x={GRAFIK.sol - 10} y={c.y + 4} class="eksen-y">{kisaTL(c.deger)}</text></g>)}
           {g.gunler.map((x) => <text x={x.x} y={GRAFIK.boy - 8} class="eksen-x" text-anchor={x.i === 0 ? 'start' : x.i === seri30.length - 1 ? 'end' : 'middle'}>{gunYaz(x.gun)}</text>)}
@@ -193,23 +228,56 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
       <script type="application/json" data-seri set:html={JSON.stringify(seri.map((x) => [x.gun, x.satis, x.adet, x.kar]))} />
     </section>
 
-    {/* 4. Geçen aya göre ilerleme */}
-    <section class="y-kart gb-hedef" aria-labelledby="gb-hedef-b">
-      <div class="y-kart__bas"><h2 id="gb-hedef-b">Geçen aya göre</h2></div>
-      {ilerleme === undefined ? <p class="y-bos">{ayAdi(onceki.bas)} ayında satış kaydı yok; karşılaştırma gelecek ay başlar.</p> : <>
-        <svg viewBox="0 0 200 112" class="gb-yay" role="img" aria-label={`Bu ay, ${ayAdi(onceki.bas)} ayının cirosunun yüzde ${Math.round(ilerleme * 100)} kadarına ulaştı`}>
-          <path d="M22,102A78,78 0 0 1 178,102" class="yol" /><path d="M22,102A78,78 0 0 1 178,102" class="dolu" stroke-dasharray={`${Math.min(1, ilerleme) * yay} ${yay}`} />
-          <text x="100" y="84" class="gb-yay__sayi">%{Math.round(ilerleme * 100)}</text><text x="100" y="102" class="gb-yay__et">{ayAdi(onceki.bas)} cirosunun</text>
+    {/* Kanallara göre satış */}
+    <section class="y-kart gb-kanallar gb-5" aria-labelledby="gb-kanal-b">
+      <div class="y-kart__bas"><h2 id="gb-kanal-b">Kanallara göre satış</h2><a class="y-link" href="/yonetim/finans/karlilik">Ayrıntı</a></div>
+      {dilimler.length ? <div class="gb-kanal-govde">
+        <svg class="gb-halka" viewBox="0 0 200 200" role="img" aria-label={`Satış: ${dilimler.map((d) => `${d.ad} ${kurusTL(d.kurus)}`).join(', ')}`}>
+          {dilimler.map((d) => <path d={d.yol} fill={d.renk} stroke="#fff" stroke-width="3"><title>{d.ad}: {kurusTL(d.kurus)} · %{Math.round(d.pay * 100)} · {d.adet} sipariş</title></path>)}
+          <text x="100" y="101" class="gb-halka__sayi">{tamTL(toplamKurus)}</text>
+          <text x="100" y="119" class="gb-halka__et">Toplam satış</text>
         </svg>
-        <p class="gb-hedef__not">{ilerleme >= 1 ? <>Geçen ayı <b>{kurusTL(toplamKurus - gecenTam.toplam.kurus)}</b> geçtiniz.</> : <>Geçen aya yetişmek için <b>{kurusTL(gecenTam.toplam.kurus - toplamKurus)}</b> kaldı.</>}</p>
-        <dl class="gb-hedef__alt"><div><dt>{ayAdi(onceki.bas)}</dt><dd>{kurusTL(gecenTam.toplam.kurus)}</dd></div><div><dt>{ayAdi(bugun)}</dt><dd>{kurusTL(toplamKurus)}</dd></div></dl>
-      </>}
+        <ul class="gb-kanal-lejant">{dilimler.map((d) => <li><a href={`/yonetim/siparisler?kanal=${d.kanal}&durum=gercek`}><i style={`background:${d.renk}`}></i><span>{d.ad}<small>{d.adet} sipariş</small></span><b>%{Math.round(d.pay * 100)}</b><strong>{tamTL(d.kurus)}</strong></a></li>)}</ul>
+      </div> : <p class="y-bos">Bu ay henüz satış yok.</p>}
     </section>
 
-    {/* 5. Yapılacaklar: acil, sıradaki ve bilgi işleri tek kartta; hiçbir görev çıkarılmadı */}
-    <section class="y-kart gb-isler" id="acil-isler" aria-labelledby="gb-is-b" data-is-sekme>
+    {/* Günlük operasyon */}
+    <section class="y-kart gb-4" aria-labelledby="gb-op-b">
+      <div class="y-kart__bas"><h2 id="gb-op-b"><PIkon ad="kutu" />Günlük operasyon</h2><a class="y-link" href="/yonetim/siparisler">Siparişler</a></div>
+      <ul class="gb-op">{akis.map((x) => <li><a href={x.href}><PIkon ad={x.ikon} boyut={23} /><span>{x.ad}<small>{x.alt}</small></span><b class:list={{ 'is-onemli': x.onemli && x.sayi > 0 }}>{x.sayi.toLocaleString('tr-TR')}</b><PIkon ad="sag" boyut={17} /></a></li>)}</ul>
+    </section>
+
+    {/* Stok durumu */}
+    <section class="y-kart gb-4 gb-stok" aria-labelledby="gb-stok-b">
+      <div class="y-kart__bas"><h2 id="gb-stok-b"><PIkon ad="katman" />Stok durumu</h2><span class="gb-bas-not">Depoda <b>{depoAdedi.toLocaleString('tr-TR')}</b> adet</span></div>
+      <div class="gb-serit" aria-hidden="true">{stokDilimleri.filter((x) => x.sayi > 0).map((x) => <i style={`flex:${x.sayi};background:${x.renk}`}></i>)}</div>
+      <ul class="gb-stok-lejant">{stokDilimleri.map((x) => <li><i style={`background:${x.renk}`}></i><span>{x.ad}</span><b>{x.sayi}</b><small>%{yayindaki.length ? Math.round((x.sayi / yayindaki.length) * 100) : 0}</small></li>)}</ul>
+      {stokUyariToplami > 0 ? <a class="gb-stok-uyari" href="/yonetim/urunler?filtre=kritik"><PIkon ad="uyari" boyut={24} /><span><strong>{stokUyariToplami} ürünün stoğu azaldı veya bitti.</strong><small>Tümünü aç →</small></span></a> : <p class="y-bos">Stok uyarısı yok.</p>}
+      <ul class="gb-stok-liste">{azalanlar.map((u) => <li>
+        <UrunHucre urun={u} boyut="kucuk" href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)} />
+        <span class:list={['y-chip', u.stok === 0 ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{u.stok === 0 ? 'Tükendi' : `${u.stok} kaldı`}</span>
+      </li>)}</ul>
+    </section>
+
+    {/* Nakit akışı: yalnız günü belli ödemeler */}
+    <section class="y-kart gb-4 gb-nakit" aria-labelledby="gb-nakit-b">
+      <div class="y-kart__bas"><h2 id="gb-nakit-b"><PIkon ad="para" />Nakit akışı <small>(tahmini)</small></h2><p class="gb-nakit__lejant"><span><i class="giris"></i>Giriş</span><span><i class="cikis"></i>Çıkış</span></p></div>
+      <div class="gb-nakit__izgara">{haftalar.map((h, n) => <div title={`${gunYaz(h.bas)} – ${gunYaz(h.son)}: giriş ${kurusTL(h.giris)}, çıkış ${kurusTL(h.cikis)}`}>
+        <span class="gb-nakit__cift"><i class="giris" style={`height:${h.giris ? Math.max(3, (h.giris / nakitTavan) * 100) : 0}%`}></i><i class="cikis" style={`height:${h.cikis ? Math.max(3, (h.cikis / nakitTavan) * 100) : 0}%`}></i></span>
+        <b class:list={[h.giris >= h.cikis ? 'y-yazi-yesil' : 'y-yazi-kirmizi']}>{h.giris === h.cikis ? '0' : (h.giris > h.cikis ? '+' : '−') + kisaTL(Math.abs(h.giris - h.cikis))}</b>
+        <small>{n === 0 ? 'Bu hafta' : gunYaz(h.bas)}</small>
+      </div>)}</div>
+      <dl class="gb-nakit__alt">
+        <div><dt>4 haftada giriş</dt><dd class="y-yazi-yesil">{tamTL(haftalar.reduce((t, h) => t + h.giris, 0))}</dd></div>
+        <div><dt>4 haftada çıkış{vadesiGecen > 0 && <small>vadesi geçen {tamTL(vadesiGecen)} dahil</small>}</dt><dd class="y-yazi-kirmizi">{tamTL(-haftalar.reduce((t, h) => t + h.cikis, 0))}</dd></div>
+        {gunuBelirsiz > 0 && <div><dt>Günü belli olmayan hakediş</dt><dd>{tamTL(gunuBelirsiz)}</dd></div>}
+      </dl>
+    </section>
+
+    {/* Yapılacaklar: acil, sıradaki ve bilgi işleri tek kartta; hiçbir görev çıkarılmadı */}
+    <section class="y-kart gb-isler gb-7" id="acil-isler" aria-labelledby="gb-is-b" data-is-sekme>
       <div class="y-kart__bas">
-        <h2 id="gb-is-b">Yapılacaklar</h2>
+        <h2 id="gb-is-b"><PIkon ad="notlar" />Yapılacaklar</h2>
         <div class="y-sekmeler" role="tablist" aria-label="İş önceliği">{isSekmeleri.map((s) => <button type="button" role="tab" id={`is-sekme-${s.id}`} aria-controls={`is-${s.id}`} aria-selected={s.id === ilkSekme ? 'true' : 'false'}>{s.ad} <b>{s.sayi}</b></button>)}</div>
       </div>
       <div id="is-acil" role="tabpanel" aria-labelledby="is-sekme-acil" hidden={ilkSekme !== 'acil'}>
@@ -240,15 +308,16 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
       </div>
     </section>
 
-    <div class="gb-sutun">
-    {/* 6. Kanal bağlantıları */}
-    <section class="y-kart gb-baglanti" aria-labelledby="gb-bag-b">
-      <div class="y-kart__bas"><h2 id="gb-bag-b">Bağlantılar</h2><a class="y-link" href="/yonetim/kanallar">Kanal durumu</a></div>
-      <ul class="gb-kanal-liste">
+    {/* Kanal sağlığı ve bağlantılar */}
+    <section class="y-kart gb-5 gb-saglik" aria-labelledby="gb-bag-b">
+      <div class="y-kart__bas"><h2 id="gb-bag-b"><PIkon ad="zincir" />Kanal sağlığı</h2><a class="y-link" href="/yonetim/kanallar">Tümünü gör</a></div>
+      <ul>
         <li><a href="/yonetim/siparisler?kanal=web&durum=islem">
           <KanalLogo kanal="web" />
-          <span><strong>Web Sitesi</strong><small>{magaza.site.url.replace(/^https?:\/\//, '')}</small></span>
-          <b class:list={['y-chip', 'y-chip--nokta', tadilat ? 'y-chip--turuncu' : 'y-chip--yesil']}>{tadilat ? 'Bakımda' : 'Yayında'}</b>
+          <span class="gb-saglik__ad"><strong>Web sitesi</strong><small>{magaza.site.url.replace(/^https?:\/\//, '')}</small></span>
+          <span class:list={['gb-saglik__durum', tadilat ? 'is-turuncu' : 'is-yesil']}>{tadilat ? 'Bakımda' : 'Yayında'}</span>
+          <span class="gb-saglik__sayi" title="Bu dönem sipariş"><PIkon ad="sepet" boyut={19} />{ayOzeti.kanallar.find((x) => x.kanal === 'web')?.adet ?? 0}</span>
+          <span class="gb-saglik__stok" title="Stok depodan okunur"><PIkon ad="katman" boyut={19} /><PIkon ad="tik" boyut={16} /></span>
         </a></li>
         {KANAL_LISTESI.map((k) => {
           const son = envanter.kanallar[k].sonApi;
@@ -262,8 +331,11 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
             : ['Bağlı', 'yesil'];
           return <li><a href={`/yonetim/kanallar?kanal=${k}`}>
             <KanalLogo kanal={k} />
-            <span><strong>{KANALLAR[k]}</strong><small>{son ? 'Son çekim ' + saatYaz(son) : 'Henüz çekim yok'}</small></span>
-            <b class:list={['y-chip', 'y-chip--nokta', 'y-chip--' + ton]}>{durum}</b>
+            <span class="gb-saglik__ad"><strong>{KANALLAR[k]}</strong><small>{son ? 'Son çekim ' + saatYaz(son) : 'Henüz çekim yok'}</small></span>
+            <span class={'gb-saglik__durum is-' + ton}>{durum}</span>
+            <span class="gb-saglik__sayi" title="Bu dönem sipariş"><PIkon ad="sepet" boyut={19} />{ayOzeti.kanallar.find((x) => x.kanal === k)?.adet ?? 0}</span>
+            {envanter.kanallar[k].sonStokHata ? <span class="gb-saglik__stok is-hata" title={'Stok gönderim hatası: ' + envanter.kanallar[k].sonStokHata}><PIkon ad="katman" boyut={19} /><PIkon ad="uyari" boyut={16} /></span>
+              : <span class="gb-saglik__stok" title="Stok gönderiminde hata yok"><PIkon ad="katman" boyut={19} /><PIkon ad="tik" boyut={16} /></span>}
           </a></li>;
         })}
       </ul>
@@ -273,62 +345,66 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
       </a>
     </section>
 
-    {/* Planlanan: nakit tahmini. Bugünkü gerçek bakiyeler gösterilir, ileri tarihli tahmin henüz hesaplanmaz */}
-    <section class="y-kart y-planli gb-nakit" aria-labelledby="gb-nakit-b">
-      <div class="y-kart__bas"><h2 id="gb-nakit-b">Nakit tahmini</h2><Yapilacak aciklama="7, 15, 30, 60 ve 90 günlük nakit tahmini henüz hesaplanmıyor. Aşağıdaki tutarlar bugünkü kayıtlardır." /></div>
-      <dl class="gb-nakit__simdi">
-        <div><dt>Beklenen tahsilat</dt><dd class="y-yazi-yesil">{tamTL(hakedis.toplam)}</dd></div>
-        <div><dt>Tedarikçi borcu</dt><dd class="y-yazi-kirmizi">{tamTL(-borc)}</dd></div>
+    {/* En çok satan ürünler */}
+    <section class="y-kart gb-7 gb-satan" aria-labelledby="gb-satan-b">
+      <div class="y-kart__bas"><h2 id="gb-satan-b"><PIkon ad="kupa" />En çok satan ürünler</h2><a class="y-link" href="/yonetim/finans/karlilik">Tümünü gör</a></div>
+      {cokSatanlar.length === 0 ? <p class="y-bos">Bu ay satış kaydı yok.</p> : <div class="y-tablo-kap gb-satan__kap"><table class="y-tablo">
+        <thead><tr><th>Ürün</th><th class="y-sayi">Adet</th><th class="y-sayi">Satış</th><th class="y-sayi">Ürün kârı</th><th class="y-sayi">Kâr oranı</th></tr></thead>
+        <tbody>{cokSatanlar.map((u) => { const urun = magaza.urunler.find((x) => x.id === u.urunId); const oran = !u.tumSatirlarEksik && u.karliGelir > 0 ? u.netKar / u.karliGelir : undefined; return <tr>
+          <td data-etiket="Ürün"><UrunHucre urun={urun} ad={urun?.kisaAd ?? u.urunAdi} boyut="kucuk" href={urun ? '/yonetim/urunler/' + urun.id : null} /></td>
+          <td data-etiket="Adet" class="y-sayi">{u.adet}</td>
+          <td data-etiket="Satış" class="y-sayi"><strong>{tamTL(u.musteriOdedigi)}</strong></td>
+          <td data-etiket="Ürün kârı" class="y-sayi">{u.tumSatirlarEksik ? '—' : tamTL(u.netKar)}</td>
+          <td data-etiket="Kâr oranı" class="y-sayi">{oran === undefined ? <small class="muted">maliyet eksik</small> : <b class={oran < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>%{(oran * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}</b>}</td>
+        </tr>; })}</tbody>
+      </table></div>}
+    </section>
+
+    {/* Son işlemler */}
+    <section class="y-kart gb-5" aria-labelledby="gb-son-b">
+      <div class="y-kart__bas"><h2 id="gb-son-b"><PIkon ad="gecmis" />Son işlemler</h2><a class="y-link" href="/yonetim/siparisler?durum=gercek&sira=yeni">Siparişler</a></div>
+      {sonIslemler.length === 0 && <p class="y-bos">Henüz işlem kaydı yok.</p>}
+      <ul class="gb-son">{sonIslemler.map((x) => <li><a href={x.href}><KanalLogo kanal={x.kanal} boyut="kucuk" /><span>{x.ad}</span><time datetime={x.tarih} title={yTarih.format(new Date(x.tarih))}>{dakikaOnce(x.tarih)}</time></a></li>)}</ul>
+    </section>
+
+    {/* Performans özeti */}
+    <section class="y-kart gb-4" aria-labelledby="gb-perf-b">
+      <div class="y-kart__bas"><h2 id="gb-perf-b"><PIkon ad="nabiz" />Performans özeti</h2></div>
+      <dl class="gb-perf">
+        <div><dt>Ortalama sipariş</dt><dd>{tamTL(ortSiparis(ayOzeti))}</dd><Degisim oran={degisim(ortSiparis(ayOzeti), ortSiparis(gecenAyniGun))} aciklama="geçen aya göre" /></div>
+        <div><dt>Net kâr oranı</dt><dd>{karGosterilebilir(ayKar) && ayKar.karliGelir > 0 ? `%${((ayKar.faaliyetKari / ayKar.karliGelir) * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}` : '—'}</dd><small>KDV hariç gelire göre</small></div>
+        <div><dt>Stok kaç gün yeter</dt><dd>{stokGunu === undefined ? '—' : `${stokGunu.toLocaleString('tr-TR')} gün`}</dd><small>Son 30 günde {satilan30} adet satıldı</small></div>
+        <div><dt>Web dönüşüm oranı</dt><dd>—</dd><Yapilacak aciklama="Ziyaretçi sayısı panele bağlanınca hesaplanacak." /></div>
       </dl>
-      <div class="gb-nakit__gunler">{[7, 15, 30, 60, 90].map((n) => <span><small>{n} gün</small><b>—</b></span>)}</div>
-      <p class="gb-not">Kesinleşen ve tahmini girişler ayrı gösterilecek, açık oluşacak gün işaretlenecek.</p>
-    </section>
-    </div>
-
-    {/* 7. Azalan stok */}
-    <section class="y-kart gb-stok" aria-labelledby="gb-stok-b">
-      <div class="y-kart__bas"><h2 id="gb-stok-b">Tükenen ve azalan</h2><a class="y-link" href="/yonetim/urunler?filtre=kritik">Tümü ({stokUyariToplami})</a></div>
-      {azalanlar.length === 0 && <p class="y-bos">Stok uyarısı yok.</p>}
-      <ul class="gb-stok-liste">{azalanlar.map((u) => <li>
-        <UrunHucre urun={u} boyut="kucuk" href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)} />
-        <span class:list={['y-chip', u.stok === 0 ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{u.stok === 0 ? 'Tükendi' : `${u.stok} kaldı`}</span>
-      </li>)}</ul>
     </section>
 
-    {/* 8. Bugünün akışı */}
-    <section class="y-kart gb-akis" aria-labelledby="gb-akis-b">
-      <div class="y-kart__bas"><h2 id="gb-akis-b">İş akışı</h2><a class="y-link" href="/yonetim/siparisler">Siparişler</a></div>
-      <div class="gb-akis__izgara">{akis.map((x, i) => <a href={x.href}>
-        <span>{x.ad}</span><strong>{x.sayi.toLocaleString('tr-TR')}</strong><small>{x.alt}</small>
-        <i style={`height:${x.sayi ? Math.max(8, Math.round((x.sayi / akisTavan) * 100)) : 2}%`} data-ton={i}></i>
-      </a>)}</div>
+    {/* Geçen aya göre ilerleme */}
+    <section class="y-kart gb-hedef gb-4" aria-labelledby="gb-hedef-b">
+      <div class="y-kart__bas"><h2 id="gb-hedef-b"><PIkon ad="hedef" />Geçen aya göre</h2></div>
+      {ilerleme === undefined ? <p class="y-bos">{ayAdi(onceki.bas)} ayında satış kaydı yok; karşılaştırma gelecek ay başlar.</p> : <>
+        <svg viewBox="0 0 200 112" class="gb-yay" role="img" aria-label={`${ayAdi(ayBaslangici)}, ${ayAdi(onceki.bas)} ayının cirosunun yüzde ${Math.round(ilerleme * 100)} kadarına ulaştı`}>
+          <path d="M22,102A78,78 0 0 1 178,102" class="yol" /><path d="M22,102A78,78 0 0 1 178,102" class="dolu" stroke-dasharray={`${Math.min(1, ilerleme) * yay} ${yay}`} />
+          <text x="100" y="84" class="gb-yay__sayi">%{Math.round(ilerleme * 100)}</text><text x="100" y="102" class="gb-yay__et">{ayAdi(onceki.bas)} cirosunun</text>
+        </svg>
+        <p class="gb-hedef__not">{ilerleme >= 1 ? <>Geçen ayı <b>{kurusTL(toplamKurus - gecenTam.toplam.kurus)}</b> geçtiniz.</> : <>Geçen aya yetişmek için <b>{kurusTL(gecenTam.toplam.kurus - toplamKurus)}</b> kaldı.</>}</p>
+        <dl class="gb-hedef__alt"><div><dt>{ayAdi(onceki.bas)}</dt><dd>{kurusTL(gecenTam.toplam.kurus)}</dd></div><div><dt>{ayAdi(ayBaslangici)}</dt><dd>{kurusTL(toplamKurus)}</dd></div></dl>
+      </>}
     </section>
 
-    {/* 9. En çok satanlar */}
-    <section class="y-kart gb-satan" aria-labelledby="gb-satan-b">
-      <div class="y-kart__bas"><h2 id="gb-satan-b">En çok satanlar</h2><a class="y-link" href="/yonetim/finans/karlilik">Tümü</a></div>
-      {cokSatanlar.length === 0 && <p class="y-bos">Bu ay satış kaydı yok.</p>}
-      <ol class="gb-cubuklar">{cokSatanlar.map((u) => <li>
-        <div><span title={u.urunAdi}>{u.urunAdi}</span><b>{kurusTL(u.musteriOdedigi)}</b></div>
-        <i><em style={`width:${Math.max(3, Math.round((u.musteriOdedigi / enCok) * 100))}%`}></em></i>
-        <small>{u.adet} adet{u.tumSatirlarEksik ? ' · kârı hesaplanamadı' : ` · ürün kârı ${isaretli(u.netKar)}`}</small>
-      </li>)}</ol>
-    </section>
-
-    {/* 10. Satış geliri nereye gitti */}
-    <section class="y-kart gb-dagilim" aria-labelledby="gb-dag-b">
-      <div class="y-kart__bas"><h2 id="gb-dag-b">100 liranın dağılımı</h2><a class="y-link" href="/yonetim/finans">Finans özeti</a></div>
+    {/* Satış geliri nereye gitti */}
+    <section class="y-kart gb-dagilim gb-4" aria-labelledby="gb-dag-b">
+      <div class="y-kart__bas"><h2 id="gb-dag-b"><PIkon ad="katman" />100 liranın dağılımı</h2><a class="y-link" href="/yonetim/finans">Finans özeti</a></div>
       {dagilim ? <>
         {dagilim.kalemler.every((k) => k.tutar >= 0) && <div class="gb-serit" aria-hidden="true">{dagilim.kalemler.filter((k) => k.pay > 0.004).map((k) => <i style={`flex:${k.pay};background:${DAGILIM_RENGI[k.kod]}`}></i>)}</div>}
         <ul class="gb-lejant">{dagilim.kalemler.map((k) => <li title={isaretli(k.tutar)}><i style={`background:${DAGILIM_RENGI[k.kod]}`}></i><span>{k.ad}</span><b>{(k.pay * 100).toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} TL</b></li>)}</ul>
-        <p class="gb-not">Bu ay, KDV hariç, maliyeti bilinen satışlar.</p>
+        <p class="gb-not">KDV hariç, maliyeti bilinen satışlar.</p>
       </> : <p class="y-bos">Maliyeti bilinen satış olunca görünür.</p>}
     </section>
   </div>
 </Yonetim>
 
 <script>
-  import { GRAFIK, cizgiGrafik, type GunVerisi } from '../../lib/genelBakis';
+  import { GRAFIK, cizgiGrafik, donemle, type GunVerisi } from '../../lib/genelBakis';
 
   /* İş sekmeleri (ok tuşlarıyla da gezilir) */
   for (const alan of document.querySelectorAll<HTMLElement>('[data-is-sekme]')) {
@@ -362,6 +438,11 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
     const tl = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 0 });
     const gunKisa = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
     const gunUzun = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', weekday: 'long', timeZone: 'UTC' });
+    const ayKisa = new Intl.DateTimeFormat('tr-TR', { month: 'short', timeZone: 'UTC' });
+    const ayUzun = new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    let tur: 'gun' | 'hafta' | 'ay' = 'gun';
+    const eksenYazi = (g: string) => tur === 'ay' ? ayKisa.format(tarih(g)) : gunKisa.format(tarih(g));
+    const baslikYazi = (g: string) => tur === 'ay' ? ayUzun.format(tarih(g)) : tur === 'hafta' ? `${gunKisa.format(tarih(g))} haftası` : gunUzun.format(tarih(g));
     const tarih = (g: string) => new Date(g + 'T00:00:00Z');
     const kisa = (k: number) => { const v = k / 100; const b = Math.abs(v); return b >= 1e6 ? (v / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' Mn' : b >= 1000 ? (v / 1000).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' B' : tl.format(v); };
     let seri = tumu.slice(-30);
@@ -371,7 +452,7 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
       c = cizgiGrafik(seri);
       const { en, boy, sol, sag } = GRAFIK;
       svg.innerHTML = c.izgara.map((x) => `<line x1="${sol}" x2="${en - sag}" y1="${x.y}" y2="${x.y}" class="izgara${x.deger === 0 ? ' sifir' : ''}"/><text x="${sol - 10}" y="${x.y + 4}" class="eksen-y">${kisa(x.deger)}</text>`).join('')
-        + c.gunler.map((x) => `<text x="${x.x}" y="${boy - 8}" class="eksen-x" text-anchor="${x.i === 0 ? 'start' : x.i === seri.length - 1 ? 'end' : 'middle'}">${gunKisa.format(tarih(x.gun))}</text>`).join('')
+        + c.gunler.map((x) => `<text x="${x.x}" y="${boy - 8}" class="eksen-x" text-anchor="${x.i === 0 ? 'start' : x.i === seri.length - 1 ? 'end' : 'middle'}">${eksenYazi(x.gun)}</text>`).join('')
         + `<path d="${c.alan}" class="alan"/><path d="${c.karYolu}" class="cizgi kar"/><path d="${c.satisYolu}" class="cizgi satis"/><g data-imlec></g>`;
     };
     ciz();
@@ -379,7 +460,7 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
       secili = Math.max(0, Math.min(seri.length - 1, i));
       const g = seri[secili]!; const [x, y] = c.satis[secili]!; const [, ky] = c.kar[secili]!;
       svg.querySelector('[data-imlec]')!.innerHTML = `<line x1="${x}" x2="${x}" y1="${GRAFIK.ust}" y2="${GRAFIK.boy - GRAFIK.alt}" class="imlec"/><circle cx="${x}" cy="${ky}" r="4.5" class="nokta kar"/><circle cx="${x}" cy="${y}" r="5" class="nokta satis"/>`;
-      ipucu.innerHTML = `<strong>${gunUzun.format(tarih(g.gun))}</strong><dl><div><dt>Satış</dt><dd>${tl.format(g.satis / 100)} TL</dd></div><div><dt>Ürün kârı</dt><dd>${g.kar < 0 ? '−' : ''}${tl.format(Math.abs(g.kar) / 100)} TL</dd></div><div><dt>Sipariş</dt><dd>${g.adet}</dd></div></dl>`;
+      ipucu.innerHTML = `<strong>${baslikYazi(g.gun)}</strong><dl><div><dt>Satış</dt><dd>${tl.format(g.satis / 100)} TL</dd></div><div><dt>Ürün kârı</dt><dd>${g.kar < 0 ? '−' : ''}${tl.format(Math.abs(g.kar) / 100)} TL</dd></div><div><dt>Sipariş</dt><dd>${g.adet}</dd></div></dl>`;
       ipucu.hidden = false;
       const oran = x / GRAFIK.en;
       ipucu.style.left = `${oran * 100}%`;
@@ -402,40 +483,141 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
     const dugmeler = [...kart.querySelectorAll<HTMLButtonElement>('[data-aralik]')];
     for (const b of dugmeler) b.addEventListener('click', () => {
       for (const x of dugmeler) x.setAttribute('aria-pressed', String(x === b));
-      seri = tumu.slice(-Number(b.dataset.aralik)); gizle(); ciz();
+      tur = b.dataset.aralik as typeof tur;
+      seri = tur === 'gun' ? tumu.slice(-30) : tur === 'hafta' ? donemle(tumu.slice(-91), 'hafta') : donemle(tumu, 'ay').slice(-12);
+      gizle(); ciz();
     });
   }
 </script>
 
 <style>
-  .gb { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+  .gb-kpiler { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; margin-bottom: 16px !important; }
+  .gb-kpiler .y-metric { align-content: start; min-height: 118px; padding: 17px 15px 14px; column-gap: 13px; }
+  .gb-kpiler em { color: var(--y-muted); font-size: 12.5px; font-style: normal; }
+  .gb-kpiler strong { font-size: 25px !important; white-space: nowrap; }
+  .gb-kpiler small { margin-top: 6px !important; }
+  .gb-kpiler :global(.y-degisim) { position: static; display: flex !important; flex-wrap: wrap; align-items: baseline; gap: 2px 7px !important; text-align: left; }
+  .gb-kpiler :global(.y-degisim b) { font-size: 13.5px; font-weight: 700; }
+  .gb-planli-kutu { border-style: dashed !important; border-color: #d5c8f5 !important; }
+  .gb-donem > summary { display: inline-flex; white-space: nowrap; }
+  .gb-donem b { font-weight: 700; }
+  .gb-donem > div { width: 230px !important; max-height: 420px; overflow-y: auto; }
+  .gb-donem > div a[aria-current] { background: var(--y-vurgu-zemin); color: var(--y-vurgu-yazi); }
+
+  .gb { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
   .gb > :global(*) { margin: 0 !important; min-width: 0; }
-  .gb-kanallar { grid-column: 4; grid-row: 1 / span 2; display: flex; flex-direction: column; }
-  .gb-grafik, .gb-isler { grid-column: span 2; }
-  .gb-akis { grid-column: span 2; }
-  .gb-isler { min-height: 340px; }
+  .gb-7 { grid-column: span 7; }
+  .gb-5 { grid-column: span 5; }
+  .gb-4 { grid-column: span 4; }
+  .gb h2 small { color: var(--y-muted); font-size: var(--yb-kucuk); font-weight: 500; }
+  .gb-bas-not { color: var(--y-muted); font-size: var(--yb-kucuk); }
+  .gb-bas-not b { color: var(--y-ink); }
 
-  .gb-kpi > span:nth-child(2)::first-letter { text-transform: uppercase; }
-  .gb-kpi--ana { border-color: #ffe0c5 !important; background: linear-gradient(110deg, #fff 10%, #fff1e3 100%) !important; }
-  .gb-kpi :global(.y-kivilcim) { top: 44px; bottom: auto !important; right: 16px !important; width: 112px !important; height: 44px !important; }
-  .gb-kpi :global(.y-degisim) { grid-column: 1 / -1; display: flex !important; align-items: baseline; gap: 7px !important; margin-top: 6px; text-align: left; }
-  .gb-kpi :global(.y-degisim b) { font-size: 14.5px; font-weight: 700; }
-
-  .gb-halka { display: block; width: min(100%, 230px); margin: 4px auto 14px; }
-  .gb-halka__et, .gb-yay__et { fill: var(--y-muted); font-size: 11px; font-weight: 500; text-anchor: middle; }
-  .gb-halka__sayi { fill: var(--y-ink); font-size: 19px; font-weight: 700; letter-spacing: -.03em; text-anchor: middle; }
+  .gb-kanallar { display: flex; flex-direction: column; }
+  .gb-kanal-govde { display: grid; flex: 1; grid-template-columns: minmax(170px, 45%) minmax(0, 1fr); align-items: center; gap: 18px; }
+  .gb-halka { display: block; width: 100%; max-width: 270px; margin: 0 auto; }
+  .gb-halka__et, .gb-yay__et { fill: var(--y-muted); font-size: 10.5px; font-weight: 500; text-anchor: middle; }
+  .gb-halka__sayi { fill: var(--y-ink); font-size: 19px; font-weight: 750; letter-spacing: -.035em; text-anchor: middle; }
+  .gb-kanal-lejant { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  .gb-kanal-lejant a { display: grid; grid-template-columns: 13px minmax(0, 1fr) auto auto; align-items: center; gap: 0 12px; padding: 10px 4px; border-radius: var(--y-r2); color: var(--y-ink); font-size: var(--yb-metin); text-decoration: none; }
+  .gb-kanal-lejant a:hover { background: var(--y-surface-2); }
+  .gb-kanal-lejant i { width: 13px; height: 13px; border-radius: 50%; }
+  .gb-kanal-lejant span { display: grid; font-weight: 550; }
+  .gb-kanal-lejant small { color: var(--y-muted); font-size: var(--yb-mini); font-weight: 450; }
+  .gb-kanal-lejant b { color: var(--y-muted); font-weight: 600; }
+  .gb-kanal-lejant strong { min-width: 84px; font-weight: 700; text-align: right; }
   .gb-lejant { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; font-size: var(--yb-kucuk); }
-  .gb-lejant li { display: flex; align-items: center; gap: 9px; min-height: 37px; }
-  .gb-lejant i { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+  .gb-lejant li { display: flex; align-items: center; gap: 9px; min-height: 34px; }
+  .gb-lejant i { flex: none; width: 11px; height: 11px; border-radius: 3px; }
   .gb-lejant span { flex: 1; min-width: 0; color: var(--y-ink-2); }
-  .gb-lejant small { color: var(--y-muted); font-size: var(--yb-mini); }
-  .gb-lejant b { min-width: 82px; font-weight: 650; text-align: right; }
+  .gb-lejant b { font-weight: 650; text-align: right; }
+
+  .gb-op { display: grid; margin: -4px 0 0; padding: 0; list-style: none; }
+  .gb-op li + li { border-top: 1px solid var(--y-border); }
+  .gb-op a { display: grid; grid-template-columns: 25px minmax(0, 1fr) auto 17px; align-items: center; gap: 13px; min-height: 56px; padding: 6px 4px; color: var(--y-ink); text-decoration: none; }
+  .gb-op a:hover { background: var(--y-surface-2); }
+  .gb-op a > :global(svg) { color: var(--y-ink-2); }
+  .gb-op a > :global(svg:last-child) { color: var(--y-faint); }
+  .gb-op span { display: grid; font-size: var(--yb-metin); font-weight: 550; line-height: 1.3; }
+  .gb-op small { color: var(--y-muted); font-size: var(--yb-mini); font-weight: 450; }
+  .gb-op b { display: grid; place-items: center; min-width: 30px; height: 28px; padding: 0 7px; border-radius: 999px; font-size: 16px; font-weight: 700; }
+  .gb-op b.is-onemli { background: var(--y-kirmizi-zemin); color: var(--y-kirmizi); }
+
+  .gb-stok-lejant { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px 12px; margin: 0 0 14px; padding: 0; list-style: none; }
+  .gb-stok-lejant li { display: grid; grid-template-columns: 11px auto 1fr; align-items: center; gap: 1px 8px; font-size: var(--yb-kucuk); }
+  .gb-stok-lejant i { width: 11px; height: 11px; border-radius: 50%; }
+  .gb-stok-lejant span { grid-column: 2 / -1; color: var(--y-ink-2); }
+  .gb-stok-lejant b { grid-column: 2; font-size: 18px; font-weight: 750; }
+  .gb-stok-lejant small { color: var(--y-muted); font-size: var(--yb-mini); }
+  .gb-stok-uyari { display: flex; align-items: center; gap: 13px; margin-bottom: 10px; padding: 11px 14px; border: 1px solid var(--y-turuncu-cizgi); border-radius: var(--y-r2); background: #fff8ef; color: #8a3b00; text-decoration: none; }
+  .gb-stok-uyari > :global(svg) { flex: none; color: var(--y-vurgu-canli); }
+  .gb-stok-uyari span { display: grid; }
+  .gb-stok-uyari strong { color: var(--y-ink); font-size: var(--yb-kucuk); font-weight: 650; }
+  .gb-stok-uyari small { color: var(--y-vurgu-yazi); font-size: var(--yb-mini); font-weight: 600; }
+  .gb-stok-liste { display: grid; margin: 0; padding: 0; list-style: none; }
+  .gb-stok-liste li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 52px; }
+  .gb-stok-liste li + li { border-top: 1px solid var(--y-border); }
+  .gb-serit { display: flex; gap: 3px; height: 20px; margin: 2px 0 14px; }
+  .gb-serit i { min-width: 5px; }
+  .gb-serit i:first-child { border-radius: 8px 0 0 8px; }
+  .gb-serit i:last-child { border-radius: 0 8px 8px 0; }
+  .gb-not { margin: 8px 0 0; color: var(--y-muted); font-size: var(--yb-mini); }
+
+  .gb-nakit { display: flex; flex-direction: column; }
+  .gb-nakit__lejant { display: flex; gap: 13px; margin: 0; color: var(--y-muted); font-size: var(--yb-mini); }
+  .gb-nakit__lejant span { display: inline-flex; align-items: center; gap: 6px; }
+  .gb-nakit__lejant i { width: 10px; height: 10px; border-radius: 50%; }
+  .gb-nakit i.giris { background: #3fbb78; }
+  .gb-nakit i.cikis { background: #f58a8e; }
+  .gb-nakit__izgara { display: grid; flex: 1; grid-template-columns: repeat(4, 1fr); gap: 8px; min-height: 190px; border-bottom: 1px solid var(--y-border); padding-bottom: 12px; }
+  .gb-nakit__izgara > div { display: grid; grid-template-rows: 1fr auto auto; justify-items: center; gap: 1px; }
+  .gb-nakit__cift { display: flex; align-items: flex-end; gap: 4px; width: 100%; max-width: 74px; margin-bottom: 7px; border-bottom: 1px solid var(--y-border-strong); }
+  .gb-nakit__cift i { flex: 1; border-radius: 5px 5px 0 0; }
+  .gb-nakit__izgara b { font-size: var(--yb-mini); font-weight: 700; }
+  .gb-nakit__izgara small { color: var(--y-muted); font-size: 12.5px; }
+  .gb-nakit__alt { display: grid; gap: 7px; margin: 12px 0 0; }
+  .gb-nakit__alt div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: var(--yb-kucuk); }
+  .gb-nakit__alt dt { color: var(--y-ink-2); }
+  .gb-nakit__alt dt small { display: block; color: var(--y-muted); font-size: 12.5px; }
+  .gb-nakit__alt dd { margin: 0; font-weight: 700; white-space: nowrap; }
+
+  .gb-saglik { display: flex; flex-direction: column; }
+  .gb-saglik ul { display: grid; margin: 0 0 12px; padding: 0; list-style: none; }
+  .gb-saglik li + li { border-top: 1px solid var(--y-border); }
+  .gb-saglik li a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 50px 44px; align-items: center; gap: 13px; min-height: 68px; padding: 8px 2px; color: var(--y-ink); text-decoration: none; }
+  .gb-saglik li a:hover { background: var(--y-surface-2); }
+  .gb-saglik__ad { display: grid; }
+  .gb-saglik__ad strong { font-size: var(--yb-metin); font-weight: 650; }
+  .gb-saglik__ad small { color: var(--y-muted); font-size: var(--yb-mini); }
+  .gb-saglik__durum { display: inline-flex; align-items: center; gap: 7px; color: var(--y-muted); font-size: var(--yb-kucuk); font-weight: 600; }
+  .gb-saglik__durum::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .gb-saglik__durum.is-yesil { color: var(--y-yesil); }
+  .gb-saglik__durum.is-turuncu { color: var(--y-turuncu); }
+  .gb-saglik__durum.is-kirmizi { color: var(--y-kirmizi); }
+  .gb-saglik__sayi, .gb-saglik__stok { display: inline-flex; align-items: center; gap: 6px; color: var(--y-ink-2); font-size: var(--yb-kucuk); font-weight: 650; }
+  .gb-saglik__stok > :global(svg:last-child) { color: #16a34a; }
+  .gb-saglik__stok.is-hata > :global(svg:last-child) { color: var(--y-kirmizi); }
   .gb-alt-satir { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--y-border); color: var(--y-ink-2); font-size: var(--yb-kucuk); text-decoration: none; }
   .gb-alt-satir > span { display: grid; }
   .gb-alt-satir small { color: var(--y-muted); font-size: var(--yb-mini); }
-  .gb-alt-satir b:not(.y-chip) { color: var(--y-ink); font-weight: 650; }
   .gb-alt-satir:hover { color: var(--y-vurgu-yazi); }
 
+  .gb-satan__kap { border: 0 !important; border-radius: var(--y-r2) !important; }
+  .gb-satan :global(.y-tablo th), .gb-satan :global(.y-tablo td) { padding-block: 9px; }
+  .gb-son { display: grid; margin: -4px 0 0; padding: 0; list-style: none; }
+  .gb-son li + li { border-top: 1px solid var(--y-border); }
+  .gb-son a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 49px; color: var(--y-ink); font-size: var(--yb-kucuk); font-weight: 500; text-decoration: none; }
+  .gb-son a:hover { color: var(--y-vurgu-yazi); }
+  .gb-son span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gb-son time { color: var(--y-muted); font-size: var(--yb-mini); }
+  .gb-perf { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0; }
+  .gb-perf > div { display: grid; align-content: start; justify-items: start; gap: 3px; min-height: 120px; padding: 14px 15px; border-radius: var(--y-r2); background: var(--y-surface-2); }
+  .gb-perf dt { color: var(--y-ink-2); font-size: var(--yb-kucuk); }
+  .gb-perf dd { margin: 0; font-size: 23px; font-weight: 750; letter-spacing: -.03em; }
+  .gb-perf small { color: var(--y-muted); font-size: var(--yb-mini); line-height: 1.35; }
+  .gb-perf :global(.y-degisim) { position: static; justify-items: start; text-align: left; }
+
+  .gb-isler { min-height: 340px; }
   .gb-aralik { margin: 0 !important; }
   .gb-grafik__lejant { display: flex; gap: 18px; margin: -6px 0 6px; color: var(--y-muted); font-size: var(--yb-mini); }
   .gb-grafik__lejant span { display: inline-flex; align-items: center; gap: 7px; }
@@ -464,7 +646,6 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
   .gb-ipucu :global(dl > div) { display: flex; justify-content: space-between; gap: 22px; }
   .gb-ipucu :global(dt) { color: var(--y-muted); }
   .gb-ipucu :global(dd) { margin: 0; font-weight: 650; }
-
   .gb-hedef { display: flex; flex-direction: column; text-align: center; }
   .gb-hedef > .y-kart__bas { text-align: left; }
   .gb-yay { display: block; width: min(100%, 240px); margin: 2px auto 8px; }
@@ -478,7 +659,6 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
   .gb-hedef__alt div { padding: 10px 6px; background: var(--y-vurgu-zemin); }
   .gb-hedef__alt dt { color: var(--y-ink-2); font-size: var(--yb-mini); text-transform: capitalize; }
   .gb-hedef__alt dd { margin: 2px 0 0; font-weight: 650; }
-
   .gb-isler .y-sekmeler { margin: 0; }
   .gb-isler .y-sekmeler b { color: var(--y-muted); font-weight: 600; }
   .gb-isler .y-sekmeler [aria-selected="true"] b { color: inherit; }
@@ -499,76 +679,28 @@ const akisTavan = Math.max(1, ...akis.map((x) => x.sayi));
   .gb-eylem :global(svg) { flex: none; transition: transform .16s var(--y-hareket); }
   .gb-liste a:hover .gb-eylem :global(svg) { transform: translateX(3px); }
 
-  .gb-sutun { display: grid; gap: 16px; align-content: start; }
-  .gb-sutun > .y-kart { margin: 0; }
-  .gb-baglanti { display: flex; flex-direction: column; }
-  .gb-kanal-liste, .gb-stok-liste { display: grid; gap: 2px; margin: 0 0 14px; padding: 0; list-style: none; }
-  .gb-kanal-liste a { display: flex; align-items: center; gap: 11px; padding: 7px 0; border-radius: var(--y-r2); color: var(--y-ink); text-decoration: none; }
-  .gb-kanal-liste a:hover { background: var(--y-soft); }
-  .gb-kanal-liste a > span:nth-child(2) { display: grid; flex: 1; min-width: 0; }
-  .gb-kanal-liste strong { font-size: var(--yb-kucuk); font-weight: 600; }
-  .gb-kanal-liste small { color: var(--y-muted); font-size: var(--yb-mini); }
-  .gb-stok-liste { margin: 0; gap: 6px; }
-  .gb-stok-liste li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 46px; }
-
-  .gb-akis { display: flex; flex-direction: column; }
-  .gb-akis__izgara { display: grid; flex: 1; grid-template-columns: repeat(5, minmax(0, 1fr)); min-height: 190px; }
-  .gb-akis__izgara a { position: relative; display: grid; grid-template-rows: auto auto auto 1fr; padding: 0 10px; color: var(--y-ink); text-decoration: none; }
-  .gb-akis__izgara a + a { border-left: 1px solid var(--y-border); }
-  .gb-akis__izgara a:first-child { padding-left: 0; }
-  .gb-akis__izgara span { color: var(--y-ink-2); font-size: var(--yb-kucuk); }
-  .gb-akis__izgara strong { margin-top: 6px; font-size: var(--yb-buyuk); font-weight: 700; letter-spacing: -.03em; line-height: 1.2; }
-  .gb-akis__izgara small { margin: 3px 0 12px; color: var(--y-muted); font-size: 12.5px; line-height: 1.35; }
-  .gb-akis__izgara i { align-self: end; margin-inline: -10px; border-radius: 9px 9px 0 0; background: var(--y-vurgu-3); transition: filter .16s; }
-  .gb-akis__izgara a:first-child i { margin-left: 0; }
-  .gb-akis__izgara i[data-ton="0"] { background: #ff8a24; }
-  .gb-akis__izgara i[data-ton="1"] { background: #ffb06b; }
-  .gb-akis__izgara i[data-ton="2"] { background: #7fb2f5; }
-  .gb-akis__izgara i[data-ton="3"] { background: #b79bf3; }
-  .gb-akis__izgara i[data-ton="4"] { background: #f39a96; }
-  .gb-akis__izgara a:hover span { color: var(--y-vurgu-yazi); }
-
-  .gb-cubuklar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; margin: 0; padding: 0; list-style: none; font-size: var(--yb-kucuk); }
-  .gb-cubuklar div { display: flex; justify-content: space-between; gap: 12px; }
-  .gb-cubuklar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .gb-cubuklar b { flex: none; font-weight: 650; }
-  .gb-cubuklar i { display: block; height: 8px; margin: 6px 0 3px; border-radius: 4px; background: var(--y-vurgu-3); }
-  .gb-cubuklar em { display: block; height: 100%; border-radius: 4px; background: var(--y-vurgu-canli); }
-  .gb-cubuklar small { color: var(--y-muted); font-size: var(--yb-mini); }
-
-  .gb-nakit__simdi { display: grid; gap: 6px; margin: 0 0 12px; }
-  .gb-nakit__simdi div { display: flex; justify-content: space-between; font-size: var(--yb-kucuk); }
-  .gb-nakit__simdi dt { color: var(--y-ink-2); }
-  .gb-nakit__simdi dd { margin: 0; font-weight: 700; }
-  .gb-nakit__gunler { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-  .gb-nakit__gunler span { display: grid; justify-items: center; gap: 2px; padding: 9px 2px; border: 1px dashed #d5c8f5; border-radius: var(--y-r2); color: var(--y-muted); }
-  .gb-nakit__gunler small { font-size: 12px; }
-  .gb-serit { display: flex; gap: 3px; height: 46px; margin: 2px 0 12px; }
-  .gb-serit i { min-width: 5px; border-radius: 6px; }
-  .gb-not { margin: 8px 0 0; color: var(--y-muted); font-size: var(--yb-mini); }
-
   @media (max-width: 1240px) {
-    .gb { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-    .gb-kpi { grid-column: span 2; }
-    .gb-grafik { grid-column: span 6; }
-    .gb-kanallar, .gb-hedef, .gb-sutun, .gb-stok, .gb-satan, .gb-dagilim { grid-column: span 3; grid-row: auto; }
-    .gb-isler, .gb-akis { grid-column: span 6; }
+    .gb-kpiler { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)) !important; }
+    .gb-7, .gb-5 { grid-column: 1 / -1; }
+    .gb-4 { grid-column: span 6; }
+    .gb-halka { max-width: 210px; }
   }
-  @media (max-width: 700px) {
-    .gb { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 760px) {
+    .gb-kpiler { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px; }
+    .gb-kpiler .y-metric:first-child { grid-column: 1 / -1; }
+    .gb-kpiler .y-metric { min-height: 0; }
+    .gb-kpiler .y-metric:not(:first-child) strong { font-size: 20px !important; }
+    .gb { grid-template-columns: minmax(0, 1fr); gap: 12px; }
     .gb > :global(*) { grid-column: 1 / -1; }
-    .gb-kpi:not(:first-child) { grid-column: span 1; }
-    .gb-kpi:not(:first-child) :global(.y-kivilcim) { display: none; }
+    .gb-kanal-govde { grid-template-columns: minmax(0, 1fr); }
     .gb-liste a { grid-template-columns: 24px minmax(0, 1fr) auto; }
     .gb-eylem { display: none; }
     .gb-liste__ad small { white-space: normal; }
     .gb-isler > [role="tabpanel"] { max-height: none; }
     .gb-isler .y-sekmeler { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-    .gb-akis__izgara { grid-template-columns: minmax(0, 1fr); min-height: 0; }
-    .gb-akis__izgara a, .gb-akis__izgara a:first-child { grid-template: auto auto / minmax(0, 1fr) auto; padding: 10px 0; }
-    .gb-akis__izgara a + a { border-left: 0; border-top: 1px solid var(--y-border); }
-    .gb-akis__izgara strong { grid-area: 1 / 2 / 3 / 3; margin: 0; }
-    .gb-akis__izgara small { margin: 0; }
-    .gb-akis__izgara i { display: none; }
+    .gb-saglik li a { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .gb-saglik__sayi, .gb-saglik__stok { display: none; }
+    .gb-donem, .gb-donem > summary { width: 100%; }
+    .gb-donem > div { right: auto !important; left: 0; width: 100% !important; }
   }
 </style>

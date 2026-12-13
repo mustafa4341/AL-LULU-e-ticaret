@@ -12,7 +12,7 @@ export type GunVerisi = { gun: string; satis: number; adet: number; kar: number 
 
 const GUN_MS = 86_400_000;
 export const gunEkle = (gun: string, n: number) => new Date(Date.parse(gun + 'T00:00:00Z') + n * GUN_MS).toISOString().slice(0, 10);
-const aySonu = (ay: string) => gunEkle(gunEkle(ay + '-01', 32).slice(0, 7) + '-01', -1);
+export const aySonu = (ay: string) => gunEkle(gunEkle(ay + '-01', 32).slice(0, 7) + '-01', -1);
 
 /** Her gün için satış (KDV dahil, kuruş), sipariş sayısı ve net kâr; satışsız gün 0 olarak yer alır. */
 export function gunlukSeri(web: Siparis[], pazar: PazaryeriSiparisi[], defter: DefterSatiri[], son: string, gunSayisi: number): GunVerisi[] {
@@ -22,6 +22,41 @@ export function gunlukSeri(web: Siparis[], pazar: PazaryeriSiparisi[], defter: D
   for (const s of satisKayitlari(web, pazar)) { const g = m.get(s.gun); if (g) { g.satis += s.kurus; g.adet++; } }
   for (const r of defter) { const g = m.get(r.gun); if (g && r.netKar !== undefined) g.kar += r.netKar; }
   return [...m.values()];
+}
+
+/** Günlük seriyi haftalara (son güne kadar geriye yedişer gün) ya da takvim aylarına toplar; `gun` dönemin ilk günüdür */
+export function donemle(seri: GunVerisi[], tur: 'gun' | 'hafta' | 'ay'): GunVerisi[] {
+  if (tur === 'gun') return seri;
+  const m = new Map<string | number, GunVerisi>();
+  seri.forEach((g, i) => {
+    const anahtar = tur === 'ay' ? g.gun.slice(0, 7) : Math.floor((seri.length - 1 - i) / 7);
+    const x = m.get(anahtar);
+    if (x) { x.satis += g.satis; x.adet += g.adet; x.kar += g.kar; } else m.set(anahtar, { ...g });
+  });
+  return [...m.values()];
+}
+
+/** Ödemesi kapanmamış onaylı alış faturaları (cariHesaplar ile aynı kapatma sırası: önce eski vade) */
+export function acikAlislar(f: { tedarikciler: { id: string; ad: string }[]; alisFaturalari: { tedarikciId: string; durum: string; tarih: string; vade?: string; toplam: number }[]; tedarikciOdemeleri: { tedarikciId: string; tutar: number }[] }) {
+  return f.tedarikciler.flatMap((t) => {
+    let kalan = f.tedarikciOdemeleri.filter((x) => x.tedarikciId === t.id).reduce((n, x) => n + x.tutar, 0);
+    return f.alisFaturalari.filter((x) => x.tedarikciId === t.id && x.durum === 'onayli').sort((a, b) => (a.vade ?? a.tarih).localeCompare(b.vade ?? b.tarih)).flatMap((x) => {
+      const kapanan = Math.min(kalan, x.toplam); kalan -= kapanan;
+      return x.toplam > kapanan ? [{ vade: x.vade ?? x.tarih, tutar: x.toplam - kapanan, ad: t.ad }] : [];
+    });
+  }).sort((a, b) => a.vade.localeCompare(b.vade));
+}
+
+/**
+ * Önümüzdeki haftaların bilinen nakdi: kanalın bildirdiği ödeme günleri ve alış faturası vadeleri. Günü geçmiş kalemler ilk
+ * haftaya yazılır. Günü belli olmayan hakediş tahmine KATILMAZ, ayrıca bildirilir (uydurma tarih yok).
+ */
+export function nakitHaftalari(girisler: { tarih: string; tutar: number }[], cikislar: { vade: string; tutar: number }[], bugun: string, hafta = 4) {
+  return Array.from({ length: hafta }, (_, i) => {
+    const bas = gunEkle(bugun, i * 7), son = gunEkle(bugun, i * 7 + 6);
+    const icinde = (g: string) => g <= son && (i === 0 || g >= bas);
+    return { bas, son, giris: girisler.filter((x) => icinde(x.tarih)).reduce((t, x) => t + x.tutar, 0), cikis: cikislar.filter((x) => icinde(x.vade)).reduce((t, x) => t + x.tutar, 0) };
+  });
 }
 
 /** Karşılaştırma dönemi: geçen ayın aynı günleri (ayın 13'ündeysek geçen ayın 1–13'ü) ve geçen ayın tamamı */

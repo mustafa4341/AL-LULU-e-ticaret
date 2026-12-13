@@ -53,6 +53,9 @@ function aramayiAc() {
   if (!arama?.open) arama?.showModal();
   arama?.querySelector('input')?.focus();
 }
+/* Seçince doğrudan o adrese giden kutular (sayfa başına kayıt gibi) */
+for (const sec of document.querySelectorAll<HTMLSelectElement>('select[data-y-git]')) sec.addEventListener('change', () => { location.href = sec.value; });
+
 document.querySelector('[data-panel-ara]')?.addEventListener('click', aramayiAc);
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); aramayiAc(); }
