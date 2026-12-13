@@ -9,7 +9,7 @@ export const PANEL_IKONLARI = [
   'uyari', 'bilgi', 'goz', 'kalem', 'filtre', 'katman', 'para', 'cuzdan', 'yazici', 'kopya', 'dis-baglanti', 'liste',
   'fatura', 'banka', 'yuzde', 'resim', 'klasor', 'barkod', 'cikis', 'hedef', 'veritabani', 'ok-sag', 'ok-sol',
   'tik-daire', 'carpi-daire', 'pano', 'gecmis', 'degistir', 'ayarlar-cubuk', 'duzen', 'ekran', 'gonder', 'anahtar',
-  'terazi', 'kategori', 'set', 'paket-tik', 'panel-izgara', 'yukselis', 'dusus',
+  'terazi', 'kategori', 'set', 'paket-tik', 'panel-izgara', 'yukselis', 'dusus', 'uc-nokta', 'kart',
 ] as const;
 
 export type PanelIkonAdi = IkonAdi | (typeof PANEL_IKONLARI)[number];

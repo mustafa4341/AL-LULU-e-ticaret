@@ -90,7 +90,7 @@ await pd.envanterAyarlariGuncelle((x) => {
   x.otomasyon.sonCalisma = new Date(simdi - 3 * 60_000).toISOString();
   x.otomasyon.sonOzet = ['Trendyol: 2 yeni sipariş', 'Hepsiburada: değişiklik yok'];
 });
-await fd.hbUrunleriGuncelle((h) => { for (const [i, u] of urunler.entries()) if (i !== 12) h[u.id] = { kategori: 'elle', desi: 2 + (i % 7), kdv: 20, maliyet: Math.round(u.fiyat * 100 * (0.5 + (i % 4) * 0.05) / 1.2), paketleme: 3500 }; });
+await fd.hbUrunleriGuncelle((h) => { for (const [i, u] of urunler.entries()) if (i !== 12) h[u.id] = { kategori: 'elle', oranBp: 1200, desi: 2 + (i % 7), kdv: 20, maliyet: Math.round(u.fiyat * 100 * (0.5 + (i % 4) * 0.05) / 1.2), paketleme: 3500 }; });
 // Satış anı maliyeti: geçmiş satışlar için geçerlilik başlangıcı geriye alınır
 await fd.topluMaliyetGecerlilikDuzelt(urunler.flatMap((u, i) => i === 12 ? [] : [{ urunId: u.id, gecerlilik: gunu(simdi - 200 * GUN), maliyet: Math.round(u.fiyat * 100 * (0.5 + (i % 4) * 0.05) / 1.2), kdv: 20, gerekce: 'Tasarım test verisi' }]), 'test');
 

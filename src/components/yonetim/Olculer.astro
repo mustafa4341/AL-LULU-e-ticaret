@@ -1,6 +1,7 @@
 ---
 /** Sayfa başı özet kutuları: bütün ekranlarda aynı görünüm (en fazla 4–5 kutu; ayrıntı ekranına bağlanabilir). */
 import PIkon from './PIkon.astro';
+import Kivilcim from './Kivilcim.astro';
 import type { PanelIkonAdi } from './panelIkon';
 
 export type Olcu = {
@@ -10,12 +11,15 @@ export type Olcu = {
   ton?: 'yesil' | 'kirmizi' | 'turuncu' | 'altin' | 'mavi';
   href?: string;
   ikon?: PanelIkonAdi;
+  /** Son günlerin gerçek serisi; kutunun köşesinde küçük eğilim çizgisi olur */
+  seri?: number[];
 };
+const SERI_RENGI = { yesil: '#22b455', kirmizi: '#ef4444', mavi: '#2f80ed', turuncu: '#ff7a1a', altin: '#f59e0b' } as const;
 interface Props { kutular: Olcu[]; etiket?: string }
 const { kutular, etiket = 'Özet' } = Astro.props;
 ---
 <section class="y-metrics y-metrics--finans" aria-label={etiket}>
-  {kutular.map((k) => {
+  {kutular.map((k, i) => {
     const Etiket = k.href ? 'a' : 'div';
     return (
       <Etiket class:list={['y-metric', k.ton && 'y-metric--' + k.ton]} href={k.href}>
@@ -23,6 +27,7 @@ const { kutular, etiket = 'Özet' } = Astro.props;
         <span>{k.ad}</span>
         <strong>{k.deger}</strong>
         {k.not && <small>{k.not}</small>}
+        {k.seri ? <Kivilcim seri={k.seri} renk={SERI_RENGI[k.ton ?? 'turuncu']} /> : i === 0 && k.ikon && !k.not?.includes('·') && <PIkon ad={k.ikon} class="y-metric__hayalet" />}
       </Etiket>
     );
   })}
