@@ -120,6 +120,8 @@ const gecmisListesi = web
       }))
     : [];
 
+/* Aşama renkleri sipariş listesiyle aynı */
+const HAP_TONU: Record<string, string> = { hazirlanacak: 'turuncu', hazirlaniyor: 'mavi', 'kargoya-hazir': 'turuncu', kargoda: 'mor', tamamlandi: 'yesil', 'iptal-iade': 'kirmizi' };
 const varsayilanSekme = s.birincilIslem.sekme;
 /** Gösterilen brüt kalemlerden ve mevcut KDV hariç karşılıklarından farkı çıkar. */
 const kdvUzlasma = (() => {
@@ -139,9 +141,7 @@ const kdvUzlasma = (() => {
       <div class="sp-ust__metin">
         <div class="sp-ust__no-satir">
           <h2>{s.no}</h2>
-          <button type="button" class="y-kopya" data-kopyala={s.no} title="Sipariş numarasını kopyala">
-            Kopyala
-          </button>
+          <button type="button" class="y-kopya" data-kopyala={s.no} title="Sipariş numarasını kopyala" aria-label="Sipariş numarasını kopyala"><PIkon ad="kopya" boyut={16} /></button>
           {s.entegrasyon.etiket && <span class="y-chip y-chip--gri">{s.entegrasyon.etiket}</span>}
         </div>
         <p class="sp-ust__alt">
@@ -173,7 +173,7 @@ const kdvUzlasma = (() => {
   {/* 2. DURUM ROZETLERİ, TUTAR VE NET KAZANÇ ÖZETİ */}
   <div class="sp-ozet-serit">
     <div class="sp-ozet-serit__sol">
-      <span class:list={['y-chip', 'y-chip--' + s.asamaRenk]}>{s.asamaEtiketi}</span>
+      <span class:list={['y-hap', 'y-hap--' + (HAP_TONU[s.asama] ?? 'gri')]}><i aria-hidden="true"></i>{s.asamaEtiketi}</span>
       <span class:list={['y-chip', 'y-chip--' + s.fatura.renk]}>{s.fatura.kisaEtiket}</span>
       {s.stok.durum !== 'ayrildi' && s.stok.durum !== 'bekliyor' && (
         <span class:list={['y-chip', 'y-chip--' + s.stok.renk]}>{s.stok.etiket}</span>
@@ -1023,7 +1023,7 @@ const kdvUzlasma = (() => {
     border: 1px solid var(--y-border);
     border-radius: var(--y-r3);
   }
-  .sp-adim { display: grid; justify-items: center; text-align: center; gap: 5px; font-size: var(--yb-mini); color: var(--y-muted); line-height: 1.2; }
+  .sp-adim { display: grid; justify-items: center; text-align: center; gap: 5px; min-width: 0; font-size: 12px; letter-spacing: -.01em; color: var(--y-muted); line-height: 1.2; }
   .sp-adim__nokta {
     width: 18px;
     height: 18px;
@@ -1038,7 +1038,7 @@ const kdvUzlasma = (() => {
   .sp-adim.is-tamam { color: var(--y-yesil); font-weight: 600; }
   .sp-adim.is-tamam .sp-adim__nokta { background: var(--y-yesil); }
   .sp-adim.is-aktif { color: var(--y-ink); font-weight: 700; }
-  .sp-adim.is-aktif .sp-adim__nokta { background: var(--y-vurgu-canli); box-shadow: 0 0 0 3px rgba(176, 132, 76, 0.24); }
+  .sp-adim.is-aktif .sp-adim__nokta { background: var(--y-vurgu-canli); box-shadow: 0 0 0 3px #ff7a1a38; }
 
   .sp-uyari-kutusu { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: var(--y-r3); background: var(--y-surface-2); border: 1px solid var(--y-kirmizi-cizgi); color: var(--y-kirmizi); font-size: var(--yb-kucuk); }
   .sp-uyari-kutusu ul { margin: 0; padding-left: 16px; display: grid; gap: 4px; }
@@ -1051,46 +1051,22 @@ const kdvUzlasma = (() => {
     gap: 12px;
     padding: 15px 16px;
     border-radius: var(--y-r3);
-    border: 1.5px solid var(--y-border-strong);
-    background: var(--y-surface-2);
+    border: 1px solid #ffd9b8;
+    background: linear-gradient(115deg, #fff7ef, #fff0e2);
   }
   .sp-birincil.is-uyari { border-color: var(--y-kirmizi-cizgi); background: var(--y-surface-2); }
   .sp-birincil.is-ikincil, .sp-birincil.is-bilgi { border-color: var(--y-border); background: var(--y-surface-2); }
   .sp-birincil__metin { display: grid; gap: 3px; flex: 1 1 210px; }
-  .sp-birincil__ust { display: inline-flex; align-items: center; gap: 5px; font-size: var(--yb-mini); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--y-gold-ink); }
+  .sp-birincil__ust { display: inline-flex; align-items: center; gap: 5px; font-size: var(--yb-mini); font-weight: 700; color: var(--y-gold-ink); }
   .sp-birincil__metin strong { font-size: var(--yb-metin); color: var(--y-ink); }
   .sp-birincil__metin small { font-size: var(--yb-kucuk); color: var(--y-ink-2); line-height: 1.4; }
   .sp-birincil__aksiyon { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
-  .sp-sekmeler {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 5px;
-    padding: 5px;
-    border-radius: var(--y-r3);
-    background: var(--y-soft);
-    border: 1px solid var(--y-border);
-  }
-  .sp-sekmeler button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-height: 40px;
-    padding: 6px 10px;
-    border: 0;
-    border-radius: var(--y-r2);
-    background: transparent;
-    color: var(--y-ink-2);
-    font-size: var(--yb-kucuk);
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .sp-sekmeler button[aria-selected="true"] {
-    background: var(--y-kutu);
-    color: var(--y-ink);
-    box-shadow: none;
-  }
+  .sp-sekmeler { display: flex; gap: 26px; padding: 0 2px; border-bottom: 1px solid var(--y-border); }
+  .sp-sekmeler button { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 46px; padding: 8px 0; border: 0; background: none; color: var(--y-ink-2); font-size: var(--yb-metin); font-weight: 550; cursor: pointer; }
+  .sp-sekmeler button:hover { color: var(--y-ink); }
+  .sp-sekmeler button[aria-selected="true"] { color: #d9480f; font-weight: 700; }
+  .sp-sekmeler button[aria-selected="true"]::after { content: ''; position: absolute; inset: auto -4px -1px; height: 3px; border-radius: 3px; background: var(--y-vurgu-canli); }
 
   .sp-icerik { display: grid; gap: 14px; }
   .sp-icerik[hidden] { display: none !important; }

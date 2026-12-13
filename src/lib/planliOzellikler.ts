@@ -5,11 +5,13 @@
  */
 import type { PanelIkonAdi } from '../components/yonetim/panelIkon';
 
-export type PlanliEkran = 'siparisler' | 'iadeler' | 'sorular' | 'urunler' | 'stok' | 'setler' | 'kampanyalar' | 'buybox' | 'kanallar' | 'senkron' | 'finans' | 'karlilik' | 'hakedis' | 'alis' | 'faturalar';
+export type PlanliEkran = 'siparisler' | 'hazirlik' | 'musteriler' | 'iadeler' | 'sorular' | 'urunler' | 'stok' | 'setler' | 'kampanyalar' | 'buybox' | 'kanallar' | 'senkron' | 'finans' | 'karlilik' | 'hakedis' | 'alis' | 'faturalar';
 export type PlanliOzellik = { ad: string; aciklama: string; ikon: PanelIkonAdi; oncelik: 'P0' | 'P1' | 'P2' | 'P3' };
 
 export const PLANLI_EKRANLAR: Record<PlanliEkran, { ad: string; adres: string }> = {
   siparisler: { ad: 'Siparişler', adres: '/yonetim/siparisler' },
+  hazirlik: { ad: 'Paketleme ve kargo', adres: '/yonetim/siparisler/hazirlik' },
+  musteriler: { ad: 'Müşteriler', adres: '/yonetim/siparisler/musteriler' },
   iadeler: { ad: 'İade ve iptaller', adres: '/yonetim/siparisler/iadeler' },
   sorular: { ad: 'Müşteri soruları', adres: '/yonetim/siparisler/sorular' },
   urunler: { ad: 'Tüm ürünler', adres: '/yonetim/urunler' },
@@ -31,16 +33,26 @@ export const PLANLI_OZELLIKLER: Record<PlanliEkran, readonly PlanliOzellik[]> = 
     { ad: 'Kayıtlı görünümler', aciklama: 'Sık kullandığınız süzgeç kendi sekmeniz olur.', ikon: 'liste', oncelik: 'P1' },
     { ad: 'Sütun seçimi', aciklama: 'Tablonun sütunlarını seçip sıralarsınız; tercih hatırlanır.', ikon: 'ayarlar-cubuk', oncelik: 'P1' },
     { ad: 'Süzülen siparişi Excel’e aktarma', aciklama: 'Ekranda ne görünüyorsa o dosyaya iner.', ikon: 'indir', oncelik: 'P1' },
-    { ad: 'Müşteri geçmişi', aciklama: 'Aynı müşterinin önceki siparişi, iadesi ve notu tek kutuda.', ikon: 'kullanici', oncelik: 'P2' },
+    { ad: 'Elle yeni sipariş', aciklama: 'Telefon veya mağaza satışını panelden sipariş olarak girme.', ikon: 'arti', oncelik: 'P2' },
+  ],
+  hazirlik: [
+    { ad: 'Paketleme şablonları', aciklama: 'Ürüne göre hazır koli, bant ve dolgu seçimi.', ikon: 'paket-tik', oncelik: 'P2' },
+    { ad: 'Kargo firmasını toplu değiştirme', aciklama: 'Seçilen siparişlerin kargo firması tek seferde değişir.', ikon: 'kargo', oncelik: 'P2' },
+    { ad: 'Ortalama kargolama süresi', aciklama: 'Sipariş geldikten kaç saat sonra kargoya verildiği.', ikon: 'saat', oncelik: 'P2' },
+  ],
+  musteriler: [
+    { ad: 'Müşteri notu ve etiketi', aciklama: 'Müşteriye özel not, sık alan ya da dikkat etiketi.', ikon: 'kalem', oncelik: 'P2' },
+    { ad: 'Müşteri listesini indirme', aciklama: 'Listeyi Excel dosyası olarak alma.', ikon: 'indir', oncelik: 'P2' },
   ],
   iadeler: [
+    { ad: 'İade raporunu indirme', aciklama: 'Süzülen talepler Excel dosyasına iner.', ikon: 'indir', oncelik: 'P2' },
     { ad: 'Aşamalı iade takibi', aciklama: 'Talep, kargo dönüşü, kontrol, para iadesi ve stok ayrı adımlar.', ikon: 'degistir', oncelik: 'P1' },
     { ad: 'Hasarlı ürün rafı', aciklama: 'Satılamayan iade ayrı sayılır, satılabilir stoğa karışmaz.', ikon: 'katman', oncelik: 'P1' },
     { ad: 'Ürün bazlı iade oranı', aciklama: 'Hangi ürün neden geri geliyor, aylık görünür.', ikon: 'grafik', oncelik: 'P2' },
   ],
   sorular: [
-    { ad: 'Hazır cevaplar', aciklama: 'Sık sorulan sorulara tek tıkla kendi cevabınız.', ikon: 'sohbet', oncelik: 'P1' },
-    { ad: 'Yanıt süresi ölçümü', aciklama: 'Kanal başına ortalama cevap süreniz.', ikon: 'saat', oncelik: 'P2' },
+    { ad: 'Kendi hazır cevaplarınız', aciklama: 'Hazır cevap listesine kendi metinlerinizi ekleme.', ikon: 'sohbet', oncelik: 'P1' },
+    { ad: 'Trendyol cevap süresi ve cevaplama oranı', aciklama: 'Hepsiburada ölçülüyor; Trendyol ve oran için kayıt tutulacak.', ikon: 'saat', oncelik: 'P2' },
   ],
   urunler: [
     { ad: 'Seçilenlere toplu işlem', aciklama: 'Yayına al, gizle, kategori değiştir, SKU etiketi bas.', ikon: 'katman', oncelik: 'P1' },

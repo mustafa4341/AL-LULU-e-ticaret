@@ -1,6 +1,6 @@
 /**
- * Tasarım testinde Trendyol ve Hepsiburada'nın TEST adreslerini taklit eder (node --import ile yüklenir).
- * Yalnız stageapigw.trendyol.com ve *-sit.hepsiburada.com isteklerini yakalar; dışarıya hiçbir istek çıkmaz.
+ * Tasarım testinde Trendyol ve Hepsiburada'nın adreslerini taklit eder (node --import ile yüklenir).
+ * Yerel adresler dışındaki HER istek burada durur: kanallar sentetik yanıt alır, kalan adresler hata verir; dışarıya hiçbir istek çıkmaz.
  * Sorular ve iade talepleri sentetiktir; ürün ve sipariş numaraları sanal panelin ürettiği örnek siparişlerden gelir.
  */
 import fs from 'node:fs';
@@ -35,8 +35,9 @@ const yanit = (v, status = 200) => new Response(JSON.stringify(v), { status, hea
 const gercekFetch = globalThis.fetch;
 globalThis.fetch = async (girdi, ayar) => {
   const u = new URL(typeof girdi === 'string' || girdi instanceof URL ? girdi : girdi.url);
-  const tySunucu = u.hostname === 'stageapigw.trendyol.com', hbSunucu = /-sit\.hepsiburada\.com$/.test(u.hostname);
-  if (!tySunucu && !hbSunucu) return gercekFetch(girdi, ayar);
+  if (['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) || !/^https?:$/.test(u.protocol)) return gercekFetch(girdi, ayar);
+  const tySunucu = u.hostname.endsWith('trendyol.com'), hbSunucu = u.hostname.endsWith('hepsiburada.com');
+  if (!tySunucu && !hbSunucu) throw new TypeError('fetch failed (tasarım test kopyası: dış adres kapalı)');
   if (tySunucu) {
     if (u.pathname.includes('/questions/filter')) return yanit({ content: tySorulari, totalPages: 1 });
     if (u.pathname.endsWith('/claims')) { const [b, s] = [Number(u.searchParams.get('startDate')), Number(u.searchParams.get('endDate'))]; return yanit({ content: tyIadeleri.filter((x) => x.claimDate >= b && x.claimDate < s), totalPages: 1 }); }
