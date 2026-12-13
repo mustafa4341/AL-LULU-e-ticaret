@@ -1,0 +1,137 @@
+---
+/** Müşteriler: üç kanalın siparişlerinden toplanan müşteri listesi. Ayrı kayıt tutulmaz (lib/musteriler.ts). */
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
+import Sayfalama from '../../../components/yonetim/Sayfalama.astro';
+import { siparisleriOku } from '../../../lib/depo';
+import { musteriListesi, type Musteri } from '../../../lib/musteriler';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { KANALLAR, kurusTL } from '../../../lib/pazaryeri';
+import { pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
+import { yTarih } from '../../../lib/yonetimRapor';
+
+const q = Astro.url.searchParams;
+const hatalar: string[] = [];
+const [web, pazar] = await Promise.all([
+  siparisleriOku().catch(() => { hatalar.push('Web siparişleri okunamadı; web müşterileri eksik.'); return []; }),
+  pazaryeriSiparisleriOku().catch(() => { hatalar.push('Pazaryeri siparişleri okunamadı; liste eksik.'); return []; }),
+]);
+const KANAL_AD = { web: 'Web sitesi', ...KANALLAR } as const;
+type Kanal = keyof typeof KANAL_AD;
+const tumu = musteriListesi(web, pazar);
+const simdi = Date.now();
+const GUN = 86_400_000;
+
+const GORUNUM: { id: string; ad: string; uyar: (m: Musteri) => boolean }[] = [
+  { id: '', ad: 'Tümü', uyar: () => true },
+  { id: 'tekrar', ad: 'Tekrar alan', uyar: (m) => m.siparis > 1 },
+  { id: 'yeni', ad: 'Yeni (30 gün)', uyar: (m) => simdi - Date.parse(m.ilk) < 30 * GUN },
+  { id: 'donen', ad: 'İptal veya iadesi olan', uyar: (m) => m.donen > 0 },
+  { id: 'uzak', ad: '90 gündür almayan', uyar: (m) => m.siparis > 0 && simdi - Date.parse(m.son) > 90 * GUN },
+];
+const gorunum = GORUNUM.find((g) => g.id === (q.get('gorunum') ?? '')) ?? GORUNUM[0]!;
+const kanal = (Object.keys(KANAL_AD) as Kanal[]).find((k) => k === q.get('kanal'));
+const ara = (q.get('q') ?? '').trim();
+const sira = ['tutar', 'siparis', 'ad'].find((x) => x === q.get('sira')) ?? 'son';
+const aranan = ara.toLocaleLowerCase('tr'), rakam = ara.replace(/\D/g, '');
+const suzulen = tumu.filter((m) => (!kanal || m.kanal === kanal) && (!aranan || [m.ad, m.konum, m.eposta, m.sonNo].join(' ').toLocaleLowerCase('tr').includes(aranan) || (rakam.length >= 4 && (m.telefon ?? '').replace(/\D/g, '').includes(rakam))));
+const liste = suzulen.filter(gorunum.uyar).sort((a, b) => sira === 'tutar' ? b.tutar - a.tutar : sira === 'siparis' ? b.siparis - a.siparis || b.tutar - a.tutar : sira === 'ad' ? a.ad.localeCompare(b.ad, 'tr') : b.son.localeCompare(a.son));
+const BOYUTLAR = [15, 30, 50, 100] as const;
+const boyut = BOYUTLAR.find((n) => String(n) === q.get('adet')) ?? 30;
+const sonSayfa = Math.max(1, Math.ceil(liste.length / boyut));
+const istenen = Number(q.get('sayfa'));
+const sayfa = Number.isSafeInteger(istenen) ? Math.max(1, Math.min(sonSayfa, istenen)) : 1;
+const gorunen = liste.slice((sayfa - 1) * boyut, sayfa * boyut);
+const adres = (ek: Record<string, string | undefined> = {}) => {
+  const u = new URLSearchParams(Object.entries({ gorunum: gorunum.id || undefined, kanal, q: ara || undefined, sira: sira === 'son' ? undefined : sira, adet: boyut === 30 ? undefined : String(boyut), ...ek }).filter((x): x is [string, string] => !!x[1]));
+  return u.size ? YOL.musteriler + '?' + u : YOL.musteriler;
+};
+
+const alanlar = tumu.filter((m) => m.siparis > 0);
+const ayBasi = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(simdi).slice(0, 7);
+const buAyYeni = tumu.filter((m) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date(m.ilk)).startsWith(ayBasi)).length;
+const tekrar = alanlar.filter((m) => m.siparis > 1).length;
+const ortalama = alanlar.length ? Math.round(alanlar.reduce((t, m) => t + m.tutar, 0) / alanlar.length / 100) * 100 : 0;
+const enCok = [...alanlar].sort((a, b) => b.tutar - a.tutar)[0];
+const basHarf = (ad: string) => ad.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x.charAt(0).toLocaleUpperCase('tr')).join('') || '?';
+const tarih = (iso: string) => new Date(iso).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Istanbul' });
+---
+<Yonetim baslik="Müşteriler" altBaslik="Üç kanaldan alışveriş yapan müşteriler, sipariş sayıları ve harcamaları." aktif="siparisler" basari={q.get('ok')} {hatalar} genis>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <a class="btn btn--cizgi" href={YOL.sorular}><PIkon ad="sohbet" boyut={18} />Müşteri soruları</a>
+    <a class="btn btn--sepet" href={YOL.siparisler}><PIkon ad="sepet" boyut={18} />Siparişler</a>
+  </div>
+
+  <section class="y-metrics mu-kutular" aria-label="Müşteri özeti">
+    <a class="y-metric" href={YOL.musteriler}><PIkon ad="kullanicilar" /><span>Toplam müşteri</span><strong>{tumu.length.toLocaleString('tr-TR')}</strong><small>Üç kanal birlikte</small></a>
+    <a class="y-metric y-metric--yesil" href={adres({ gorunum: 'yeni', sayfa: undefined })}><PIkon ad="arti" /><span>Bu ay yeni</span><strong>{buAyYeni.toLocaleString('tr-TR')}</strong><small>İlk siparişi bu ay</small></a>
+    <a class="y-metric y-metric--mor" href={adres({ gorunum: 'tekrar', sayfa: undefined })}><PIkon ad="yenile" /><span>Tekrar alan</span><strong>{tekrar.toLocaleString('tr-TR')}</strong><small>{alanlar.length ? `Müşterilerin %${Math.round((tekrar / alanlar.length) * 100)} kadarı` : 'Henüz yok'}</small></a>
+    <div class="y-metric y-metric--mavi"><PIkon ad="para" /><span>Müşteri başına harcama</span><strong>{kurusTL(ortalama)}</strong><small>Ortalama, iptaller hariç</small></div>
+    <a class="y-metric y-metric--altin" href={adres({ sira: 'tutar', gorunum: undefined })}><PIkon ad="kupa" /><span>En çok alışveriş</span><strong>{enCok ? kurusTL(Math.round(enCok.tutar / 100) * 100) : '—'}</strong><small>{enCok ? `${enCok.ad} · ${enCok.siparis} sipariş` : 'Satış kaydı yok'}</small></a>
+  </section>
+
+  <nav class="y-filtreler" aria-label="Müşteri görünümü">{GORUNUM.map((g) => <a href={adres({ gorunum: g.id || undefined })} aria-current={g === gorunum ? 'page' : undefined}><span>{g.ad}</span><b>{suzulen.filter(g.uyar).length.toLocaleString('tr-TR')}</b></a>)}</nav>
+
+  <section class="y-kart mu-kart">
+    <form class="y-toolbar mu-suzgec" method="get">
+      {gorunum.id && <input type="hidden" name="gorunum" value={gorunum.id} />}
+      {boyut !== 30 && <input type="hidden" name="adet" value={String(boyut)} />}
+      <input class="y-girdi" type="search" name="q" value={ara} placeholder="Ad, telefon, e-posta, şehir veya sipariş no…" aria-label="Müşteri ara" />
+      <select class="y-girdi" name="kanal" aria-label="Satış kanalı"><option value="">Tüm kanallar</option>{Object.entries(KANAL_AD).map(([id, ad]) => <option value={id} selected={kanal === id}>{ad}</option>)}</select>
+      <select class="y-girdi" name="sira" aria-label="Sıralama"><option value="">Son alışverişe göre</option><option value="tutar" selected={sira === 'tutar'}>En çok harcayan</option><option value="siparis" selected={sira === 'siparis'}>En çok sipariş veren</option><option value="ad" selected={sira === 'ad'}>Ada göre</option></select>
+      <button class="btn btn--cizgi" type="submit"><PIkon ad="filtre" boyut={18} />Filtrele</button>
+      {(ara || kanal || gorunum.id) && <a class="y-link" href={YOL.musteriler}>Temizle</a>}
+    </form>
+    {gorunen.length === 0 ? <p class="y-bos">{tumu.length ? 'Bu süzgeçte müşteri yok.' : 'Henüz siparişi olan müşteri yok.'}</p> : <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo mu-tablo">
+      <thead><tr><th>Müşteri</th><th>İletişim</th><th>Kanal</th><th class="y-sayi">Sipariş</th><th class="y-sayi">Toplam harcama</th><th>Son alışveriş</th><th>Durum</th><th>İşlem</th></tr></thead>
+      <tbody>{gorunen.map((m) => <tr>
+        <td data-etiket="Müşteri"><div class="mu-kisi"><span class={'mu-harf is-' + m.kanal} aria-hidden="true">{basHarf(m.ad)}</span><span><strong>{m.ad}</strong>{m.konum && <small><PIkon ad="konum" boyut={14} />{m.konum}</small>}</span></div></td>
+        <td data-etiket="İletişim" class="mu-iletisim">{m.telefon ? <a href={'tel:' + m.telefon.replace(/[^\d+]/g, '')}><PIkon ad="telefon" boyut={16} />{m.telefon}</a> : <small class="muted">{KANAL_AD[m.kanal]} paylaşmıyor</small>}{m.eposta && <a href={'mailto:' + m.eposta}><PIkon ad="eposta" boyut={16} />{m.eposta}</a>}</td>
+        <td data-etiket="Kanal"><KanalLogo kanal={m.kanal} boyut="kucuk" ad /></td>
+        <td data-etiket="Sipariş" class="y-sayi"><strong>{m.siparis}</strong></td>
+        <td data-etiket="Toplam harcama" class="y-sayi"><strong class="y-tutar">{kurusTL(m.tutar)}</strong></td>
+        <td data-etiket="Son alışveriş" class="mu-son"><a href={m.sonHref} title={yTarih.format(new Date(m.son))}>{tarih(m.son)}</a><small title={m.sonUrun}>{m.sonUrun}</small></td>
+        <td data-etiket="Durum"><span class="mu-durum">{m.siparis > 1 && <span class="y-chip y-chip--mor">Tekrar alan</span>}{simdi - Date.parse(m.ilk) < 30 * GUN && m.siparis <= 1 && <span class="y-chip y-chip--yesil">Yeni</span>}{m.donen > 0 && <span class="y-chip y-chip--kirmizi">{m.donen} iptal/iade</span>}{m.siparis <= 1 && m.donen === 0 && simdi - Date.parse(m.ilk) >= 30 * GUN && <span class="y-chip y-chip--gri">Tek sipariş</span>}</span></td>
+        <td data-etiket="İşlem" class="mu-islem"><a class="btn btn--cizgi btn--kucuk" href={'/yonetim/siparisler?' + new URLSearchParams({ durum: 'tumu', kanal: m.kanal, q: m.telefon ?? m.ad })}>Siparişleri</a></td>
+      </tr>)}</tbody>
+    </table></div>}
+    <Sayfalama toplam={liste.length} {sayfa} {boyut} gorunen={gorunen.length} birim="müşteri" etiket="Müşteri liste sayfaları" adres={(n) => adres({ sayfa: String(n) })} boyutlar={BOYUTLAR} boyutAdresi={(n) => adres({ adet: n === 30 ? undefined : String(n) })} />
+  </section>
+  <p class="y-help">Trendyol ve Hepsiburada müşterinin telefonunu ve e-postasını vermez. Bu kanallarda aynı ad, il ve ilçe tek müşteri sayılır.</p>
+  <PlanliOzellikler ekran="musteriler" />
+</Yonetim>
+<style>
+  .mu-kutular { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+  .mu-kutular strong { white-space: nowrap; }
+  .mu-kutular small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mu-kart { padding: 0 !important; overflow: hidden; }
+  .mu-kart .y-tablo-kap { border: 0; border-radius: 0; }
+  .mu-suzgec { display: flex; flex-wrap: wrap; align-items: center; gap: 11px; margin: 0 !important; padding: 14px 16px !important; border-bottom: 1px solid var(--y-border) !important; }
+  .mu-suzgec input[type="search"] { flex: 1 1 280px; }
+  .mu-suzgec select { flex: 0 1 210px; }
+  .mu-kisi { display: flex; align-items: center; gap: 13px; }
+  .mu-kisi > span:last-child { display: grid; gap: 2px; min-width: 0; }
+  .mu-kisi strong { font-size: var(--yb-metin); font-weight: 650; }
+  .mu-kisi small { display: flex; align-items: center; gap: 4px; color: var(--y-muted); font-size: var(--yb-mini); }
+  .mu-harf { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; font-size: var(--yb-kucuk); font-weight: 700; }
+  .mu-harf.is-trendyol { background: var(--k-trendyol-zemin); color: var(--k-trendyol-yazi); }
+  .mu-harf.is-hepsiburada { background: var(--k-hepsiburada-zemin); color: var(--k-hepsiburada-yazi); }
+  .mu-harf.is-web { background: var(--k-web-zemin); color: var(--k-web-yazi); }
+  .mu-iletisim a { display: flex; align-items: center; gap: 7px; color: var(--y-ink); font-size: var(--yb-kucuk); text-decoration: none; }
+  .mu-iletisim a + a { margin-top: 3px; color: var(--y-muted); font-size: var(--yb-mini); }
+  .mu-iletisim a:hover { color: var(--y-vurgu-yazi); }
+  .mu-iletisim :global(svg) { flex: none; color: var(--y-muted); }
+  .mu-son a { color: var(--y-ink); font-weight: 600; text-decoration: none; }
+  .mu-son a:hover { color: var(--y-vurgu-yazi); }
+  .mu-son small { display: block; max-width: 240px; overflow: hidden; color: var(--y-muted); font-size: var(--yb-mini); text-overflow: ellipsis; white-space: nowrap; }
+  .mu-durum { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .mu-tablo :global(.y-kanal__ad) { font-weight: 550; }
+  @media (max-width: 1240px) { .mu-kutular { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important; } }
+  @media (max-width: 760px) {
+    .mu-kutular { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+    .y-filtreler { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .mu-islem .btn { width: 100%; justify-content: center; }
+  }
+</style>

@@ -553,10 +553,11 @@ const iletimAciklamasi = (k: FaturaKanali) => k === 'trendyol' ? (tyBagli ? 'Kay
   : 'Hepsiburada satıcı panelinden yükleyip “Yükledim” diye işaretleyin';
 const bugun = bugunGun;
 const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
+const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.startsWith(bugun.slice(0, 7)));
 ---
 <Yonetim operasyon
   baslik="Faturalar"
-  altBaslik="Üç kanalın satış faturaları: kesilecekler, iletilecekler, hatalar ve iptaller."
+  altBaslik="Üç kanalın faturalarını tek yerden kesin, GİB’e aktarın, müşteriye iletin ve arşivleyin."
   aktif="finans"
   genis
   basari={q.get('ok')}
@@ -572,126 +573,15 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
   </div>
 
 
-  <div class="y-metrics y-metrics--finans ft-metrikler">
-    <a class:list={['y-metric y-metric--turuncu', { 'ft-metrik-aktif': durum === 'inceleme' }]} href={filtre({ durum: 'inceleme' })}><PIkon ad="takvim" /><span>Aktarım günü bekleyenler</span><strong>{say('inceleme')}</strong><small>15.00 sonrası ertesi güne hazırlanır</small></a>
-    <a class:list={['y-metric y-metric--kirmizi', { 'ft-metrik-aktif': durum === 'eksik' }]} href={filtre({ durum: 'eksik' })}><PIkon ad="uyari" /><span>Bilgi gereken taslaklar</span><strong>{say('eksik')}</strong><small>Belge bilgilerini tamamlayın</small></a>
-    <a class:list={['y-metric y-metric--mavi', { 'ft-metrik-aktif': durum === 'onayli' }]} href={filtre({ durum: 'onayli' })}><PIkon ad="tik-daire" /><span>GİB’e hazır veya imza bekliyor</span><strong>{say('onayli')}</strong><small>Aktarım ve imza</small></a>
-    <a class:list={['y-metric y-metric--altin', { 'ft-metrik-aktif': durum === 'iletilecek' || durum === 'hata' }]} href={filtre({ durum: 'iletilecek' })}><PIkon ad="gonder" /><span>İletim bekleyenler</span><strong>{say('iletilecek')}</strong><small>{say('hata') ? `${say('hata')} tanesinde iletim hatası` : 'Müşteriye / kanala gönderilecek'}</small></a>
+  <div class="y-metrics ft-metrikler">
+    <a class:list={['y-metric', { 'ft-metrik-aktif': durum === 'onayli' }]} href={filtre({ durum: 'onayli' })}><PIkon ad="gonder" /><span>GİB’e hazır</span><strong>{say('onayli')}</strong><small>Aktarım veya imza</small></a>
+    <a class:list={['y-metric y-metric--kirmizi', { 'ft-metrik-aktif': durum === 'eksik' }]} href={filtre({ durum: 'eksik' })}><PIkon ad="uyari" /><span>Bilgi gereken</span><strong>{say('eksik')}</strong><small>Bilgileri tamamlayın</small></a>
+    <a class:list={['y-metric y-metric--mavi', { 'ft-metrik-aktif': durum === 'iletilecek' || durum === 'hata' }]} href={filtre({ durum: 'iletilecek' })}><PIkon ad="eposta" /><span>İletim bekleyen</span><strong>{say('iletilecek')}</strong><small>{say('hata') ? `${say('hata')} tanesinde iletim hatası` : 'Müşteriye veya kanala'}</small></a>
+    <a class:list={['y-metric y-metric--altin', { 'ft-metrik-aktif': durum === 'inceleme' }]} href={filtre({ durum: 'inceleme' })}><PIkon ad="takvim" /><span>Yarına kalan</span><strong>{say('inceleme')}</strong><small>15.00 sonrası siparişler</small></a>
+    <a class:list={['y-metric y-metric--yesil', { 'ft-metrik-aktif': durum === 'kesildi' }]} href={filtre({ durum: 'kesildi' })}><PIkon ad="fatura" /><span>Bu ay kesilen</span><strong>{buAyFaturalari.length}</strong><small>{finansPara(buAyFaturalari.reduce((t, x) => t + x.toplam, 0))}</small></a>
   </div>
 
   <div id="gib-sonuclar" class="ft-gib-sonuclar" data-islendi={gibIslendi} hidden></div>
-
-  {yonetici && (gibTopluJson || gibAcikListe.length > 0) && (
-    <section class="y-kart ft-gib-toplu" id="gib-toplu">
-      <div class="y-kart__bas"><h2><PIkon ad="gonder" /> Toplu GİB aktarımı</h2></div>
-      {gibTopluJson && (
-        <div class="ft-gib-toplu-kutu">
-          <script type="application/json" id="gib-toplu-paketler" is:inline set:html={gibTopluJson}></script>
-          <div class="ft-toplu-satir">
-            <div>
-              <p><strong>{gibTopluListe.length} taslak</strong> GİB’e hazır{gibTopluListe.length >= GIB_TOPLU_SINIR ? ` (bir seferde en fazla ${GIB_TOPLU_SINIR})` : ''}.</p>
-              <p class="muted">Toplam {finansPara(gibTopluListe.reduce((t, a) => t + a.toplam.genel, 0))}</p>
-            </div>
-            <button type="button" class="btn btn--sepet ft-gib-dugme" data-gib-toplu="gib-toplu-paketler" data-gib-adres={GIB_ADRESLERI.canli}><PIkon ad="gonder" boyut={17} />Hepsini GİB’e aktar ({gibTopluListe.length})</button>
-          </div>
-          <div class="ft-toplu-acilir">
-            <details>
-              <summary>Aktarılacak siparişler ({gibTopluListe.length})</summary>
-              <div class="ft-toplu-liste y-tablo-kap"><table class="y-tablo"><thead><tr><th>Sipariş</th><th>Alıcı</th><th class="y-sayi">Tutar</th></tr></thead>
-                <tbody>{gibTopluListe.map((a) => <tr><td><a class="y-link" href={filtre({ sec: a.anahtar })}>{a.siparisNo}</a></td><td>{a.alici.firma || a.alici.ad}</td><td class="y-sayi">{finansPara(a.toplam.genel)}</td></tr>)}</tbody></table></div>
-            </details>
-            <details>
-              <summary>Nasıl yapılır?</summary>
-          <ol class="ft-gib-adim">
-            <li>Düğmeye basın: taslaklar eklentiye verilir. GİB sekmeniz açık ve girişliyse <strong>yeni sekme açılmaz</strong>; değilse bir kez açılır, bir kez giriş yaparsınız.</li>
-            <li>GİB sekmesinde sağ alttaki kutuda <strong>“Hepsini sırayla oluştur”</strong>a basın. Her taslak oluşturulur, portaldan geri okunup panelle karşılaştırılır; bir sorun çıkarsa durur.</li>
-            <li>Bu sayfaya dönüp üstteki <strong>“Tüm sonuçları panele işle”</strong>ye basın. Sonra portalda imzalayın.</li>
-          </ol>
-            </details>
-          </div>
-          <p class="ft-gib-kuyruk" data-gib-toplu-sonuc hidden></p>
-          <div class="y-uyari ft-eklenti-kur" data-gib-toplu-eski hidden>
-            <p><strong>Toplu aktarım için eklentinin 0.5.0 sürümü gerekiyor.</strong> <a class="y-link" href="/yonetim/finans/gib-eklentisi.zip" download>Yeni eklentiyi indirin (ZIP)</a>, sağ tıklayıp <strong>Tümünü ayıkla</strong> deyin; <code>brave://extensions</code> sayfasında eskisini <strong>Kaldır</strong>ıp <strong>Paketlenmemiş öğe yükle</strong> ile yeni klasörü seçin, bu sayfayı ve GİB sekmesini yenileyin.</p>
-          </div>
-        </div>
-      )}
-      {gibAcikListe.length > 0 && (
-        <form method="post" class="ft-gib-toplu-sil">
-          <input type="hidden" name="eylem" value="gib-silindi-toplu" />
-          <p><strong>Sonucu panele dönmemiş ya da belirsiz {gibAcikListe.length} aktarım — bunları imzalamayın.</strong> GİB portalında “Düzenlenen Belgeler”de bakın; hatalı (ör. KDV 0,00) taslakları portalda <strong>silin</strong>, sonra burada işaretleyip kaydedin: aktarım yeniden açılır ve “Hepsini GİB’e aktar” listesine girer.</p>
-          <ul class="ft-gib-toplu-liste">
-            {gibAcikListe.map((a) => { const g = a.taslak.kayit!.gib!; return (
-              <li><label class="y-secim"><input type="checkbox" name="sec" value={a.anahtar} /> {a.siparisNo} · {a.alici.firma || a.alici.ad} · {finansPara(a.toplam.genel)}{g.belgeNo ? ` · portalda ${g.belgeNo}` : ''} · {eskiGibTaslagi(a) ? 'onay sonradan değişti — portaldaki ESKİ taslağı silin' : g.durum === 'belirsiz' ? 'belirsiz' : `gönderildi ${anYaz(g.tarih)}`}</label></li>
-            ); })}
-          </ul>
-          <label class="y-secim"><input type="checkbox" name="onay" required /> İşaretlediğim siparişlerin taslaklarını GİB portalında sildim; bunlar için imzalanmış belge yok.</label>
-          <button class="btn btn--cizgi btn--kucuk" type="submit">Seçilenleri “portalda silindi” kaydet</button>
-        </form>
-      )}
-    </section>
-  )}
-
-  <div class="ft-yan-yana">
-  <details class="y-kart">
-    <summary>Taslak ve GİB aktarımı nasıl çalışır?</summary>
-    <ol class="fm-adimlar">
-      <li><strong>Taslak kendiliğinden hazırlanır.</strong> Sipariş gelince alıcı, fatura adresi, ürünler, KDV ve toplam siparişten hesaplanır; eksik ya da hatalı bilgi kırmızıyla gösterilir.</li>
-      <li><strong>Sistem aktarım gününü belirler.</strong> İstanbul saatiyle 15.00’ten önceki siparişler aynı gün, 15.00 ve sonrasındaki siparişler ertesi takvim günü hazır olur. Eksik veri varsa “Bilgileri düzelt” bölümünden tamamlayın.</li>
-      <li><strong>GİB’e Aktar’a siz basarsınız.</strong> İmza portalda sizin oturumunuzda kalır.</li>
-      <li><strong>İmzalı belgeyi arşivlersiniz.</strong> GİB’den aldığınız dosyayı yükleyin. İletim durumunu fatura ayrıntısından takip edin.</li>
-    </ol>
-    <p class="y-help">Taslak resmî fatura değildir; ciroya, KDV’ye ve vergi ekranına yalnız kaydedilen fatura girer. Bireysel alıcının TC kimlik numarası bilinmiyorsa <strong>{GENEL_TCKN}</strong> kullanılır.</p>
-  </details>
-  <details class="y-kart">
-    <summary>Fatura arşivini indir</summary>
-    <p><a class="y-link" href="/yonetim/finans/fatura-dosya?arsiv=1">Bugünkü faturalar</a> · <a class="y-link" href={`/yonetim/finans/fatura-dosya?arsiv=1&bas=${haftaBaslangici}&son=${bugun}`}>Bu haftaki faturalar</a></p>
-    <form id="fatura-arsiv-secim" method="get" action="/yonetim/finans/fatura-dosya" class="ft-ayar-form">
-      <input type="hidden" name="arsiv" value="1" />
-      <label>Başlangıç <input type="date" name="bas" value={bugun} max={bugun} required /></label>
-      <label>Bitiş <input type="date" name="son" value={bugun} max={bugun} required /></label>
-      <label class="y-secim"><input type="checkbox" name="alici" value="1" /> Dosya adına alıcı adını ekle</label>
-      <button class="btn btn--cizgi btn--kucuk" type="submit">Arşiv ZIP’ini indir</button>
-    </form>
-  </details>
-  </div>
-
-  {yonetici && (
-    <div class="ft-ust-araclar">
-      <p role="status" data-gib-belge-koprusu hidden></p>
-      <a class="y-link" href="/yonetim/finans/gib-eklentisi.zip" download>GİB Fatura Asistanı’nı indir (ZIP)</a>
-      <form id="gib-arsiv" method="post" enctype="multipart/form-data" class="ft-genel-yukle">
-        <input type="hidden" name="eylem" value="gib-belge" />
-        <div class="ft-arsiv-baslik">
-          <PIkon ad="yukle" boyut={18} />
-          <span><strong>İmzalı GİB belgelerini arşivleyin</strong> <small class="muted">Düzenlenen Belgeler’den indirdiğiniz XML, ZIP veya PDF dosyalarını seçin ya da buraya bırakın. XML siparişle doğrulanır; PDF fatura numarasından kayda bağlanır. En fazla 20 dosya, toplam 4 MB.</small></span>
-        </div>
-        <div class="ft-arsiv-alanlar">
-          <input type="file" name="belge" aria-label="GİB XML, ZIP veya PDF belgeleri" multiple accept=".xml,.zip,.pdf,application/xml,text/xml,application/zip,application/pdf" required />
-          <label class="y-secim"><input type="checkbox" name="gibImzaTeyidi" required /> GİB’de onaylı olduklarını kontrol ettim</label>
-          <button class="btn btn--cizgi btn--kucuk" type="submit">Arşivle</button>
-        </div>
-        <p class="y-help" data-gib-dosya-durum role="status" hidden></p>
-      </form>
-      <details class="ft-ayar" id="fatura-ayar" open={q.get('ayar') === '1'}>
-        <summary>Fatura ayarları</summary>
-        <form method="post" class="ft-ayar-form">
-          <input type="hidden" name="eylem" value="fatura-ayar" />
-          <label class="y-alan">İşletmeniz e-Fatura kayıtlı kullanıcısı mı?
-            <select name="efaturaKullanicisi">
-              <option value="" selected={finans.faturaAyar.efaturaKullanicisi === undefined}>Bilmiyorum (muhasebeciye sorulacak)</option>
-              <option value="hayir" selected={finans.faturaAyar.efaturaKullanicisi === false}>Hayır — yalnız e-Arşiv (GİB portalı)</option>
-              <option value="evet" selected={finans.faturaAyar.efaturaKullanicisi === true}>Evet — e-Fatura kullanıcısıyım</option>
-            </select>
-          </label>
-          <p class="y-help">Satıcı (sizin) bilgileriniz bir kez yazılır; her faturada GİB portalı kendi kaydınızdan ekler. Burada yalnız kontrol ve görüntü için tutulur, sitede gösterilmez.</p>
-          <label class="y-alan">Ticari unvanınız <small>(vergi levhasındaki gibi)</small><input name="saticiUnvan" maxlength="200" value={finans.faturaAyar.saticiUnvan ?? ''} autocomplete="off" /></label>
-          <label class="y-alan">Vergi daireniz<input name="saticiVergiDairesi" maxlength="120" value={finans.faturaAyar.saticiVergiDairesi ?? ''} autocomplete="off" /></label>
-          <label class="y-alan">Vergi kimlik numaranız <small>(GİB belgesindeki satıcıyla karşılaştırmak için; sitede gösterilmez)</small><input name="saticiVkn" inputmode="numeric" maxlength="11" value={finans.faturaAyar.saticiVkn ?? ''} autocomplete="off" /></label>
-          <button class="btn btn--cizgi btn--kucuk" type="submit">Kaydet</button>
-        </form>
-      </details>
-    </div>
-  )}
 
   {(iadeSayisi > 0 || sahipsizGib.length > 0) && (
     <div class="ft-iade-serit">
@@ -708,25 +598,13 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
     </div>
   )}
 
-  {durum === 'iletilecek' && iletilecek.length > 0 && (
-    <div class="y-veri-not" style="margin-bottom:14px">
-      <PIkon ad="bilgi" boyut={18} />
-      <p>
-        <strong>İletim nasıl tamamlanır?</strong>
-        • <strong>Trendyol:</strong> PDF yüklüyse satırdaki <em>“Trendyol’a Yükle”</em> düğmesiyle otomatik gönderilir.<br />
-        • <strong>Web Sitesi:</strong> {smtpAcik ? '“E-posta Gönder” ile müşteriye otomatik gider.' : 'PDF’i indirip WhatsApp veya e-postayla müşteriye ilettikten sonra “✓ İletildi İşaretle” düğmesine basın.'}<br />
-        • <strong>Hepsiburada:</strong> Satıcı paneline yükledikten sonra <em>“✓ İletildi İşaretle”</em> düğmesine basın.
-      </p>
-    </div>
-  )}
-
-  <div class="y-suzgec fm-filtre-cubuk">
-    <nav class="y-sekmeler" aria-label="Fatura aşaması filtresi" style="margin-bottom:0">
-      {([['kesilecek', `Kesilecek (${say('kesilecek')})`], ['kesildi', 'Kesilen'], ['iptal', `İptal (${iptaller.length})`], ['tumu', 'Tümü']] as const).map(([id, ad]) => <a href={filtre({ durum: id })} aria-current={durum === id ? 'page' : undefined}>{ad}</a>)}
+  <div class="ft-sekmeler">
+    <nav class="y-filtreler" aria-label="Fatura aşaması filtresi">
+      {([['kesilecek', 'Kesilecek', say('kesilecek')], ['onayli', 'GİB’e hazır', say('onayli')], ['iletilecek', 'İletilecek', say('iletilecek')], ['kesildi', 'Kesilen', undefined], ['iptal', 'İptal', iptaller.length], ['tumu', 'Tümü', undefined]] as const).map(([id, ad, sayi]) => <a href={filtre({ durum: id })} aria-current={durum === id ? 'page' : undefined}><span>{ad}</span>{sayi !== undefined && <b>{sayi}</b>}</a>)}
     </nav>
-    <nav class="y-sekmeler" aria-label="Kanal filtresi" style="margin-bottom:0">
-      <a href={filtre({ kanal: undefined })} aria-current={!kanal ? 'page' : undefined}>Tümü</a>
-      {(['web', 'trendyol', 'hepsiburada'] as const).map((k) => <a href={filtre({ kanal: k })} aria-current={kanal === k ? 'page' : undefined}>{k === 'hepsiburada' ? 'HB' : FATURA_KANAL_ADLARI[k].replace(' sitesi', '')}</a>)}
+    <nav class="y-filtreler ft-kanallar" aria-label="Kanal filtresi">
+      <a href={filtre({ kanal: undefined })} aria-current={!kanal ? 'page' : undefined}><span>Tüm kanallar</span></a>
+      {(['web', 'trendyol', 'hepsiburada'] as const).map((k) => <a href={filtre({ kanal: k })} aria-current={kanal === k ? 'page' : undefined} title={FATURA_KANAL_ADLARI[k]}><KanalLogo kanal={k} boyut="kucuk" /></a>)}
     </nav>
   </div>
   {['inceleme', 'eksik', 'onayli', 'iletilecek', 'hata', 'iade'].includes(durum) && (
@@ -1284,6 +1162,20 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
     </section>
   )}
 
+  <div class="ft-duzen">
+  <div class="ft-ana">
+  {durum === 'iletilecek' && iletilecek.length > 0 && (
+    <div class="y-veri-not" style="margin-bottom:14px">
+      <PIkon ad="bilgi" boyut={18} />
+      <p>
+        <strong>İletim nasıl tamamlanır?</strong>
+        • <strong>Trendyol:</strong> PDF yüklüyse satırdaki <em>“Trendyol’a Yükle”</em> düğmesiyle otomatik gönderilir.<br />
+        • <strong>Web Sitesi:</strong> {smtpAcik ? '“E-posta Gönder” ile müşteriye otomatik gider.' : 'PDF’i indirip WhatsApp veya e-postayla müşteriye ilettikten sonra “✓ İletildi İşaretle” düğmesine basın.'}<br />
+        • <strong>Hepsiburada:</strong> Satıcı paneline yükledikten sonra <em>“✓ İletildi İşaretle”</em> düğmesine basın.
+      </p>
+    </div>
+  )}
+
   {durum === 'iptal' ? <section class="y-kart">
     <div class="y-kart__bas"><div><h2><PIkon ad="carpi-daire" /> İptal edilen fatura kayıtları ({iptaller.length})</h2><p class="y-kart__alt">Kayıt silinmez; numara, dosya ve iptal nedeni saklanır.</p></div></div>
     {iptaller.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
@@ -1300,39 +1192,35 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
         <td class="y-islem bolge--gider">{x.ek && <a class="btn btn--cizgi btn--kucuk" href={'/yonetim/finans/fatura-dosya?id=' + x.id} target="_blank" rel="noopener">Dosya</a>}</td>
       </tr>; })}</tbody>
     </table></div> : <p class="y-bos">İptal edilen fatura yok.</p>}
-  </section> : <section class="y-kart">
-    <div class="y-kart__bas"><h2><PIkon ad="fatura" /> {liste.length} sipariş</h2></div>
+  </section> : <section class="y-kart ft-tablo-kart">
+    <div class="ft-cubuk"><strong>{liste.length} sipariş</strong>
     {etiketYetkisi && liste.length > 0 && (
       <form id="kargo-etiket-secim" method="get" action="/yonetim/siparisler/hazirlik/etiketler" target="_blank" class="ft-toplu">
         <input type="hidden" name="geri" value={yol} />
-        <button class="btn btn--sepet btn--kucuk" type="submit"><PIkon ad="yazici" boyut={15} />Seçilenlerin Etiketlerini Yazdır</button>
-        <small class="muted" data-etiket-sayac>Faturası kesilen ve etiketi basılmamış siparişler önceden işaretli; taslaktakileri de elle seçebilirsiniz.</small>
+        <button class="btn btn--cizgi btn--kucuk" type="submit" title="Faturası kesilen ve etiketi basılmamış siparişler önceden işaretli; taslaktakileri de elle seçebilirsiniz."><PIkon ad="yazici" boyut={17} />Seçilenlerin etiketini yazdır</button>
+        <small class="muted" data-etiket-sayac>Kutuyu işaretleyin</small>
       </form>
     )}
     {liste.some((a) => a.fatura) && (
       <form id="fatura-arsiv-satir-secim" method="get" action="/yonetim/finans/fatura-dosya" class="ft-toplu">
         <input type="hidden" name="arsiv" value="1" />
-        <button class="btn btn--cizgi btn--kucuk" type="submit" disabled>Seçili faturaları indir</button>
-        <label class="y-secim"><input type="checkbox" name="alici" value="1" /> Dosya adına alıcı adını ekle</label>
-        <small class="muted">Arşive eklemek istediğiniz faturaları satırdan seçin.</small>
+        <button class="btn btn--cizgi btn--kucuk" type="submit" disabled title="Arşive eklemek istediğiniz faturaları satırdan seçin"><PIkon ad="indir" boyut={17} />Seçili faturaları indir</button>
+        <label class="y-secim"><input type="checkbox" name="alici" value="1" /> Dosyada alıcı adı</label>
       </form>
     )}
+    </div>
     {liste.length ? (
       <div class="y-tablo-kap y-tablo-kap--kart fm-tablo-kap">
         <table class="y-tablo fm-tablo">
           <thead>
-            <tr class="bolge-baslik">
-              <th colspan="2" class="bolge--urun">Sipariş, ürün ve alıcı</th>
-              <th class="bolge--satis">Tutar</th>
-              <th class="bolge--kar">Fatura durumu</th>
-              <th class="bolge--islem">Sıradaki işlem</th>
-            </tr>
             <tr>
+              <th class="y-sec" title="Kargo etiketi için seç"><PIkon ad="yazici" boyut={17} /></th>
+              <th>Sipariş</th>
               <th>Ürün</th>
-              <th>Sipariş ve alıcı</th>
-              <th class="y-sayi bolge--satis">Fatura tutarı</th>
-              <th class="bolge--kar">Durum</th>
-              <th class="y-sayi bolge--islem">İşlem</th>
+              <th>Alıcı</th>
+              <th class="y-sayi">Tutar</th>
+              <th>Fatura durumu</th>
+              <th>İşlem</th>
             </tr>
           </thead>
           <tbody>
@@ -1348,31 +1236,21 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
                 : aktarimHazir(a) ? 'Aktarıma git' : 'Taslağı aç';
               return (
                 <tr class:list={{ 'is-secili': a.anahtar === secili?.anahtar }}>
-                  <td data-etiket="Ürün"><UrunHucre urun={ilk} ad={ilk ? undefined : a.satirlar[0]?.ad} href={null} kanal={a.kanal} adet={a.satirlar[0]?.adet} etiketler={[a.satirlar.length > 1 && `+${a.satirlar.length - 1} satır daha`]} /></td>
-                  <td data-etiket="Sipariş ve alıcı">
-                    <div style="display:flex;align-items:center;gap:8px;white-space:nowrap">
-                      <a class="fm-no-link" href={filtre({ sec: a.anahtar }) + '#secili'}>{a.siparisNo}</a>
-                      <button type="button" class="y-kopya" data-kopyala={a.siparisNo} title="Sipariş numarasını kopyala">
-                        <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v10H9zM5 15V5h10" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-                      </button>
-                    </div>
-                    <span class="fm-alici">{a.alici.firma || a.alici.ad || '—'}{a.adresFarkli && <b class="y-chip y-chip--turuncu fm-farkli" title={`Teslimat: ${[a.teslimat.ad, a.teslimat.yer].filter(Boolean).join(' · ')}`}>Fatura adresi farklı</b>}</span>
-                    <small class="y-table-note">{FATURA_KANAL_ADLARI[a.kanal]} · {tarih(a.tarih)} · {a.durumAdi}</small>
-                    {etiketYetkisi && !a.iade && etiketAnahtari(a.anahtar) && (
-                      <span class="ft-etiket">
-                        <label class="ft-sec"><input type="checkbox" name="id" value={etiketAnahtari(a.anahtar)} form="kargo-etiket-secim" checked={etiketeHazir(a)} /> Etikete ekle</label>
-                        <a class="y-link" href={etiketAdresi(etiketAnahtari(a.anahtar)!)} target="_blank" rel="noopener">{etiketKaydi(a) ? 'Etiketi tekrar yazdır' : 'Tekil etiket yazdır'}</a>
-                        {etiketKaydi(a) && <small class="y-table-note">✓ {etiketBasimNotu(etiketKaydi(a))}</small>}
-                      </span>
-                    )}
-                  </td>
+                  <td data-etiket="Etikete ekle" class="y-sec">{etiketYetkisi && !a.iade && etiketAnahtari(a.anahtar) && <label class="ft-sec"><input type="checkbox" name="id" value={etiketAnahtari(a.anahtar)} form="kargo-etiket-secim" checked={etiketeHazir(a)} aria-label={`${a.siparisNo} kargo etiketine ekle`} /></label>}</td>
+                  <td data-etiket="Sipariş"><div class="ft-siparis"><KanalLogo kanal={a.kanal} boyut="kucuk" /><span>
+                    <span class="ft-no"><a class="fm-no-link" href={filtre({ sec: a.anahtar }) + '#secili'}>{a.siparisNo}</a><button type="button" class="y-kopya" data-kopyala={a.siparisNo} title="Sipariş numarasını kopyala" aria-label={a.siparisNo + ' kopyala'}><PIkon ad="kopya" boyut={14} /></button></span>
+                    <small>{tarih(a.tarih)} · {a.durumAdi}</small>
+                    {etiketYetkisi && etiketKaydi(a) && <small class="ft-basildi">✓ {etiketBasimNotu(etiketKaydi(a))}</small>}
+                  </span></div></td>
+                  <td data-etiket="Ürün"><UrunHucre urun={ilk} ad={ilk ? undefined : a.satirlar[0]?.ad} href={null} boyut="kucuk" adet={a.satirlar[0]?.adet} etiketler={[a.satirlar.length > 1 && `+${a.satirlar.length - 1} satır daha`]} /></td>
+                  <td data-etiket="Alıcı"><span class="fm-alici">{a.alici.firma || a.alici.ad || '—'}</span>{a.adresFarkli && <b class="y-chip y-chip--turuncu fm-farkli" title={`Teslimat: ${[a.teslimat.ad, a.teslimat.yer].filter(Boolean).join(' · ')}`}>Fatura adresi farklı</b>}</td>
 
-                  <td data-etiket="Tutar" class="y-sayi y-nowrap bolge--satis">
+                  <td data-etiket="Tutar" class="y-sayi y-nowrap">
                     <strong class="y-tutar">{finansPara(a.toplam.genel)}</strong>
-                    <small class="y-table-note">KDV hrç: {finansPara(a.toplam.matrah)}</small>
+                    <small class="y-table-note">KDV hariç {finansPara(a.toplam.matrah)}</small>
                   </td>
 
-                  <td data-etiket="Fatura Durumu" class="bolge--kar">
+                  <td data-etiket="Fatura Durumu">
                     {a.fatura ? (
                       <div>
                         <strong style="font-size:var(--yb-metin)">{a.fatura.no}</strong>
@@ -1386,14 +1264,14 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
                       </div>
                     ) : (
                       <div>
-                        <span class:list={['y-chip', 'y-chip--' + durumBilgisi.ton]}>{durumBilgisi.ad}</span>
-                        {ilkMesaj(a) && <small class:list={['y-table-note fm-durum-notu', { 'ft-not-kirmizi': ilkMesaj(a)!.seviye === 'engel' }]}>{ilkMesaj(a)!.mesaj}</small>}
+                        <span class:list={['y-chip', 'y-chip--nokta', 'y-chip--' + durumBilgisi.ton]}>{durumBilgisi.ad}</span>
+                        {ilkMesaj(a) && <small class:list={['y-table-note fm-durum-notu ft-kisa', { 'ft-not-kirmizi': ilkMesaj(a)!.seviye === 'engel' }]} title={ilkMesaj(a)!.mesaj}>{ilkMesaj(a)!.mesaj}</small>}
 
                       </div>
                     )}
                   </td>
 
-                  <td data-etiket="İşlem" class="y-sayi bolge--islem">
+                  <td data-etiket="İşlem">
                     <div class="fm-satir-butonlar">
                       {a.fatura && (a.fatura.ek || gibGorunumuVar(a.fatura) || (faturaKanalLinki(a.fatura) && !a.fatura.kanalDeneme)) && <a class="btn btn--cizgi btn--kucuk" href={'/yonetim/finans/fatura-dosya?id=' + a.fatura.id} target="_blank" rel="noopener">{!a.fatura.ek && gibGorunumuVar(a.fatura) ? 'Fatura ↗' : 'PDF ↗'}</a>}
                       {a.fatura && !a.fatura.ek && faturaKanalLinki(a.fatura) && a.fatura.kanalDeneme && <span class="y-chip y-chip--yesil">✓ Trendyol’da</span>}
@@ -1419,6 +1297,7 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
                       <a class:list={['btn', 'btn--kucuk', !a.fatura ? 'btn--sepet' : 'btn--cizgi']} href={filtre({ sec: a.anahtar }) + '#secili'}>
                         {detayEtiketi}
                       </a>
+                      {etiketYetkisi && !a.iade && etiketAnahtari(a.anahtar) && <a class="y-ikon-dugme" href={etiketAdresi(etiketAnahtari(a.anahtar)!)} target="_blank" rel="noopener" title={etiketKaydi(a) ? 'Etiketi tekrar yazdır' : 'Tekil etiket yazdır'} aria-label={`${a.siparisNo} etiketini yazdır`}><PIkon ad="yazici" boyut={18} /></a>}
                     </div>
                   </td>
                 </tr>
@@ -1431,6 +1310,123 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
       <p class="y-bos">{durum === 'kesilecek' ? 'Faturası kesilecek sipariş kalmadı.' : durum === 'inceleme' ? 'Aktarım günü bekleyen taslak yok.' : durum === 'eksik' ? 'Bilgi gereken taslak yok.' : durum === 'onayli' ? 'GİB’e aktarım veya imza bekleyen taslak yok.' : durum === 'iletilecek' ? 'İletim bekleyen fatura kalmadı.' : 'Bu filtrede kayıt bulunmuyor.'}</p>
     )}
   </section>}
+  </div>
+  <aside class="ft-yan" aria-label="Fatura araçları">
+  {yonetici && (gibTopluJson || gibAcikListe.length > 0) && (
+    <section class="y-kart ft-gib-toplu" id="gib-toplu">
+      <h2><PIkon ad="gonder" />Toplu GİB aktarımı</h2>
+      {gibTopluJson && (
+        <div class="ft-gib-toplu-kutu">
+          <script type="application/json" id="gib-toplu-paketler" is:inline set:html={gibTopluJson}></script>
+          <div class="ft-toplu-satir">
+            <div>
+              <p><strong>{gibTopluListe.length} taslak</strong> GİB’e hazır{gibTopluListe.length >= GIB_TOPLU_SINIR ? ` (bir seferde en fazla ${GIB_TOPLU_SINIR})` : ''}.</p>
+              <p class="muted">Toplam {finansPara(gibTopluListe.reduce((t, a) => t + a.toplam.genel, 0))}</p>
+            </div>
+            <button type="button" class="btn btn--sepet ft-gib-dugme" data-gib-toplu="gib-toplu-paketler" data-gib-adres={GIB_ADRESLERI.canli}><PIkon ad="gonder" boyut={17} />Hepsini GİB’e aktar ({gibTopluListe.length})</button>
+          </div>
+          <div class="ft-toplu-acilir">
+            <details>
+              <summary>Aktarılacak siparişler ({gibTopluListe.length})</summary>
+              <div class="ft-toplu-liste y-tablo-kap"><table class="y-tablo"><thead><tr><th>Sipariş</th><th>Alıcı</th><th class="y-sayi">Tutar</th></tr></thead>
+                <tbody>{gibTopluListe.map((a) => <tr><td><a class="y-link" href={filtre({ sec: a.anahtar })}>{a.siparisNo}</a></td><td>{a.alici.firma || a.alici.ad}</td><td class="y-sayi">{finansPara(a.toplam.genel)}</td></tr>)}</tbody></table></div>
+            </details>
+            <details>
+              <summary>Nasıl yapılır?</summary>
+          <ol class="ft-gib-adim">
+            <li>Düğmeye basın: taslaklar eklentiye verilir. GİB sekmeniz açık ve girişliyse <strong>yeni sekme açılmaz</strong>; değilse bir kez açılır, bir kez giriş yaparsınız.</li>
+            <li>GİB sekmesinde sağ alttaki kutuda <strong>“Hepsini sırayla oluştur”</strong>a basın. Her taslak oluşturulur, portaldan geri okunup panelle karşılaştırılır; bir sorun çıkarsa durur.</li>
+            <li>Bu sayfaya dönüp üstteki <strong>“Tüm sonuçları panele işle”</strong>ye basın. Sonra portalda imzalayın.</li>
+          </ol>
+            </details>
+          </div>
+          <p class="ft-gib-kuyruk" data-gib-toplu-sonuc hidden></p>
+          <div class="y-uyari ft-eklenti-kur" data-gib-toplu-eski hidden>
+            <p><strong>Toplu aktarım için eklentinin 0.5.0 sürümü gerekiyor.</strong> <a class="y-link" href="/yonetim/finans/gib-eklentisi.zip" download>Yeni eklentiyi indirin (ZIP)</a>, sağ tıklayıp <strong>Tümünü ayıkla</strong> deyin; <code>brave://extensions</code> sayfasında eskisini <strong>Kaldır</strong>ıp <strong>Paketlenmemiş öğe yükle</strong> ile yeni klasörü seçin, bu sayfayı ve GİB sekmesini yenileyin.</p>
+          </div>
+        </div>
+      )}
+      {gibAcikListe.length > 0 && (
+        <form method="post" class="ft-gib-toplu-sil">
+          <input type="hidden" name="eylem" value="gib-silindi-toplu" />
+          <p><strong>Sonucu panele dönmemiş ya da belirsiz {gibAcikListe.length} aktarım — bunları imzalamayın.</strong> GİB portalında “Düzenlenen Belgeler”de bakın; hatalı (ör. KDV 0,00) taslakları portalda <strong>silin</strong>, sonra burada işaretleyip kaydedin: aktarım yeniden açılır ve “Hepsini GİB’e aktar” listesine girer.</p>
+          <ul class="ft-gib-toplu-liste">
+            {gibAcikListe.map((a) => { const g = a.taslak.kayit!.gib!; return (
+              <li><label class="y-secim"><input type="checkbox" name="sec" value={a.anahtar} /> {a.siparisNo} · {a.alici.firma || a.alici.ad} · {finansPara(a.toplam.genel)}{g.belgeNo ? ` · portalda ${g.belgeNo}` : ''} · {eskiGibTaslagi(a) ? 'onay sonradan değişti — portaldaki ESKİ taslağı silin' : g.durum === 'belirsiz' ? 'belirsiz' : `gönderildi ${anYaz(g.tarih)}`}</label></li>
+            ); })}
+          </ul>
+          <label class="y-secim"><input type="checkbox" name="onay" required /> İşaretlediğim siparişlerin taslaklarını GİB portalında sildim; bunlar için imzalanmış belge yok.</label>
+          <button class="btn btn--cizgi btn--kucuk" type="submit">Seçilenleri “portalda silindi” kaydet</button>
+        </form>
+      )}
+    </section>
+  )}
+  {yonetici && (
+    <section class="y-kart ft-belge-kart">
+      <h2><PIkon ad="yukle" />İmzalı belgeyi arşivle</h2>
+      <p role="status" data-gib-belge-koprusu hidden></p>
+      <form id="gib-arsiv" method="post" enctype="multipart/form-data" class="ft-genel-yukle">
+        <input type="hidden" name="eylem" value="gib-belge" />
+        <div class="ft-arsiv-baslik">
+          <span><small class="muted">Düzenlenen Belgeler’den indirdiğiniz XML, ZIP veya PDF dosyalarını seçin ya da buraya bırakın. XML siparişle doğrulanır; PDF fatura numarasından kayda bağlanır. En fazla 20 dosya, toplam 4 MB.</small></span>
+        </div>
+        <div class="ft-arsiv-alanlar">
+          <input type="file" name="belge" aria-label="GİB XML, ZIP veya PDF belgeleri" multiple accept=".xml,.zip,.pdf,application/xml,text/xml,application/zip,application/pdf" required />
+          <label class="y-secim"><input type="checkbox" name="gibImzaTeyidi" required /> GİB’de onaylı olduklarını kontrol ettim</label>
+          <button class="btn btn--cizgi btn--kucuk" type="submit">Arşivle</button>
+        </div>
+        <p class="y-help" data-gib-dosya-durum role="status" hidden></p>
+      </form>
+    </section>
+  )}
+  <section class="y-kart ft-araclar">
+    <h2><PIkon ad="simsek" />Hızlı işlemler</h2>
+  <details class="ft-arac">
+    <summary><PIkon ad="indir" boyut={20} />Fatura arşivini indir</summary>
+    <p><a class="y-link" href="/yonetim/finans/fatura-dosya?arsiv=1">Bugünkü faturalar</a> · <a class="y-link" href={`/yonetim/finans/fatura-dosya?arsiv=1&bas=${haftaBaslangici}&son=${bugun}`}>Bu haftaki faturalar</a></p>
+    <form id="fatura-arsiv-secim" method="get" action="/yonetim/finans/fatura-dosya" class="ft-ayar-form">
+      <input type="hidden" name="arsiv" value="1" />
+      <label>Başlangıç <input type="date" name="bas" value={bugun} max={bugun} required /></label>
+      <label>Bitiş <input type="date" name="son" value={bugun} max={bugun} required /></label>
+      <label class="y-secim"><input type="checkbox" name="alici" value="1" /> Dosya adına alıcı adını ekle</label>
+      <button class="btn btn--cizgi btn--kucuk" type="submit">Arşiv ZIP’ini indir</button>
+    </form>
+  </details>
+    {yonetici && <a class="ft-arac-link" href="/yonetim/finans/gib-eklentisi.zip" download><PIkon ad="klasor" boyut={20} />GİB Fatura Asistanı’nı indir</a>}
+    {yonetici && (
+      <details class="ft-arac ft-ayar" id="fatura-ayar" open={q.get('ayar') === '1'}>
+        <summary><PIkon ad="ayar" boyut={20} />Fatura ayarları</summary>
+        <form method="post" class="ft-ayar-form">
+          <input type="hidden" name="eylem" value="fatura-ayar" />
+          <label class="y-alan">İşletmeniz e-Fatura kayıtlı kullanıcısı mı?
+            <select name="efaturaKullanicisi">
+              <option value="" selected={finans.faturaAyar.efaturaKullanicisi === undefined}>Bilmiyorum (muhasebeciye sorulacak)</option>
+              <option value="hayir" selected={finans.faturaAyar.efaturaKullanicisi === false}>Hayır — yalnız e-Arşiv (GİB portalı)</option>
+              <option value="evet" selected={finans.faturaAyar.efaturaKullanicisi === true}>Evet — e-Fatura kullanıcısıyım</option>
+            </select>
+          </label>
+          <p class="y-help">Satıcı (sizin) bilgileriniz bir kez yazılır; her faturada GİB portalı kendi kaydınızdan ekler. Burada yalnız kontrol ve görüntü için tutulur, sitede gösterilmez.</p>
+          <label class="y-alan">Ticari unvanınız <small>(vergi levhasındaki gibi)</small><input name="saticiUnvan" maxlength="200" value={finans.faturaAyar.saticiUnvan ?? ''} autocomplete="off" /></label>
+          <label class="y-alan">Vergi daireniz<input name="saticiVergiDairesi" maxlength="120" value={finans.faturaAyar.saticiVergiDairesi ?? ''} autocomplete="off" /></label>
+          <label class="y-alan">Vergi kimlik numaranız <small>(GİB belgesindeki satıcıyla karşılaştırmak için; sitede gösterilmez)</small><input name="saticiVkn" inputmode="numeric" maxlength="11" value={finans.faturaAyar.saticiVkn ?? ''} autocomplete="off" /></label>
+          <button class="btn btn--cizgi btn--kucuk" type="submit">Kaydet</button>
+        </form>
+      </details>
+    )}
+    <a class="ft-arac-link" href="#tasiyicilar"><PIkon ad="kargo" boyut={20} />Kargo firması bilgileri</a>
+  <details class="ft-arac">
+    <summary><PIkon ad="soru" boyut={20} />Nasıl çalışır?</summary>
+    <ol class="fm-adimlar">
+      <li><strong>Taslak kendiliğinden hazırlanır.</strong> Sipariş gelince alıcı, fatura adresi, ürünler, KDV ve toplam siparişten hesaplanır; eksik ya da hatalı bilgi kırmızıyla gösterilir.</li>
+      <li><strong>Sistem aktarım gününü belirler.</strong> İstanbul saatiyle 15.00’ten önceki siparişler aynı gün, 15.00 ve sonrasındaki siparişler ertesi takvim günü hazır olur. Eksik veri varsa “Bilgileri düzelt” bölümünden tamamlayın.</li>
+      <li><strong>GİB’e Aktar’a siz basarsınız.</strong> İmza portalda sizin oturumunuzda kalır.</li>
+      <li><strong>İmzalı belgeyi arşivlersiniz.</strong> GİB’den aldığınız dosyayı yükleyin. İletim durumunu fatura ayrıntısından takip edin.</li>
+    </ol>
+    <p class="y-help">Taslak resmî fatura değildir; ciroya, KDV’ye ve vergi ekranına yalnız kaydedilen fatura girer. Bireysel alıcının TC kimlik numarası bilinmiyorsa <strong>{GENEL_TCKN}</strong> kullanılır.</p>
+  </details>
+  </section>
+  </aside>
+  </div>
 
   <details class="y-kart ft-tasiyicilar" id="tasiyicilar" open={q.get('tasiyici') === '1'}>
     <summary><PIkon ad="paket-tik" boyut={18} /> Kargo firmaları — faturadaki taşıyıcı bilgileri</summary>
@@ -1807,4 +1803,73 @@ const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay
   .ft-toplu-acilir { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--y-border); }
   .ft-toplu-acilir summary { width: max-content; color: var(--y-ink-2); font-size: var(--yb-kucuk); font-weight: 600; cursor: pointer; }
   .ft-toplu-liste { max-height: 300px; margin-top: 8px; overflow: auto; }
+
+  /* Yeni yerleşim (13.12.2026): tablo solda, araçlar sağda */
+  .ft-metrikler { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+  .ft-metrikler .ft-metrik-aktif { border-color: var(--y-vurgu-canli) !important; }
+  .ft-sekmeler { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 16px; }
+  .ft-sekmeler .y-filtreler { margin: 0 !important; }
+  .ft-kanallar a { padding-inline: 12px !important; }
+  .ft-duzen { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 14px; align-items: start; }
+  .ft-ana { min-width: 0; }
+  .ft-yan { display: grid; gap: 14px; min-width: 0; }
+  .ft-yan > .y-kart { margin: 0; padding: 17px 18px; }
+  .ft-tablo-kart { padding: 0 !important; overflow: hidden; }
+  .ft-tablo-kart .y-tablo-kap { border: 0 !important; border-radius: 0 !important; }
+  .ft-cubuk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 13px 16px; border-bottom: 1px solid var(--y-border); }
+  .ft-cubuk > strong { font-size: var(--yb-metin); }
+  .ft-cubuk .ft-toplu { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; padding: 0; border: 0; background: none; }
+  .ft-cubuk .y-secim { min-height: 40px; padding: 7px 11px; font-size: var(--yb-mini); }
+  .fm-tablo td { vertical-align: middle; white-space: normal; }
+  .fm-tablo :is(td, th) { padding-inline: 9px; }
+  .fm-tablo .y-sec { width: 42px; }
+  .ft-siparis { display: flex; align-items: center; gap: 11px; }
+  .ft-siparis > span:last-child { display: grid; min-width: 0; }
+  .ft-siparis small { color: var(--y-muted); font-size: 12.5px; }
+  .ft-siparis .ft-basildi { color: var(--y-yesil); font-weight: 600; }
+  .ft-no { display: inline-flex; align-items: center; }
+  .ft-no .fm-no-link { color: var(--y-ink); font-size: var(--yb-metin); font-weight: 700; text-decoration: none; }
+  .ft-no .fm-no-link:hover { color: var(--y-vurgu-yazi); }
+  .fm-alici { display: block; font-weight: 550; }
+  .fm-tablo .y-sec input { width: 21px; min-width: 21px; }
+  .fm-tablo .y-table-note { font-size: 12.5px; }
+  .ft-kisa { display: -webkit-box !important; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .fm-tablo td .ft-sec { display: inline-flex; align-items: center; gap: 7px; color: var(--y-ink-2); font-size: 13px; font-weight: 500; }
+  .fm-satir-butonlar .btn--kucuk { min-height: 36px; padding: 5px 11px; font-size: 13px; }
+  .fm-satir-butonlar .y-ikon-dugme { width: 36px; height: 36px; }
+  .fm-satir-butonlar form:has([value="elle"]) { order: 9; }
+  .fm-satir-butonlar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start !important; gap: 6px; }
+  @media (min-width: 1240px) {
+    .fm-tablo { table-layout: fixed; }
+    .fm-tablo th:nth-child(1) { width: 42px; }
+    .fm-tablo th:nth-child(2) { width: 182px; }
+    .fm-tablo th:nth-child(4) { width: 118px; }
+    .fm-tablo th:nth-child(5) { width: 144px; }
+    .fm-tablo th:nth-child(6) { width: 178px; }
+    .fm-tablo th:nth-child(7) { width: 190px; }
+  }
+
+  .ft-yan .ft-gib-toplu { border-color: #ffd9b8; background: linear-gradient(160deg, #fff8f1, #fff1e3); }
+  .ft-yan .ft-toplu-satir { display: grid; gap: 12px; }
+  .ft-yan .ft-toplu-satir p { margin: 0; }
+  .ft-yan .ft-gib-dugme { width: 100%; justify-content: center; }
+  .ft-yan .ft-toplu-acilir { display: grid; gap: 4px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #ffdcbf; font-size: var(--yb-kucuk); }
+  .ft-yan .ft-toplu-liste { max-height: 320px; overflow: auto; }
+  .ft-yan .ft-genel-yukle { display: grid; gap: 11px; margin: 0; padding: 13px; }
+  .ft-yan .ft-arsiv-alanlar { display: grid; gap: 9px; }
+  .ft-yan .ft-arsiv-alanlar > * { width: 100%; max-width: none; min-width: 0; }
+  .ft-yan .ft-arsiv-alanlar .btn { justify-content: center; }
+  .ft-araclar > :is(.ft-arac, .ft-arac-link) { border-top: 1px solid var(--y-border); }
+  .ft-araclar > h2 + * { border-top: 0; }
+  .ft-arac > summary, .ft-arac-link { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 4px 0; color: var(--y-ink); font-size: var(--yb-kucuk); font-weight: 550; text-decoration: none; cursor: pointer; list-style: none; }
+  .ft-arac > summary::-webkit-details-marker { display: none; }
+  .ft-arac > summary::after { content: ''; width: 7px; height: 7px; margin-left: auto; margin-right: 4px; border: solid var(--y-faint); border-width: 1.6px 1.6px 0 0; transform: rotate(135deg); }
+  .ft-arac[open] > summary::after { transform: rotate(-45deg); }
+  .ft-arac > summary:hover, .ft-arac-link:hover { color: var(--y-vurgu-yazi); }
+  .ft-arac :global(summary > svg), .ft-arac-link :global(svg) { flex: none; color: var(--y-ink-2); }
+  .ft-arac[open] { padding-bottom: 12px; }
+  .ft-araclar .ft-arac { margin: 0; padding-inline: 0; border-radius: 0; border-inline: 0; border-bottom: 0; background: none; }
+  .ft-yan .ft-ayar-form { display: grid; gap: 10px; }
+  @media (max-width: 1240px) { .ft-duzen { grid-template-columns: minmax(0, 1fr); } .ft-yan { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); order: -1; } .ft-metrikler { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important; } }
+  @media (max-width: 760px) { .ft-metrikler { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } .ft-yan { grid-template-columns: minmax(0, 1fr); } .ft-yan > .y-kart:not(.ft-gib-toplu) { order: 9; } .ft-sekmeler .y-filtreler { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; } }
 </style>
