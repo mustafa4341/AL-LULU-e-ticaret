@@ -1,4 +1,5 @@
 ---
+import Basamak from '../../../components/yonetim/Basamak.astro';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
@@ -143,31 +144,36 @@ const urunBul = new Map(onizleme ? (await magazaOku()).urunler.map((u) => [u.id,
     <a class="btn btn--cizgi" href="/yonetim/urunler"><PIkon ad="ok-sol" boyut={18} />Ürünler</a>
   </div>
 
-  {!onizleme && <div class="tg-izgara">
+  <Basamak simdi={onizleme ? 3 : 1} adimlar={[{ ad: 'Dosyayı indirin', alt: 'Güncel fiyat ve stoklarla' }, { ad: 'Değiştirip yükleyin', alt: 'Excel veya CSV' }, { ad: 'Önizleyin', alt: 'Eski ve yeni yan yana' }, { ad: 'Onaylayın', alt: 'Yalnız o zaman kaydedilir' }]} />
+
+  {!onizleme && <div class="yp-iki">
     <section class="y-kart">
-      <h2><PIkon ad="indir" /> 1. Şablonu indirin</h2>
+      <h2><PIkon ad="indir" /> Şablonu indirin</h2>
       <p class="y-help">Tüm ürünler güncel fiyat, stok ve kanal özel fiyatlarıyla gelir. Yalnız değiştirmek istediğiniz hücreleri düzeltin; diğerlerine dokunmayın.</p>
       <div class="tg-dugmeler">
         <a class="btn btn--sepet" href="/yonetim/urunler/toplu-indir" data-astro-prefetch="false"><PIkon ad="indir" boyut={18} />Excel (.xlsx) indir</a>
         <a class="btn btn--cizgi" href="/yonetim/urunler/toplu-indir?bicim=csv" data-astro-prefetch="false">CSV indir</a>
       </div>
-      <ul class="y-adim tg-kurallar">
+    </section>
+    <section class="y-kart">
+      <h2><PIkon ad="yukle" /> Değiştirdiğiniz dosyayı yükleyin</h2>
+      <form method="post" enctype="multipart/form-data" class="tg-yukle">
+        <input type="hidden" name="eylem" value="onizle" />
+        <label class="yp-birak" data-birak><PIkon ad="yukle" /><strong>Dosyayı buraya bırakın veya seçin</strong><small>Excel (.xlsx) ya da CSV</small><input type="file" name="dosya" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required /></label>
+        <button class="btn btn--sepet" type="submit"><PIkon ad="goz" boyut={18} />Önizle (henüz kaydetmez)</button>
+      </form>
+    </section>
+  </div>}
+  {!onizleme && <section class="y-kart">
+    <h2><PIkon ad="bilgi" /> Dosyada neye dikkat edilir?</h2>
+    <ul class="y-adim tg-kurallar">
         <li><strong>Satış fiyatı:</strong> tam TL (ör. 12999). Fiyat geçmişi ve indirim kuralları korunur.</li>
         <li><strong>Depo stoğu:</strong> elinizdeki gerçek adet. Trendyol/Hepsiburada stoğu buna göre otomatik güncellenir.</li>
         <li><strong>Trendyol / Hepsiburada özel fiyatı:</strong> boş = değişmez, <code>0</code> = özel fiyatı kaldır. Yalnız o kanala bağlı ürünlerde geçerli; kanala göndermek ayrı düğmedir.</li>
         <li><strong>“Bilgi ·” sütunları:</strong> bugünkü kampanya ve kuponlarla müşteri fiyatı, efektif komisyon ve tahmini net kâr. Yalnız bilgidir, yüklenince okunmaz.</li>
         <li>Ürün “Ürün kodu”, “SKU” ya da “Barkod” sütunundan tanınır. Satır silmek ürünü silmez.</li>
       </ul>
-    </section>
-    <section class="y-kart">
-      <h2><PIkon ad="yukle" /> 2. Değiştirdiğiniz dosyayı yükleyin</h2>
-      <form method="post" enctype="multipart/form-data" class="tg-yukle">
-        <input type="hidden" name="eylem" value="onizle" />
-        <label class="y-alan">Excel (.xlsx) ya da CSV dosyası<input type="file" name="dosya" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required /></label>
-        <button class="btn btn--sepet" type="submit"><PIkon ad="goz" boyut={18} />Önizle (henüz kaydetmez)</button>
-      </form>
-    </section>
-  </div>}
+  </section>}
 
   {onizleme && <section class="y-kart">
     <div class="y-kart__bas"><h2><PIkon ad="goz" /> Önizleme</h2><a class="btn btn--cizgi btn--kucuk" href="/yonetim/urunler/toplu">Vazgeç / başka dosya</a></div>
@@ -200,12 +206,10 @@ const urunBul = new Map(onizleme ? (await magazaOku()).urunler.map((u) => [u.id,
   </section>}
 </Yonetim>
 <style>
-  .tg-izgara { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 14px; align-items: start; }
   .tg-dugmeler { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-  .tg-kurallar { margin-top: 14px; font-size: var(--yb-kucuk); }
-  .tg-izgara > .y-kart { margin: 0; }
-  .tg-yukle { padding: 18px; border: 2px dashed var(--alan-cizgi); border-radius: var(--y-r3); background: var(--alan-zemin); }
-  .tg-yukle { display: grid; gap: 10px; justify-items: start; }
+  .tg-kurallar { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); font-size: var(--yb-kucuk); }
+  .tg-yukle { display: grid; gap: 12px; }
+  .tg-yukle .btn { justify-content: center; }
   .tg-onay { display: grid; gap: 10px; justify-items: start; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--y-border); }
   tr.tg-uyari { background: var(--y-surface-2); }
 </style>

@@ -300,3 +300,20 @@ for (const kap of document.querySelectorAll<HTMLElement>('[data-gecis]')) {
     for (const x of kap.querySelectorAll<HTMLElement>('[data-gecis-icerik]')) x.hidden = x.dataset.gecisIcerik !== b.dataset.gecisAc;
   });
 }
+
+/* ───────────── 8. Dosya bırakma alanı ([data-birak] içinde tek input[type=file]) ───────────── */
+
+for (const kap of document.querySelectorAll<HTMLElement>('[data-birak]')) {
+  const girdi = kap.querySelector<HTMLInputElement>('input[type="file"]'); const yazi = kap.querySelector('strong'); const alt = kap.querySelector('small');
+  if (!girdi || !yazi) continue;
+  const [bosYazi, bosAlt] = [yazi.textContent, alt?.textContent ?? ''];
+  const goster = () => {
+    const f = [...(girdi.files ?? [])];
+    kap.classList.toggle('is-dolu', f.length > 0);
+    yazi.textContent = f.length === 1 ? f[0]!.name : f.length ? `${f.length} dosya seçildi` : bosYazi;
+    if (alt) alt.textContent = f.length ? `${(f.reduce((t, x) => t + x.size, 0) / 1024 / 1024).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} MB · değiştirmek için tıklayın` : bosAlt;
+  };
+  girdi.addEventListener('change', goster);
+  for (const t of ['dragenter', 'dragover']) kap.addEventListener(t, () => kap.classList.add('is-ustunde'));
+  for (const t of ['dragleave', 'drop']) kap.addEventListener(t, () => kap.classList.remove('is-ustunde'));
+}

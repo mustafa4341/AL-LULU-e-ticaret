@@ -124,7 +124,11 @@ const stokUrunleri = urunler.filter((u) => u.durum !== 'gizli');
 const limitliSayi = limitUrunleri.filter((u) => limitKanallari.some((k) => envanter.kanallar[k].urunler[u.id]?.stokTavani)).length;
 const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.get(id) ?? 0));
 ---
-<Yonetim baslik="Depo Stoğu" altBaslik="Üç kanalın satışları aynı depodan düşer. Buradan gerçek adedi ve ilan limitlerini yönetirsiniz." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
+<Yonetim baslik="Depo Stoğu" altBaslik="Üç kanal aynı depodan satar. Raftaki gerçek adedi ve ilan limitlerini buradan yönetin." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <a class="btn btn--cizgi" href={YOL.senkron}><PIkon ad="yenile" boyut={18} />Gönderim durumu</a>
+    <button class="btn btn--sepet" type="submit" form="stok-kayit-form"><PIkon ad="tik" boyut={18} />Kaydet</button>
+  </div>
   <div class="operasyon-alani stok-alani">
   <Olculer etiket="Stok özeti" kutular={[
     { ad: 'Depodaki adet', deger: String(stokUrunleri.reduce((t, u) => t + u.stok, 0)), not: `${stokUrunleri.length} ürün`, ikon: 'kutu' },
@@ -133,13 +137,10 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
     { ad: 'Stok uyarısı', deger: String(uyari.length), not: `Eşik ${envanter.kritikVarsayilan} adet`, ikon: 'uyari', ton: uyari.length ? 'turuncu' : undefined, href: '/yonetim/urunler?filtre=kritik' },
   ]} />
 
+  <div class="yp-iki yp-iki--yan">
   <section class="y-kart operasyon-kart" id="kanal-limit">
     <div class="y-kart__bas"><div><h2><PIkon ad="katman" /> Ortak depo ve kanal limitleri</h2>
       <p class="y-kart__alt">Eldeki gerçek adedi “Sayılan depo”ya girin. Her satış aynı depodan düşer{limitliSayi ? ` · ${limitliSayi} üründe kanal limiti var` : ''}.</p></div>
-      <div class="stok-ust-islemler">
-        <a class="btn btn--cizgi btn--kucuk" href={YOL.senkron}><PIkon ad="yenile" boyut={16} />Gönderim durumu</a>
-        <button class="btn btn--sepet btn--kucuk" type="submit" form="stok-kayit-form"><PIkon ad="tik" boyut={16} />Kaydet</button>
-      </div>
     </div>
     <details class="y-aciklama stok-kural">
       <summary>Depo adedi ve kanal limitleri nasıl çalışır?</summary>
@@ -153,17 +154,17 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
       <label><span class="visually-hidden">Ürün ara</span><input class="y-girdi" type="search" placeholder="Ürün adı, marka veya SKU" data-stok-ara /></label>
       <span role="status" data-stok-sonuc>{stokUrunleri.length} ürün</span>
     </div>
-    <form method="post" id="stok-kayit-form" data-stok-form>
+    <form method="post" id="stok-kayit-form" data-stok-form data-editor>
       <input type="hidden" name="islem" value="tavan" />
       <div class="y-tablo-kap y-tablo-kap--kart operasyon-tablo-kap"><table class="y-tablo stok-tablo" aria-label="Ortak depo ve ilan limitleri">
         <thead><tr><th scope="col">Ürün</th><th scope="col" class="y-sayi stok-bas-depo">Sayılan depo</th><th scope="col" class="y-sayi stok-bas-depo">Satılabilir</th>{limitKanallari.map((k) => <th scope="col" data-operasyon-kanal={k}><span aria-hidden="true"><KanalLogo kanal={k} boyut="kucuk" /></span> {KANALLAR[k]}</th>)}</tr></thead>
-        <tbody>{stokUrunleri.map((u) => <tr data-stok-satir={`${u.kisaAd} ${u.marka} ${u.sku ?? ''}`.toLocaleLowerCase('tr-TR')} class:list={{ 'stok-secili': u.id === urunId }}>
+        <tbody>{stokUrunleri.map((u) => <tr data-stok-satir={`${u.kisaAd} ${u.marka} ${u.sku ?? ''}`.toLocaleLowerCase('tr-TR')} data-ad={u.kisaAd} data-depo={u.stok} data-ayrilan={ayrilan.get(u.id) ?? 0} data-hedefler={JSON.stringify(Object.fromEntries(limitKanallari.filter((k) => envanter.kanallar[k].urunler[u.id]?.kod).map((k) => [k, { hedef: envanter.kanallar[k].urunler[u.id]!.satista === false ? 0 : kanalUrunHedefStok(satilabilir(u.id, u.stok), envanter.kanallar[k], u.id), pay: Math.max(0, satilabilir(u.id, u.stok) - kanalUrunHedefStok(satilabilir(u.id, u.stok), { ...envanter.kanallar[k], urunler: { ...envanter.kanallar[k].urunler, [u.id]: { ...envanter.kanallar[k].urunler[u.id]!, stokTavani: undefined } } }, u.id)), kapali: envanter.kanallar[k].urunler[u.id]!.satista === false }])))} class:list={{ 'stok-secili': u.id === urunId }}>
           <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk">
             {(u.sku || u.durum === 'taslak') && <small>{u.sku}{u.sku && u.durum === 'taslak' && ' · '}{u.durum === 'taslak' && 'Taslak'}</small>}
             {u.durum !== 'gizli' && <AlisBilgisi {finans} id={u.id} />}
           </UrunHucre></td>
-          <td data-etiket="Depoda sayılan" class="y-sayi y-nowrap"><input class="y-girdi stk-depo" name={'depo:' + u.id} type="number" min="0" max="100000" step="1" inputmode="numeric" value={u.stok} aria-label={`${u.marka} ${u.kisaAd} depodaki gerçek adet`} /><input type="hidden" name={'depoEski:' + u.id} value={u.stok} /></td>
-          <td data-etiket="Satılabilir" class="y-sayi y-nowrap"><span class:list={['stok-adet', { 'stok-adet--yok': satilabilir(u.id, u.stok) === 0 }]}>{satilabilir(u.id, u.stok)}</span>{(ayrilan.get(u.id) ?? 0) > 0 && <small class="y-table-note">Web rezervi {ayrilan.get(u.id)}</small>}</td>
+          <td data-etiket="Depoda sayılan" class="y-sayi y-nowrap"><input class="y-girdi stk-depo" name={'depo:' + u.id} type="number" min="0" max="100000" step="1" inputmode="numeric" value={u.stok} aria-label={`${u.marka} ${u.kisaAd} depodaki gerçek adet`} /><input type="hidden" name={'depoEski:' + u.id} value={u.stok} /><small class="stk-fark" data-stk-fark hidden></small></td>
+          <td data-etiket="Satılabilir" class="y-sayi y-nowrap"><span data-stk-satilabilir class:list={['stok-adet', { 'stok-adet--yok': satilabilir(u.id, u.stok) === 0 }]}>{satilabilir(u.id, u.stok)}</span>{(ayrilan.get(u.id) ?? 0) > 0 && <small class="y-table-note">Web rezervi {ayrilan.get(u.id)}</small>}</td>
           {limitKanallari.map((k) => {
             const e = envanter.kanallar[k].urunler[u.id];
             if (!e?.kod) return <td data-etiket={KANALLAR[k]} class="muted">Bağlı değil</td>;
@@ -172,7 +173,7 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
               <div class="stok-kanal">
                 <label class="stok-limit">İlan limiti <input name={`tavan:${k}:${u.id}`} type="number" min="1" max="20000" step="1" inputmode="numeric" value={e.stokTavani ?? ''} placeholder="Otomatik" aria-label={`${u.marka} ${u.kisaAd} ${KANALLAR[k]} satış limiti`} /></label>
                 <input type="hidden" name={`tavanEski:${k}:${u.id}`} value={e.stokTavani ?? ''} />
-                <dl><div><dt>Hedef</dt><dd>{giden}</dd></div><div><dt>Son bildirilen</dt><dd>{e.bildirilen ?? '—'}</dd></div></dl>
+                <dl class:list={['stk-durum', e.bildirilen === giden ? 'is-esit' : 'is-fark']} title={e.bildirilen === giden ? 'Kanaldaki adet doğru' : 'Kanaldaki adet farklı: gönderim durumunu açın'}><div><dt>Hedef</dt><dd>{giden}</dd></div><div><dt>Son bildirilen</dt><dd>{e.bildirilen ?? '—'}</dd></div></dl>
                 {e.satista === false && <small class="y-table-note">Satışa kapalı</small>}
                 {ilanBulunamadi(envanter.kanallar[k], e) && <a class="y-table-note y-yazi-turuncu" href={YOL.eslestirme + '?kanal=' + k + '#' + encodeURIComponent('u-' + u.id)}>İlan bulunamadı</a>}
               </div>
@@ -183,11 +184,42 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
       <div class="stok-kaydet"><small class="muted" data-stok-degisim>Depo değişiklikleri stok defterine elle sayım olarak yazılır.</small><button class="btn btn--sepet" type="submit">Depo ve limitleri kaydet</button></div>
     </form>
   </section>
-
+  <aside class="yp-yigin" aria-label="Ortak depo ve uyarılar">
+    <section class="y-kart stk-sema" data-stk-sema aria-live="polite">
+      <div class="y-kart__bas"><h2><PIkon ad="kutu" /> Ortak depo</h2></div>
+      <p class="stk-sema__ad" data-s-ad>Bütün ürünler</p>
+      <div class="stk-kutu is-depo"><span>Raftaki adet</span><b data-s-depo>{stokUrunleri.reduce((t, u) => t + u.stok, 0)}</b></div>
+      <i class="stk-ok" aria-hidden="true"></i>
+      <div class="stk-kutu is-satilir"><span data-s-dusen>{ayrilanToplam ? `${ayrilanToplam} web siparişine ayrıldı` : 'Ayrılan yok'}</span><b>Satılabilir <em data-s-satilir>{stokUrunleri.reduce((t, u) => t + satilabilir(u.id, u.stok), 0)}</em></b></div>
+      <i class="stk-ok" aria-hidden="true"></i>
+      <div class="stk-kanallar">
+        <div class="is-web"><span>Web</span><b data-s-kanal="web">ortak</b></div>
+        {limitKanallari.map((k) => <div class={'is-' + k}><span>{k === 'hepsiburada' ? 'HB' : KANALLAR[k]}</span><b data-s-kanal={k}>ortak</b></div>)}
+      </div>
+      <p class="y-help">Kanallar aynı rafı paylaşır; adetler toplanmaz. Bir satıra gelince o ürünün hesabı burada görünür.</p>
+    </section>
+    <section class="y-kart">
+        <div class="y-kart__bas"><h2><PIkon ad="uyari" /> Stok uyarıları ({uyari.length})</h2></div>
+        {uyari.length ? <ul class="y-is-listesi">{uyari.slice(0, 12).map((u) => <li>
+          <a href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)}><UrunHucre urun={u} boyut="kucuk" href={null}><small>Eşik {kritikEsik(envanter, u.id)}</small></UrunHucre>
+          <span class:list={['y-chip', u.stok === 0 ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{u.stok === 0 ? 'Tükendi' : `${u.stok} kaldı`}</span></a>
+        </li>)}</ul> : <p class="y-bos">Uyarı yok.</p>}
+      </section>
+    <section class="y-kart" id="stok-uyari">
+        <div class="y-kart__bas"><h2><PIkon ad="zil" /> Uyarı ayarı</h2></div>
+        <form method="post" class="y-izgara">
+          <input type="hidden" name="islem" value="uyari" />
+          <label class="y-alan">Stok bu adede inince uyar<input name="kritikVarsayilan" type="number" min="0" max="1000" required value={envanter.kritikVarsayilan} inputmode="numeric" /></label>
+          <p class="y-help">E-posta bildirimi {envanter.epostaBildirimi ? 'açık' : 'kapalı'} · <a class="y-link" href={YOL.ayarlar + '?bolum=bildirim'}>Ayarlar › Bildirimler</a></p>
+          <button class="btn btn--cizgi" type="submit">Kaydet</button>
+        </form>
+      </section>
+  </aside>
+  </div>
 
   <details class="operasyon-arka" open={Boolean(urunId) || undefined}>
-    <summary><PIkon ad="gecmis" boyut={19} /><span>Stok geçmişi ve uyarı ayarları</span><small>{uyari.length} stok uyarısı</small><PIkon ad="asagi" boyut={16} /></summary>
-  <div class="y-iki-sutun">
+    <summary><PIkon ad="gecmis" boyut={19} /><span>Stok geçmişi</span><small>Kim, ne zaman, neden değişti</small><PIkon ad="asagi" boyut={16} /></summary>
+  <div>
     <section class="y-kart">
       <form method="get" class="y-toolbar">
         <label class="y-alan" style="flex:1">Ürün<select name="urun"><option value="">Tüm ürünler</option>{urunler.map((u) => <option value={u.id} selected={u.id === urunId}>{u.marka} {u.kisaAd}</option>)}</select></label>
@@ -206,24 +238,6 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
         </tr>)}</tbody>
       </table></div> : <p class="y-bos">Stok hareketi yok.</p>}
     </section>
-    <div>
-      <section class="y-kart">
-        <div class="y-kart__bas"><h2><PIkon ad="uyari" /> Stok uyarıları ({uyari.length})</h2></div>
-        {uyari.length ? <ul class="y-is-listesi">{uyari.slice(0, 12).map((u) => <li>
-          <a href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)}><UrunHucre urun={u} boyut="kucuk" href={null}><small>Eşik {kritikEsik(envanter, u.id)}</small></UrunHucre>
-          <span class:list={['y-chip', u.stok === 0 ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{u.stok === 0 ? 'Tükendi' : `${u.stok} kaldı`}</span></a>
-        </li>)}</ul> : <p class="y-bos">Uyarı yok.</p>}
-      </section>
-      <section class="y-kart" id="stok-uyari">
-        <div class="y-kart__bas"><h2><PIkon ad="zil" /> Uyarı ayarı</h2></div>
-        <form method="post" class="y-izgara">
-          <input type="hidden" name="islem" value="uyari" />
-          <label class="y-alan">Stok bu adede inince uyar<input name="kritikVarsayilan" type="number" min="0" max="1000" required value={envanter.kritikVarsayilan} inputmode="numeric" /></label>
-          <p class="y-help">E-posta bildirimi {envanter.epostaBildirimi ? 'açık' : 'kapalı'} · <a class="y-link" href={YOL.ayarlar + '?bolum=bildirim'}>Ayarlar › Bildirimler</a></p>
-          <button class="btn btn--cizgi" type="submit">Kaydet</button>
-        </form>
-      </section>
-    </div>
   </div>
   </details>
   </div>
@@ -241,6 +255,34 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
     for (const s of satirlar) s.hidden = !s.dataset.stokSatir?.includes(aranan);
     if (sonuc) sonuc.textContent = `${satirlar.filter(s => !s.hidden).length} ürün`;
   });
+  /* Ortak depo şeması: üstünde durulan ya da düzenlenen satırın canlı hesabı */
+  const sema = document.querySelector<HTMLElement>('[data-stk-sema]');
+  const koy = (sec: string, v: string) => { const el = sema?.querySelector(sec); if (el && el.textContent !== v) el.textContent = v; };
+  type Hedef = { hedef: number; pay: number; kapali: boolean };
+  const hesapla = (tr: HTMLTableRowElement) => {
+    const depo = tr.querySelector<HTMLInputElement>('.stk-depo')!; const adet = Math.max(0, Number(depo.value) || 0); const ayrilan = Number(tr.dataset.ayrilan); const satilir = Math.max(0, adet - ayrilan);
+    const kanallar = Object.entries(JSON.parse(tr.dataset.hedefler ?? '{}') as Record<string, Hedef>).map(([k, h]) => {
+      const limit = Number(tr.querySelector<HTMLInputElement>(`input[name^="tavan:${k}:"]`)?.value) || Infinity;
+      return [k, h.kapali ? 'kapalı' : `en çok ${Math.min(limit, Math.max(0, satilir - h.pay))}`, h.pay] as const;
+    });
+    return { adet, ayrilan, satilir, kanallar };
+  };
+  const semaYaz = (tr: HTMLTableRowElement) => {
+    const h = hesapla(tr); const pay = Math.max(0, ...h.kanallar.map(([, , p]) => p));
+    koy('[data-s-ad]', tr.dataset.ad ?? ''); koy('[data-s-depo]', String(h.adet)); koy('[data-s-satilir]', String(h.satilir)); koy('[data-s-kanal="web"]', `en çok ${h.satilir}`);
+    koy('[data-s-dusen]', [h.ayrilan && `${h.ayrilan} web siparişine ayrıldı`, pay && `pazaryerinde ${pay} güvenlik payı`].filter(Boolean).join(' · ') || 'Ayrılan yok');
+    for (const k of ['trendyol', 'hepsiburada']) koy(`[data-s-kanal="${k}"]`, h.kanallar.find(([x]) => x === k)?.[1] ?? 'bağlı değil');
+  };
+  for (const tr of satirlar) {
+    tr.addEventListener('pointerenter', () => semaYaz(tr)); tr.addEventListener('focusin', () => semaYaz(tr));
+    tr.addEventListener('input', () => {
+      const h = hesapla(tr); const eski = Number(tr.dataset.depo); const fark = tr.querySelector<HTMLElement>('[data-stk-fark]');
+      if (fark) { fark.hidden = h.adet === eski; fark.textContent = `${eski} → ${h.adet}`; }
+      const s = tr.querySelector<HTMLElement>('[data-stk-satilabilir]'); if (s) { s.textContent = String(h.satilir); s.classList.toggle('stok-adet--yok', h.satilir === 0); }
+      for (const [k, yazi] of h.kanallar) { const dd = tr.querySelector(`td[data-operasyon-kanal="${k}"] .stk-durum dd`); if (dd) dd.textContent = yazi === 'kapalı' ? '0' : yazi.replace('en çok ', ''); }
+      semaYaz(tr);
+    });
+  }
   const form = document.querySelector('[data-stok-form]');
   form?.addEventListener('input', () => {
     const degisen = [...form.querySelectorAll<HTMLInputElement>('input[type="number"]')].filter(x => x.value !== x.defaultValue).length;
@@ -248,3 +290,26 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
     if (not) not.textContent = degisen ? `${degisen} alan kaydedilmeyi bekliyor` : 'Depo değişiklikleri stok defterine elle sayım olarak yazılır.';
   });
 </script>
+<style>
+  .stk-sema { position: sticky; top: calc(var(--y-top-height) + 14px); z-index: 2; }
+  .stk-sema__ad { margin: -6px 0 12px; overflow: hidden; color: var(--y-ink-2); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .stk-kutu { display: grid; justify-items: center; gap: 1px; padding: 12px; border: 1.5px solid; border-radius: 12px; text-align: center; }
+  .stk-kutu span { font-size: var(--yb-mini); }
+  .stk-kutu b { font-size: 21px; font-weight: 750; letter-spacing: -.02em; }
+  .stk-kutu em { font-style: normal; }
+  .stk-kutu.is-depo { border-color: #a9cbfb; background: #f2f7ff; color: #1d5fd0; }
+  .stk-kutu.is-satilir { border-color: #a4e3b9; background: #f1fcf5; color: #15803d; }
+  .stk-kutu.is-satilir b { font-size: 18px; }
+  .stk-ok { display: block; width: 2px; height: 15px; margin: 0 auto; background: var(--y-border-strong); }
+  .stk-kanallar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 7px; margin-bottom: 12px; }
+  .stk-kanallar > div { display: grid; justify-items: center; padding: 9px 4px; border: 1.5px solid; border-radius: 11px; text-align: center; }
+  .stk-kanallar span { font-size: 12.5px; }
+  .stk-kanallar b { font-size: 13.5px; font-weight: 750; white-space: nowrap; }
+  .stk-kanallar .is-web { border-color: #b9d9fb; background: #f3f9ff; color: #1d5fd0; }
+  .stk-kanallar .is-trendyol { border-color: #ffd2ab; background: #fff8f1; color: #c94a00; }
+  .stk-kanallar .is-hepsiburada { border-color: #d8c7fb; background: #f8f5ff; color: #6d28d9; }
+  .stk-fark { display: block; margin-top: 3px; color: #c94a00; font-size: 12.5px; font-weight: 700; }
+  .stk-durum.is-fark dd:last-child { color: var(--y-kirmizi) !important; }
+  .stok-tablo tbody tr:has(.stk-fark:not([hidden])) { background: #fff9f3; }
+  @media (max-width: 1240px) { .stk-sema { position: static; } }
+</style>

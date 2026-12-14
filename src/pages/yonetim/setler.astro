@@ -14,6 +14,7 @@ import { YAYIN_ADLARI } from '../../lib/yonetimRapor';
 import KanalLogo from '../../components/yonetim/KanalLogo.astro';
 import { finansPara } from '../../lib/finans';
 import { finansOku } from '../../lib/finansDepo';
+import { alisGosterimi } from '../../lib/alisGosterimi';
 import { hedefFiyat, marjFiyati, satisHesabi } from '../../lib/hepsiburadaTarife';
 import { setGirdisi } from '../../lib/kampanya';
 import { KANALLAR, KANAL_LISTESI, bosAyarlar, type Kanal } from '../../lib/pazaryeri';
@@ -179,6 +180,9 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
                       checked={Boolean(seciliKalem)}
                       data-fiyat={u.fiyat}
                       data-tekil-sepet={k.fiyatBilgisi(u).sepette?.fiyat}
+                      data-ad={`${u.marka} ${u.kisaAd}`}
+                      data-stok={u.durum === 'yayinda' ? u.stok : 0}
+                      data-maliyet={(setFinans && alisGosterimi(setFinans, u.id).net) ?? ''}
                       data-set-urun-kutu
                     />
                     {g && <img src={g.src} alt="" width="38" height="38" loading="lazy" />}
@@ -218,6 +222,12 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
         </div>
 
         <output class="y-set-ozet" data-set-toplam aria-live="polite" style="display:block;margin-top:10px;padding:12px 14px;background:var(--y-surface-2);border:1px solid var(--y-border);border-radius:var(--y-r2);font-weight:600"></output>
+        <section class="st-hesap" data-st-hesap aria-live="polite" hidden>
+          <h3>Setin hesabı</h3>
+          <ul data-st-satirlar></ul>
+          <dl><div><dt>Toplam alış maliyeti <small>KDV hariç</small></dt><dd data-st-maliyet>—</dd></div><div class="sonuc"><dt>Oluşturulabilecek set</dt><dd data-st-adet>0</dd></div></dl>
+          <p class="y-help" data-st-not></p>
+        </section>
         <p class="y-ipucu" style="margin-top:6px">Yüzde indirimi tüm sete uygulandığında sonuç müşteriye temiz görünmesi için bir alt 10 TL basamağına yuvarlanır.</p>
 
         <div class="y-izgara y-izgara--2" style="margin-top:14px">
@@ -364,6 +374,31 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
   <PlanliOzellikler ekran="setler" />
 </Yonetim>
 
+<script>
+  /* Seçilen ürünlerden canlı set hesabı: maliyet toplamı ve en az stoğun izin verdiği set adedi. Kaydetmez. */
+  const hesap = document.querySelector<HTMLElement>('[data-st-hesap]');
+  if (hesap) {
+    const form = hesap.closest('form')!;
+    const tl = (k: number) => (k / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
+    const yaz = () => {
+      const l = [...form.querySelectorAll<HTMLInputElement>('[data-set-urun-kutu]:checked')].map((x) => ({ ad: x.dataset.ad ?? '', stok: Number(x.dataset.stok), maliyet: x.dataset.maliyet ? Number(x.dataset.maliyet) : undefined, adet: Math.max(1, Number(form.querySelector<HTMLInputElement>(`[name="kalem_adet_${CSS.escape(x.value)}"]`)?.value) || 1) }));
+      hesap.hidden = !l.length; if (!l.length) return;
+      const set = Math.min(...l.map((x) => Math.floor(x.stok / x.adet))); const dar = l.filter((x) => Math.floor(x.stok / x.adet) === set);
+      const ul = hesap.querySelector('[data-st-satirlar]')!; ul.textContent = '';
+      for (const x of l) {
+        const li = document.createElement('li'); const s = document.createElement('span'); const b = document.createElement('b'); const k = document.createElement('small');
+        s.textContent = x.ad; k.textContent = `${x.adet} adet · ${x.maliyet === undefined ? 'maliyet girilmemiş' : 'maliyet ' + tl(x.maliyet * x.adet)}`; s.append(k);
+        b.textContent = `${x.stok} stok`; b.className = x.stok < x.adet ? 'y-yazi-kirmizi' : dar.includes(x) ? 'y-yazi-turuncu' : 'y-yazi-yesil'; li.append(s, b); ul.append(li);
+      }
+      const eksik = l.filter((x) => x.maliyet === undefined).length;
+      hesap.querySelector('[data-st-maliyet]')!.textContent = eksik ? `en az ${tl(l.reduce((t, x) => t + (x.maliyet ?? 0) * x.adet, 0))}` : tl(l.reduce((t, x) => t + x.maliyet! * x.adet, 0));
+      const sayi = hesap.querySelector('[data-st-adet]')!; sayi.textContent = `${set} adet`; sayi.className = set > 0 ? 'y-yazi-yesil' : 'y-yazi-kirmizi';
+      hesap.querySelector('[data-st-not]')!.textContent = [l.length < 2 && 'Set için en az iki ürün seçin.', set >= 0 && l.length > 1 && `Sınırlayan: ${dar.map((x) => x.ad).join(', ')}.`, eksik && `${eksik} ürünün maliyeti eksik.`].filter(Boolean).join(' ');
+    };
+    form.addEventListener('input', yaz); form.addEventListener('change', yaz); yaz();
+  }
+</script>
+
 <style>
   .set-ilan-form { display: flex; gap: 6px; flex-wrap: wrap; }
   .set-ilan-form .y-girdi { min-width: 170px; flex: 1; }
@@ -425,4 +460,16 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
     padding: 4px 6px;
     text-align: center;
   }
+  .st-hesap { margin-top: 14px; padding: 16px 18px; border: 1px solid #ffd9b8; border-radius: var(--y-r3); background: linear-gradient(160deg, #fffaf5, #fff4ea); }
+  .st-hesap h3 { margin: 0 0 6px; font-size: 17px !important; font-weight: 700 !important; }
+  .st-hesap ul { display: grid; margin: 0; padding: 0; list-style: none; }
+  .st-hesap :global(li) { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 0; border-bottom: 1px solid #ffe3cb; }
+  .st-hesap :global(li span) { display: grid; font-weight: 600; }
+  .st-hesap :global(small) { color: var(--y-muted); font-size: var(--yb-mini); font-weight: 450; }
+  .st-hesap :global(li b) { font-weight: 700; white-space: nowrap; }
+  .st-hesap :global(.y-yazi-turuncu) { color: #c94a00; }
+  .st-hesap dl { display: grid; gap: 4px; margin: 10px 0 0; }
+  .st-hesap dl > div { display: flex; justify-content: space-between; gap: 12px; }
+  .st-hesap dd { margin: 0; font-weight: 700; }
+  .st-hesap .sonuc { font-size: 17px; font-weight: 750; }
 </style>
