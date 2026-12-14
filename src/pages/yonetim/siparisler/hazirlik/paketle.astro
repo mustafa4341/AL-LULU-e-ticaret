@@ -95,6 +95,7 @@ const liste = okunamadi ? [] : hazirlikListesi(web, py, magaza);
 const indeks = liste.findIndex((x) => x.anahtar === id);
 const s = liste[indeks];
 const sonraki = liste.slice(indeks + 1).find((x) => !x.sorun) ?? liste.find((x, i) => i !== indeks && !x.sorun);
+const siradakiler = s ? [...liste.slice(indeks + 1), ...liste.slice(0, indeks)].slice(0, 7) : [];
 const pyKayit = s && s.kanal !== 'web' ? py.find((x) => x.id === s.anahtar) : undefined;
 const tyBildirilebilir = s?.kanal === 'trendyol' && pyKayit?.hamDurum === 'Created' && pazaryeriApiDurumu('trendyol') === 'canli';
 const toplamAdet = s ? s.kalemler.reduce((t, k) => t + k.adet, 0) : 0;
@@ -109,11 +110,13 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
 
   {okunamadi ? <div class="y-kart y-bos" role="alert"><p>Siparişler okunamadığı için paketleme kapalı. Bu ekran “sipariş yok” anlamına gelmez.</p><a class="btn btn--cizgi" href={Astro.url.pathname + Astro.url.search}>Yeniden dene</a></div> : !s ? <div class="y-kart y-bos"><p>Bu sipariş hazırlanacaklar arasında değil (kargolanmış, iptal edilmiş ya da henüz onaylanmamış olabilir).</p><a class="btn btn--cizgi" href="/yonetim/siparisler/hazirlik">Hazırlık listesine dön</a></div> : <>
     {s.sorun && <p class="y-uyari-satir" role="alert"><PIkon ad="uyari" boyut={18} />{s.sorun}. Önce <a class="y-link" href={s.href}>siparişte</a> düzeltin; eşleşmeyen ürün okutulamaz.</p>}
+    <div class="yp-iki yp-iki--yan">
     <section class="y-kart pk" data-paket={veri}>
       <div class="y-kart__bas">
         <h2><PIkon ad="barkod" /> {s.musteri ?? s.no}{s.yer && <small class="muted"> · {s.yer}</small>}</h2>
         <strong class="pk-ilerleme" data-pk-ilerleme>0 / {toplamAdet}</strong>
       </div>
+      <div class="pk-cubuk" aria-hidden="true"><i></i></div>
       <div class="pk-okut">
         <label class="y-alan">Barkodu okutun ya da yazıp Enter’a basın
           <input data-pk-girdi inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Barkod okuyucuyla okutun…" autofocus />
@@ -142,9 +145,18 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
         <small class="muted" data-pk-bitir-not>Tüm ürünler okutulunca açılır.</small>
       </form>
     </section>
+    <aside class="yp-yigin" aria-label="Sıradaki paketler">
+      <section class="y-kart">
+        <div class="y-kart__bas"><h2><PIkon ad="liste" /> Sıradaki Paketler</h2><span class="y-chip y-chip--gri">{indeks + 1} / {liste.length}</span></div>
+        {siradakiler.length ? <ul class="pk-sira">{siradakiler.map((x) => <li><a href={`${yol}?id=${encodeURIComponent(x.anahtar)}`}><KanalLogo kanal={x.kanal} /><span><strong>{x.musteri ?? x.no}</strong><small>{x.sorun ?? `${x.no} · ${x.kalemler.reduce((t, k) => t + k.adet, 0)} ürün`}</small></span>{x.sorun && <PIkon ad="uyari" boyut={17} />}</a></li>)}</ul> : <p class="y-help">Bu son paket. Tamamlayınca liste biter.</p>}
+      </section>
+      <section class="y-kart pk-ipucu"><h2><PIkon ad="bilgi" /> Kısa yol</h2><p class="y-help">Barkod okuyucu Enter ile kendisi gönderir; fareye dokunmadan bütün ürünleri art arda okutabilirsiniz. Yanlış üründe ses ve kırmızı uyarı verir.</p></section>
+    </aside>
+    </div>
   </>}
 </Yonetim>
 <script>
+  import { sor } from '../../../../scripts/etkilesim';
   const kok = document.querySelector<HTMLElement>('[data-paket]');
   if (kok) {
     type Kalem = { kodlar: string[]; adet: number };
@@ -181,18 +193,22 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
       });
       const okunan = sayac.reduce((t, x) => t + x, 0);
       ilerleme.textContent = `${okunan} / ${toplam}`;
+      kok.style.setProperty('--pk-oran', `${toplam ? (okunan / toplam) * 100 : 0}%`);
+      kok.classList.toggle('is-bitti', okunan === toplam);
       const tamam = sayac.every((x, i) => x === kalemler[i]!.adet);
       bitir.disabled = !tamam;
       if (bitirNot) bitirNot.textContent = tamam ? 'Hepsi doğru. Paketi kapatıp tamamlayın.' : 'Tüm ürünler okutulunca açılır.';
       if (tamam) { durum.textContent = '✓ Tüm ürünler doğru. Paketi tamamlayabilirsiniz.'; durum.dataset.ton = 'iyi'; }
     };
+    /** Yanlış ürün: giriş kutusu kısa sarsılır (hareket azaltma açıksa yalnız renk ve ses) */
+    const sars = () => { girdi.classList.remove('is-yanlis'); void girdi.offsetWidth; girdi.classList.add('is-yanlis'); };
     const isle = (ham: string) => {
       const kod = normal(ham);
       if (!kod) return;
       const adaylar = kalemler.map((k, i) => ({ k, i })).filter(({ k }) => k.kodlar.includes(kod));
-      if (!adaylar.length) { durum.textContent = `✗ ${ham} bu siparişte yok! Ürünü kontrol edin.`; durum.dataset.ton = 'hata'; bip(false); ciz(); return; }
+      if (!adaylar.length) { durum.textContent = `✗ ${ham} bu siparişte yok! Ürünü kontrol edin.`; durum.dataset.ton = 'hata'; bip(false); ciz(); sars(); return; }
       const bos = adaylar.find(({ k, i }) => sayac[i]! < k.adet);
-      if (!bos) { durum.textContent = `✗ Fazla ürün: ${ham} zaten tamam.`; durum.dataset.ton = 'hata'; bip(false); ciz(adaylar[0]!.i, true); return; }
+      if (!bos) { durum.textContent = `✗ Fazla ürün: ${ham} zaten tamam.`; durum.dataset.ton = 'hata'; bip(false); ciz(adaylar[0]!.i, true); sars(); return; }
       sayac[bos.i]!++;
       okutmalar.push({ tur: 'barkod', kod: ham.trim().slice(0, 120) });
       okutmaAlani.value = JSON.stringify(okutmalar);
@@ -204,10 +220,10 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
       e.preventDefault();
       isle(girdi.value); girdi.value = '';
     });
-    kok.querySelectorAll<HTMLButtonElement>('[data-pk-elle]').forEach((b) => b.addEventListener('click', () => {
+    kok.querySelectorAll<HTMLButtonElement>('[data-pk-elle]').forEach((b) => b.addEventListener('click', async () => {
       const i = Number(b.dataset.pkElle);
       if (sayac[i]! >= kalemler[i]!.adet) { durum.textContent = 'Bu ürün zaten tamam.'; durum.dataset.ton = 'hata'; bip(false); return; }
-      const gerekce = prompt('Barkod okutulmadan elle sayıyorsunuz; kayda “elle onaylandı” olarak geçer. Neden? (ör. barkod silik, barkodu yok)', 'Barkod okunmuyor')?.trim();
+      const gerekce = await sor('Neden elle sayıyorsunuz?', { aciklama: 'Kayda “elle onaylandı” olarak geçer. Örneğin: barkod silik, barkodu yok.', deger: 'Barkod okunmuyor', evet: 'Bir adet say' });
       if (!gerekce || gerekce.length < 3) { durum.textContent = 'Elle sayım için kısa bir gerekçe gerekli.'; durum.dataset.ton = 'hata'; return; }
       sayac[i]!++;
       okutmalar.push({ tur: 'elle', kalem: i, gerekce: gerekce.slice(0, 120) });
@@ -248,14 +264,28 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
   }
 </script>
 <style>
+  .pk-cubuk { height: 7px; margin: -2px 0 16px; overflow: hidden; border-radius: 9px; background: var(--y-soft); }
+  .pk-cubuk i { display: block; width: var(--pk-oran, 0%); height: 100%; border-radius: inherit; background: var(--y-vurgu-canli); transition: width .22s var(--y-hareket), background .2s; }
+  .pk.is-bitti .pk-cubuk i { background: #16a34a; }
+  .pk-okut input:global(.is-yanlis) { border-color: var(--y-kirmizi) !important; animation: pk-sars .28s; }
+  @keyframes pk-sars { 25% { transform: translateX(-6px); } 60% { transform: translateX(5px); } }
+  @media (prefers-reduced-motion: reduce) { .pk-okut input:global(.is-yanlis) { animation: none; } .pk-cubuk i { transition: none; } }
+  .pk-sira { display: grid; margin: 0; padding: 0; list-style: none; }
+  .pk-sira a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 9px 6px; border-radius: var(--y-r2); color: var(--y-ink); text-decoration: none; }
+  .pk-sira a:hover { background: var(--y-soft); }
+  .pk-sira li + li { border-top: 1px solid var(--y-border); }
+  .pk-sira span { display: grid; min-width: 0; }
+  .pk-sira strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .pk-sira small { color: var(--y-muted); font-size: var(--yb-mini); }
+  .pk-sira svg:last-child { color: #e07a00; }
   .pk-okut { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
   .pk-okut .y-alan { flex: 1 1 280px; }
   .pk-okut input { font-size: var(--yb-orta); min-height: 52px; letter-spacing: .5px; }
   .pk-video { width: 100%; max-width: 420px; border-radius: var(--y-r3); margin-top: 10px; background: var(--y-koyu); }
   .pk-ilerleme { font-size: var(--yb-buyuk); }
   .pk-durum { margin: 12px 0; padding: 12px 14px; border-radius: var(--y-r2); background: var(--y-bg); font-size: var(--yb-metin); font-weight: 600; }
-  .pk-durum[data-ton="iyi"] { background: var(--y-soft); color: var(--y-yesil); }
-  .pk-durum[data-ton="hata"] { background: var(--y-soft); color: var(--y-kirmizi); }
+  .pk-durum[data-ton="iyi"] { background: var(--y-yesil-zemin); color: var(--y-yesil); }
+  .pk-durum[data-ton="hata"] { background: var(--y-kirmizi-zemin); color: var(--y-kirmizi); }
   .pk-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .pk-liste li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 10px; border: 1px solid var(--y-border); border-radius: var(--y-r3); background: var(--y-kutu); transition: background .2s, border-color .2s; }
   .pk-liste li.is-tamam { background: var(--y-surface-2); border-color: var(--y-yesil-cizgi); }

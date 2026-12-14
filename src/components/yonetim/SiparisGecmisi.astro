@@ -1,0 +1,55 @@
+---
+/** Siparişin bütün kayıtları tek zaman çizelgesinde; tür süzgeci yalnız görünümü değiştirir. Veri: lib/siparisOlaylari.ts */
+import PIkon from './PIkon.astro';
+import type { PanelIkonAdi } from './panelIkon';
+import { OLAY_TURLERI, type OlayTuru, type SiparisOlayi } from '../../lib/siparisOlaylari';
+import { yTarih } from '../../lib/yonetimRapor';
+
+interface Props { olaylar: SiparisOlayi[]; eksik?: string }
+const { olaylar, eksik } = Astro.props;
+const IKON: Record<OlayTuru, PanelIkonAdi> = { durum: 'tik', stok: 'katman', belge: 'fatura', iade: 'iade', eposta: 'gonder' };
+const turler = (Object.keys(OLAY_TURLERI) as OlayTuru[]).map((t) => [t, olaylar.filter((x) => x.tur === t).length] as const).filter(([, n]) => n > 0);
+const tarih = (t?: string) => { const z = Date.parse(t ?? ''); return Number.isFinite(z) ? yTarih.format(z) : 'Tarihi kayıtlı değil'; };
+---
+<div class="sg" data-sg>
+  {turler.length > 1 && <div class="y-suzgec__cipler sg-cipler" role="group" aria-label="Geçmişi türe göre süz" hidden data-sg-cipler>
+    <button type="button" aria-pressed="true" data-sg-tur="">Tümü <b>{olaylar.length}</b></button>
+    {turler.map(([t, n]) => <button type="button" aria-pressed="false" data-sg-tur={t}>{OLAY_TURLERI[t]} <b>{n}</b></button>)}
+  </div>}
+  {eksik && <p class="y-uyari" role="status">{eksik}</p>}
+  {olaylar.length ? <ol class="sg-liste">{olaylar.map((o) => <li class:list={['sg-' + o.tur, { 'is-sorun': o.sorun }]} data-sg-olay={o.tur}>
+    <span class="sg-nokta" aria-hidden="true"><PIkon ad={o.sorun ? 'uyari' : IKON[o.tur]} boyut={16} /></span>
+    <div><strong>{o.href ? <a href={o.href}>{o.baslik}</a> : o.baslik}</strong>{o.ayrinti && <small>{o.ayrinti}</small>}</div>
+    <time datetime={o.tarih}>{tarih(o.tarih)}<small>{o.kaynak}</small></time>
+  </li>)}</ol> : <p class="y-help">Kayıtlı işlem yok.</p>}
+</div>
+<script>
+  for (const kap of document.querySelectorAll<HTMLElement>('[data-sg]')) {
+    const cipler = kap.querySelector<HTMLElement>('[data-sg-cipler]'); if (!cipler) continue;
+    cipler.hidden = false;
+    const dugmeler = [...cipler.querySelectorAll<HTMLButtonElement>('[data-sg-tur]')];
+    for (const b of dugmeler) b.addEventListener('click', () => {
+      for (const x of dugmeler) x.setAttribute('aria-pressed', String(x === b));
+      for (const o of kap.querySelectorAll<HTMLElement>('[data-sg-olay]')) o.hidden = !!b.dataset.sgTur && o.dataset.sgOlay !== b.dataset.sgTur;
+    });
+  }
+</script>
+<style>
+  .sg-cipler { margin-bottom: 14px; }
+  .sg-cipler b { font-weight: 650; opacity: .7; }
+  .sg-liste { display: grid; margin: 0; padding: 0; list-style: none; }
+  .sg-liste li { position: relative; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 12px; padding-bottom: 15px; }
+  .sg-liste li[hidden] { display: none; }
+  .sg-liste li:not(:last-child)::before { content: ''; position: absolute; top: 30px; bottom: 0; left: 14px; width: 2px; background: var(--y-border); }
+  .sg-nokta { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--y-yesil-zemin); color: #15803d; }
+  .sg-stok .sg-nokta { background: #eef5ff; color: #1d5fd0; }
+  .sg-belge .sg-nokta { background: #fff4e8; color: #c94a00; }
+  .sg-iade .sg-nokta { background: #f5f0ff; color: #6d28d9; }
+  .sg-eposta .sg-nokta { background: var(--y-soft); color: var(--y-ink-2); }
+  .sg-liste .is-sorun .sg-nokta { background: var(--y-kirmizi-zemin); color: var(--y-kirmizi); }
+  .sg-liste strong { font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  .sg-liste strong a { color: inherit; text-decoration: underline; text-decoration-color: var(--y-border-strong); text-underline-offset: 3px; }
+  .sg-liste small { display: block; color: var(--y-muted); font-size: var(--yb-mini); font-weight: 450; overflow-wrap: anywhere; }
+  .sg-liste time { font-size: var(--yb-mini); text-align: right; white-space: nowrap; }
+  @media (max-width: 640px) { .sg-liste li { grid-template-columns: 30px minmax(0, 1fr); } .sg-liste time { grid-column: 2; display: flex; gap: 8px; text-align: left; } }
+</style>

@@ -1,4 +1,4 @@
-import { bildirim } from './etkilesim';
+import { bildirim, onayla } from './etkilesim';
 import { olcek } from './olcek';
 import { formatTL, sepetteFiyat, setToplamlari } from '../lib/fiyat';
 import { kod, sayiCoz } from '../lib/form';
@@ -286,6 +286,7 @@ document.querySelectorAll<HTMLFormElement>('[data-filtre-form]').forEach((form) 
 const formlar = [...document.querySelectorAll<HTMLFormElement>('form[data-editor]')];
 const degisenler = new Set<HTMLFormElement>();
 let gonderiliyor = false;
+const ayrilmaIzni = new WeakSet<HTMLFormElement>();
 window.addEventListener('beforeunload', (e) => {
   if (!gonderiliyor && degisenler.size) e.preventDefault();
 });
@@ -299,11 +300,11 @@ document.addEventListener('submit', (e) => {
   if (!(form instanceof HTMLFormElement) || form.matches('[data-editor]') || e.defaultPrevented) return;
   const kirli = [...degisenler].filter((x) => x !== form && x.isConnected);
   if (!kirli.length) return;
-  if (!confirm('Bu sayfada kaydedilmemiş değişiklikler var (ör. Genel Bilgiler / Satış İçeriği sekmeleri). Bu düğme yalnız kendi bölümünü kaydeder; diğer değişiklikler kaybolur.\n\nİptal’e basıp önce üstteki “Kaydet” ile kaydedin. Yine de devam edilsin mi?')) {
-    e.preventDefault();
-    return;
-  }
-  gonderiliyor = true;
+  if (ayrilmaIzni.delete(form)) { gonderiliyor = true; return; }
+  e.preventDefault(); e.stopImmediatePropagation();
+  const dugme = e.submitter;
+  void onayla('Yine de devam edilsin mi? Bu sayfada kaydedilmemiş değişiklikler var (ör. Genel Bilgiler / Satış İçeriği sekmeleri). Bu düğme yalnız kendi bölümünü kaydeder; diğer değişiklikler kaybolur. Önce üstteki “Kaydet” ile kaydedebilirsiniz.', { evet: 'Devam et', hayir: 'Sayfaya dön', tehlike: true })
+    .then((tamam) => { if (tamam) { ayrilmaIzni.add(form); form.requestSubmit(dugme); } });
 }, true);
 
 function alanOzeti(alan: ParentNode) {

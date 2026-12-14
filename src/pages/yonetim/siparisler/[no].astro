@@ -1,9 +1,14 @@
 ---
 import KartIadesi from '../../../components/yonetim/KartIadesi.astro';
+import SiparisKari from '../../../components/yonetim/SiparisKari.astro';
 import FinansSiparis from '../../../components/yonetim/FinansSiparis.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import StokGecmisi from '../../../components/yonetim/StokGecmisi.astro';
+import SiparisGecmisi from '../../../components/yonetim/SiparisGecmisi.astro';
+import { siparisKari } from '../../../lib/siparisKari';
+import { siparisOlaylari } from '../../../lib/siparisOlaylari';
+import { stokHareketleriOku } from '../../../lib/pazaryeriDepo';
 import SiparisSonraki from '../../../components/yonetim/SiparisSonraki.astro';
 import SiparisAdimlari from '../../../components/yonetim/SiparisAdimlari.astro';
 import { webYolculugu } from '../../../lib/siparisAdimlari';
@@ -182,6 +187,15 @@ if (s.paytr?.test) uyarilar.push('Bu bir test siparişidir; ciroya ve stoğa dah
 
 const takipDuzenlenebilir = s.durum === 'kargoda' && !s.paytr?.test && !iade;
 const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new URLSearchParams({ no: s.no, bicim, ...(tur ? { tur } : {}) });
+const kar = !s.paytr?.test && magaza ? siparisKari({ web: s, magaza, finans: finansKaydi }) : undefined;
+let stokOkunamadi = false;
+const olaylar = siparisOlaylari({
+  kaynak: 'Web sitesi', urunAdi: parcaAdi, faturalar: finansKaydi?.faturalar.filter((x) => x.kanal === 'web' && x.kayit === no), belgeler, epostalar,
+  faturaAdresi: '/yonetim/finans/faturalar?sec=' + encodeURIComponent('web:' + no) + '#secili',
+  stok: await stokHareketleriOku({ siparisNo: s.no }, 40).catch(() => { stokOkunamadi = true; return []; }),
+  durumlar: s.gecmis.map((g) => ({ tarih: g.tarih, ayrinti: g.not, baslik: g.islem === IADE_ISLEMI ? 'İade tamamlandı' : g.islem === 'manuel-odeme' ? 'Manuel ödeme onayı' : g.islem === 'takip-duzeltildi' ? 'Takip güncellendi' : SIPARIS_DURUM_ADLARI[g.durum] })),
+  iadeler: s.kalemler.filter((k) => k.iadeler?.length).map((k) => ({ ad: k.ad, kayitlar: k.iadeler! })),
+});
 ---
 <Yonetim operasyon baslik={'Sipariş ' + s.no} altBaslik={yTarih.format(new Date(s.tarih)) + ' · Web sitesi'} aktif="siparisler" basari={Astro.url.searchParams.get('ok')} hatalar={[...hatalar, ...(Astro.url.searchParams.get('hata') ? [Astro.url.searchParams.get('hata')!] : [])]}>
   <KanalLogo slot="baslik-onu" kanal="web" boyut="buyuk" />
@@ -208,6 +222,8 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
 
   {uyarilar.map((u) => <p class="y-uyari-satir" role="alert"><Ikon ad="kalkan" boyut={16} />{u}</p>)}
 
+  <div class="sd-duzen">
+  <div class="sd-ust">
   <section class="y-kart y-durum-kart" id="kargo">
     <div class="y-kart__bas"><h2><PIkon ad="kargo" /> Sipariş Durumu</h2><a class="y-link" href="#urunler">Ürünler ve tutar</a></div>
     {iptal ? (
@@ -234,7 +250,8 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
       <div><span class="muted">Ödeme</span><b class:list={['y-chip', 'y-chip--' + odemeRenk]}>{odemeYazi}</b></div>
       <div><span class="muted">Kargo</span><b class:list={['y-chip', 'y-chip--' + kargoRenk]}>{kargoYazi}</b></div>
       <div><span class="muted">Belge</span><a href="#belgeler" class:list={['y-chip', 'y-chip--' + belgeRenk]}>{belgeYazi}</a></div>
-      <div class="y-durum-serit__toplam"><span class="muted">Toplam Tutar</span><strong>{formatTL(s.toplam)}</strong></div>
+      <div class="y-durum-serit__toplam"><span class="muted">Satış tutarı</span><strong>{formatTL(s.toplam)}</strong></div>
+      {kar && <a class="y-durum-serit__kar" href="#siparis-kari"><span class="muted">Ürün kârı</span><strong class:list={[kar.net !== undefined && (kar.net < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil')]}>{kar.net === undefined ? '—' : (kar.net < 0 ? '−' : '') + finansPara(Math.abs(kar.net))}</strong></a>}
     </div>
     <details class="y-web-adimlar" open={yolculuk.adimlar.some((a) => a.durum === 'sorun') || undefined}>
       <summary>Adım adım takip · {yolculuk.ilerleme.tamam}/{yolculuk.ilerleme.toplam} tamam{yolculuk.adimlar.some((a) => a.durum === 'sorun') ? ' · dikkat gereken adım var' : ''}</summary>
@@ -295,23 +312,8 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
       </details>
     )}
   </section>
-
-  <div class="y-izgara y-izgara--2">
-    <section class="y-kart">
-      <div class="y-kart__bas">
-        <h2><PIkon ad="kullanici" /> Müşteri ve Teslimat</h2>
-        <button class="btn btn--cizgi btn--kucuk" type="button" data-kopyala={`${s.musteri.ad} ${s.musteri.soyad} · ${s.teslimat.adres} ${s.teslimat.ilce}/${s.teslimat.il}`}>Adresi kopyala</button>
-      </div>
-      <dl class="musteri-bilgileri">
-        <div><dt>Müşteri</dt><dd><strong>{s.musteri.ad} {s.musteri.soyad}</strong></dd></div>
-        <div><dt>Telefon</dt><dd><a class="y-link" href={'tel:' + s.musteri.tel}>{s.musteri.tel}</a>{wa && <> · <a class="y-link" href={wa + encodeURIComponent('Merhaba, ' + s.no + ' numaralı siparişiniz hakkında yazıyoruz.')} target="_blank" rel="noopener">WhatsApp ↗</a></>}</dd></div>
-        {s.musteri.eposta && <div><dt>E-posta</dt><dd><a class="y-link" href={'mailto:' + s.musteri.eposta}>{s.musteri.eposta}</a></dd></div>}
-        <div><dt>Teslimat adresi</dt><dd>{s.teslimat.adres}<br /><strong>{s.teslimat.ilce} / {s.teslimat.il}</strong></dd></div>
-        {s.teslimat.not && <div><dt>Teslimat notu</dt><dd class="musteri-not">{s.teslimat.not}</dd></div>}
-        <div><dt>Fatura türü</dt><dd>{s.fatura.tip === 'kurumsal' ? [s.fatura.firma, s.fatura.vd, s.fatura.vno].filter(Boolean).join(' · ') : 'Bireysel'}{faturaAdresMetni(s.fatura) && <> · {[s.fatura.ad, faturaAdresMetni(s.fatura)].filter(Boolean).join(', ')}</>}</dd></div>
-        <div><dt>e-Arşiv fatura</dt><dd>{kesilenFatura ? <span class="y-chip y-chip--yesil">{kesilenFatura.no}</span> : onayliSatis(s) ? <span class="y-chip y-chip--turuncu">Kesilmedi</span> : <span class="y-chip y-chip--gri">Gerekmez</span>}{(kesilenFatura || onayliSatis(s)) && <> · <a class="y-link" href={'/yonetim/finans/faturalar?sec=' + encodeURIComponent('web:' + s.no) + '#secili'}>{kesilenFatura ? 'Faturayı görüntüle' : 'Fatura bilgileri'}</a></>}</dd></div>
-      </dl>
-    </section>
+  </div>
+  <div class="yp-yigin">
     <section class="y-kart" id="urunler">
       <h2><PIkon ad="kutu" /> Ürünler ve Tutar</h2>
       <ul class="y-siparis-kalem-liste y-siparis-kalem-liste--gorselli">{s.kalemler.map((k, i) => {
@@ -356,13 +358,49 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
       </dl>
       <StokGecmisi suzgec={{ siparisNo: s.no }} baslik="Bu siparişin stok hareketleri" urunAdi={parcaAdi} />
     </section>
-  </div>
 
   {s.paytr?.sonuc === 'odendi' && finansKaydi && <KartIadesi siparis={s} finans={finansKaydi} yonetici={Astro.locals.rol !== 'muhasebeci'} />}
-
-  <div class="y-siparis-alt-uclu">
     <FinansSiparis siparis={s} belgeler={belgeler} />
+    <section class="y-kart y-gecmis-kart" id="gecmis">
+      <div class="y-kart__bas">
+        <h2><PIkon ad="gecmis" /> İşlem Geçmişi / İç Not</h2>
+        <div class="y-mini-sekmeler" role="group" aria-label="Geçmiş ve iç not">
+          <button type="button" class="is-aktif" data-gecmis-sekme="zaman">İşlem Geçmişi</button>
+          <button type="button" data-gecmis-sekme="not">İç Not{s.yoneticiNotu ? ' •' : ''}</button>
+        </div>
+      </div>
 
+      <div data-gecmis-panel="zaman">
+        <SiparisGecmisi {olaylar} eksik={stokOkunamadi ? 'Stok hareketleri şu an okunamadı; aşağıdaki liste eksik olabilir.' : undefined} />
+      </div>
+
+      <form method="post" class="y-ic-not-kutusu" data-gecmis-panel="not" hidden>
+        <input type="hidden" name="eylem" value="not" />
+        <label class="y-alan">Yönetici iç notu <span class="muted">(müşteri görmez)</span>
+          <textarea name="yoneticiNotu" rows="3" maxlength="1000" placeholder="Sipariş hazırlığı, paketleme veya müşteri görüşmesi notu…">{s.yoneticiNotu ?? ''}</textarea>
+        </label>
+        <button class="btn btn--sepet btn--kucuk" type="submit"><PIkon ad="tik" boyut={15} />Notu kaydet</button>
+      </form>
+      {s.yoneticiNotu && <p class="y-mevcut-not" data-gecmis-panel="zaman"><strong>İç not:</strong> {s.yoneticiNotu}</p>}
+    </section>
+  </div>
+  <aside class="yp-yigin" aria-label="Müşteri, kâr ve bildirimler">
+    <section class="y-kart">
+      <div class="y-kart__bas">
+        <h2><PIkon ad="kullanici" /> Müşteri ve Teslimat</h2>
+        <button class="btn btn--cizgi btn--kucuk" type="button" data-kopyala={`${s.musteri.ad} ${s.musteri.soyad} · ${s.teslimat.adres} ${s.teslimat.ilce}/${s.teslimat.il}`}>Adresi kopyala</button>
+      </div>
+      <dl class="musteri-bilgileri">
+        <div><dt>Müşteri</dt><dd><strong>{s.musteri.ad} {s.musteri.soyad}</strong></dd></div>
+        <div><dt>Telefon</dt><dd><a class="y-link" href={'tel:' + s.musteri.tel}>{s.musteri.tel}</a>{wa && <> · <a class="y-link" href={wa + encodeURIComponent('Merhaba, ' + s.no + ' numaralı siparişiniz hakkında yazıyoruz.')} target="_blank" rel="noopener">WhatsApp ↗</a></>}</dd></div>
+        {s.musteri.eposta && <div><dt>E-posta</dt><dd><a class="y-link" href={'mailto:' + s.musteri.eposta}>{s.musteri.eposta}</a></dd></div>}
+        <div><dt>Teslimat adresi</dt><dd>{s.teslimat.adres}<br /><strong>{s.teslimat.ilce} / {s.teslimat.il}</strong></dd></div>
+        {s.teslimat.not && <div><dt>Teslimat notu</dt><dd class="musteri-not">{s.teslimat.not}</dd></div>}
+        <div><dt>Fatura türü</dt><dd>{s.fatura.tip === 'kurumsal' ? [s.fatura.firma, s.fatura.vd, s.fatura.vno].filter(Boolean).join(' · ') : 'Bireysel'}{faturaAdresMetni(s.fatura) && <> · {[s.fatura.ad, faturaAdresMetni(s.fatura)].filter(Boolean).join(', ')}</>}</dd></div>
+        <div><dt>e-Arşiv fatura</dt><dd>{kesilenFatura ? <span class="y-chip y-chip--yesil">{kesilenFatura.no}</span> : onayliSatis(s) ? <span class="y-chip y-chip--turuncu">Kesilmedi</span> : <span class="y-chip y-chip--gri">Gerekmez</span>}{(kesilenFatura || onayliSatis(s)) && <> · <a class="y-link" href={'/yonetim/finans/faturalar?sec=' + encodeURIComponent('web:' + s.no) + '#secili'}>{kesilenFatura ? 'Faturayı görüntüle' : 'Fatura bilgileri'}</a></>}</dd></div>
+      </dl>
+    </section>
+    {kar && <SiparisKari {kar} web />}
     <section class="y-kart y-eposta-kart" id="epostalar">
       <div class="y-kart__bas">
         <div>
@@ -409,40 +447,7 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
         <button class="btn btn--cizgi btn--kucuk" type="submit"><PIkon ad="gonder" boyut={15} />Gönder</button>
       </form>}
     </section>
-
-    <section class="y-kart y-gecmis-kart" id="gecmis">
-      <div class="y-kart__bas">
-        <h2><PIkon ad="gecmis" /> İşlem Geçmişi / İç Not</h2>
-        <div class="y-mini-sekmeler" role="group" aria-label="Geçmiş ve iç not">
-          <button type="button" class="is-aktif" data-gecmis-sekme="zaman">İşlem Geçmişi</button>
-          <button type="button" data-gecmis-sekme="not">İç Not{s.yoneticiNotu ? ' •' : ''}</button>
-        </div>
-      </div>
-
-      <div data-gecmis-panel="zaman">
-        <ul class="y-zaman-cizgisi">
-          {[...s.gecmis].reverse().map((g, idx) => (
-            <li class:list={{ 'is-ilk': idx === 0 }}>
-              <span class="y-zaman-nokta" aria-hidden="true">✓</span>
-              <div class="y-zaman-icerik">
-                <strong>{g.islem === IADE_ISLEMI ? 'İade tamamlandı' : g.islem === 'manuel-odeme' ? 'Manuel ödeme onayı' : g.islem === 'takip-duzeltildi' ? 'Takip güncellendi' : SIPARIS_DURUM_ADLARI[g.durum]}</strong>
-                {g.not && <small>{g.not}</small>}
-              </div>
-              <time>{yTarih.format(new Date(g.tarih))}</time>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <form method="post" class="y-ic-not-kutusu" data-gecmis-panel="not" hidden>
-        <input type="hidden" name="eylem" value="not" />
-        <label class="y-alan">Yönetici iç notu <span class="muted">(müşteri görmez)</span>
-          <textarea name="yoneticiNotu" rows="3" maxlength="1000" placeholder="Sipariş hazırlığı, paketleme veya müşteri görüşmesi notu…">{s.yoneticiNotu ?? ''}</textarea>
-        </label>
-        <button class="btn btn--sepet btn--kucuk" type="submit"><PIkon ad="tik" boyut={15} />Notu kaydet</button>
-      </form>
-      {s.yoneticiNotu && <p class="y-mevcut-not" data-gecmis-panel="zaman"><strong>İç not:</strong> {s.yoneticiNotu}</p>}
-    </section>
+  </aside>
   </div>
 </Yonetim>
 <script>
@@ -464,17 +469,16 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
   .y-surec-hatti li:not(:last-child)::after { content: ''; position: absolute; top: 21px; left: calc(50% + 22px); right: calc(-50% + 22px); height: 3px; background: var(--y-soft); z-index: 0; }
   .y-surec-hatti li.is-tamam:not(:last-child)::after { background: var(--y-yesil); }
   .y-surec-hatti__daire { position: relative; z-index: 1; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; border: 2px solid var(--y-border-strong); background: var(--y-kutu); color: var(--y-muted); font-weight: 700; font-size: var(--yb-metin); }
-  .y-surec-hatti li.is-tamam .y-surec-hatti__daire { background: var(--y-yesil); border-color: var(--y-yesil); color: #fff; box-shadow: 0 0 0 4px var(--y-border); }
-  .y-surec-hatti li.is-simdi .y-surec-hatti__daire { background: var(--y-surface-2); border-color: var(--y-vurgu-canli); color: var(--y-turuncu); box-shadow: 0 0 0 4px var(--y-border); }
+  .y-surec-hatti li.is-tamam .y-surec-hatti__daire { background: var(--y-yesil); border-color: var(--y-yesil); color: #fff; box-shadow: none; }
+  .y-surec-hatti li.is-simdi .y-surec-hatti__daire { background: linear-gradient(145deg, #ff9638, #f26500); border-color: transparent; color: #fff; box-shadow: 0 0 0 5px var(--y-halka); }
   .y-surec-hatti__etiket { font-size: var(--yb-kucuk); color: var(--y-ink); }
-  .y-surec-hatti li.is-simdi .y-surec-hatti__etiket { background: var(--y-soft); color: var(--y-kirmizi); padding: 2px 10px; border-radius: 999px; }
+  .y-surec-hatti li.is-simdi .y-surec-hatti__etiket { color: #d9480f; font-weight: 700; }
   .y-surec-hatti__tarih { font-size: var(--yb-mini); color: var(--y-muted); }
-  .y-durum-serit { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding-top: 14px; border-top: 1px solid var(--y-border); align-items: center; }
+  .y-durum-serit { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto; gap: 10px; padding-top: 14px; border-top: 1px solid var(--y-border); align-items: center; }
   .y-durum-serit > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-right: 1px solid var(--y-border); padding-right: 10px; }
-  .y-durum-serit > div:last-child { border-right: 0; padding-right: 0; justify-content: flex-end; }
+  .y-durum-serit__kar { display: flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; }
+  .y-durum-serit__kar strong { font-size: var(--yb-orta); font-weight: 700; }
   .y-durum-serit__toplam strong { font-size: var(--yb-orta); font-weight: 700; }
-  .y-siparis-alt-uclu { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 1.05fr); gap: 16px; margin-top: 16px; align-items: start; }
-  .y-siparis-alt-uclu > :global(.y-kart) { margin: 0; }
   .y-eposta-adimlar { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .y-eposta-adimlar li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 10px; border: 1px solid var(--y-border); border-radius: var(--y-r2); background: var(--y-kutu); }
   .y-eposta-nokta { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--y-soft); color: var(--y-muted); font-weight: 700; font-size: var(--yb-mini); }
@@ -488,27 +492,26 @@ const etiket = (bicim: string, tur?: string) => '/yonetim/finans/etiket?' + new 
   .y-mini-sekmeler { display: inline-flex; gap: 4px; padding: 3px; border-radius: var(--y-r2); background: var(--y-soft); }
   .y-mini-sekmeler button { border: 0; background: transparent; padding: 5px 10px; border-radius: var(--y-r1); font-size: var(--yb-mini); font-weight: 600; cursor: pointer; color: var(--y-ink-2); }
   .y-mini-sekmeler button.is-aktif { background: var(--y-kutu); color: var(--y-ink); box-shadow: none; }
-  .y-zaman-cizgisi { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-  .y-zaman-cizgisi li { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 10px; align-items: start; }
-  .y-zaman-cizgisi li:not(:last-child)::after { content: ''; position: absolute; left: 11px; top: 24px; bottom: -12px; width: 2px; background: var(--y-soft); }
-  .y-zaman-nokta { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--y-yesil); color: #fff; font-size: var(--yb-mini); font-weight: 700; }
-  .y-zaman-icerik { display: grid; gap: 2px; min-width: 0; }
-  .y-zaman-icerik strong { font-size: var(--yb-kucuk); }
-  .y-zaman-icerik small { font-size: var(--yb-mini); color: var(--y-muted); }
-  .y-zaman-cizgisi time { font-size: var(--yb-mini); color: var(--y-muted); white-space: nowrap; }
   .y-ic-not-kutusu { display: grid; gap: 8px; justify-items: start; }
   .y-ic-not-kutusu .y-alan { width: 100%; }
   .y-mevcut-not { margin: 10px 0 0; padding: 8px 10px; border-radius: var(--y-r2); background: var(--y-surface-2); border: 1px solid var(--y-border); font-size: var(--yb-mini); }
-  @media (max-width: 1180px) { .y-siparis-alt-uclu { grid-template-columns: 1fr; } .y-durum-serit { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 1180px) { .y-durum-serit { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 720px) { .y-surec-hatti { grid-template-columns: 1fr; text-align: left; gap: 10px; } .y-surec-hatti li { grid-template-columns: 42px 1fr; justify-items: start; } .y-surec-hatti li::after { display: none; } }
   .y-sonraki--stok-uyari { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 18px; margin-top: 12px; padding: 14px 16px; border: 1px solid var(--y-kirmizi-cizgi); border-radius: var(--y-r3); background: var(--y-surface-2); color: var(--y-kirmizi); }
   .y-sonraki--stok-uyari strong { display: inline-flex; align-items: center; gap: 8px; font-size: var(--yb-metin); }
   .y-sonraki--stok-uyari p { margin: 4px 0 0; color: var(--y-kirmizi); }
   .musteri-bilgileri { display: grid; gap: 10px; margin: 0; }
-  .musteri-bilgileri > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 14px; align-items: baseline; padding-bottom: 8px; border-bottom: 1px solid var(--y-border); }
+  .musteri-bilgileri > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 12px; align-items: baseline; padding-bottom: 8px; border-bottom: 1px solid var(--y-border); }
   .musteri-bilgileri > div:last-child { padding-bottom: 0; border-bottom: 0; }
   .musteri-bilgileri dt { font-size: var(--yb-kucuk); font-weight: 600; color: var(--y-muted); }
   .musteri-bilgileri dd { margin: 0; font-size: var(--yb-metin); overflow-wrap: anywhere; }
   .musteri-not { padding: 6px 10px; border-radius: var(--y-r2); background: var(--y-surface-2); font-weight: 600; }
   @media (max-width: 560px) { .musteri-bilgileri > div { grid-template-columns: 1fr; gap: 2px; } }
+
+  /* Yeni yerleşim (14.12.2026): süreç üstte tam genişlik, işler solda, müşteri ve belge sağda */
+  .sd-duzen { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 16px; align-items: start; }
+  .sd-duzen > :global(*) { margin: 0 !important; min-width: 0; }
+  .sd-duzen > .sd-ust { grid-column: 1 / -1; }
+  .sd-ust > :global(.y-kart) { margin: 0; }
+  @media (max-width: 1240px) { .sd-duzen { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -97,6 +97,21 @@ export function onayla(mesaj: string, { evet = 'Evet, devam et', hayir = 'Vazge�
     d.showModal();
   });
 }
+/** Tek satırlık cevap isteyen pencere (ör. gerekçe). Vazgeçilirse undefined döner. */
+export function sor(baslik: string, { aciklama = '', deger = '', evet = 'Tamam', enAz = 3, enCok = 120 } = {}): Promise<string | undefined> {
+  return new Promise((cevap) => {
+    const d = document.createElement('dialog');
+    d.className = 'y-modal y-onay';
+    d.innerHTML = `<form method="dialog"><span class="y-onay__ikon">${ikon('kalem', 24)}</span><div><h2>${kacis(baslik)}</h2>${aciklama ? `<p>${kacis(aciklama)}</p>` : ''}<input class="y-girdi y-onay__girdi" aria-label="${kacis(baslik)}" required minlength="${enAz}" maxlength="${enCok}" value="${kacis(deger)}" autofocus></div>
+      <div class="y-onay__alt"><button type="button" class="btn btn--cizgi" data-vazgec>Vazgeç</button><button class="btn btn--sepet" value="evet">${kacis(evet)}</button></div></form>`;
+    const girdi = d.querySelector('input')!;
+    d.querySelector('[data-vazgec]')!.addEventListener('click', () => d.close('hayir'));
+    d.addEventListener('close', () => { cevap(d.returnValue === 'evet' ? girdi.value.trim() : undefined); d.remove(); });
+    d.addEventListener('click', (e) => { if (e.target === d) d.close('hayir'); });
+    document.body.append(d);
+    d.showModal(); girdi.select();
+  });
+}
 const onaylanan = new WeakSet<Element>();
 document.addEventListener('click', (e) => {
   const el = (e.target as Element).closest<HTMLElement>('[data-onayla]');

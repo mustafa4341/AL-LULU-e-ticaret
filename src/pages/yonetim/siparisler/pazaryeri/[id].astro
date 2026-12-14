@@ -11,7 +11,7 @@ import { finansOku, siparisPaketlemeKaydet } from '../../../../lib/finansDepo';
 import { evet, metin } from '../../../../lib/form';
 import { yonetimGeriAdresi } from '../../../../lib/istek';
 import { SATIS_DURUMLARI, KANALLAR, PY_DURUM_ADLARI, PY_DURUM_RENK, STOK_AKTIF, kalemIadeBekliyor, kurusTL, testKaydiMi, type PazaryeriSiparisi } from '../../../../lib/pazaryeri';
-import { pazaryeriGecmiseEkle, pazaryeriKalemIsle, pazaryeriSiparisiOku } from '../../../../lib/pazaryeriDepo';
+import { envanterAyarlariOku, stokHareketleriOku, pazaryeriGecmiseEkle, pazaryeriKalemIsle, pazaryeriSiparisiOku } from '../../../../lib/pazaryeriDepo';
 import { zipOlustur } from '../../../../lib/finansArsiv';
 import { randomUUID } from 'node:crypto';
 import { urunGtin } from '../../../../lib/urunKimlik';
@@ -19,6 +19,11 @@ import { yTarih } from '../../../../lib/yonetimRapor';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../../lib/pazaryeriApi';
 import { tyFaturaLinki, tyKargoEtiketi, tyOrtakEtiketVar, tyPaketDurumu } from '../../../../lib/trendyolApi';
 import { HB_IPTAL_NEDENLERI, hbFaturaPaketleri, hbHariciFaturaLinki, hbKalemIptal, hbPaketBoz, hbPaketle, hbSiparisEtiketleri, hbSiparisKalemleri, hbSiparisPaketleri } from '../../../../lib/hepsiburadaApi';
+import SiparisGecmisi from '../../../../components/yonetim/SiparisGecmisi.astro';
+import { siparisKari } from '../../../../lib/siparisKari';
+import { siparisOlaylari } from '../../../../lib/siparisOlaylari';
+import { finansPara } from '../../../../lib/finans';
+import SiparisKari from '../../../../components/yonetim/SiparisKari.astro';
 import SiparisAdimlari from '../../../../components/yonetim/SiparisAdimlari.astro';
 import { pazaryeriYolculugu } from '../../../../lib/siparisAdimlari';
 
@@ -206,7 +211,7 @@ if (kayit && Astro.request.method === 'POST') {
 }
 
 const KANAL_PANELI = { trendyol: 'https://partner.trendyol.com/account/login', hepsiburada: 'https://merchant.hepsiburada.com/' };
-const [magaza, webSiparisleri, finansKaydi] = kayit ? await Promise.all([magazaOku(), siparisleriOku(), finansOku().catch(() => undefined)]) : [undefined, [], undefined];
+const [magaza, webSiparisleri, finansKaydi, envanter] = kayit ? await Promise.all([magazaOku(), siparisleriOku(), finansOku().catch(() => undefined), envanterAyarlariOku().catch(() => undefined)]) : [undefined, [], undefined, undefined];
 const ayrilan = webAyrilanAdetleri(webSiparisleri, Date.now(), magaza?.paytrStokIslemleri);
 const urunler = new Map((magaza?.urunler ?? []).map((u) => [u.id, u]));
 const urunSecenekleri = [...urunler.values()].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
@@ -248,6 +253,15 @@ const kismiIadeAcik = (k: PazaryeriSiparisi['kalemler'][number]) => !!s && !s.st
 const eslesmeyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && STOK_AKTIF.has(k.durum) && !k.urunId && k.stok === 'yok').length : 0;
 const eksikStokAdet = s ? s.kalemler.filter((k) => !s.stokDisi && STOK_AKTIF.has(k.durum) && k.eksik > 0).reduce((n, k) => n + k.eksik, 0) : 0;
 const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId && kalemIadeBekliyor(k)).length : 0;
+const kar = s && magaza && !testKaydiMi(s) ? siparisKari({ pazaryeri: s, magaza, finans: finansKaydi, envanter }) : undefined;
+let stokOkunamadi = false;
+const olaylar = s ? siparisOlaylari({
+  kaynak: KANALLAR[s.kanal], urunAdi: (uid) => urunler.get(uid)?.kisaAd ?? uid, faturaAdresi,
+  faturalar: finansKaydi?.faturalar.filter((x) => x.kanal === s.kanal && x.kayit === s.id),
+  stok: await stokHareketleriOku({ siparisNo: s.siparisNo }, 40).catch(() => { stokOkunamadi = true; return []; }),
+  durumlar: s.gecmis.length ? s.gecmis.map((g) => ({ tarih: g.tarih, baslik: PY_DURUM_ADLARI[g.durum], ayrinti: g.not })) : [{ tarih: s.tarih, baslik: 'Sipariş alındı' }],
+  iadeler: s.kalemler.filter((k) => k.iadeler?.length).map((k) => ({ ad: k.ad, kayitlar: k.iadeler! })),
+}) : [];
 ---
 <Yonetim operasyon baslik={s ? 'Sipariş ' + s.siparisNo : 'Pazaryeri siparişi'} altBaslik={s ? `${KANALLAR[s.kanal]} · ${tarihYaz(s.tarih) ?? 'Tarih belirtilmemiş'}` : undefined} aktif="siparisler" basari={Astro.url.searchParams.get('ok')} hatalar={hatalar}>
   {s && <KanalLogo slot="baslik-onu" kanal={s.kanal} boyut="buyuk" />}
@@ -259,7 +273,8 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
   {s ? <>
     {uyari.map((u) => <p class:list={['y-uyari-satir', { 'uyari--turuncu': u.renk === 'turuncu' }]}><Ikon ad="kalkan" boyut={16} />{u.yazi}</p>)}
 
-    <section class="y-kart y-durum-kart" aria-labelledby="siparis-baslik">
+    <div class="sd-duzen">
+    <section class="y-kart y-durum-kart sd-surec" aria-labelledby="siparis-baslik">
       <div class="y-kart__bas">
         <h2 id="siparis-baslik"><PIkon ad="kargo" /> Sipariş Süreci ({KANALLAR[s.kanal]})</h2>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -291,8 +306,12 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
 
       <div class="y-py-ozet-serit">
         <div>
-          <span class="muted">Paket / Sipariş No</span>
-          <strong>{s.paketNo && s.paketNo !== s.siparisNo ? `${s.siparisNo} (${s.paketNo})` : s.siparisNo} <button type="button" class="y-kopya" data-kopyala={s.siparisNo} aria-label="Sipariş numarasını kopyala">Kopyala</button></strong>
+          <span class="muted">Sipariş no</span>
+          <strong>{s.siparisNo} <button type="button" class="y-kopya" data-kopyala={s.siparisNo} aria-label="Sipariş numarasını kopyala">Kopyala</button></strong>
+        </div>
+        <div>
+          <span class="muted">Paket no</span>
+          <strong>{!s.paketNo ? 'Henüz yok' : s.paketNo === s.siparisNo ? 'Sipariş no ile aynı' : <>{s.paketNo} <button type="button" class="y-kopya" data-kopyala={s.paketNo} aria-label="Paket numarasını kopyala">Kopyala</button></>}</strong>
         </div>
         <div>
           <span class="muted">Müşteri ve İl/İlçe</span>
@@ -316,9 +335,13 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
           <strong>{tarihYaz(s.sonAktarim) ?? '—'}{sonKargoYazi ? ' · Son kargo: ' + sonKargoYazi : ''}</strong>
         </div>
         <div class="y-py-ozet-serit__tutar">
-          <span class="muted">Toplam Tutar</span>
+          <span class="muted">Satış tutarı</span>
           <strong>{kurusTL(s.toplam)}</strong>
         </div>
+        {kar && <a class="y-py-ozet-serit__tutar" href="#siparis-kari">
+          <span class="muted">Ürün kârı</span>
+          <strong class:list={[kar.net !== undefined && (kar.net < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil')]}>{kar.net === undefined ? '—' : (kar.net < 0 ? '−' : '') + finansPara(Math.abs(kar.net))}</strong>
+        </a>}
       </div>
       {yolculuk && <details class="y-py-adimlar" open={yolculuk.adimlar.some((a) => a.durum === 'sorun') || !!yolculuk.kapanis || undefined}>
         <summary>Adım adım takip · {yolculuk.ilerleme.tamam}/{yolculuk.ilerleme.toplam} tamam{yolculuk.adimlar.some((a) => a.durum === 'sorun') ? ' · dikkat gereken adım var' : ''}</summary>
@@ -326,6 +349,7 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
       </details>}
     </section>
 
+    <div class="yp-yigin">
     <section class="y-kart" id="urunler" aria-labelledby="urunler-baslik">
       <div class="y-kart__bas">
         <h2 id="urunler-baslik"><PIkon ad="katman" /> Ürünler ve stok kontrolü</h2>
@@ -410,29 +434,10 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
     </section>
 
     {s.kanal === 'trendyol' && (
-      <div class="y-py-alt-ikili">
-        <section class="y-kart" id="fatura-ozet-ty">
-          <div class="y-kart__bas">
-            <h2><PIkon ad="fatura" /> Fatura Durumu</h2>
-            <span class:list={['y-chip', kesilenFatura ? 'y-chip--yesil' : faturaGerekmez ? 'y-chip--gri' : 'y-chip--turuncu']}>{kesilenFatura ? 'Fatura Kayıtlı' : faturaGerekmez ? 'Fatura Gerekmez' : 'Fatura Kesilecek'}</span>
-          </div>
-          {kesilenFatura ? (
-            <div style="display:grid;gap:8px">
-              <p style="margin:0"><strong>{kesilenFatura.no}</strong> · {kesilenFatura.tarih}</p>
-              <p class="y-help" style="margin:0">İletim durumu: <strong>{kesilenFatura.iletim.durum === 'gonderildi' ? 'Trendyol’a yüklendi' : kesilenFatura.iletim.durum === 'elle' ? 'Elle iletildi' : 'Trendyol’a iletilecek'}</strong></p>
-            </div>
-          ) : (
-            <p class="y-help" style="margin:0">{faturaGerekmez ? 'Satış gerçekleşmediği için bu siparişe fatura kesmeyin.' : 'GİB e-Arşiv Portalı’nda kestiğiniz faturayı Faturalar ekranından kaydettiğinizde Trendyol’a otomatik yüklenir.'}</p>
-          )}
-          {!faturaGerekmez && <div style="margin-top:12px">
-            <a class="btn btn--cizgi btn--kucuk" href={faturaAdresi}><PIkon ad="fatura" boyut={16} />{kesilenFatura ? 'Faturayı Görüntüle / Gönder' : 'Fatura Bilgilerini Aç ve Kaydet'}</a>
-          </div>}
-        </section>
-
         <section class="y-kart" id="trendyol-islem" aria-labelledby="ty-islem-baslik">
           <div class="y-kart__bas">
             <h2 id="ty-islem-baslik"><KanalLogo kanal="trendyol" /> Trendyol İşlemleri</h2>
-            <span class="y-chip y-chip--gri">Paket: {s.hamDurum || '—'}</span>
+            <span class="y-chip y-chip--gri" title="Aşağıdaki işlemler yalnız bu pakete uygulanır">Paket {s.paketNo ?? '—'} · {s.hamDurum || '—'}</span>
           </div>
           {(eslesmeyenAdet > 0 || eksikStokAdet > 0) && <p class="y-uyari">Bu siparişte {eslesmeyenAdet > 0 ? `${eslesmeyenAdet} eşleşmeyen ürün` : ''}{eslesmeyenAdet > 0 && eksikStokAdet > 0 ? ' ve ' : ''}{eksikStokAdet > 0 ? `${eksikStokAdet} adet stok açığı` : ''} var. Önce yukarıdan ürün eşleştirmesini tamamlayın.</p>}
           <div class="y-kanal-aksiyon-kutular">
@@ -505,35 +510,9 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
             </details>
           )}
         </section>
-      </div>
     )}
 
     {s.kanal === 'hepsiburada' && (
-      <div class="y-py-alt-ikili">
-        <section class="y-kart" id="fatura-ozet-hb">
-          <div class="y-kart__bas">
-            <h2><PIkon ad="fatura" /> Fatura Durumu</h2>
-            <span class:list={['y-chip', kesilenFatura ? (kesilenFatura.iletim.durum === 'bekliyor' ? 'y-chip--turuncu' : 'y-chip--yesil') : faturaGerekmez ? 'y-chip--gri' : 'y-chip--turuncu']}>
-              {kesilenFatura ? (kesilenFatura.iletim.durum === 'gonderildi' || kesilenFatura.iletim.durum === 'elle' ? 'Fatura Tamamlandı' : kesilenFatura.iletim.durum === 'hata' ? 'İletim Hatası' : hbBagli ? 'HB’ye Gönderilecek' : 'HB’ye Elle Yüklenecek') : faturaGerekmez ? 'Fatura Gerekmez' : 'Fatura Kesilecek'}
-            </span>
-          </div>
-          {kesilenFatura ? (
-            <div style="display:grid;gap:6px">
-              <p style="margin:0"><strong>Fatura No:</strong> {kesilenFatura.no} · <strong>Tarih:</strong> {kesilenFatura.tarih}</p>
-              <p class="y-help" style="margin:0">{kesilenFatura.iletim.mesaj ?? (hbBagli
-                ? 'PDF faturanın bağlantısı sipariş paketlenince Hepsiburada’ya kendiliğinden gönderilir.'
-                : 'Hepsiburada PDF faturaları satıcı paneline elle yüklenir; ardından Faturalar ekranında “Hepsiburada’ya yükledim” olarak işaretlenir.')}</p>
-            </div>
-          ) : (
-            <p class="y-help" style="margin:0">{faturaGerekmez ? 'Satış gerçekleşmediği için bu siparişe fatura kesmeyin.' : hbBagli
-              ? 'GİB e-Arşiv Portalı için hazır alıcı/kalem bilgilerini açıp faturayı PDF olarak kaydedin; bağlantısı Hepsiburada’ya kendiliğinden gönderilir.'
-              : 'GİB e-Arşiv Portalı için hazır alıcı/kalem bilgilerini açıp faturayı kaydedin; ardından PDF’i Hepsiburada satıcı paneline yükleyin.'}</p>
-          )}
-          {!faturaGerekmez && <div style="margin-top:12px">
-            <a class="btn btn--cizgi btn--kucuk" href={faturaAdresi}><PIkon ad="fatura" boyut={16} />{kesilenFatura ? 'Faturayı Görüntüle / Yükledim İşaretle' : 'Fatura Bilgilerini Aç ve Kaydet'}</a>
-          </div>}
-        </section>
-
         <section class="y-kart" id="hepsiburada-islem" aria-labelledby="hb-islem-baslik">
           <div class="y-kart__bas">
             <h2 id="hb-islem-baslik"><KanalLogo kanal="hepsiburada" /> Hepsiburada İşlemleri</h2>
@@ -645,7 +624,6 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
             </details>
           )}
         </section>
-      </div>
     )}
 
     <section class="y-kart">
@@ -653,26 +631,57 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
         <h2><PIkon ad="gecmis" /> İşlem Geçmişi</h2>
         {s.not && <span class="y-chip y-chip--gri">{s.not}</span>}
       </div>
-      {s.gecmis.length > 0 ? (
-        <div class="y-tablo-kap y-tablo-kap--kart">
-          <table class="y-tablo">
-            <thead><tr><th>Tarih ve Saat</th><th>İşlem / Durum</th><th>Açıklama</th><th>Kaynak</th></tr></thead>
-            <tbody>
-              {[...s.gecmis].reverse().map((g) => (
-                <tr>
-                  <td data-etiket="Tarih" class="y-nowrap">{tarihYaz(g.tarih) ?? '—'}</td>
-                  <td data-etiket="İşlem"><strong>{PY_DURUM_ADLARI[g.durum]}</strong></td>
-                  <td data-etiket="Açıklama">{g.not || `Sipariş durumu: ${PY_DURUM_ADLARI[g.durum]}`}</td>
-                  <td data-etiket="Kaynak"><KanalLogo kanal={s.kanal} boyut="kucuk" ad /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p class="muted" style="margin:0">Sipariş {KANALLAR[s.kanal]} kanalından alındı ({tarihYaz(s.tarih) ?? '—'}).</p>
-      )}
+      <SiparisGecmisi {olaylar} eksik={stokOkunamadi ? 'Stok hareketleri şu an okunamadı; aşağıdaki liste eksik olabilir.' : undefined} />
     </section>
+    </div>
+    <aside class="yp-yigin" aria-label="Fatura ve kâr">
+      {s.kanal === 'trendyol' && (
+        <section class="y-kart" id="fatura-ozet-ty">
+          <div class="y-kart__bas">
+            <h2><PIkon ad="fatura" /> Fatura Durumu</h2>
+            <span class:list={['y-chip', kesilenFatura ? 'y-chip--yesil' : faturaGerekmez ? 'y-chip--gri' : 'y-chip--turuncu']}>{kesilenFatura ? 'Fatura Kayıtlı' : faturaGerekmez ? 'Fatura Gerekmez' : 'Fatura Kesilecek'}</span>
+          </div>
+          {kesilenFatura ? (
+            <div style="display:grid;gap:8px">
+              <p style="margin:0"><strong>{kesilenFatura.no}</strong> · {kesilenFatura.tarih}</p>
+              <p class="y-help" style="margin:0">İletim durumu: <strong>{kesilenFatura.iletim.durum === 'gonderildi' ? 'Trendyol’a yüklendi' : kesilenFatura.iletim.durum === 'elle' ? 'Elle iletildi' : 'Trendyol’a iletilecek'}</strong></p>
+            </div>
+          ) : (
+            <p class="y-help" style="margin:0">{faturaGerekmez ? 'Satış gerçekleşmediği için bu siparişe fatura kesmeyin.' : 'GİB e-Arşiv Portalı’nda kestiğiniz faturayı Faturalar ekranından kaydettiğinizde Trendyol’a otomatik yüklenir.'}</p>
+          )}
+          {!faturaGerekmez && <div style="margin-top:12px">
+            <a class="btn btn--cizgi btn--kucuk" href={faturaAdresi}><PIkon ad="fatura" boyut={16} />{kesilenFatura ? 'Faturayı Görüntüle / Gönder' : 'Fatura Bilgilerini Aç ve Kaydet'}</a>
+          </div>}
+        </section>
+      )}
+      {s.kanal === 'hepsiburada' && (
+        <section class="y-kart" id="fatura-ozet-hb">
+          <div class="y-kart__bas">
+            <h2><PIkon ad="fatura" /> Fatura Durumu</h2>
+            <span class:list={['y-chip', kesilenFatura ? (kesilenFatura.iletim.durum === 'bekliyor' ? 'y-chip--turuncu' : 'y-chip--yesil') : faturaGerekmez ? 'y-chip--gri' : 'y-chip--turuncu']}>
+              {kesilenFatura ? (kesilenFatura.iletim.durum === 'gonderildi' || kesilenFatura.iletim.durum === 'elle' ? 'Fatura Tamamlandı' : kesilenFatura.iletim.durum === 'hata' ? 'İletim Hatası' : hbBagli ? 'HB’ye Gönderilecek' : 'HB’ye Elle Yüklenecek') : faturaGerekmez ? 'Fatura Gerekmez' : 'Fatura Kesilecek'}
+            </span>
+          </div>
+          {kesilenFatura ? (
+            <div style="display:grid;gap:6px">
+              <p style="margin:0"><strong>Fatura No:</strong> {kesilenFatura.no} · <strong>Tarih:</strong> {kesilenFatura.tarih}</p>
+              <p class="y-help" style="margin:0">{kesilenFatura.iletim.mesaj ?? (hbBagli
+                ? 'PDF faturanın bağlantısı sipariş paketlenince Hepsiburada’ya kendiliğinden gönderilir.'
+                : 'Hepsiburada PDF faturaları satıcı paneline elle yüklenir; ardından Faturalar ekranında “Hepsiburada’ya yükledim” olarak işaretlenir.')}</p>
+            </div>
+          ) : (
+            <p class="y-help" style="margin:0">{faturaGerekmez ? 'Satış gerçekleşmediği için bu siparişe fatura kesmeyin.' : hbBagli
+              ? 'GİB e-Arşiv Portalı için hazır alıcı/kalem bilgilerini açıp faturayı PDF olarak kaydedin; bağlantısı Hepsiburada’ya kendiliğinden gönderilir.'
+              : 'GİB e-Arşiv Portalı için hazır alıcı/kalem bilgilerini açıp faturayı kaydedin; ardından PDF’i Hepsiburada satıcı paneline yükleyin.'}</p>
+          )}
+          {!faturaGerekmez && <div style="margin-top:12px">
+            <a class="btn btn--cizgi btn--kucuk" href={faturaAdresi}><PIkon ad="fatura" boyut={16} />{kesilenFatura ? 'Faturayı Görüntüle / Yükledim İşaretle' : 'Fatura Bilgilerini Aç ve Kaydet'}</a>
+          </div>}
+        </section>
+      )}
+      {kar && <SiparisKari {kar} />}
+    </aside>
+    </div>
   </> : <div class="y-kart y-bos" role="alert"><p>Pazaryeri siparişi okunamadı.</p><a class="y-link" href={Astro.url.pathname}>Yeniden dene</a></div>}
 </Yonetim>
 
@@ -684,27 +693,25 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
   .y-py-hat li:not(:last-child)::after { content: ''; position: absolute; top: 21px; left: calc(50% + 22px); right: calc(-50% + 22px); height: 3px; background: var(--y-soft); z-index: 0; }
   .y-py-hat li.is-gecti:not(:last-child)::after { background: var(--y-yesil); }
   .y-py-hat__daire { position: relative; z-index: 1; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; border: 2px solid var(--y-border-strong); background: var(--y-kutu); color: var(--y-muted); font-weight: 700; font-size: var(--yb-metin); }
-  .y-py-hat li.is-gecti .y-py-hat__daire { background: var(--y-yesil); border-color: var(--y-yesil); color: #fff; box-shadow: 0 0 0 4px var(--y-border); }
-  .y-py-hat li.is-simdi .y-py-hat__daire { background: var(--y-surface-2); border-color: var(--y-vurgu-canli); color: var(--y-turuncu); box-shadow: 0 0 0 4px var(--y-border); }
+  .y-py-hat li.is-gecti .y-py-hat__daire { background: var(--y-yesil); border-color: var(--y-yesil); color: #fff; }
+  .y-py-hat li.is-simdi .y-py-hat__daire { background: linear-gradient(145deg, #ff9638, #f26500); border-color: transparent; color: #fff; box-shadow: 0 0 0 5px var(--y-halka); }
   .y-py-hat__etiket { font-size: var(--yb-kucuk); color: var(--y-ink); }
-  .y-py-hat li.is-simdi .y-py-hat__etiket { background: var(--y-soft); color: var(--y-kirmizi); padding: 2px 12px; border-radius: 999px; }
+  .y-py-hat li.is-simdi .y-py-hat__etiket { color: #d9480f; font-weight: 700; }
   .y-py-hat__alt { font-size: var(--yb-mini); color: var(--y-muted); }
-  .y-py-ozet-serit { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; padding-top: 14px; border-top: 1px solid var(--y-border); align-items: start; }
-  .y-py-ozet-serit > div { display: grid; gap: 3px; min-width: 0; border-right: 1px solid var(--y-border); padding-right: 10px; }
-  .y-py-ozet-serit > div:last-child { border-right: 0; padding-right: 0; }
+  .y-py-ozet-serit { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 12px; padding-top: 14px; border-top: 1px solid var(--y-border); align-items: start; }
+  .y-py-ozet-serit > :is(div, a) { display: grid; align-content: start; color: inherit; text-decoration: none; gap: 3px; min-width: 0; border-right: 1px solid var(--y-border); padding-right: 10px; }
+  .y-py-ozet-serit > :last-child { border-right: 0; padding-right: 0; }
   .y-py-ozet-serit span.muted { font-size: var(--yb-mini); }
   .y-py-ozet-serit strong { font-size: var(--yb-kucuk); overflow-wrap: anywhere; }
   .y-py-ozet-serit__tutar strong { font-size: var(--yb-orta); font-weight: 700; }
   .y-py-ozet-serit .y-icon-button { height: auto; padding: 2px 6px; font-size: var(--yb-mini); margin-left: 4px; }
-  .y-py-alt-ikili { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.35fr); gap: 16px; align-items: start; margin-bottom: 18px; }
-  .y-py-alt-ikili > .y-kart { margin: 0; }
   .y-kanal-aksiyon-kutular { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
   .y-aksiyon-karo, .y-aksiyon-karo__ic { display: grid; justify-items: center; text-align: center; gap: 5px; padding: 14px 10px; border: 1px solid var(--y-border); border-radius: var(--y-r3); background: var(--y-surface-2); color: var(--y-ink); text-decoration: none; cursor: pointer; font: inherit; width: 100%; }
   .y-aksiyon-karo form&, form.y-aksiyon-karo { padding: 0; border: 0; background: none; }
   .y-aksiyon-karo:hover, .y-aksiyon-karo__ic:hover { border-color: var(--y-vurgu-canli); background: var(--y-kutu); box-shadow: none; }
   .y-aksiyon-karo strong, .y-aksiyon-karo__ic strong { font-size: var(--yb-kucuk); line-height: 1.25; }
   .y-aksiyon-karo small, .y-aksiyon-karo__ic small { font-size: var(--yb-mini); color: var(--y-muted); line-height: 1.25; }
-  @media (max-width: 1180px) { .y-py-ozet-serit { grid-template-columns: repeat(3, minmax(0, 1fr)); } .y-py-alt-ikili { grid-template-columns: 1fr; } .y-kanal-aksiyon-kutular { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 1180px) { .y-kanal-aksiyon-kutular { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 640px) { .y-py-hat { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .y-py-hat li::after { display: none; } .y-py-ozet-serit { grid-template-columns: 1fr 1fr; } }
   .kalem-durumlari { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
   .kalem-durumlari .y-chip { white-space: normal; }
@@ -712,4 +719,10 @@ const iadeBekleyenAdet = s ? s.kalemler.filter((k) => !s.stokDisi && k.urunId &&
   .kalem-islem .y-secim { max-width: 100%; }
   .uyari--turuncu { background: var(--y-turuncu-zemin); color: var(--y-turuncu); border-color: var(--y-border); }
   @media (max-width: 640px) { .kalem-islem { grid-column: 1 / -1; } }
+
+  /* Yeni yerleşim (14.12.2026): süreç üstte tam genişlik, işler solda, müşteri ve belge sağda */
+  .sd-duzen { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 16px; align-items: start; }
+  .sd-duzen > :global(*) { margin: 0 !important; min-width: 0; }
+  .sd-duzen > .sd-surec { grid-column: 1 / -1; }
+  @media (max-width: 1240px) { .sd-duzen { grid-template-columns: minmax(0, 1fr); } }
 </style>

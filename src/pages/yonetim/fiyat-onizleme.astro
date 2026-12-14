@@ -6,6 +6,7 @@ import Fiyat from '../../components/Fiyat.astro';
 import Ikon from '../../components/Ikon.astro';
 import UrunHucre from '../../components/yonetim/UrunHucre.astro';
 import { formatTL, YASAL_INDIRIM_GUN } from '../../lib/fiyat';
+import { indirimDenetimi } from '../../lib/indirimDenetimi';
 import { Katalog } from '../../lib/katalog';
 import { satisAdetleri, DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { metin } from '../../lib/form';
@@ -44,6 +45,10 @@ const urunler = m.urunler.filter(u=>u.durum==='yayinda');
 const urun = urunler.find(u=>u.id===Astro.url.searchParams.get('urun')) ?? urunler[0];
 const fiyat = urun && katalog.fiyatBilgisi(urun);
 const rozet = urun && katalog.rozetler(urun);
+/* İndirim referansı denetimi: yalnız okur; incelenecekler önce gelir */
+const SIRA = { incele: 0, gosterilmiyor: 1, uygun: 2 } as const; const RENK = { incele: 'turuncu', gosterilmiyor: 'gri', uygun: 'yesil' } as const;
+const denetim = urunler.flatMap((u) => { const d = indirimDenetimi(u); return d ? [{ u, d }] : []; }).sort((a, b) => SIRA[a.d.durum] - SIRA[b.d.durum]);
+const incelenecek = denetim.filter((x) => x.d.durum === 'incele').length;
 ---
 <Yonetim baslik="Fiyat ve Rozet Sunumu" altBaslik="Ürün kartlarında ve ürün detay sayfasında fiyat ile indirimlerin müşteriye nasıl göründüğünü karşılaştırın ve tek tıkla seçin." aktif="site" {basari} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
@@ -67,6 +72,18 @@ const rozet = urun && katalog.rozetler(urun);
       </div>
     </div>
   </section>}
+  <section class="y-kart" id="indirim-denetimi">
+    <div class="y-kart__bas"><div><h2><PIkon ad="terazi" /> İndirim referansı denetimi</h2><p class="y-kart__alt">Üstü çizili fiyat, sitenin kendi {YASAL_INDIRIM_GUN} günlük fiyat kaydıyla karşılaştırılır. Yalnız gösterir; fiyatı değiştirmez.</p></div><span class={'y-chip y-chip--' + (incelenecek ? 'turuncu' : 'yesil')}>{incelenecek ? `${incelenecek} ürün incelenmeli` : 'İncelenecek ürün yok'}</span></div>
+    {denetim.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo"><thead><tr><th>Ürün</th><th class="y-sayi">Satış fiyatı</th><th class="y-sayi">Gösterilen eski fiyat</th><th class="y-sayi">Kayıtlı en düşük</th><th>Sonuç</th><th><span class="sr-only">İşlem</span></th></tr></thead>
+      <tbody>{denetim.map(({ u, d }) => <tr>
+        <td data-etiket="Ürün"><UrunHucre urun={u} /></td>
+        <td data-etiket="Satış fiyatı" class="y-sayi">{formatTL(u.fiyat)}</td>
+        <td data-etiket="Gösterilen eski fiyat" class="y-sayi">{d.gosterilen ? formatTL(d.gosterilen) : '—'}{d.gosterilen && <small class="y-table-note">{d.kaynak === 'elle' ? 'Elle girildi' : 'Geçmişten'}</small>}</td>
+        <td data-etiket="Kayıtlı en düşük" class="y-sayi">{d.kayitli ? formatTL(d.kayitli) : '—'}</td>
+        <td data-etiket="Sonuç"><span class={'y-chip y-chip--' + RENK[d.durum]}>{d.ad}</span><small class="y-table-note">{d.aciklama}</small></td>
+        <td class="y-islem"><a class="btn btn--cizgi btn--kucuk" href={'/yonetim/urunler/' + encodeURIComponent(u.id)}>{d.durum === 'incele' ? 'Düzelt' : 'Ürünü aç'}</a></td>
+      </tr>)}</tbody></table></div> : <p class="y-help">Kampanya tanımlı ürün yok. Ürün sayfasında kampanya başlatınca burada denetlenir.</p>}
+  </section>
   <div class="y-veri-not" style="margin-bottom:14px">
     <PIkon ad="bilgi" boyut={18} />
     <p><strong>Örnek fiyatlarla stil karşılaştırması</strong> Aşağıdaki örnek tutarlar ürüne uygulanmaz. Seçtiğiniz stil mağazanın tümünde yayımlanır. Aktif stil <strong>{SECENEKLER.find(s=>s.id===secili)?.ad}</strong></p>

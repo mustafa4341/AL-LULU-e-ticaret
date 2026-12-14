@@ -1,5 +1,6 @@
 ---
 import { randomUUID } from 'node:crypto';
+import { faturaAsamasi } from '../../../lib/faturaAsama';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
 import '../../../styles/panel-operasyon.css';
@@ -544,9 +545,6 @@ const seciliGecmis = secili?.taslak.kayit ? [
 const tarih = (t: string) => yTarih.format(new Date(t));
 const filtre = (ek: Record<string, string | undefined>) => yol + '?' + new URLSearchParams(Object.entries({ durum, kanal, ...ek }).filter(([, v]) => v) as [string, string][]);
 const satirUrunu = (s: { urunId?: string; kodlar?: (string | undefined)[]; ad: string }) => (s.urunId || s.kodlar?.some(Boolean) ? urunBul({ urunId: s.urunId, kodlar: s.kodlar ?? [], ad: s.ad }) : undefined);
-const ILETIM: Record<FaturaKaydi['iletim']['durum'], [string, string]> = {
-  bekliyor: ['İletim bekliyor', 'turuncu'], hata: ['İletim hatası', 'kirmizi'], gonderildi: ['İletildi', 'yesil'], elle: ['Elle iletildi', 'yesil'], yok: ['Kaydedildi', 'gri'],
-};
 
 const iletimAciklamasi = (k: FaturaKanali) => k === 'trendyol' ? (tyBagli ? 'Kaydedince Trendyol’a otomatik yükle' : 'Trendyol bağlantısı yok; canlı siteden veya satıcı panelinden yükleyin')
   : k === 'web' ? (smtpAcik ? 'Kaydedince müşteriye e-postayla otomatik gönder' : 'Otomatik e-posta (SMTP) kapalı; kaydettikten sonra WhatsApp/e-posta ile iletip “İletildi işaretle”ye basın')
@@ -890,11 +888,11 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
               )}
 
               <div>
-                <span class:list={['y-chip', 'y-chip--' + ILETIM[secili.fatura.iletim.durum][1]]}>{ILETIM[secili.fatura.iletim.durum][0]}</span>
+                <span class:list={['y-chip', 'y-chip--' + faturaAsamasi(secili.fatura).renk]}>{faturaAsamasi(secili.fatura).ad}</span>
                 {secili.fatura.iletim.sonuc === 'kabul' && secili.fatura.iletim.paketNo && (
                   <form method="post"><input type="hidden" name="id" value={secili.fatura.id} /><button class="btn btn--cizgi btn--kucuk" name="eylem" value="iletim-teyit" type="submit">Kanal durumunu kontrol et</button></form>
                 )}
-                {secili.fatura.iletim.mesaj && <p class="y-help" style="margin:6px 0 0">{secili.fatura.iletim.mesaj}</p>}
+                <p class="y-help" style="margin:6px 0 0">{secili.fatura.iletim.mesaj ?? faturaAsamasi(secili.fatura).aciklama}</p>
               </div>
 
               {!secili.fatura.ek ? (
@@ -1255,7 +1253,7 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
                       <div>
                         <strong style="font-size:var(--yb-metin)">{a.fatura.no}</strong>
                         <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px">
-                          <span class:list={['y-chip', 'y-chip--' + ILETIM[a.fatura.iletim.durum][1]]}>{ILETIM[a.fatura.iletim.durum][0]}</span>
+                          <span class:list={['y-chip', 'y-chip--' + faturaAsamasi(a.fatura).renk]} title={faturaAsamasi(a.fatura).aciklama}>{faturaAsamasi(a.fatura).ad}</span>
                           {/^(TY|HB)-/.test(a.fatura.no) && !a.fatura.belge?.imzali && <span class="y-chip y-chip--turuncu" title="Kanal kaydından açılan geçici numara; GİB XML yükleyince resmî numarayla güncellenir">Geçici no</span>}
                         </div>
                         <small class="y-table-note">{a.fatura.belge?.imzali ? 'GİB XML’i arşivde' : 'XML bekleniyor'} · {a.fatura.ek ? (a.fatura.ek.tur === 'application/pdf' ? 'PDF arşivde' : 'Görüntü eklendi') : gibGorunumuVar(a.fatura) ? 'GİB görüntüsü arşivde' : 'PDF bekleniyor'}</small>
