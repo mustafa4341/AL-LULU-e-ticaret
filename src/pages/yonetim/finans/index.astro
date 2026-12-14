@@ -46,10 +46,12 @@ const para = (n: number) => isaretliPara(n, finansPara);
 /* Satış geliri nereye gitti (kârı bilinen satışlar) ve bu ay bankaya geçen kayıtlı tahsilat */
 const dagilim = gelirDagilimi(kar);
 const DAGILIM_RENGI: Record<string, string> = { urun: '#ffb277', komisyon: '#7c3aed', kargo: '#2f95f5', diger: '#b9b8c3', kar: '#22a757' };
+const DAGILIM_KAYNAGI: Record<string, string> = { urun: 'maliyet', komisyon: 'komisyon', kargo: 'kargo', diger: 'hizmetpaket', kar: 'urunkari' };
 const tahsilat = finans.tahsilatlar.filter((t) => t.tarih >= ay.bas && t.tarih <= ay.son);
 const gecenAySatis = son6[1] ? (son6[1].k.kanallar.web ?? 0) + (son6[1].k.kanallar.trendyol ?? 0) + (son6[1].k.kanallar.hepsiburada ?? 0) : 0;
 const donemQ = '?baslangic=' + ay.bas + '&bitis=' + ay.son;
 const karlilikHref = YOL.karlilik + donemQ;
+const kaynak = (tur: string) => YOL.kaynak + donemQ + '&tur=' + tur;
 const giderQ = YOL.giderler + '?ay=' + ay.ay;
 const enCok = Math.max(1, ...son6.map((a) => Math.max((a.k.kanallar.web ?? 0) + (a.k.kanallar.trendyol ?? 0) + (a.k.kanallar.hepsiburada ?? 0), Math.abs(a.k.faaliyetKari))));
 ---
@@ -64,10 +66,10 @@ const enCok = Math.max(1, ...son6.map((a) => Math.max((a.k.kanallar.web ?? 0) + 
   </div>
 
   <Olculer etiket="Ay özeti" kutular={[
-    { ad: 'Satış (KDV dahil)', deger: finansPara(kar.musteriOdedigi), not: `${kar.siparis} sipariş · ${kar.adet} ürün`, ikon: 'sepet', href: karlilikHref },
-    { ad: 'Ürün kârı', deger: para(kar.netKar), not: kar.eksikSatir ? `${kar.eksikSatir} satış eksik, katılmadı` : 'Maliyet ve kesinti düşüldü', ikon: 'etiket', ton: kar.netKar < 0 ? 'kirmizi' : 'yesil', href: karlilikHref },
-    { ad: 'Giderler', deger: finansPara(kar.faaliyetGideri), not: 'Reklam, koli, diğer · KDV hariç', ikon: 'cuzdan', ton: 'altin', href: giderQ },
-    { ad: 'Net kâr', deger: para(kar.faaliyetKari), not: netKazanc === undefined ? 'Vergi öncesi' : `Vergi sonrası tahmini ${para(netKazanc)}`, ikon: 'yukselis', ton: kar.faaliyetKari < 0 ? 'kirmizi' : 'yesil', href: karlilikHref },
+    { ad: 'Satış (KDV dahil)', deger: finansPara(kar.musteriOdedigi), not: `${kar.siparis} sipariş · ${kar.adet} ürün`, ikon: 'sepet', href: kaynak('satis') },
+    { ad: 'Ürün kârı', deger: para(kar.netKar), not: kar.eksikSatir ? `${kar.eksikSatir} satış eksik, katılmadı` : 'Maliyet ve kesinti düşüldü', ikon: 'etiket', ton: kar.netKar < 0 ? 'kirmizi' : 'yesil', href: kaynak('urunkari') },
+    { ad: 'Giderler', deger: finansPara(kar.faaliyetGideri), not: 'Reklam, koli, diğer · KDV hariç', ikon: 'cuzdan', ton: 'altin', href: kaynak('gider') },
+    { ad: 'Net kâr', deger: para(kar.faaliyetKari), not: netKazanc === undefined ? 'Vergi öncesi' : `Vergi sonrası tahmini ${para(netKazanc)}`, ikon: 'yukselis', ton: kar.faaliyetKari < 0 ? 'kirmizi' : 'yesil', href: kaynak('netkar') },
     { ad: 'Beklenen tahsilat (şu an)', deger: finansPara(hakedis.toplam), not: 'Kanalların ödeyeceği', ikon: 'saat', ton: 'mavi', href: YOL.hakedis },
     { ad: 'Bankaya geçen', deger: finansPara(tahsilat.reduce((t, x) => t + x.tutar, 0)), not: tahsilat.length ? `${tahsilat.length} banka hareketi` : 'Bu ay tahsilat girilmedi', ikon: 'banka', href: YOL.hakedis + '#banka' },
   ]} />
@@ -85,14 +87,14 @@ const enCok = Math.max(1, ...son6.map((a) => Math.max((a.k.kanallar.web ?? 0) + 
     </section>
     <section class="y-kart">
       <div class="y-kart__bas"><h2><PIkon ad="katman" /> Satış geliri nereye gitti?</h2><small class="muted">KDV hariç</small></div>
-      {dagilim ? <Serit etiket="Satış gelirinin dağılımı" dilimler={dagilim.kalemler.map((k) => ({ ad: k.ad, deger: k.tutar, yazi: para(k.tutar), renk: DAGILIM_RENGI[k.kod]! }))} /> : <p class="y-bos">Maliyeti bilinen satış olunca görünür.</p>}
+      {dagilim ? <Serit etiket="Satış gelirinin dağılımı" dilimler={dagilim.kalemler.map((k) => ({ ad: k.ad, deger: k.tutar, yazi: para(k.tutar), renk: DAGILIM_RENGI[k.kod]!, href: kaynak(DAGILIM_KAYNAGI[k.kod]!) }))} /> : <p class="y-bos">Maliyeti bilinen satış olunca görünür.</p>}
     </section>
   </div>
 
   <div class="yp-iki yp-iki--genis">
     <section class="y-kart" id="ay-hesabi">
       <div class="y-kart__bas"><h2><PIkon ad="takvim" /> {ay.ad} kazanç dökümü</h2><a class="y-link" href={karlilikHref}>Satışları gör</a></div>
-      <KarDokumu veri={kar} {karlilikHref} />
+      <KarDokumu veri={kar} {karlilikHref} kaynakQ={donemQ.slice(1)} />
     </section>
     <div class="yp-yigin">
       <section class="y-kart">

@@ -15,6 +15,7 @@ import { finansPanelVerisi, isaretliPara, panelDefteri } from '../../../lib/fina
 import { metin } from '../../../lib/form';
 import { HB_GRUPLAR, hbFinansGunu, hbKayitOku, hbOzet, hbPerformansOku, hbSiparisMutabakati, type HbGrup } from '../../../lib/hepsiburadaFinans';
 import { bankaCsvOku, hakedisler, kanalOdemeBildirimleri, tyEkstreVadesi } from '../../../lib/onMuhasebe';
+import { ESLESME_ADI, odemeEslesmeleri } from '../../../lib/bankaEslesme';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { PazaryeriApiHatasi, hepsiburadaFinansCek, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { csvOku, excelOku, trendyolDosyasi } from '../../../lib/trendyolDosya';
@@ -121,6 +122,9 @@ const ozet = hakedisler(finans, defter, bas, son, bugun).filter((k) => uygun(k.k
 const odemeBildirimleri = kanalOdemeBildirimleri(finans, bas, son).filter(x => uygun(x.kanal));
 const kanalBildirimi = new Map<Kanal, number>();
 for (const o of odemeBildirimleri) kanalBildirimi.set(o.kanal, (kanalBildirimi.get(o.kanal) ?? 0) + o.tutar);
+/* Banka hareketi dönem sonundan sonra gelebilir; eşleşme bütün hareketlere bakar (yalnız okur) */
+const eslesme = odemeEslesmeleri(odemeBildirimleri, finans.tahsilatlar);
+const acikKalan = eslesme.satirlar.reduce((t, x) => t + Math.max(0, x.kalan), 0);
 const rapor = raporla(finans, [], bas, son);
 const hbKayitlar = rapor.hepsiburada;
 const hb = hbOzet(hbKayitlar);
@@ -225,9 +229,19 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
 
   {gosterTy && !tyKargoKapsami && <p class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>Seçili dönemde Trendyol ekstresinde kargo kesintisi kaydı yok. Kargo faturası gelene kadar sipariş tahminlerini satıcı panelindeki ödeme tutarıyla karşılaştırın.</span></p>}
   {ozet.some(k => (kanalBildirimi.get(k.kanal) ?? k.platformOdenen) !== 0 && k.tahsilat === 0) && <p class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>Mutabakatı tamamlamak için <a class="y-link" href="#banka">banka hareketini ekleyin</a>.</span></p>}
-  {odemeBildirimleri.length > 0 && <section class="y-kart">
-    <div class="y-kart__bas"><div><h2><PIkon ad="banka" /> Kanal ödeme kayıtları</h2><p class="y-kart__alt">Kanalın bildirdiği tutarlar. Bankaya geçen tutarı banka hareketleriyle karşılaştırın.</p></div></div>
-    <ul class="y-is-listesi">{odemeBildirimleri.map(o => <li><span class="y-ikonlu"><KanalLogo kanal={o.kanal} boyut="kucuk" /><strong>{KANAL_AD[o.kanal]} · {gun(o.tarih)}</strong></span><strong class="y-tutar">{finansPara(o.tutar)}</strong></li>)}</ul>
+  {odemeBildirimleri.length > 0 && <section class="y-kart" id="odeme-eslesme">
+    <div class="y-kart__bas"><div><h2><PIkon ad="banka" /> Ödeme bildirimi ve banka</h2><p class="y-kart__alt">Kanalın “ödedim” dediği her tutarın bankadaki karşılığı. Kanıtlanmayan tutar kapanmış sayılmaz.</p></div><span class:list={['y-chip', acikKalan ? 'y-chip--turuncu' : 'y-chip--yesil']}>{acikKalan ? `${finansPara(acikKalan)} açık` : 'Açık tutar yok'}</span></div>
+    <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+      <thead><tr><th>Ödeme bildirimi</th><th class="y-sayi">Bildirilen</th><th class="y-sayi">Bankada bulunan</th><th class="y-sayi">Kalan</th><th>Sonuç</th></tr></thead>
+      <tbody>{eslesme.satirlar.map((o) => { const [ad, renk, not] = ESLESME_ADI[o.durum]; return <tr>
+        <td data-etiket="Ödeme"><span class="y-ikonlu"><KanalLogo kanal={o.kanal} boyut="kucuk" /><span><strong>{gun(o.tarih)}</strong><small class="y-table-note">Ödeme no {o.kimlik}</small></span></span></td>
+        <td data-etiket="Bildirilen" class="y-sayi">{finansPara(o.tutar)}</td>
+        <td data-etiket="Bankada bulunan" class="y-sayi">{o.gelen ? finansPara(o.gelen) : '—'}{o.hareketler.length > 0 && <small class="y-table-note">{o.hareketler.map((t) => `${gun(t.tarih)} · ${finansPara(t.tutar)}`).join(', ')}</small>}</td>
+        <td data-etiket="Kalan" class="y-sayi"><strong class={o.kalan > 0 ? 'y-yazi-turuncu' : o.kalan < 0 ? 'y-yazi-kirmizi' : undefined}>{para(o.kalan)}</strong></td>
+        <td data-etiket="Sonuç"><span class={'y-chip y-chip--' + renk}>{ad}</span><small class="y-table-note">{not}</small></td>
+      </tr>; })}</tbody>
+    </table></div>
+    {eslesme.sahipsiz.length > 0 && <p class="y-help">{eslesme.sahipsiz.length} banka hareketi hiçbir bildirimle eşleşmedi. Dekont numarasını referans alanına yazınca eşleşme kanıtlanır. <a class="y-link" href="#banka">Banka hareketleri</a></p>}
   </section>}
   {kanal !== 'web' && <>
     <section class="y-kart" id="kayitlar">

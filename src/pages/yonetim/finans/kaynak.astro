@@ -1,0 +1,60 @@
+---
+/**
+ * Bir tutarı oluşturan kayıtlar. Finans ekranlarındaki tutarlara basınca sağdaki çekmecede açılır (scripts/etkilesim.ts bu sayfanın
+ * [data-kaynak-icerik] bölümünü alır); betik yoksa ya da bağlantı yeni sekmede açılırsa aynı içerik tam sayfa görünür. Yalnız okur.
+ */
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import { finansPara, GIDER_KATEGORILERI } from '../../../lib/finans';
+import { donemKari, finansPanelVerisi, isaretliPara, panelDefteri } from '../../../lib/finansPanel';
+import { karKaynagi, KAYNAK_TURLERI, type KaynakTuru } from '../../../lib/karKaynagi';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { DEFTER_KANAL_ADLARI, faaliyetOzeti, type DefterKanali } from '../../../lib/satisDefteri';
+
+const q = Astro.url.searchParams; const hatalar: string[] = [];
+const tur: KaynakTuru = Object.hasOwn(KAYNAK_TURLERI, q.get('tur') ?? '') ? q.get('tur') as KaynakTuru : 'urunkari';
+const kanal = Object.hasOwn(DEFTER_KANAL_ADLARI, q.get('kanal') ?? '') ? q.get('kanal') as DefterKanali : undefined;
+const v = await finansPanelVerisi(hatalar);
+const gun = (ad: string, yedek: string) => /^\d{4}-\d{2}-\d{2}$/.test(q.get(ad) ?? '') ? q.get(ad)! : yedek;
+const bas = gun('baslangic', v.bugun.slice(0, 7) + '-01'); const son = gun('bitis', v.bugun);
+const tum = panelDefteri(v); const icinde = tum.filter((r) => r.gun >= bas && r.gun <= son && (!kanal || r.kanal === kanal));
+/* Genel giderler kanala dağıtılmaz: kanal seçiliyken yalnız ürün kârı hesaplanır (Satış ve Kârlılık ile aynı kural) */
+const ozet = kanal ? faaliyetOzeti(icinde, [], bas, son, 0) : donemKari(v.finans, tum, bas, son);
+const k = karKaynagi(tur, { defter: icinde, ozet, giderler: kanal ? [] : v.finans.giderler.filter((x) => x.tarih >= bas && x.tarih <= son), giderAdi: (x) => GIDER_KATEGORILERI[x] });
+const [ad, aciklama] = KAYNAK_TURLERI[tur];
+const para = (n: number) => isaretliPara(n, finansPara);
+const tarih = (t: string) => t ? new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(t + 'T00:00:00Z')) : '';
+const uzun = (t: string) => new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(t + 'T00:00:00Z'));
+const BOY = 60; const sayfaSon = Math.max(1, Math.ceil(k.satirlar.length / BOY)); const sayfa = Math.min(sayfaSon, Math.max(1, Math.trunc(Number(q.get('sayfa'))) || 1));
+const adres = (ek: Record<string, string>) => YOL.kaynak + '?' + new URLSearchParams({ tur, baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}), ...ek });
+const gosterilen = k.satirlar.slice((sayfa - 1) * BOY, sayfa * BOY);
+const kayitAdresi = (x: { kayit: string; siparisNo?: string; tarih: string }) => x.kayit === 'gider' ? YOL.giderler + (x.tarih ? '?ay=' + x.tarih.slice(0, 7) : '') : Astro.locals.rol === 'muhasebeci' ? undefined : YOL.siparisler + '?durum=tumu&q=' + encodeURIComponent(x.siparisNo ?? '');
+const tahmini = k.satirlar.filter((x) => x.tahmini).length;
+const haricAdresi = tur === 'gider' ? YOL.giderler : YOL.maliyetGecmisi;
+---
+<Yonetim baslik={ad} altBaslik={`${uzun(bas)} – ${uzun(son)} · ${kanal ? DEFTER_KANAL_ADLARI[kanal] : 'Tüm kanallar'}`} aktif="finans" {hatalar}>
+  <div slot="ust-sag" class="y-ust-aksiyonlar"><a class="btn btn--cizgi" href={YOL.karlilik + '?' + new URLSearchParams({ baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}) })}><PIkon ad="ok-sol" boyut={18} />Satış ve Kârlılık</a></div>
+  <section class="y-kart kk" data-kaynak-icerik data-baslik={ad} data-donem={`${uzun(bas)} – ${uzun(son)}${kanal ? ' · ' + DEFTER_KANAL_ADLARI[kanal] : ''}`}>
+    {hatalar.map((h) => <p class="y-uyari kk-hata" role="alert">{h}</p>)}
+    <p class="kk-toplam"><strong class:list={[k.toplam < 0 && 'y-yazi-kirmizi']}>{para(k.toplam)}</strong>{tahmini > 0 && <span class="y-chip y-chip--mavi">{tahmini} kayıt tahmini</span>}</p>
+    <p class="y-help">{aciklama}</p>
+    <dl class="kk-kontrol">
+      <div><dt>{k.satirlar.length.toLocaleString('tr-TR')} kaydın toplamı</dt><dd>{para(k.satirToplami)}</dd></div>
+      {k.yuvarlama !== 0 && <div><dt>Dağıtım farkı <small>kesinti komisyon, kargo ve hizmete bölünürken oluşur</small></dt><dd>{para(k.yuvarlama)}</dd></div>}
+      <div class="sonuc"><dt><PIkon ad="tik-daire" boyut={18} />Özetteki tutar</dt><dd>{para(k.satirToplami + k.yuvarlama)}</dd></div>
+    </dl>
+    {gosterilen.length ? <ul class="kk-liste" aria-label="Tutarı oluşturan kayıtlar">{gosterilen.map((x) => { const href = kayitAdresi(x); const E = href ? 'a' : 'div'; return <li><E href={href}>
+      {x.kanal ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <span class="kk-ikon"><PIkon ad="cuzdan" boyut={17} /></span>}
+      <span><strong>{x.ad}</strong><small>{[tarih(x.tarih), x.siparisNo, x.alt, x.tahmini && 'tahmini'].filter(Boolean).join(' · ')}</small></span>
+      <b class:list={[x.tutar < 0 && 'y-yazi-kirmizi']}>{para(x.tutar)}</b>
+    </E></li>; })}</ul> : <p class="y-bos">Bu dönemde bu tutarı oluşturan kayıt yok.</p>}
+    {sayfaSon > 1 && <nav class="kk-sayfa" aria-label="Kayıt sayfaları">{sayfa > 1 ? <a class="btn btn--cizgi btn--kucuk" href={adres({ sayfa: String(sayfa - 1) })} rel="prev">Önceki</a> : <span></span>}<span>{sayfa} / {sayfaSon}</span>{sayfa < sayfaSon ? <a class="btn btn--cizgi btn--kucuk" href={adres({ sayfa: String(sayfa + 1) })} rel="next">Sonraki</a> : <span></span>}</nav>}
+    {k.haric.length > 0 && <details class="kk-haric">
+      <summary>Hesaba girmeyen {k.haric.length} kayıt</summary>
+      <ul class="kk-liste">{k.haric.slice(0, 40).map((x) => <li><div>{x.kanal ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <span class="kk-ikon"><PIkon ad="cuzdan" boyut={17} /></span>}<span><strong>{x.ad}</strong><small>{[tarih(x.tarih), x.siparisNo].filter(Boolean).join(' · ')}</small><em>{x.neden}</em></span><b class="muted">{x.tutar === undefined ? '—' : para(x.tutar)}</b></div></li>)}</ul>
+      {k.haric.length > 40 && <p class="y-help">İlk 40 kayıt gösteriliyor.</p>}
+      <a class="y-link" href={haricAdresi}>{tur === 'gider' ? 'Giderleri aç' : 'Eksik maliyetleri tamamla'}</a>
+    </details>}
+  </section>
+</Yonetim>

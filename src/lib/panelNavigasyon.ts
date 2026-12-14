@@ -31,6 +31,7 @@ export const YOL = {
   senkron: '/yonetim/kanallar/senkron',
   finans: '/yonetim/finans',
   karlilik: '/yonetim/finans/karlilik',
+  kaynak: '/yonetim/finans/kaynak',
   cetele: '/yonetim/finans/cetele',
   hakedis: '/yonetim/finans/hakedis',
   alis: '/yonetim/finans/alis',
@@ -91,7 +92,7 @@ export const ALT_MENU: Readonly<Record<MenuBolumu, readonly AltSayfa[]>> = {
   ],
   finans: [
     { ad: 'Finans Özeti', ikon: 'grafik', adres: YOL.finans },
-    { ad: 'Satış ve Kârlılık', ikon: 'yukselis', adres: YOL.karlilik },
+    { ad: 'Satış ve Kârlılık', ikon: 'yukselis', adres: YOL.karlilik, kapsar: [YOL.kaynak] },
     { ad: 'Günlük Çetele', ikon: 'takvim', adres: YOL.cetele },
     { ad: 'Hakediş ve Mutabakat', ikon: 'banka', adres: YOL.hakedis },
     { ad: 'Alış ve Tedarikçiler', ikon: 'kargo', adres: YOL.alis, kapsar: [YOL.maliyetGecmisi] },

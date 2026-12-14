@@ -332,3 +332,39 @@ for (const kap of document.querySelectorAll<HTMLElement>('[data-birak]')) {
   for (const t of ['dragenter', 'dragover']) kap.addEventListener(t, () => kap.classList.add('is-ustunde'));
   for (const t of ['dragleave', 'drop']) kap.addEventListener(t, () => kap.classList.remove('is-ustunde'));
 }
+
+/* ───────────── 9. Kaynak çekmecesi: tutarı oluşturan kayıtlar sağdan açılır (/yonetim/finans/kaynak) ───────────── */
+
+const KAYNAK_YOLU = '/yonetim/finans/kaynak';
+let cekmece: HTMLDialogElement | undefined; let sonIstek = 0;
+async function kaynakAc(adres: string) {
+  if (!cekmece) {
+    cekmece = document.createElement('dialog'); cekmece.className = 'y-cekmece'; cekmece.setAttribute('aria-labelledby', 'y-cekmece-baslik');
+    cekmece.innerHTML = `<header><div><h2 id="y-cekmece-baslik" tabindex="-1">Yükleniyor</h2><small></small></div><a class="y-icon-button" target="_blank" rel="noopener" aria-label="Yeni sekmede aç" title="Yeni sekmede aç">${ikon('dis-baglanti')}</a><button type="button" class="y-icon-button" aria-label="Kapat">${ikon('kapat')}</button></header><div class="y-cekmece__govde"></div>`;
+    cekmece.querySelector('button')!.addEventListener('click', () => cekmece!.close());
+    cekmece.addEventListener('click', (e) => { if (e.target === cekmece) cekmece!.close(); });
+    document.body.append(cekmece);
+  }
+  const istek = ++sonIstek; const bas = cekmece.querySelector('h2')!; const alt = cekmece.querySelector('small')!; const govde = cekmece.querySelector<HTMLElement>('.y-cekmece__govde')!;
+  cekmece.querySelector<HTMLAnchorElement>('header a')!.href = adres;
+  govde.setAttribute('aria-busy', 'true');
+  if (!cekmece.open) { bas.textContent = 'Kayıtlar okunuyor'; alt.textContent = ''; govde.innerHTML = '<i class="y-iskelet y-iskelet--buyuk"></i><i class="y-iskelet"></i><i class="y-iskelet"></i><i class="y-iskelet"></i><i class="y-iskelet"></i>'; cekmece.showModal(); bas.focus(); }
+  try {
+    const r = await fetch(adres, { headers: { accept: 'text/html' } });
+    const icerik = r.ok && !r.redirected ? new DOMParser().parseFromString(await r.text(), 'text/html').querySelector<HTMLElement>('[data-kaynak-icerik]') : null;
+    if (istek !== sonIstek) return;
+    if (!icerik) throw new Error('okunamadı');
+    bas.textContent = icerik.dataset.baslik ?? 'Kaynak'; alt.textContent = icerik.dataset.donem ?? '';
+    govde.replaceChildren(...icerik.childNodes); govde.scrollTop = 0;
+  } catch {
+    if (istek !== sonIstek) return;
+    bas.textContent = 'Kayıtlar okunamadı'; alt.textContent = '';
+    govde.innerHTML = '<p class="y-help">Bağlantı kurulamadı ya da oturum kapandı. Ekrandaki tutar değişmedi.</p>';
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn--cizgi'; b.textContent = 'Tekrar dene'; b.addEventListener('click', () => void kaynakAc(adres)); govde.append(b);
+  } finally { if (istek === sonIstek) govde.removeAttribute('aria-busy'); }
+}
+document.addEventListener('click', (e) => {
+  const a = (e.target as Element).closest<HTMLAnchorElement>(`a[href^="${KAYNAK_YOLU}"]`);
+  if (!a || a.target === '_blank' || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || location.pathname === KAYNAK_YOLU) return;
+  e.preventDefault(); void kaynakAc(a.href);
+});

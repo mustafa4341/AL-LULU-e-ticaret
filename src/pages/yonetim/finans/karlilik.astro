@@ -53,6 +53,7 @@ const maliyetiEksikSatir = defter.filter((r) => r.tur === 'satis' && r.maliyetKa
 const raporAdresi = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({
   tur, baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}),
 });
+const kaynak = (tur: string) => YOL.kaynak + '?' + new URLSearchParams({ tur, baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}) });
 const urunBul = new Map(magaza.urunler.map((u) => [u.id, u]));
 const yuzde = (x?: number) => x === undefined ? '—' : (x < 0 ? '−' : '') + '%' + (Math.abs(Math.round(x * 1000)) / 10).toLocaleString('tr-TR');
 const isaretli = (k?: number) => k === undefined ? '—' : (k < 0 ? '−' : '') + finansPara(Math.abs(k));
@@ -105,13 +106,13 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
   {aralikGecerli && <p class="finans-secili-donem"><PIkon ad="takvim" boyut={16} /><strong>{tarih(bas)} – {tarih(son)}</strong><span>{kanal ? DEFTER_KANAL_ADLARI[kanal] : 'Tüm kanallar'}</span></p>}
 
   {aralikGecerli && <Olculer etiket="Dönem özeti" kutular={[
-    { ad: 'Satış (KDV dahil)', deger: finansPara(ozet.musteriOdedigi), not: `${ozet.siparis} sipariş · ${ozet.adet} adet`, ikon: 'sepet' },
-    { ad: 'KDV hariç gelir', deger: finansPara(ozet.kdvHaricGelir), not: ozet.eksikSatir > 0 ? `${finansPara(ozet.eksikGelir)} bilgisi eksik satış` : 'Pazaryeri kuponu dahil', ikon: 'yuzde' },
-    { ad: 'Maliyet ve kesinti', deger: eksi(ozet.karliMaliyet + ozet.karliKesinti), not: `Ürün ${finansPara(ozet.karliMaliyet)} · kesinti ${finansPara(ozet.karliKesinti)}`, ikon: 'cuzdan', ton: 'kirmizi' },
-    { ad: 'Ürün satış kârı', deger: karHesaplanabilir ? isaretli(ozet.netKar) : '—', not: karHesaplanabilir ? `Marj ${yuzde(ozet.marj)} · kesin ${isaretli(ozet.kesinKar)}` : 'Satış bilgileri tamamlanınca görünür', ikon: 'yukselis', ton: ozet.netKar < 0 ? 'kirmizi' : 'yesil' },
+    { ad: 'Satış (KDV dahil)', deger: finansPara(ozet.musteriOdedigi), not: `${ozet.siparis} sipariş · ${ozet.adet} adet`, ikon: 'sepet', href: kaynak('satis') },
+    { ad: 'KDV hariç gelir', deger: finansPara(ozet.kdvHaricGelir), not: ozet.eksikSatir > 0 ? `${finansPara(ozet.eksikGelir)} bilgisi eksik satış` : 'Pazaryeri kuponu dahil', ikon: 'yuzde', href: kaynak('gelir') },
+    { ad: 'Maliyet ve kesinti', deger: eksi(ozet.karliMaliyet + ozet.karliKesinti), not: `Ürün ${finansPara(ozet.karliMaliyet)} · kesinti ${finansPara(ozet.karliKesinti)}`, ikon: 'cuzdan', ton: 'kirmizi', href: kaynak('maliyetkesinti') },
+    { ad: 'Ürün satış kârı', deger: karHesaplanabilir ? isaretli(ozet.netKar) : '—', not: karHesaplanabilir ? `Marj ${yuzde(ozet.marj)} · kesin ${isaretli(ozet.kesinKar)}` : 'Satış bilgileri tamamlanınca görünür', ikon: 'yukselis', ton: ozet.netKar < 0 ? 'kirmizi' : 'yesil', href: kaynak('urunkari') },
     kanal
       ? { ad: 'Faaliyet kârı', deger: '—', not: 'Yalnız “Tüm kanallar”da görünür', ikon: 'para' }
-      : { ad: 'Faaliyet kârı', deger: karHesaplanabilir ? isaretli(ozet.faaliyetKari) : '—', not: giderNotu, ikon: 'para', ton: ozet.faaliyetKari < 0 ? 'kirmizi' : undefined },
+      : { ad: 'Faaliyet kârı', deger: karHesaplanabilir ? isaretli(ozet.faaliyetKari) : '—', not: giderNotu, ikon: 'para', ton: ozet.faaliyetKari < 0 ? 'kirmizi' : undefined, href: kaynak('netkar') },
   ]} />}
 
   {ozet.eksikSatir > 0 && <div class="yp-uyari"><PIkon ad="uyari" /><div><strong>{ozet.eksikSatir} satış kâr hesabına katılmadı</strong><p>{maliyetiEksikSatir > 0 && `${maliyetiEksikSatir} satırda satış günündeki maliyet eksik. `}{ozet.eksikSatir > maliyetiEksikSatir && 'Diğerlerinde komisyon veya kargo kaydı bekleniyor; satış defterinden inceleyin.'}</p></div>{maliyetiEksikSatir > 0 && <a class="btn btn--cizgi" href="/yonetim/finans/maliyet-gecmisi">Maliyeti tamamla</a>}</div>}
