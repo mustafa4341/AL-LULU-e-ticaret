@@ -125,6 +125,20 @@ await test('UX-13', 'Barkodla paketleme: tamamlanmış pakette fazla veya yanlı
   assert.ok(!/\bprompt\(/.test(s), 'tarayıcı penceresi yok');
 });
 
+/* ───────── Kampanya ve set ───────── */
+await test('UX-14', 'Kampanya kâr provası kaydetmez: prova alanı gizli eylem=kaydet alanının önüne geçer, kayıt yalnız "kaydet"te', () => {
+  const s = oku('src/pages/yonetim/fiyatlar/kampanyalar.astro');
+  assert.match(s, /metin\(f, 'prova'\) === '1' \? 'prova' : metin\(f, 'eylem'\)/);
+  assert.match(s, /if \(eylem === 'kaydet'\) \{\s*await kampanyaKaydet\(kayit\)/);
+  assert.match(s, /name="prova" value="1"/);
+  assert.match(s, /Hesaplanamaz/);
+});
+await test('UX-15', 'Oluşturulabilecek set: siparişe ayrılan adet bir kez düşülür, ortak parça kullanan setler bildirilir', () => {
+  const s = oku('src/pages/yonetim/setler.astro');
+  assert.match(s, /Math\.floor\(serbestStok\(u\) \/ kalem\.adet\)/);
+  assert.match(s, /data-ortak=\{JSON\.stringify\(ortakSetler\(u\.id\)\)\}/);
+});
+
 /* ───────── Otomasyon Merkezi ───────── */
 const SIMDI = Date.parse('2026-12-14T12:00:00Z');
 const veri = (degistir = () => {}, d = {}) => {

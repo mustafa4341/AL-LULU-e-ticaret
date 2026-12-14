@@ -4,7 +4,7 @@ import PlanliOzellikler from '../../components/yonetim/PlanliOzellikler.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../components/yonetim/UrunHucre.astro';
 import Onizleme from '../../components/yonetim/Onizleme.astro';
-import { DogrulamaHatasi, gorselKaydet, gorselSil, magazaGuncelle, magazaOku } from '../../lib/depo';
+import { DogrulamaHatasi, gorselKaydet, gorselSil, magazaGuncelle, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../lib/depo';
 import { formatTL } from '../../lib/fiyat';
 import { benzersizKod, metin } from '../../lib/form';
 import { Katalog } from '../../lib/katalog';
@@ -96,12 +96,17 @@ const s = taslak ?? (yeni ? BOS_SET : m.setler.find((x) => x.id === secim));
 const engeller = s && !yeni ? k.setEngelleri(s) : [];
 const DURUM_RENGI: Record<string, string> = { yayinda: 'yesil', taslak: 'gri', gizli: 'turuncu' };
 const vitrinDisi = m.setler.filter((x) => x.durum === 'yayinda' && k.setEngelleri(x, false, { stokGerekli: false }).length > 0).length;
+/* Siparişe ayrılmış adet bir kez düşülür; okunamazsa uyarılır, tam stok varsayılır */
+const ayrilan = await siparisleriOku(true).then((l) => webAyrilanAdetleri(l, Date.now(), m.paytrStokIslemleri), () => { hatalar.push('Ayrılmış stok okunamadı; oluşturulabilecek set adedi ayrılanı içermiyor.'); return new Map<string, number>(); });
+const serbestStok = (u: { id: string; stok: number }) => Math.max(0, u.stok - (ayrilan.get(u.id) ?? 0));
+/** Aynı parçayı kullanan yayındaki diğer setler: stok ortaktır, biri satılınca ötekinin adedi de düşer */
+const ortakSetler = (urunId: string) => m.setler.filter((x) => x.durum === 'yayinda' && x.id !== s?.id && x.kalemler.some((k) => k.urunId === urunId)).map((x) => x.ad);
 const setSatilabilirAdet = (setKaydi: UrunSeti) => {
   if (!setKaydi.kalemler.length) return 0;
   const adetler = setKaydi.kalemler.map((kalem) => {
     const u = m.urunler.find((x) => x.id === kalem.urunId);
     if (!u || u.durum !== 'yayinda' || kalem.adet <= 0) return 0;
-    return Math.floor(u.stok / kalem.adet);
+    return Math.floor(serbestStok(u) / kalem.adet);
   });
   return Math.max(0, Math.min(...adetler));
 };
@@ -181,7 +186,8 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
                       data-fiyat={u.fiyat}
                       data-tekil-sepet={k.fiyatBilgisi(u).sepette?.fiyat}
                       data-ad={`${u.marka} ${u.kisaAd}`}
-                      data-stok={u.durum === 'yayinda' ? u.stok : 0}
+                      data-stok={u.durum === 'yayinda' ? serbestStok(u) : 0}
+                      data-ortak={JSON.stringify(ortakSetler(u.id))}
                       data-maliyet={(setFinans && alisGosterimi(setFinans, u.id).net) ?? ''}
                       data-set-urun-kutu
                     />
@@ -381,7 +387,7 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
     const form = hesap.closest('form')!;
     const tl = (k: number) => (k / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
     const yaz = () => {
-      const l = [...form.querySelectorAll<HTMLInputElement>('[data-set-urun-kutu]:checked')].map((x) => ({ ad: x.dataset.ad ?? '', stok: Number(x.dataset.stok), maliyet: x.dataset.maliyet ? Number(x.dataset.maliyet) : undefined, adet: Math.max(1, Number(form.querySelector<HTMLInputElement>(`[name="kalem_adet_${CSS.escape(x.value)}"]`)?.value) || 1) }));
+      const l = [...form.querySelectorAll<HTMLInputElement>('[data-set-urun-kutu]:checked')].map((x) => ({ ad: x.dataset.ad ?? '', stok: Number(x.dataset.stok), maliyet: x.dataset.maliyet ? Number(x.dataset.maliyet) : undefined, ortak: JSON.parse(x.dataset.ortak ?? '[]') as string[], adet: Math.max(1, Number(form.querySelector<HTMLInputElement>(`[name="kalem_adet_${CSS.escape(x.value)}"]`)?.value) || 1) }));
       hesap.hidden = !l.length; if (!l.length) return;
       const set = Math.min(...l.map((x) => Math.floor(x.stok / x.adet))); const dar = l.filter((x) => Math.floor(x.stok / x.adet) === set);
       const ul = hesap.querySelector('[data-st-satirlar]')!; ul.textContent = '';
@@ -390,10 +396,10 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
         s.textContent = x.ad; k.textContent = `${x.adet} adet · ${x.maliyet === undefined ? 'maliyet girilmemiş' : 'maliyet ' + tl(x.maliyet * x.adet)}`; s.append(k);
         b.textContent = `${x.stok} stok`; b.className = x.stok < x.adet ? 'y-yazi-kirmizi' : dar.includes(x) ? 'y-yazi-turuncu' : 'y-yazi-yesil'; li.append(s, b); ul.append(li);
       }
-      const eksik = l.filter((x) => x.maliyet === undefined).length;
+      const eksik = l.filter((x) => x.maliyet === undefined).length; const ortak = [...new Set(l.flatMap((x) => x.ortak))];
       hesap.querySelector('[data-st-maliyet]')!.textContent = eksik ? `en az ${tl(l.reduce((t, x) => t + (x.maliyet ?? 0) * x.adet, 0))}` : tl(l.reduce((t, x) => t + x.maliyet! * x.adet, 0));
       const sayi = hesap.querySelector('[data-st-adet]')!; sayi.textContent = `${set} adet`; sayi.className = set > 0 ? 'y-yazi-yesil' : 'y-yazi-kirmizi';
-      hesap.querySelector('[data-st-not]')!.textContent = [l.length < 2 && 'Set için en az iki ürün seçin.', set >= 0 && l.length > 1 && `Sınırlayan: ${dar.map((x) => x.ad).join(', ')}.`, eksik && `${eksik} ürünün maliyeti eksik.`].filter(Boolean).join(' ');
+      hesap.querySelector('[data-st-not]')!.textContent = [l.length < 2 && 'Set için en az iki ürün seçin.', set >= 0 && l.length > 1 && `Sınırlayan: ${dar.map((x) => x.ad).join(', ')}.`, eksik && `${eksik} ürünün maliyeti eksik.`, ortak.length && `Aynı parçayı kullanan set: ${ortak.join(', ')}. Stok ortaktır.`].filter(Boolean).join(' ');
     };
     form.addEventListener('input', yaz); form.addEventListener('change', yaz); yaz();
   }

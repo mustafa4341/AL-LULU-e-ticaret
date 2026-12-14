@@ -68,7 +68,6 @@ export const PLANLI_OZELLIKLER: Record<PlanliEkran, readonly PlanliOzellik[]> = 
   ],
   setler: [
     { ad: 'Setin gerçek kazancı', aciklama: 'Set satışının ayrı satışa göre kâra etkisi.', ikon: 'yukselis', oncelik: 'P1' },
-    { ad: 'Bileşen çakışma uyarısı', aciklama: 'Aynı ürünü kullanan setler birbirinin stoğunu bitirince haber verir.', ikon: 'uyari', oncelik: 'P1' },
   ],
   kampanyalar: [
     { ad: 'X al Y öde', aciklama: 'Adet koşullu indirim, web sitesinde.', ikon: 'hediye', oncelik: 'P2' },

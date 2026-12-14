@@ -26,6 +26,8 @@ const q = Astro.url.searchParams;
 const bugun = finansGunu();
 const hatalar: string[] = [];
 let taslak: FormData | undefined;
+/** Kaydetmeden kâr provası: aynı doğrulama, kayıt yok */
+let prova: Kampanya | undefined;
 const KANAL_ADI: Record<Kampanya['kanal'], string> = { web: 'Web sitesi', ...KANALLAR };
 const RENK = { aktif: 'yesil', planli: 'mavi', bitti: 'gri', kapali: 'gri' } as const;
 const DURUM = { aktif: 'Aktif', planli: 'Başlamadı', bitti: 'Bitti', kapali: 'Kapalı' } as const;
@@ -43,11 +45,12 @@ const yuzdeOku = (ham: string, ad: string, en = 100) => {
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
   taslak = f;
-  const eylem = metin(f, 'eylem');
+  // Formun gizli alanı eylem=kaydet'tir; prova düğmesi ayrı alanla gelir ve kaydın önüne geçer
+  const eylem = metin(f, 'prova') === '1' ? 'prova' : metin(f, 'eylem');
   const don = (mesaj: string) => Astro.redirect(YOL.kampanyalar + '?ok=' + encodeURIComponent(mesaj), 303);
   try {
     if (Astro.locals.rol === 'muhasebeci') throw new Error('Muhasebeci hesabı yalnız görüntüler.');
-    if (eylem === 'kaydet') {
+    if (eylem === 'kaydet' || eylem === 'prova') {
       const tur = metin(f, 'tur') as Kampanya['tur'];
       const kanal = metin(f, 'kanal') as Kampanya['kanal'];
       if (!Object.hasOwn(KAMPANYA_TURLERI, tur) || !Object.hasOwn(KANAL_ADI, kanal)) throw new Error('Kanal ve kampanya türünü seçin.');
@@ -67,20 +70,25 @@ if (Astro.request.method === 'POST') {
       const enCok = para('enCok'), altLimit = para('altLimit'), fiyatUst = para('fiyatUst');
       const secilen = f.getAll('urun').map(String).filter((x) => katalog.has(x));
       if (metin(f, 'kapsam') === 'secili' && !secilen.length) throw new Error('Kampanyaya giren ürünleri seçin ya da “Bütün ürünler”i işaretleyin.');
-      await kampanyaKaydet({
+      const kayit = {
         id: metin(f, 'id') || randomUUID(), kanal, ad: ad.slice(0, 120), tur, indirimTur, deger,
         saticiPayiBp: yuzdeOku(metin(f, 'saticiPayi') || '100', 'Satıcı payı') ?? 10_000,
         ...(enCok ? { enCok } : {}), ...(altLimit ? { altLimit } : {}), ...(komisyonBp !== undefined ? { komisyonBp } : {}), ...(fiyatUst ? { fiyatUst } : {}),
         urunler: metin(f, 'kapsam') === 'secili' ? secilen : [], bas, ...(son ? { son } : {}), kapali: false,
         ...(metin(f, 'not') ? { not: metin(f, 'not').slice(0, 300) } : {}),
-      });
-      return don('Kampanya kaydedildi; Fiyat tablosu ve Excel kampanyalı kârı gösteriyor.');
-    }
+      };
+      if (eylem === 'kaydet') {
+        await kampanyaKaydet(kayit);
+        return don('Kampanya kaydedildi; Fiyat tablosu ve Excel kampanyalı kârı gösteriyor.');
+      }
+      prova = { ...kayit, olusturma: new Date().toISOString() };
+    } else {
     const kayit = (await finansOku()).kampanyalar.find((x) => x.id === metin(f, 'id'));
     if (!kayit) throw new Error('Kampanya bulunamadı.');
     if (eylem === 'sil') { await kampanyaSil(kayit.id); return don('Kampanya silindi.'); }
     if (eylem === 'ac-kapat') { await kampanyaKaydet({ ...kayit, kapali: !kayit.kapali }); return don(kayit.kapali ? 'Kampanya açıldı.' : 'Kampanya kapatıldı.'); }
     throw new Error('Geçersiz işlem.');
+    }
   } catch (e) {
     hatalar.push(e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.');
   }
@@ -145,7 +153,20 @@ const form = {
   deger: alan('deger', duzenle ? (duzenle.indirimTur === 'yuzde' ? oran(duzenle.deger) : duzenle.indirimTur === 'yok' ? '' : tl(duzenle.deger)) : (q.get('fiyat') ?? '').replace('.', ',')),
   kapsam: alan('kapsam', duzenle ? (duzenle.urunler.length ? 'secili' : 'tumu') : onUrun ? 'secili' : 'tumu'),
 };
-const formAcik = !!duzenle || !!onUrun || (!!taslak && hatalar.length > 0) || !finans.kampanyalar.length;
+/* Prova satırları: bugünkü kâr ile kampanyalı kâr yan yana; en çok etkilenen önce */
+const provaSatir = prova ? satistaki.filter((u) => kampanyaKapsar(prova!, prova!.kanal, u.id)).flatMap((u) => {
+  const g = kanalGirdisi(u, prova!.kanal, finans, envanter, kargoFirmalari, magaza.site.kargo);
+  if (!g.bagli || !g.fiyat) return [];
+  const once = kampanyaHesabi(g.fiyat, [], g.girdi); const sonra = kampanyaHesabi(g.fiyat, [prova!], g.girdi);
+  return [{ u, fiyat: g.fiyat, musteri: sonra.musteri, once: once.netKar, sonra: sonra.netKar, fark: once.netKar === undefined || sonra.netKar === undefined ? undefined : sonra.netKar - once.netKar }];
+}).sort((a, b) => Number(a.sonra === undefined) - Number(b.sonra === undefined) || (a.sonra ?? 0) - (b.sonra ?? 0)) : [];
+const provaZarar = provaSatir.filter((x) => (x.sonra ?? 0) < 0).length;
+const provaEksik = provaSatir.filter((x) => x.sonra === undefined).length;
+/* Aynı türde, aynı tarihte ve ortak üründe başka kampanya: hesapta yalnız yüksek olan uygulanır */
+const cakisan = prova ? finans.kampanyalar.filter((k) => k.id !== prova!.id && !k.kapali && k.kanal === prova!.kanal && k.tur === prova!.tur && k.bas <= (prova!.son ?? '9999') && (k.son ?? '9999') >= prova!.bas
+  && (!k.urunler.length || !prova!.urunler.length || k.urunler.some((x) => prova!.urunler.includes(x)))) : [];
+const isaretli = (n: number) => (n < 0 ? '−' : '') + finansPara(Math.abs(n));
+const formAcik = !!prova || !!duzenle || !!onUrun || (!!taslak && hatalar.length > 0) || !finans.kampanyalar.length;
 ---
 <Yonetim baslik="Kampanya ve Kupon" altBaslik="Kampanya, kupon, sepette indirim ve özel komisyonun kâra etkisi. Pazaryerindeki kampanyayı değiştirmez." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
   <FiyatSekmeleri aktif="kampanyalar" />
@@ -183,7 +204,19 @@ const formAcik = !!duzenle || !!onUrun || (!!taslak && hatalar.length > 0) || !f
         <div class="kmp-liste">{satistaki.map((u) => <label class="y-secim"><input type="checkbox" name="urun" value={u.id} checked={secili.has(u.id)} /> {u.marka} {u.kisaAd}</label>)}</div>
       </fieldset>
       <label class="y-alan">Not<input name="not" maxlength="300" value={alan('not', duzenle?.not ?? '')} /></label>
-      <div class="y-ust-aksiyonlar"><button class="btn btn--sepet" type="submit"><PIkon ad="tik" boyut={16} />Kaydet</button>{duzenle && <a class="btn btn--cizgi" href={YOL.kampanyalar}>Vazgeç</a>}</div>
+      {prova && <section class="kmp-prova" id="prova" aria-labelledby="prova-baslik">
+        <div class="y-kart__bas"><div><h3 id="prova-baslik">Kâra etkisi</h3><p class="y-kart__alt">Henüz kaydedilmedi. Ürün başına, KDV hariç tahmin.</p></div><span class={'y-chip y-chip--' + (provaZarar ? 'kirmizi' : provaEksik ? 'turuncu' : 'yesil')}>{provaZarar ? `${provaZarar} üründe zarar` : provaEksik ? `${provaEksik} üründe hesaplanamaz` : 'Zarar eden ürün yok'}</span></div>
+        {cakisan.length > 0 && <p class="y-uyari">Aynı türde kampanya aynı günlerde var: {cakisan.map((k) => k.ad).join(', ')}. Hesapta yalnız indirimi yüksek olan uygulanır.</p>}
+        {provaSatir.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo"><thead><tr><th>Ürün</th><th class="y-sayi">Şimdiki fiyat</th><th class="y-sayi">Müşteri öder</th><th class="y-sayi">Şimdiki kâr</th><th class="y-sayi">Kampanyada kâr</th><th class="y-sayi">Değişim</th></tr></thead>
+          <tbody>{provaSatir.map((x) => <tr>
+            <td data-etiket="Ürün"><UrunHucre urun={x.u} boyut="kucuk" /></td>
+            <td data-etiket="Şimdiki fiyat" class="y-sayi">{finansPara(x.fiyat)}</td><td data-etiket="Müşteri öder" class="y-sayi">{finansPara(x.musteri)}</td>
+            <td data-etiket="Şimdiki kâr" class="y-sayi">{x.once === undefined ? '—' : isaretli(x.once)}</td>
+            <td data-etiket="Kampanyada kâr" class="y-sayi">{x.sonra === undefined ? <span class="muted">Hesaplanamaz<small class="y-table-note">maliyet veya komisyon yok</small></span> : <strong class={x.sonra < 0 ? 'y-yazi-kirmizi' : undefined}>{isaretli(x.sonra)}</strong>}</td>
+            <td data-etiket="Değişim" class="y-sayi">{x.fark === undefined ? '—' : isaretli(x.fark)}</td>
+          </tr>)}</tbody></table></div> : <p class="y-bos">Bu kanalda fiyatı ve bağlantısı olan ürün seçilmedi.</p>}
+      </section>}
+      <div class="y-ust-aksiyonlar"><button class="btn btn--sepet" type="submit"><PIkon ad="tik" boyut={16} />Kaydet</button><button class="btn btn--cizgi" type="submit" name="prova" value="1" formaction="#prova"><PIkon ad="goz" boyut={16} />Kâra etkisini gör</button>{duzenle && <a class="btn btn--cizgi" href={YOL.kampanyalar}>Vazgeç</a>}</div>
     </form>
   </details>
 
@@ -256,6 +289,8 @@ const formAcik = !!duzenle || !!onUrun || (!!taslak && hatalar.length > 0) || !f
   <PlanliOzellikler ekran="kampanyalar" />
 </Yonetim>
 <style>
+  .kmp-prova { padding: 16px; border: 1px solid #ffd9b8; border-radius: var(--y-r3); background: #fffaf5; }
+  .kmp-prova h3 { margin: 0; font-size: 17px !important; font-weight: 700 !important; }
   .kmp-urunler { border: 1px solid var(--y-border); border-radius: var(--y-r3); padding: 10px 14px; margin: 0; display: grid; gap: 8px; }
   .kmp-urunler legend { font-weight: 600; padding: 0 6px; }
   .kmp-liste { max-height: 260px; overflow: auto; display: grid; grid-auto-rows: max-content; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 10px; padding: 8px; border: 1px solid var(--y-border); border-radius: var(--y-r2); }
