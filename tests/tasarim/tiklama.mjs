@@ -73,5 +73,31 @@ await dene('Ürünler: kart görünümü hatırlanır, hızlı düzenleme açıl
   await git('/yonetim/urunler'); await s.click('[data-ur-gorunum="izgara"]'); await s.reload(); await s.waitForTimeout(300); assert.ok(await s.locator('.ur-liste.is-izgara').count()); await s.click('[data-ur-gorunum="liste"]');
   await s.locator('[data-panel-sec]').first().click(); await s.waitForTimeout(600); assert.ok(await s.isVisible('form[data-editor] input[name="stok"] >> visible=true'));
 });
+/* 14.12: ortak etkileşimler ve yeni ekranlar */
+await dene('Ctrl K: arama penceresi, fatura sonucu ayrı başlıkta, Esc kapatır', async () => {
+  await s.goto(K + '/yonetim/urunler'); await s.keyboard.press('Control+k'); await s.waitForSelector('dialog[open] input'); await s.keyboard.type('GIB2026'); await s.waitForFunction(() => /Faturalar/.test(document.querySelector('dialog[open]')?.innerText ?? ''));
+  await s.keyboard.press('Escape'); assert.equal(await s.locator('dialog[open]').count(), 0);
+});
+await dene('Finans: tutara basınca kaynak çekmecesi; kayıt toplamı özetle aynı; Esc sonrası odak karta döner', async () => {
+  await s.goto(K + '/yonetim/finans'); const kart = s.locator('.y-metric[href*="tur=urunkari"]'); const tutar = (await kart.locator('strong').textContent()).trim(); await kart.click(); await s.waitForSelector('.y-cekmece[open] .kk-liste');
+  assert.equal((await s.textContent('.y-cekmece .kk-kontrol .sonuc dd')).trim(), tutar); await s.keyboard.press('Escape'); assert.ok(await s.evaluate(() => document.activeElement?.matches('.y-metric')));
+});
+await dene('Kampanya provası kaydetmez', async () => {
+  await s.goto(K + '/yonetim/fiyatlar/kampanyalar'); const once = await s.locator('h2:has-text("Tanımlı kampanyalar")').innerText(); if (!await s.locator('#yeni').evaluate((e) => e.open)) await s.click('#yeni > summary');
+  await s.fill('[name=ad]', 'Prova'); await s.fill('[name=deger]', '10'); await Promise.all([s.waitForNavigation(), s.click('button[name=prova]')]); assert.ok(await s.locator('#prova tbody tr').count() > 0);
+  await s.goto(K + '/yonetim/fiyatlar/kampanyalar'); assert.equal(await s.locator('h2:has-text("Tanımlı kampanyalar")').innerText(), once);
+});
+await dene('Paketleme: yanlış ve fazla ürün uyarısı kalır, düğme yalnız hepsi okununca açılır', async () => {
+  await s.goto(K + '/yonetim/siparisler/hazirlik'); await s.goto(K + await s.locator('a[href*="/hazirlik/paketle?id="]').first().getAttribute('href'));
+  const l = JSON.parse(await s.getAttribute('[data-paket]', 'data-paket')); const okut = async (k) => { await s.fill('[data-pk-girdi]', k); await s.press('[data-pk-girdi]', 'Enter'); return s.textContent('[data-pk-durum]'); };
+  assert.match(await okut('0000'), /siparişte yok/); assert.ok(await s.isDisabled('[data-pk-bitir]')); for (const k of l) for (let i = 0; i < k.adet; i++) await okut(k.kodlar[0]); assert.ok(await s.isEnabled('[data-pk-bitir]')); assert.match(await okut(l[0].kodlar[0]), /Fazla ürün/);
+});
+await dene('Otomasyon Merkezi ve Buybox süzgeçleri adreste kalır', async () => {
+  await s.goto(K + '/yonetim/kanallar/otomasyon'); await s.selectOption('select[name=kanal]', 'trendyol'); await Promise.all([s.waitForNavigation(), s.click('.ot-sec button')]); assert.match(s.url(), /kanal=trendyol/);
+  await s.goto(K + '/yonetim/fiyatlar/buybox?durum=eski'); for (const x of await s.locator('td[data-etiket="Karar"] .y-chip').allTextContents()) assert.equal(x.trim(), 'Veri eski'); assert.ok(!/Değerlendirilecek fiyat/.test(await s.locator('.bb-tablo').innerHTML()));
+});
+await dene('Sipariş geçmişi türe göre süzülür', async () => {
+  await s.goto(K + '/yonetim/siparisler/AL261240'); if (await s.locator('[data-sg-tur="durum"]').count()) { await s.click('[data-sg-tur="durum"]'); assert.equal(await s.locator('[data-sg-olay]:visible:not([data-sg-olay="durum"])').count(), 0); }
+});
 await t.close();
 console.log(`\n${gecti} adım geçti${hatalar.length ? ' · sayfa hatası: ' + [...new Set(hatalar)].join(' | ') : ' · sayfa hatası yok'}`);

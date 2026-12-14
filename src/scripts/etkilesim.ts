@@ -250,6 +250,8 @@ if (pencere) {
   pencere.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); sec(secili + 1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); sec(secili - 1); }
+    // type=search kutusunda ilk Esc yalnız yazıyı siler; pencere tek basışta kapanmalı
+    else if (e.key === 'Escape') { e.preventDefault(); pencere.close(); }
     else if (e.key === 'Enter' && e.target === girdi) { e.preventDefault(); const a = gorunen()[Math.max(0, secili)]; if (a) { a.click(); } }
   });
   pencere.addEventListener('click', (e) => { if (e.target === pencere || (e.target as Element).closest('[data-ara-kapat]')) pencere.close(); });
