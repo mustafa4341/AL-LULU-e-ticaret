@@ -1,13 +1,14 @@
 ---
 /**
- * Buybox ekranı (08.12.2026): Trendyol ve Hepsiburada buybox durumu tek tabloda, yan yana.
+ * Buybox karar ekranı: her satır bir ürünün bir kanaldaki ilanı. Son okuma, sıra, iki fiyat, aradaki fark ve lider fiyata inilirse kalan kâr.
  * Yalnız okur ve önerir (lib/buybox.ts → buyboxOnerisi, ortak fiyat motoru): hiçbir fiyat kendiliğinden değişmez.
- * Öneriyi uygulamak için Fiyatlandırma'daki fiyat kutusu ve mevcut zarar kilidi kullanılır.
+ * Okuma 36 saatten eskiyse ya da maliyet yoksa fiyat önerisi verilmez. Fiyat, Fiyatlandırma'daki kutudan ve zarar kilidiyle değişir.
  */
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
 import FiyatSekmeleri from '../../../components/yonetim/FiyatSekmeleri.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import { DogrulamaHatasi, magazaOku } from '../../../lib/depo';
@@ -20,7 +21,7 @@ import { YOL } from '../../../lib/panelNavigasyon';
 import { KANALLAR, bosAyarlar, kanalHedefFiyati } from '../../../lib/pazaryeri';
 import { pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { envanterAyarlariOku, sonKargoFirmalari } from '../../../lib/pazaryeriDepo';
-import { buyboxOnerisi, buyboxTazele, type BuyboxGoruntusu, type BuyboxOnerisi } from '../../../lib/buybox';
+import { buyboxOnerisi, buyboxTazele } from '../../../lib/buybox';
 
 const q = Astro.url.searchParams;
 const hatalar: string[] = [];
@@ -38,138 +39,125 @@ if (Astro.request.method === 'POST') {
 }
 
 const [magaza, envanter, finans, firmalar] = await Promise.all([
-  magazaOku(), envanterAyarlariOku().catch(() => bosAyarlar()), finansOku(), sonKargoFirmalari().catch(() => ({})),
+  magazaOku(), envanterAyarlariOku().catch(() => { hatalar.push('Kanal ayarları okunamadı; ilanlar listelenemiyor.'); return bosAyarlar(); }), finansOku(), sonKargoFirmalari().catch(() => ({})),
 ]);
 const baglam: FiyatBaglami = { finans, ayar: envanter, firmalar, webKargo: magaza.site.kargo };
 const hedefMarj = (finans.onMuhasebe.hedefMarjBp ?? 1000) / 10_000;
 const KANAL = ['trendyol', 'hepsiburada'] as const;
-type Kanal = (typeof KANAL)[number];
-type Hucre = { bagli: boolean; goruntu?: BuyboxGoruntusu; oneri?: BuyboxOnerisi; bizimTL?: number; karKurus?: number; eski: boolean };
+const ESKI_MS = 36 * 3600_000; // günlük okuma + pay
 
-const ESKI_MS = 36 * 3600_000; // günlük okuma + pay: daha eskiyse "eski veri" uyarısı (öneri yine gösterilir ama işaretlenir)
-const satirlar = magaza.urunler.filter((u) => u.durum === 'yayinda').map((u) => {
-  const hucre = {} as Record<Kanal, Hucre>;
-  for (const k of KANAL) {
-    const e = envanter.kanallar[k].urunler[u.id];
-    const bagli = Boolean(e?.kod && e.satista !== false);
-    const fiyatTL = e?.ozelFiyat ?? (e?.kanalFiyat && e.kanalFiyat > 0 ? e.kanalFiyat : (bagli ? kanalHedefFiyati(u, envanter.kanallar[k]).hedef : undefined));
-    const bizimTL = e?.kanalFiyat && e.kanalFiyat > 0 ? e.kanalFiyat : fiyatTL;
-    const h = urunKanalHesabi(baglam, u, k, { fiyatTL: bizimTL, hedefMarj });
-    const g = bagli ? e?.buybox : undefined;
-    hucre[k] = {
-      bagli, goruntu: g, bizimTL, karKurus: bizimTL ? h.hesap?.netKar : undefined,
-      eski: !!g && Date.now() - Date.parse(g.tarih) > ESKI_MS,
-      oneri: g ? buyboxOnerisi({ goruntu: g, bizimTL, karHesapla: (tl) => urunKanalHesabi(baglam, u, k, { fiyatTL: tl }), guvenliAltKurus: h.zararsiz.guvenliAlt, hedefKurus: h.hedef }) : undefined,
-    };
-  }
-  return { u, hucre };
-}).filter((s) => KANAL.some((k) => s.hucre[k].bagli));
+type Karar = { ad: string; renk: 'yesil' | 'mavi' | 'turuncu' | 'kirmizi' | 'gri'; not: string };
+const satirlar = magaza.urunler.filter((u) => u.durum === 'yayinda').flatMap((u) => KANAL.flatMap((kanal) => {
+  const e = envanter.kanallar[kanal].urunler[u.id];
+  if (!e?.kod || e.satista === false) return [];
+  const bizimTL = e.kanalFiyat && e.kanalFiyat > 0 ? e.kanalFiyat : e.ozelFiyat ?? kanalHedefFiyati(u, envanter.kanallar[kanal]).hedef;
+  const h = urunKanalHesabi(baglam, u, kanal, { fiyatTL: bizimTL, hedefMarj });
+  const g = e.buybox;
+  const eski = !!g && Date.now() - Date.parse(g.tarih) > ESKI_MS;
+  const oneri = g ? buyboxOnerisi({ goruntu: g, bizimTL, karHesapla: (tl) => urunKanalHesabi(baglam, u, kanal, { fiyatTL: tl }), guvenliAltKurus: h.zararsiz.guvenliAlt, hedefKurus: h.hedef }) : undefined;
+  /** Kanalın buybox'ta gösterdiği fiyatımız (kampanyalı olabilir); karşılaştırma bununla yapılır */
+  const gorunen = g?.bizimFiyat ?? bizimTL;
+  const lider = g?.fiyatlar[0];
+  const sizde = g?.sira === 1 || oneri?.durum === 'tek-satici';
+  const liderdeKalan = lider !== undefined && !sizde ? urunKanalHesabi(baglam, u, kanal, { fiyatTL: lider }).hesap?.netKar : undefined;
+  const maliyetVar = h.hesap?.netKar !== undefined;
+  const karar: Karar = !g ? { ad: 'Okunmadı', renk: 'gri', not: 'Kanal yanıtı yok. Günlük okumada dolar.' }
+    : eski ? { ad: 'Veri eski', renk: 'gri', not: 'Son okuma 36 saatten eski. Yeniden okunana kadar fiyat önerilmez.' }
+    : oneri!.durum === 'tek-satici' ? { ad: 'Tek satıcı', renk: 'yesil', not: oneri!.not }
+    : oneri!.durum === 'bizde' ? { ad: 'Koruyun', renk: 'yesil', not: oneri!.not }
+    : oneri!.durum === 'veri-yok' ? { ad: 'Sıra bilinmiyor', renk: 'gri', not: oneri!.not }
+    : oneri!.durum === 'fiyat-disi' ? { ad: 'Fiyat dışı neden', renk: 'gri', not: oneri!.not }
+    : !maliyetVar ? { ad: 'Maliyet eksik', renk: 'turuncu', not: 'Alış maliyeti veya komisyon girilmemiş; kalan kâr hesaplanamaz.' }
+    : oneri!.durum === 'zarar-siniri' ? { ad: 'Fiyatı koruyun', renk: 'kirmizi', not: oneri!.not }
+    : oneri!.durum === 'bizde-artir' ? { ad: 'Artırma payı var', renk: 'mavi', not: oneri!.not }
+    : oneri!.hedefAlti ? { ad: 'Hedefin altında', renk: 'turuncu', not: oneri!.not } : { ad: 'İnebilirsiniz', renk: 'mavi', not: oneri!.not };
+  return [{
+    u, kanal, kod: e.kod, g, eski, sizde, karar, bizimTL, gorunen, lider, liderdeKalan, maliyetVar, kar: h.hesap?.netKar, zararsiz: h.zararsiz.guvenliAlt, hedef: h.hedef,
+    geride: !!g?.sira && g.sira > 1 && !sizde, fark: lider !== undefined && gorunen !== undefined ? gorunen - lider : undefined,
+    /** Öneri yalnız güncel okuma ve bilinen maliyetle verilir */
+    oneri: !eski && maliyetVar ? oneri : undefined,
+    kanaldaFarkli: g?.bizimFiyat !== undefined && Math.abs(g.bizimFiyat - bizimTL) >= 1 ? g.bizimFiyat : undefined,
+  }];
+}));
+type Satir = (typeof satirlar)[number];
 
-const gerideMi = (h: Hucre) => !!h.goruntu?.sira && h.goruntu.sira > 1 && h.oneri?.durum !== 'tek-satici';
-const sizdeMi = (h: Hucre) => h.goruntu?.sira === 1 || h.oneri?.durum === 'tek-satici';
-const suzgec = (['tumu', 'geride', 'sizde', 'okunmadi'] as const).find((x) => x === q.get('durum')) ?? 'tumu';
-const gorunen = satirlar.filter((s) => suzgec === 'tumu' ? true
-  : suzgec === 'geride' ? KANAL.some((k) => gerideMi(s.hucre[k]))
-  : suzgec === 'sizde' ? KANAL.some((k) => sizdeMi(s.hucre[k]))
-  : KANAL.some((k) => s.hucre[k].bagli && !s.hucre[k].goruntu));
-// Geride olanlar önce, sonra sıra numarası büyük olan
-gorunen.sort((a, b) => Number(KANAL.some((k) => gerideMi(b.hucre[k]))) - Number(KANAL.some((k) => gerideMi(a.hucre[k])))
-  || a.u.kisaAd.localeCompare(b.u.kisaAd, 'tr'));
+const SUZGEC = { tumu: ['Tümü', () => true], geride: ['Gerideyiz', (s: Satir) => s.geride], sizde: ['Sizde', (s: Satir) => s.sizde], eski: ['Eski veri', (s: Satir) => s.eski], okunmadi: ['Okunmadı', (s: Satir) => !s.g] } as const;
+const durum = Object.hasOwn(SUZGEC, q.get('durum') ?? '') ? q.get('durum') as keyof typeof SUZGEC : 'tumu';
+const kanal = KANAL.find((k) => k === q.get('kanal'));
+const alt = satirlar.filter((s) => !kanal || s.kanal === kanal);
+const say = (f: (s: Satir) => boolean) => satirlar.filter(f).length;
+/* Geride olanlar önce; kendi içinde lider fiyata en uzak olan üstte */
+const gorunen = alt.filter(SUZGEC[durum][1]).sort((a, b) => Number(b.geride) - Number(a.geride) || Number(!!b.g) - Number(!!a.g) || (b.fark ?? 0) - (a.fark ?? 0) || a.u.kisaAd.localeCompare(b.u.kisaAd, 'tr'));
+const adres = (ek: { durum?: string; kanal?: string }) => { const p = new URLSearchParams(); const d = ek.durum ?? durum; const k = 'kanal' in ek ? ek.kanal : kanal; if (d !== 'tumu') p.set('durum', d); if (k) p.set('kanal', k); return Astro.url.pathname + (p.size ? '?' + p : ''); };
 
-const say = (f: (h: Hucre) => boolean) => satirlar.reduce((t, s) => t + KANAL.filter((k) => s.hucre[k].bagli && f(s.hucre[k])).length, 0);
-const sonOkuma = (k: Kanal) => satirlar.map((s) => s.hucre[k].goruntu?.tarih).filter(Boolean).sort().pop();
+const sonOkuma = (k: (typeof KANAL)[number]) => satirlar.filter((s) => s.kanal === k).map((s) => s.g?.tarih).filter((x): x is string => !!x).sort().pop();
 const saat = (t?: string) => t ? new Date(t).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'hiç';
 const tl = (n?: number) => n === undefined ? '—' : tutarYaz(n) + ' TL';
-const para = (k?: number) => k === undefined ? '—' : finansPara(k);
+const para = (k?: number) => k === undefined ? '—' : (k < 0 ? '−' : '') + finansPara(Math.abs(k));
+const isaretli = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + tutarYaz(Math.abs(n)) + ' TL';
 const canli = pazaryeriApiDurumu('trendyol') === 'canli' || pazaryeriApiDurumu('hepsiburada') === 'canli';
-const renk = (h: Hucre) => !h.goruntu ? 'gri' : sizdeMi(h) ? 'yesil' : h.oneri?.durum === 'zarar-siniri' ? 'kirmizi' : 'turuncu';
-const etiket = (h: Hucre) => !h.goruntu ? 'Okunmadı' : h.oneri?.durum === 'tek-satici' ? 'Tek satıcı'
-  : h.goruntu.sira === undefined ? 'Sıra bilinmiyor' : h.goruntu.sira === 1 ? 'Buybox sizde'
-  : `${h.goruntu.sira}. sıra${h.goruntu.saticiSayisi ? ' / ' + h.goruntu.saticiSayisi : ''}`;
-/** Kanalın gösterdiği kendi fiyatımız (HB "bizimFiyat" ya da tek satıcıda 1. fiyat) paneldeki fiyattan 1 TL'den fazla farklı mı */
-const kanaldakiFiyat = (h: Hucre) => h.goruntu?.bizimFiyat ?? (h.oneri?.durum === 'tek-satici' || h.goruntu?.sira === 1 ? h.goruntu?.fiyatlar[0] : undefined);
-const fiyatFarki = (h: Hucre) => { const k = kanaldakiFiyat(h); return k !== undefined && h.bizimTL !== undefined && Math.abs(k - h.bizimTL) >= 1 ? k : undefined; };
-const fiyatAdresi = (ad: string) => YOL.fiyatlar + '?q=' + encodeURIComponent(ad);
+const fiyatAdresi = (s: Satir) => `${YOL.fiyatlar}?gorunum=${s.kanal}#f-${encodeURIComponent(s.u.id)}`;
 ---
-<Yonetim baslik="Buybox" altBaslik="Trendyol ve Hepsiburada’da aynı ürünü satan mağazalar arasında sıranız. Öneriler kârınızı korur; fiyat kendiliğinden değişmez." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
+<Yonetim baslik="Buybox" altBaslik="Aynı ürünü satan mağazalar arasında sıranız ve lider fiyata inerseniz elinizde kalan. Fiyat kendiliğinden değişmez." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
+  <form slot="ust-sag" method="post" data-tek-gonder>
+    <input type="hidden" name="eylem" value="buybox-yenile" />
+    <button class="btn btn--sepet" type="submit" disabled={!canli} title={canli ? 'Yalnız okur; fiyat değiştirmez' : 'Canlı pazaryeri bağlantısı olan sunucuda çalışır'}><PIkon ad="yenile" boyut={18} />Buybox’ı şimdi oku</button>
+  </form>
   <FiyatSekmeleri aktif="buybox" />
   <Olculer etiket="Buybox özeti" kutular={[
-    { ad: 'Buybox sizde', deger: String(say(sizdeMi)), not: 'ilan', ikon: 'tik-daire', href: '?durum=sizde' },
-    { ad: 'Gerideyiz', deger: String(say(gerideMi)), not: 'başka mağaza önde', ikon: 'uyari', ton: say(gerideMi) ? 'turuncu' : undefined, href: '?durum=geride' },
-    { ad: 'Okunmadı', deger: String(say((h) => !h.goruntu)), not: 'bağlı ilan', ikon: 'gecmis', href: '?durum=okunmadi' },
-    { ad: 'Son okuma', deger: saat([sonOkuma('trendyol'), sonOkuma('hepsiburada')].filter(Boolean).sort().pop()), not: `TY ${saat(sonOkuma('trendyol'))} · HB ${saat(sonOkuma('hepsiburada'))}`, ikon: 'yenile' },
+    { ad: 'Buybox sizde', deger: String(say((s) => s.sizde)), not: `${satirlar.length} bağlı ilan içinde`, ikon: 'tik-daire', ton: 'yesil', href: '?durum=sizde' },
+    { ad: 'Gerideyiz', deger: String(say((s) => s.geride)), not: 'Başka mağaza önde', ikon: 'uyari', ton: say((s) => s.geride) ? 'turuncu' : undefined, href: '?durum=geride' },
+    { ad: 'Karar verilemeyen', deger: String(say((s) => !s.g || s.eski || !s.maliyetVar)), not: 'Okunmadı, eski veya maliyeti eksik', ikon: 'bilgi', href: say((s) => s.eski) ? '?durum=eski' : '?durum=okunmadi' },
+    { ad: 'Son okuma', deger: saat([sonOkuma('trendyol'), sonOkuma('hepsiburada')].filter((x): x is string => !!x).sort().pop()), not: `TY ${saat(sonOkuma('trendyol'))}, HB ${saat(sonOkuma('hepsiburada'))}`, ikon: 'gecmis' },
   ]} />
 
   <section class="y-kart">
     <div class="bb-ust">
-      <nav class="y-sekmeler bb-suzgec" aria-label="Buybox süzgeci">
-        {([['tumu', 'Tümü'], ['geride', 'Gerideyiz'], ['sizde', 'Sizde'], ['okunmadi', 'Okunmadı']] as const).map(([id, ad]) =>
-          <a href={id === 'tumu' ? '?' : '?durum=' + id} aria-current={suzgec === id ? 'page' : undefined}>{ad}</a>)}
-      </nav>
-      <form method="post" data-tek-gonder>
-        <input type="hidden" name="eylem" value="buybox-yenile" />
-        <button class="btn" type="submit" disabled={!canli} title={canli ? 'Yalnız okur; fiyat değiştirmez' : 'Canlı pazaryeri bağlantısı olan sunucuda çalışır'}>Buybox’ı şimdi oku</button>
-      </form>
+      <div class="y-suzgec__cipler" role="group" aria-label="Buybox durumuna göre süz">
+        {(Object.keys(SUZGEC) as (keyof typeof SUZGEC)[]).map((id) => <a href={adres({ durum: id })} aria-current={durum === id ? 'true' : undefined}>{SUZGEC[id][0]} ({alt.filter(SUZGEC[id][1]).length})</a>)}
+      </div>
+      <div class="y-suzgec__cipler" role="group" aria-label="Kanala göre süz">
+        {KANAL.map((k) => <a href={adres({ kanal: kanal === k ? undefined : k })} aria-current={kanal === k ? 'true' : undefined}><KanalLogo kanal={k} boyut="kucuk" ad /></a>)}
+      </div>
     </div>
-    <p class="y-help">Kendiliğinden günde bir okunur. Trendyol yalnız lider fiyatı verir; Hepsiburada ilk 3 satıcıyı verir. 36 saatten eski okuma “eski veri” olarak işaretlenir.</p>
 
     {gorunen.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo bb-tablo">
-      <thead><tr><th>Ürün</th>{KANAL.map((k) => <th><KanalLogo kanal={k} boyut="kucuk" /> {KANALLAR[k]}</th>)}</tr></thead>
-      <tbody>{gorunen.map(({ u, hucre }) => <tr>
-        <td data-etiket="Ürün">
-          <UrunHucre urun={u} boyut="kucuk" href={fiyatAdresi(u.kisaAd)}><small class="y-table-note">Depo {u.stok}</small></UrunHucre>
-        </td>
-        {KANAL.map((k) => {
-          const h = hucre[k];
-          if (!h.bagli) return <td data-etiket={KANALLAR[k]} class="bb-hucre"><span class="bb-bos">Bu kanalda ilan yok</span></td>;
-          if (!h.goruntu) return <td data-etiket={KANALLAR[k]} class="bb-hucre"><div class="bb-kart bb-kart--bos">
-            <span class="y-chip y-chip--gri">Henüz okunmadı</span>
-            <small>Günlük okumada dolar ya da yukarıdaki “Buybox’ı şimdi oku”ya basın.</small>
-          </div></td>;
-          const g = h.goruntu;
-          const biz = (f: number, i: number) => g.sira === i + 1 && h.bizimTL !== undefined && Math.abs(f - h.bizimTL) < 1;
-          return <td data-etiket={KANALLAR[k]} class="bb-hucre"><div class="bb-kart">
-            <div class="bb-ust-satir">
-              <span class:list={['y-chip', 'y-chip--' + renk(h)]} title={h.oneri?.not}>{etiket(h)}</span>
-              {h.eski && <span class="y-chip y-chip--gri" title="Son okuma 36 saatten eski">eski veri</span>}
-              <small class="bb-saat">{saat(g.tarih)}</small>
-            </div>
-            <ol class="bb-liste" aria-label={`${KANALLAR[k]} satıcı fiyatları`}>
-              {g.fiyatlar.map((f, i) => <li class:list={{ 'bb-liste--biz': biz(f, i) }}><span>{k === 'trendyol' ? 'Lider' : `${i + 1}. satıcı`}{biz(f, i) ? ' · siz' : ''}</span><strong>{tl(f)}</strong></li>)}
-              <li class="bb-liste--siz"><span>Sizin fiyatınız</span><strong>{tl(h.bizimTL)}</strong><em>kâr {para(h.karKurus)}</em></li>
-            </ol>
-            {fiyatFarki(h) !== undefined && <p class="bb-not bb-not--uyari">Kanalda görünen fiyatınız {tl(fiyatFarki(h))} (kampanya ya da gönderilmemiş fiyat).</p>}
-            {h.oneri?.oneriTL !== undefined
-              ? <p class="bb-oneri-kutu">Öneri <strong>{tl(h.oneri.oneriTL)}</strong> · kâr <span class:list={{ 'y-yazi-turuncu': h.oneri.hedefAlti, 'y-yazi-kirmizi': (h.oneri.oneriKar ?? 0) < 0 }}>{para(h.oneri.oneriKar)}</span>{h.oneri.hedefAlti ? ' · hedef altı' : ''}</p>
-              : h.oneri && <p class="bb-not">{h.oneri.not}</p>}
-            <a class="y-link bb-git" href={fiyatAdresi(u.kisaAd)}>Fiyatı değiştir ›</a>
-          </div></td>;
-        })}
+      <thead><tr><th>Ürün ve ilan</th><th>Sıra</th><th class="y-sayi">Bizim fiyat</th><th class="y-sayi">Lider fiyat</th><th class="y-sayi">Fark</th><th class="y-sayi">Lidere inersem kalan</th><th>Karar</th></tr></thead>
+      <tbody>{gorunen.map((s) => <tr>
+        <td data-etiket="Ürün"><UrunHucre urun={s.u} boyut="kucuk" kanal={s.kanal} href={fiyatAdresi(s)}><small class="y-table-note">{s.kod}</small></UrunHucre></td>
+        <td data-etiket="Sıra"><strong>{s.oneri?.durum === 'tek-satici' || (s.g && s.sizde) ? '1.' : s.g?.sira ? `${s.g.sira}.` : '—'}</strong>{s.g?.saticiSayisi && <small> / {s.g.saticiSayisi}</small>}<small class="y-table-note">{s.g ? saat(s.g.tarih) : 'okunmadı'}</small></td>
+        <td data-etiket="Bizim fiyat" class="y-sayi"><strong>{tl(s.gorunen)}</strong><small class="y-table-note">kâr {para(s.kar)}</small></td>
+        <td data-etiket="Lider fiyat" class="y-sayi">{s.sizde ? 'Siz' : tl(s.lider)}</td>
+        <td data-etiket="Fark" class="y-sayi">{s.sizde || s.fark === undefined ? '—' : <span class={s.fark > 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>{isaretli(s.fark)}</span>}</td>
+        <td data-etiket="Lidere inersem kalan" class="y-sayi">{s.sizde || s.lider === undefined ? '—' : !s.maliyetVar ? <span class="muted">Hesaplanamaz</span> : <strong class={(s.liderdeKalan ?? 0) <= 0 ? 'y-yazi-kirmizi' : undefined}>{para(s.liderdeKalan)}</strong>}</td>
+        <td data-etiket="Karar" class="bb-karar"><details><summary><span class={'y-chip y-chip--' + s.karar.renk}>{s.karar.ad}</span></summary><div>
+          <p>{s.karar.not}</p>
+          {s.kanaldaFarkli !== undefined && <p>Panelde fiyatınız {tl(s.bizimTL)}, kanalda görünen {tl(s.kanaldaFarkli)} (kampanya ya da gönderilmemiş fiyat).</p>}
+          <dl>
+            {s.oneri?.oneriTL !== undefined && <div><dt>Değerlendirilecek fiyat</dt><dd>{tl(s.oneri.oneriTL)}</dd></div>}
+            {s.oneri?.oneriKar !== undefined && <div><dt>O fiyattaki kâr</dt><dd>{para(s.oneri.oneriKar)}</dd></div>}
+            <div><dt>Zararsız en düşük</dt><dd>{s.zararsiz ? finansPara(s.zararsiz) : '—'}</dd></div>
+            <div><dt>Hedef kâr fiyatı</dt><dd>{s.hedef ? finansPara(s.hedef) : '—'}</dd></div>
+            {(s.g?.fiyatlar.length ?? 0) > 1 && s.g!.fiyatlar.map((f, i) => <div><dt>{i + 1}. satıcı</dt><dd>{tl(f)}</dd></div>)}
+          </dl>
+          <span class="bb-git"><a class="btn btn--cizgi btn--kucuk" href={fiyatAdresi(s)}>Fiyatı aç</a><a class="y-link" href={`${YOL.pazar}?urun=${encodeURIComponent(s.u.id)}&kanal=${s.kanal}`}>Fiyat geçmişi</a></span>
+        </div></details></td>
       </tr>)}</tbody>
-    </table></div> : <p class="y-bos">Bu süzgeçte ürün yok.</p>}
+    </table></div> : <p class="y-bos">Bu süzgeçte ilan yok. <a class="y-link" href={Astro.url.pathname}>Süzgeci temizle</a></p>}
+    <p class="y-help">Trendyol yalnız lider fiyatı, Hepsiburada ilk 3 satıcıyı bildirir. Sıra; kargo süresi ve mağaza puanı gibi fiyat dışı etkenlere de bağlıdır.</p>
   </section>
   <PlanliOzellikler ekran="buybox" />
 </Yonetim>
 <style>
-  .bb-ust { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-  .bb-suzgec { margin: 0; }
-  .bb-tablo td { vertical-align: top; }
-  .bb-tablo td.bb-hucre { width: 38%; }
-  .bb-kart { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--y-border); border-radius: var(--y-r2); background: var(--y-surface); max-width: 420px; }
-  .bb-kart--bos { background: transparent; border-style: dashed; color: var(--y-muted); font-size: var(--yb-mini); }
-  .bb-bos { color: var(--y-muted); font-size: var(--yb-kucuk); }
-  .bb-ust-satir { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .bb-saat { margin-left: auto; color: var(--y-muted); font-size: var(--yb-mini); }
-  .bb-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: var(--yb-kucuk); }
-  .bb-liste li { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; border-bottom: 1px dotted var(--y-border); }
-  .bb-liste li > span { color: var(--y-muted); flex: 1; }
-  .bb-liste li > strong { font-variant-numeric: tabular-nums; font-weight: 600; }
-  .bb-liste li > em { font-style: normal; color: var(--y-muted); font-size: var(--yb-mini); min-width: 96px; text-align: right; }
-  .bb-liste .bb-liste--biz > span, .bb-liste .bb-liste--biz > strong { color: var(--y-yesil); }
-  .bb-liste .bb-liste--siz { border-bottom: 0; padding-top: 5px; }
-  .bb-liste .bb-liste--siz > span { color: inherit; font-weight: 600; }
-  .bb-oneri-kutu { margin: 0; padding: 6px 8px; border-radius: var(--y-r2); background: var(--y-surface-2); font-size: var(--yb-kucuk); }
-  .bb-not { margin: 0; font-size: var(--yb-mini); color: var(--y-muted); line-height: 1.45; }
-  .bb-not--uyari { color: var(--y-turuncu); }
-  .bb-git { font-size: var(--yb-mini); justify-self: start; }
+  .bb-ust { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .bb-tablo th:first-child { width: 30%; }
+  .bb-karar { min-width: 190px; }
+  .bb-karar summary { display: inline-flex; align-items: center; min-height: 34px; cursor: pointer; }
+  .bb-karar details > div { display: grid; gap: 9px; max-width: 320px; padding: 8px 0 6px; font-size: var(--yb-kucuk); line-height: 1.45; white-space: normal; }
+  .bb-karar p { margin: 0; color: var(--y-ink-2); }
+  .bb-karar dl { display: grid; gap: 4px; margin: 0; }
+  .bb-karar dl > div { display: flex; justify-content: space-between; gap: 12px; }
+  .bb-karar dt { color: var(--y-muted); }
+  .bb-karar dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bb-git { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 </style>

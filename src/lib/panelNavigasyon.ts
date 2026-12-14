@@ -21,6 +21,7 @@ export const YOL = {
   fiyatKurallari: '/yonetim/fiyatlar/kurallar',
   kampanyalar: '/yonetim/fiyatlar/kampanyalar',
   buybox: '/yonetim/fiyatlar/buybox',
+  pazar: '/yonetim/fiyatlar/pazar',
   kanallar: '/yonetim/kanallar',
   eslestirme: '/yonetim/kanallar/eslestirme',
   ilanlar: '/yonetim/kanallar/ilanlar',
@@ -29,6 +30,7 @@ export const YOL = {
   tyYeniIlan: '/yonetim/kanallar/ilanlar/yeni/trendyol',
   hbYeniIlan: '/yonetim/kanallar/ilanlar/yeni/hepsiburada',
   senkron: '/yonetim/kanallar/senkron',
+  otomasyon: '/yonetim/kanallar/otomasyon',
   finans: '/yonetim/finans',
   karlilik: '/yonetim/finans/karlilik',
   kaynak: '/yonetim/finans/kaynak',
@@ -89,6 +91,7 @@ export const ALT_MENU: Readonly<Record<MenuBolumu, readonly AltSayfa[]>> = {
     { ad: 'Ürün Eşleştirme', ikon: 'zincir', adres: YOL.eslestirme },
     { ad: 'İlan Yönetimi', ikon: 'liste', adres: YOL.ilanlar, kapsar: [YOL.ilanlar + '/'] },
     { ad: 'Senkronizasyon ve Hatalar', ikon: 'yenile', adres: YOL.senkron },
+    { ad: 'Otomasyon Merkezi', ikon: 'nabiz', adres: YOL.otomasyon },
   ],
   finans: [
     { ad: 'Finans Özeti', ikon: 'grafik', adres: YOL.finans },

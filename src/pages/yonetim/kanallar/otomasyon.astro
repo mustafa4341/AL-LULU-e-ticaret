@@ -1,0 +1,136 @@
+---
+/**
+ * Otomasyon Merkezi: kuralların durumu ve işlerin sonucu tek ekranda (lib/otomasyonMerkezi.ts). Yalnız okur.
+ * Ayarın tek sahibi ilgili ekrandır; burada aynı ayarın ikinci düğmesi yoktur. Stok farkı kararı Senkronizasyon ekranındadır.
+ */
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
+import Sayfalama from '../../../components/yonetim/Sayfalama.astro';
+import { epostaBagli } from '../../../lib/altyapi';
+import { finansOku } from '../../../lib/finansDepo';
+import { kanalPanelVerisi, stokYazmaAcik, zamanlayiciAcik } from '../../../lib/kanalPanel';
+import { IS_DURUMU, IS_SURECI, KURAL_DURUMU, otomasyonIsleri, otomasyonKurallari, type IsDurumu, type IsSureci } from '../../../lib/otomasyonMerkezi';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { KANALLAR } from '../../../lib/pazaryeri';
+import { yTarih } from '../../../lib/yonetimRapor';
+
+const q = Astro.url.searchParams;
+const hatalar: string[] = [];
+const [v, finans] = await Promise.all([
+  kanalPanelVerisi(hatalar),
+  finansOku().catch(() => { hatalar.push('Fatura kayıtları okunamadı; fatura işleri bu listede eksik.'); return undefined; }),
+]);
+const simdi = Date.now();
+const kurallar = v.depoHazir ? otomasyonKurallari({ v, faturalar: finans?.faturalar, zamanlayici: zamanlayiciAcik(), stokYazma: stokYazmaAcik(), epostaAcik: epostaBagli(), simdi }) : [];
+const isler = v.depoHazir ? otomasyonIsleri({ v, faturalar: finans?.faturalar, simdi }) : [];
+
+const KANAL_AD = { web: 'Web sitesi', ...KANALLAR } as const;
+const sec = <T extends string>(ad: string, liste: object) => Object.hasOwn(liste, q.get(ad) ?? '') ? q.get(ad) as T : undefined;
+const durum = sec<IsDurumu>('durum', IS_DURUMU);
+const kanal = sec<keyof typeof KANAL_AD>('kanal', KANAL_AD);
+const surec = sec<IsSureci>('surec', IS_SURECI);
+const alt = isler.filter((x) => (!kanal || x.kanal === kanal) && (!surec || x.surec === surec));
+const liste = alt.filter((x) => !durum || x.durum === durum);
+const BOYUT = 20;
+const sayfa = Math.min(Math.max(1, Math.ceil(liste.length / BOYUT)), Math.max(1, Math.trunc(Number(q.get('sayfa'))) || 1));
+const adres = (ek: Record<string, string | undefined>) => {
+  const p = new URLSearchParams();
+  for (const [k, x] of Object.entries({ durum, kanal, surec, ...ek })) if (x) p.set(k, x);
+  return Astro.url.pathname + (p.size ? '?' + p : '') + '#isler';
+};
+const sonuclar = (Object.keys(IS_DURUMU) as IsDurumu[]).map((x) => [x, alt.filter((y) => y.durum === x).length] as const).filter(([x, n]) => n > 0 || x === durum);
+
+const dikkat = isler.filter((x) => x.durum === 'kalici-hata' || x.durum === 'belirsiz').length;
+const bekleyen = isler.filter((x) => (x.durum === 'bekliyor' || x.durum === 'gecici-hata') && x.tarih).sort((a, b) => Date.parse(a.tarih!) - Date.parse(b.tarih!))[0];
+const once = (t?: string) => {
+  const ms = simdi - Date.parse(t ?? '');
+  if (!Number.isFinite(ms)) return 'Kayıt yok';
+  const dk = Math.max(0, Math.round(ms / 60_000));
+  return dk < 1 ? 'Şimdi' : dk < 60 ? `${dk} dk önce` : dk < 48 * 60 ? `${Math.round(dk / 60)} sa önce` : `${Math.round(dk / 1440)} gün önce`;
+};
+const zaman = (t?: string) => t && Number.isFinite(Date.parse(t)) ? yTarih.format(Date.parse(t)) : '—';
+/** Günlük işlerin kaydı yalnız gün tutar (YYYY-AA-GG) */
+const kanit = (t?: string) => !t ? 'Kayıt yok' : t.length === 10 ? t.split('-').reverse().join('.') : once(t);
+const acik = kurallar.filter((x) => x.durum !== 'kapali').length;
+const sorunlu = kurallar.filter((x) => x.durum === 'engelli' || x.durum === 'gecikti').length;
+const gruplar = [...Map.groupBy(kurallar, (x) => x.grup)];
+---
+<Yonetim baslik="Otomasyon Merkezi" altBaslik="Kendiliğinden yapılan işler, neden çalışıp çalışmadıkları ve sonuçları." {hatalar} genis>
+  <div slot="ust-sag" class="y-ust-aksiyonlar"><a class="btn btn--cizgi" href={YOL.senkron + '#gunluk'}><PIkon ad="gecmis" boyut={18} />Çalışma günlüğü</a></div>
+
+  {!v.depoHazir ? <div class="y-kart y-bos" role="alert"><p>Kanal ayarları okunamadı. Bu, “çalışan iş yok” anlamına gelmez.</p><a class="btn btn--cizgi" href={Astro.url.pathname}>Yeniden dene</a></div> : <>
+    <Olculer etiket="Otomasyon özeti" kutular={[
+      { ad: 'Dikkat bekleyen', deger: String(dikkat), not: dikkat ? 'Kalıcı hata ve belirsiz sonuç' : 'Müdahale gerekmiyor', ikon: dikkat ? 'uyari' : 'tik-daire', ton: dikkat ? 'kirmizi' : 'yesil', href: dikkat ? Astro.url.pathname + '?durum=' + (isler.some((x) => x.durum === 'kalici-hata') ? 'kalici-hata' : 'belirsiz') + '#isler' : undefined },
+      { ad: 'En eski bekleyen', deger: bekleyen ? once(bekleyen.tarih) : 'Yok', not: bekleyen ? `${KANAL_AD[bekleyen.kanal]}, ${bekleyen.ad}` : 'Sırada iş yok', ikon: 'saat', ton: 'mavi', href: bekleyen ? Astro.url.pathname + '?durum=' + bekleyen.durum + '#isler' : undefined },
+      { ad: 'Son çalışma', deger: once(v.ayar.otomasyon.sonCalisma), not: v.ayar.otomasyon.sonCalisma ? zaman(v.ayar.otomasyon.sonCalisma) : 'Zamanlayıcı kayıt bırakmadı', ikon: 'takvim-tik' },
+      { ad: 'Çalıştığı kanıtlı kural', deger: `${kurallar.filter((x) => x.durum === 'calisiyor').length} / ${acik}`, not: sorunlu ? `${sorunlu} kural engelli veya gecikiyor` : 'Açık kurallar içinde', ikon: 'nabiz', ton: sorunlu ? 'turuncu' : undefined, href: '#kurallar' },
+    ]} />
+
+    <section class="y-kart" id="isler">
+      <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> İşler</h2><p class="y-kart__alt">Yalnız kaydı olan işler. Önce hata ve belirsiz sonuç, sonra en uzun bekleyen.</p></div></div>
+      <div class="ot-arac">
+        <div class="y-suzgec__cipler" role="group" aria-label="Sonuca göre süz">
+          <a href={adres({ durum: undefined })} aria-current={!durum ? 'true' : undefined}>Tümü ({alt.length})</a>
+          {sonuclar.map(([x, n]) => <a href={adres({ durum: x })} aria-current={durum === x ? 'true' : undefined}>{IS_DURUMU[x][0]} ({n})</a>)}
+        </div>
+        <form method="get" class="ot-sec">
+          {durum && <input type="hidden" name="durum" value={durum} />}
+          <select class="y-girdi" name="kanal" aria-label="Kanal"><option value="">Tüm kanallar</option>{Object.entries(KANAL_AD).map(([id, ad]) => <option value={id} selected={kanal === id}>{ad}</option>)}</select>
+          <select class="y-girdi" name="surec" aria-label="İş türü"><option value="">Tüm işler</option>{Object.entries(IS_SURECI).map(([id, ad]) => <option value={id} selected={surec === id}>{ad}</option>)}</select>
+          <button class="btn btn--cizgi" type="submit">Süz</button>
+        </form>
+      </div>
+      {liste.length ? <><div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+        <thead><tr><th>İş</th><th>Sonuç</th><th>Neden</th><th>Zaman</th><th><span class="sr-only">İşlem</span></th></tr></thead>
+        <tbody>{liste.slice((sayfa - 1) * BOYUT, sayfa * BOYUT).map((x) => <tr>
+          <td data-etiket="İş"><span class="y-ikonlu"><KanalLogo kanal={x.kanal} boyut="kucuk" /><span><strong>{x.ad}</strong><small class="y-table-note">{IS_SURECI[x.surec]}</small></span></span></td>
+          <td data-etiket="Sonuç"><span class={'y-chip y-chip--' + IS_DURUMU[x.durum][1]}>{IS_DURUMU[x.durum][0]}</span></td>
+          <td data-etiket="Neden" class="ot-neden">{x.neden}</td>
+          <td data-etiket="Zaman" class="y-nowrap">{x.tarih ? once(x.tarih) : '—'}{x.tarih && <small class="y-table-note">{zaman(x.tarih)}</small>}</td>
+          <td class="y-islem">{x.islem && <a class="btn btn--cizgi btn--kucuk" href={x.islem.href}>{x.islem.ad}</a>}</td>
+        </tr>)}</tbody>
+      </table></div>
+      <Sayfalama toplam={liste.length} {sayfa} boyut={BOYUT} gorunen={Math.min(BOYUT, liste.length - (sayfa - 1) * BOYUT)} birim="iş" etiket="İş sayfaları" adres={(n: number) => adres({ sayfa: n > 1 ? String(n) : undefined })} /></> : <p class="y-bos">{isler.length ? 'Bu süzgeçte iş yok.' : 'Kaydı olan iş yok.'} {isler.length > 0 && <a class="y-link" href={Astro.url.pathname + '#isler'}>Süzgeci temizle</a>}</p>}
+    </section>
+
+    <section class="y-kart" id="kurallar">
+      <div class="y-kart__bas"><div><h2><PIkon ad="ayarlar-cubuk" /> Kurallar</h2><p class="y-kart__alt">Açık olması çalıştığı anlamına gelmez; son kanıtlı çalışma ayrı yazılır. Ayarı sağdaki ekrandan değiştirin.</p></div></div>
+      {gruplar.map(([grup, l]) => <div class="ot-grup"><h3>{grup}</h3><ul>{l.map((x) => <li class="ot-kural">
+        <div class="ot-kural__ad"><strong>{x.ad}</strong><p>{x.ne}</p></div>
+        <div class="ot-kural__durum"><span class={'y-chip y-chip--nokta y-chip--' + KURAL_DURUMU[x.durum][1]}>{KURAL_DURUMU[x.durum][0]}</span>{x.durum !== 'calisiyor' && <small>{x.neden}</small>}</div>
+        <dl><div><dt>Sıklık</dt><dd>{x.siklik}</dd></div><div><dt>Son kanıtlı çalışma</dt><dd title={x.kanit && x.kanit.length > 10 ? zaman(x.kanit) : undefined}>{kanit(x.kanit)}</dd></div></dl>
+        <a class="btn btn--cizgi btn--kucuk" href={x.ayar.href} aria-label={`${x.ad}: ${x.ayar.ad}`}>{x.ayar.ad}</a>
+      </li>)}</ul></div>)}
+    </section>
+  </>}
+  <PlanliOzellikler ekran="otomasyon" />
+</Yonetim>
+<style>
+  .ot-arac { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .ot-sec { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+  .ot-sec select { width: auto; min-width: 145px; }
+  .ot-neden { max-width: 420px; color: var(--y-ink-2); overflow-wrap: anywhere; }
+  .ot-grup + .ot-grup { margin-top: 20px; }
+  .ot-grup h3 { margin: 0 0 4px; color: var(--y-muted); font-size: var(--yb-kucuk) !important; font-weight: 650 !important; }
+  .ot-grup ul { margin: 0; padding: 0; list-style: none; }
+  .ot-kural { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.05fr) minmax(0, 1.1fr) 170px; align-items: center; gap: 10px 22px; padding: 13px 0; border-top: 1px solid var(--y-border); }
+  .ot-kural__ad strong { font-weight: 650; }
+  .ot-kural__ad p { margin: 2px 0 0; color: var(--y-muted); font-size: var(--yb-kucuk); line-height: 1.45; }
+  .ot-kural__durum { display: grid; justify-items: start; gap: 5px; }
+  .ot-kural__durum small { color: var(--y-ink-2); font-size: var(--yb-mini); line-height: 1.4; overflow-wrap: anywhere; }
+  .ot-kural dl { display: grid; gap: 5px; margin: 0; font-size: var(--yb-mini); }
+  .ot-kural dl > div { display: grid; }
+  .ot-kural dt { color: var(--y-muted); }
+  .ot-kural dd { margin: 0; font-weight: 600; }
+  .ot-kural .btn { justify-self: end; }
+  @media (max-width: 1080px) { .ot-kural { grid-template-columns: minmax(0, 1fr) auto; } .ot-kural dl { grid-auto-flow: column; justify-content: start; gap: 18px; } }
+  @media (max-width: 640px) {
+    .ot-kural { grid-template-columns: minmax(0, 1fr); }
+    .ot-kural .btn { justify-self: start; }
+    .ot-sec { width: 100%; }
+    .ot-sec select { flex: 1; min-width: 0; }
+  }
+</style>

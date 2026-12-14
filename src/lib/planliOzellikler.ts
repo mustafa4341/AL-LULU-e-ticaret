@@ -5,7 +5,7 @@
  */
 import type { PanelIkonAdi } from '../components/yonetim/panelIkon';
 
-export type PlanliEkran = 'siparisler' | 'hazirlik' | 'musteriler' | 'iadeler' | 'sorular' | 'urunler' | 'stok' | 'setler' | 'kampanyalar' | 'buybox' | 'kanallar' | 'senkron' | 'finans' | 'karlilik' | 'hakedis' | 'alis' | 'faturalar';
+export type PlanliEkran = 'siparisler' | 'hazirlik' | 'musteriler' | 'iadeler' | 'sorular' | 'urunler' | 'stok' | 'setler' | 'kampanyalar' | 'buybox' | 'pazar' | 'kanallar' | 'senkron' | 'otomasyon' | 'finans' | 'karlilik' | 'hakedis' | 'alis' | 'faturalar';
 export type PlanliOzellik = { ad: string; aciklama: string; ikon: PanelIkonAdi; oncelik: 'P0' | 'P1' | 'P2' | 'P3' };
 
 export const PLANLI_EKRANLAR: Record<PlanliEkran, { ad: string; adres: string }> = {
@@ -19,8 +19,10 @@ export const PLANLI_EKRANLAR: Record<PlanliEkran, { ad: string; adres: string }>
   setler: { ad: 'Sanal setler', adres: '/yonetim/setler' },
   kampanyalar: { ad: 'Kampanya ve kupon', adres: '/yonetim/fiyatlar/kampanyalar' },
   buybox: { ad: 'Buybox', adres: '/yonetim/fiyatlar/buybox' },
+  pazar: { ad: 'Pazar analizi', adres: '/yonetim/fiyatlar/pazar' },
   kanallar: { ad: 'Kanal durumu', adres: '/yonetim/kanallar' },
   senkron: { ad: 'Senkronizasyon ve hatalar', adres: '/yonetim/kanallar/senkron' },
+  otomasyon: { ad: 'Otomasyon merkezi', adres: '/yonetim/kanallar/otomasyon' },
   finans: { ad: 'Finans özeti', adres: '/yonetim/finans' },
   karlilik: { ad: 'Satış ve kârlılık', adres: '/yonetim/finans/karlilik' },
   hakedis: { ad: 'Hakediş ve mutabakat', adres: '/yonetim/finans/hakedis' },
@@ -74,9 +76,11 @@ export const PLANLI_OZELLIKLER: Record<PlanliEkran, readonly PlanliOzellik[]> = 
     { ad: 'Kademeli indirim', aciklama: 'İki üründe daha yüksek indirim.', ikon: 'yuzde', oncelik: 'P2' },
     { ad: 'Kampanya sonucu', aciklama: 'Kaç sipariş getirdi, kâra ne kattı.', ikon: 'grafik', oncelik: 'P2' },
   ],
-  buybox: [
-    { ad: 'Rakip fiyat geçmişi', aciklama: 'Lider fiyatın gün gün değişimi.', ikon: 'trend', oncelik: 'P3' },
-    { ad: 'Fiyat düşünce haber ver', aciklama: 'Rakip sizi geçince bildirim; fiyat kendiliğinden değişmez.', ikon: 'zil', oncelik: 'P3' },
+  buybox: [],
+  pazar: [
+    { ad: 'Eşdeğer ürün takibi', aciklama: 'Aynı ihtiyacı gören rakip ürünleri siz seçersiniz, fiyatı izlenir.', ikon: 'goz', oncelik: 'P2' },
+    { ad: 'Ürün fırsat listesi', aciklama: 'Satmayı düşündüğünüz ürünleri not edip karşılaştırırsınız.', ikon: 'yildiz', oncelik: 'P2' },
+    { ad: 'Görüntülenme ve tıklama', aciklama: 'Satıcı paneli raporu yüklenince dönüşüm oranı burada görünür.', ikon: 'grafik', oncelik: 'P2' },
   ],
   kanallar: [
     { ad: 'Servis bazında sağlık', aciklama: 'Sipariş, stok, fiyat, soru ve fatura bağlantısı ayrı ayrı görünür.', ikon: 'zincir', oncelik: 'P1' },
@@ -85,6 +89,11 @@ export const PLANLI_OZELLIKLER: Record<PlanliEkran, readonly PlanliOzellik[]> = 
   senkron: [
     { ad: 'İşlem zinciri', aciklama: 'Kuyrukta, gönderildi, kabul edildi, doğrulandı: her kayıt nerede kaldı.', ikon: 'gecmis', oncelik: 'P1' },
     { ad: 'Tek kaydı yeniden deneme', aciklama: 'Hatalı ürün ya da sipariş tek başına tekrar gönderilir.', ikon: 'yenile', oncelik: 'P1' },
+  ],
+  otomasyon: [
+    { ad: 'Kalıcı iş günlüğü', aciklama: 'Her işin tetikleyicisi, eski ve yeni değeri ve denemeleri süresiz saklanır.', ikon: 'gecmis', oncelik: 'P1' },
+    { ad: 'Buybox değişince haber ver', aciklama: 'Sıra veya lider fiyat değişince bildirim; fiyat kendiliğinden değişmez.', ikon: 'zil', oncelik: 'P2' },
+    { ad: 'Kuralı geçici durdurma', aciklama: 'Yeni çalışmayı durdurur, süren işi ve yarım kaydı açıklar.', ikon: 'anahtar', oncelik: 'P2' },
   ],
   finans: [
     { ad: '60 ve 90 günlük nakit tahmini', aciklama: 'İş Merkezi şimdi günü belli ödemelerle 4 haftayı gösteriyor; uzun vade ve banka bakiyesi eklenecek.', ikon: 'cuzdan', oncelik: 'P0' },
@@ -96,7 +105,6 @@ export const PLANLI_OZELLIKLER: Record<PlanliEkran, readonly PlanliOzellik[]> = 
     { ad: 'Görüntülenme ve dönüşüm', aciklama: 'Kaç kişi baktı, kaçı aldı (kanal veriyi verirse).', ikon: 'goz', oncelik: 'P2' },
   ],
   hakedis: [
-    { ad: 'Ödeme emri – banka eşleştirme', aciklama: 'Gelen para ödeme emrine bağlanır; kısmi ödeme ve fark ayrı durur.', ikon: 'banka', oncelik: 'P0' },
     { ad: 'Takip zinciri', aciklama: 'Sipariş, hakediş, ödeme emri, banka, mutabakat: her adım tarihli.', ikon: 'zincir', oncelik: 'P0' },
   ],
   alis: [
@@ -105,7 +113,6 @@ export const PLANLI_OZELLIKLER: Record<PlanliEkran, readonly PlanliOzellik[]> = 
     { ad: 'Teslim süresi', aciklama: 'Tedarikçi kaç günde getiriyor.', ikon: 'saat', oncelik: 'P2' },
   ],
   faturalar: [
-    { ad: 'Fatura neden bekliyor?', aciklama: 'Her faturanın kaldığı aşama ve kimin işlem yapacağı tek satırda.', ikon: 'soru', oncelik: 'P1' },
   ],
 };
 export const PLANLI_SAYISI = Object.values(PLANLI_OZELLIKLER).reduce((n, l) => n + l.length, 0);

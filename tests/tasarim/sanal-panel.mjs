@@ -150,6 +150,17 @@ for (const s of pazar.filter((x) => ['teslim-edildi', 'kargoda'].includes(x.duru
 }
 await fd.tahsilatlariEkle([1, 2, 3].map((i) => ({ kanal: i % 2 ? 'trendyol' : 'hepsiburada', tarih: gunu(simdi - i * 7 * GUN), tutar: 2_450_000 + i * 310_000, aciklama: 'Ödeme emri ' + i })));
 await psql(DB, `insert into public.yorumlar (siparis_no, urun_id, ad, puan, metin, durum) values ${[0, 1, 2, 3].map((i) => `('AL26${1200 + i}', '${urunler[i].id}', '${AD[i]} ${SOYAD[i][0]}.', ${5 - (i % 2)}, 'Sentetik yorum metni ${i + 1}: ürün özenli paketlenmişti.', '${i < 2 ? 'bekliyor' : 'yayinda'}')`).join(', ')};`).catch((e) => console.log('[tasarim] yorum: ' + e.message));
+// Buybox okuması ve 45 günlük lider fiyat geçmişi (sentetik): sizde, geride, zarar sınırı, eski veri ve okunmamış ilan karışık
+const bg = await vite.ssrLoadModule('/src/lib/buyboxGecmisi.ts');
+await pd.envanterAyarlariGuncelle((a) => { for (const kanal of ['trendyol', 'hepsiburada']) { let i = 0; for (const e of Object.values(a.kanallar[kanal].urunler)) { if (!e.kod) continue; i++; if (i % 6 === 0) continue;
+  const biz = e.kanalFiyat || e.ozelFiyat || e.fiyat || 1500; const sira = i % 3 === 1 ? 1 : 2 + (i % 4); const lider = sira === 1 ? biz : Math.round(biz * (i % 5 === 0 ? 0.6 : 0.955));
+  e.buybox = { sira, cokSatici: i % 7 !== 1, saticiSayisi: i % 7 === 1 ? 1 : sira + 2, fiyatlar: kanal === 'trendyol' ? [lider] : [lider, Math.round(lider * 1.03), Math.round(lider * 1.06)], tarih: new Date(simdi - (i % 8 === 2 ? 60 : 5) * 3600_000).toISOString() }; } } });
+for (let g = 45; g >= 0; g--) for (const kanal of ['trendyol', 'hepsiburada']) { const a = await pd.envanterAyarlariOku(); const m = new Map();
+  for (const [id, e] of Object.entries(a.kanallar[kanal].urunler)) if (e.buybox && g % 9 !== 4) m.set(id, { biz: Math.round((e.kanalFiyat || e.ozelFiyat || e.fiyat || 1500) * (g > 20 ? 1.03 : 1)), goruntu: { ...e.buybox, fiyatlar: [Math.round(e.buybox.fiyatlar[0] * (1 + Math.sin(g / 5) * 0.025 + g * 0.001))] } });
+  if (m.size) await bg.buyboxGecmisineYaz(kanal, m, gunu(simdi - g * GUN)); }
+// Kanal ödeme bildirimi: eşleşen, kısmi ve bankası bekleyen
+await fd.hbFinansKaydet([[3, 1_240_000, 'ODM10001'], [10, 1_880_000, 'ODM10002'], [17, 950_000, 'ODM10003']].map(([g, tutar, no]) => ({ id: 'tp-' + no, tur: 'TotalPayment', durum: 'Paid', gelir: true, tutar, kdv: 0, net: tutar, fatura: no, odeme: new Date(simdi - g * GUN).toISOString(), faturaTarihi: gunu(simdi - g * GUN) })), [], { bas: new Date(simdi - 30 * GUN).toISOString(), son: new Date(simdi).toISOString() }).catch((e) => console.log('[tasarim] ödeme bildirimi: ' + e.message));
+await fd.tahsilatlariEkle([[2, 1_240_000, 'EFT ODM10001'], [9, 1_300_000, 'EFT ODM10002']].map(([g, tutar, referans]) => ({ kanal: 'hepsiburada', tarih: gunu(simdi - g * GUN), tutar, referans, aciklama: 'D-MARKET havale' })));
 await vite.close();
 
 const port = process.env.TASARIM_PORT ?? process.env.PORT ?? '4331';

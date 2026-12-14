@@ -13,6 +13,7 @@ import { magazaOku } from './depo';
 import { tutarYaz } from './fiyat';
 import { pazaryeriApiDurumu } from './pazaryeriApi';
 import type { Kanal, KanalAyari } from './pazaryeri';
+import { buyboxGecmisineYaz } from './buyboxGecmisi';
 import type { HbBuybox } from './hepsiburadaIlanIslem';
 import type { TyBuybox } from './trendyolApi';
 
@@ -40,15 +41,19 @@ export async function buyboxGoruntuleriniYaz(kanal: Kanal, kayitlar: ReadonlyMap
   // Test (SIT) hesabındaki rakip fiyatları gerçek pazarı göstermez: yalnız canlı bağlantının okuması saklanır
   if (!kayitlar.size || pazaryeriApiDurumu(kanal) !== 'canli') return 0;
   let yazilan = 0;
+  let gecmis = new Map<string, { goruntu: BuyboxGoruntusu; biz?: number }>();
   await envanterAyarlariGuncelle((a) => {
-    yazilan = 0;
+    yazilan = 0; gecmis = new Map();
     for (const [urunId, g] of kayitlar) {
       const e = a.kanallar[kanal].urunler[urunId];
       if (!e?.kod) continue;
       e.buybox = g;
+      gecmis.set(urunId, { goruntu: g, biz: e.kanalFiyat || e.ozelFiyat });
       yazilan++;
     }
   });
+  // Günlük fiyat geçmişi ek bilgidir: yazılamazsa okuma yine başarılıdır
+  await buyboxGecmisineYaz(kanal, gecmis).catch(() => false);
   return yazilan;
 }
 
