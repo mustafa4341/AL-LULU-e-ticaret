@@ -34,6 +34,7 @@ if (Astro.request.method === 'POST') {
 const s = m.site;
 const a = m.anaSayfa;
 const t = s.tadilat;
+const ikon = { hero:'resim', firsatlar:'simsek', guven:'tik-daire', kategoriler:'kategori', oneCikanlar:'yildiz', setler:'set', amiralHikaye:'magaza', nedenBiz:'gulen', sss:'soru' } as const;
 const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.includes(b))];
 ---
 <Yonetim baslik={sekmeler.get(aktifBolum) ?? 'Mağaza Görünümü'} altBaslik="Vitrin, kampanyalar, fiyat sunumu ve müşterinin gördüğü metinler." aktif="site" basari={basari} hatalar={hatalar}>
@@ -125,11 +126,8 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
           </div>
         </div>
 
-        <div class="mg-alt-grup">
-          <div class="mg-alt-grup__bas">
-            <strong>Karşılama Vitrini (Hero Alanı)</strong>
-            <span>Site açıldığında ilk ekranda görünen ürün, ana başlık ve 3 fayda maddesi.</span>
-          </div>
+        <details class="mg-alt-grup mg-metin" id="karsilama" open={!!hatalar.length}>
+          <summary><PIkon ad="resim" boyut={19}/> Karşılama Vitrini (Hero Alanı)</summary>
           <div class="y-izgara y-izgara--2">
             <div class="y-alan">
               <label for="heroUrun">Vitrinde Gösterilecek Ürün </label>
@@ -186,13 +184,10 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
               data-alan-ipucu="3 Kısa Fayda Maddesi: İlk ekranda fiyat kutusunun hemen üstünde renkli ikonlarla listelenir."
             >{a.hero.maddeler.join('\n')}</textarea>
           </div>
-        </div>
+        </details>
 
-        <div class="mg-alt-grup">
-          <div class="mg-alt-grup__bas">
-            <strong>Koleksiyon Başlıkları</strong>
-            <span>Ana sayfadaki ürün vitrinlerinin görünen bölüm başlıkları.</span>
-          </div>
+        <details class="mg-alt-grup mg-metin" open={!!hatalar.length}>
+          <summary><PIkon ad="kalem" boyut={19}/> Koleksiyon Başlıkları</summary>
           <div class="y-izgara y-izgara--2">
             <div class="y-alan">
               <label for="oneCikanlarBaslik">"Öne Çıkan Ürünler" Bölüm Başlığı</label>
@@ -203,11 +198,11 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
               <input id="setlerBaslik" name="setlerBaslik" value={a.setlerBaslik} data-site-demo-sekme="anasayfa" />
             </div>
           </div>
-        </div>
+        </details>
 
-        <div class="mg-alt-grup">
+        <div class="mg-bloklar">
           <div class="mg-alt-grup__bas">
-            <strong>Ana Sayfa Bölümleri ve Sıralaması</strong>
+            <strong>Ana Sayfa Bölümleri ve Sıralaması <span class="y-chip y-chip--turuncu" data-mg-sayac role="status">{a.bolumler.length} açık</span></strong>
             <span>Gösterilmesini istediğiniz bölümleri işaretleyin, ↑ / ↓ oklarıyla yukarı veya aşağı taşıyın.</span>
           </div>
           <div class="y-bolum-siralama-liste" data-bolum-siralayici>
@@ -220,7 +215,7 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
                   <span class="y-bolum-no" data-bolum-no>{idx + 1}</span>
                   <label class="y-bolum-etiket">
                     <input type="checkbox" name="bolum" value={b} checked={aktifMi} data-bolum-aktif />
-                    <strong>{BOLUM_ADLARI[b]}</strong>
+                    <PIkon ad={ikon[b]} boyut={18}/><strong>{BOLUM_ADLARI[b]}</strong>
                   </label>
                   <div class="y-bolum-oklar">
                     <button type="button" class="y-mini-btn" data-bolum-yukari title="Yukarı taşı" aria-label="Yukarı taşı">↑</button>
@@ -281,6 +276,7 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
         <div class="mg-alt-grup">
           <div class="mg-alt-grup__bas">
             <strong>Taksit ve Kampanya Rozet Kuralları</strong>
+            <a class="y-link" href="/yonetim/fiyatlar/kampanyalar">Kupon ve kampanya kurallarını yönet →</a>
             <span>Çok satan etiketi, yasal indirim referans günü ve taksit bilgilendirme metinleri.</span>
           </div>
           <div class="y-izgara y-izgara--3">
@@ -434,24 +430,48 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
   </div>
 </Yonetim>
 
+<script>
+  const alan = document.querySelector<HTMLElement>('[data-bolum-siralayici]');
+  const adet = document.querySelector<HTMLElement>('[data-mg-sayac]');
+  if (alan && adet) {
+    alan.addEventListener('change', () => {
+      adet.textContent = alan.querySelectorAll('[data-bolum-aktif]:checked').length + ' açık';
+    });
+  }
+  document.querySelector('#site-ayar-form')?.addEventListener('invalid', e => {
+    if (e.target instanceof Element) {
+      const detay = e.target.closest('details');
+      if (detay) detay.open = true;
+    }
+  }, true);
+  document.querySelector('[data-onizleme-ac]')?.addEventListener('click', () => {
+    if (window.innerWidth < 1100) requestAnimationFrame(() => {
+      const panel = document.getElementById('site-onizleme');
+      if (panel && !panel.hidden) panel.scrollIntoView({block:'start'});
+    });
+  });
+</script>
 <script is:inline>
   window.addEventListener('load', () => {
     if (window.innerWidth >= 1100) {
       const panel = document.getElementById('site-onizleme');
       const acBtn = document.querySelector('[data-onizleme-ac]');
       if (panel && panel.hidden && acBtn instanceof HTMLElement) acBtn.click();
+      document.querySelector('.mg-duzen')?.classList.add('mg-kuruldu');
     }
   });
 </script>
 
 <style>
-  @media (min-width: 1100px) {
+  @media (min-width: 1100px) and (scripting: enabled) {
     :global(.y-panel) .mg-duzen {
       display: grid;
-      grid-template-columns: minmax(0, 1.25fr) minmax(380px, 0.92fr) !important;
+      grid-template-columns: minmax(390px, .87fr) minmax(0, 1.13fr) !important;
       gap: 18px;
       align-items: start;
     }
+    :global(.y-panel) .mg-duzen.mg-kuruldu:not(.is-preview) {grid-template-columns:1fr!important}
+    :global(.y-panel) .mg-duzen.is-wide {grid-template-columns:minmax(0,1fr)!important}
     .mg-sag-sutun {
       position: sticky;
       top: calc(var(--y-top-height, 58px) + 14px);
@@ -548,5 +568,25 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
   .mg-hizli-kutu:hover {
     border-color: var(--y-vurgu-canli);
     background: var(--y-kutu);
+  }
+  .mg-bloklar {margin-top:18px}
+  .mg-bloklar .y-bolum-siralama-liste {display:grid;gap:7px}
+  .mg-bloklar .y-bolum-satir {display:flex;align-items:center;gap:9px;padding:9px;border:1px solid var(--y-border);border-radius:11px;background:#fff}
+  .mg-bloklar .y-bolum-satir:has(:not(:checked)[data-bolum-aktif]){background:#f8f9fb;color:var(--y-muted)}
+  .mg-bloklar .y-bolum-etiket {display:flex;align-items:center;gap:8px;flex:1;min-width:0;font-size:13px}
+  .mg-bloklar .y-bolum-etiket input {order:3;margin-left:auto;flex-shrink:0}
+  .mg-bloklar .y-bolum-etiket :global(svg),.mg-metin summary :global(svg){flex-shrink:0;color:#b94b00}
+  .mg-bloklar .y-bolum-oklar {display:flex;gap:4px}
+  .mg-bloklar .y-mini-btn {min-width:32px;min-height:34px}
+  .mg-duzen .mg-metin {margin-top:9px;padding:12px}
+  .mg-metin summary {display:flex;gap:8px;align-items:center;font-size:14px;font-weight:650;cursor:pointer}
+  .mg-metin summary::after {content:'+';margin-left:auto;font-size:18px}
+  .mg-metin[open] summary {margin-bottom:14px}
+  .mg-metin[open] summary::after {content:'−'}
+  @media(max-width:540px){
+    .mg-bloklar .y-bolum-etiket :global(svg){display:none}
+    .mg-bloklar .y-bolum-satir{gap:5px;padding:7px}
+    .mg-bloklar .y-bolum-no{width:20px}
+    .mg-bloklar .y-mini-btn{min-height:42px}
   }
 </style>

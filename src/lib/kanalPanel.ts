@@ -265,9 +265,10 @@ export async function kanalPanelVerisi(hatalar: string[], secenek: { stokKaydi?:
   ]);
   const ayrilan = web && webAyrilanAdetleri(web, Date.now(), magaza.paytrStokIslemleri);
   const urunler = [...magaza.urunler].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
+  const urunById = new Map(urunler.map(u => [u.id, u]));
   /** Kanala gönderilmesi gereken adet (satışa kapalıysa 0); web rezervasyonu okunamadıysa undefined */
   const hedefStok = (kanal: Kanal, urunId: string): number | undefined => {
-    const u = magaza.urunler.find((x) => x.id === urunId);
+    const u = urunById.get(urunId);
     const e = ayar.kanallar[kanal].urunler[urunId];
     if (!u || !e?.kod || !ayrilan) return undefined;
     return e.satista ? kanalUrunHedefStok(Math.max(0, u.stok - (ayrilan.get(urunId) ?? 0)), ayar.kanallar[kanal], urunId) : 0;

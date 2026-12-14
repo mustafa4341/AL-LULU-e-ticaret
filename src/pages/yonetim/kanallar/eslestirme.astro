@@ -1,5 +1,7 @@
 ---
+import '../../../styles/kanal-ozet.css';
 import Yonetim from '../../../layouts/Yonetim.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
@@ -32,9 +34,10 @@ type Filtre = keyof typeof FILTRELER;
 const filtre: Filtre = Object.hasOwn(FILTRELER, q.get('filtre') ?? '') ? q.get('filtre') as Filtre : 'tumu';
 const kanallar = kanal ? [kanal] : KANAL_LISTESI;
 const durum = new Map(KANAL_LISTESI.map((k) => [k, v.durum(k)]));
+const farklar = new Map(KANAL_LISTESI.map(k => [k, new Set(durum.get(k)!.stokFarkli.map(u => u.id))]));
 const urunDurumu = (k: Kanal, id: string): Exclude<Filtre, 'tumu'> => {
   const e = ayar.kanallar[k].urunler[id];
-  if (e?.kod) return durum.get(k)!.stokFarkli.some((u) => u.id === id) ? 'fark' : ilanBulunamadi(ayar.kanallar[k], e) ? 'yok' : 'bagli';
+  if (e?.kod) return farklar.get(k)!.has(id) ? 'fark' : ilanBulunamadi(ayar.kanallar[k], e) ? 'yok' : 'bagli';
   return e?.satista === false ? 'kapali' : 'bekliyor';
 };
 const uyar = (k: Kanal, id: string, f: Filtre) => f === 'tumu' || (f === 'bagli' ? ['bagli', 'fark'].includes(urunDurumu(k, id)) : urunDurumu(k, id) === f);
@@ -54,38 +57,56 @@ const KOD_YARDIM = {
 } as const;
 const oneri = (k: Kanal, u: (typeof urunler)[number]) => k === 'trendyol' ? urunGtin(u) : u.sku || undefined;
 ---
-<Yonetim baslik="Ürün Eşleştirme" altBaslik="Site ürününü pazaryeri ilanına bağlayın. Bağlanan ürünün stoğu ortak olur; fiyatına dokunulmaz." basari={q.get('ok')} {hatalar} genis>
-  <div slot="ust-sag" class="y-ust-aksiyonlar">
+<Yonetim baslik="Ürün Eşleştirme" altBaslik="Ürünü ilana bağlayın. Stok ortak olur, fiyatlar değişmez." basari={q.get('ok')} {hatalar} genis>
+  <div slot="ust-sag" class="y-ust-aksiyonlar es-aksiyon">
     {kanallar.filter(kanalApiHazir).map((k) => <form method="post"><input type="hidden" name="kanal" value={k} />
-      <button class="btn btn--cizgi" type="submit" name="eylem" value="oto-bagla" disabled={!depoHazir}><PIkon ad="zincir" boyut={17} />{KANALLAR[k]} otomatik eşleştir</button></form>)}
+      <button class="btn btn--cizgi" type="submit" name="eylem" value="oto-bagla" data-onayla={KANALLAR[k]+' için otomatik eşleştirme başlatılsın mı? Arama ve filtrelerden bağımsız olarak tüm uygun ürünlerin stoğu ortak olur. Fiyat değişmez.'} disabled={!depoHazir}><PIkon ad="zincir" boyut={17} />{KANALLAR[k]} otomatik eşleştir</button></form>)}
   </div>
 
-  <div class="y-suzgec y-suzgec--sabit">
+  <Olculer etiket="Ürün bazında eşleştirme" kutular={[
+    { ad:'Eşleşen ürün', deger:depoHazir?String(adet('bagli')):'—', not:kanal?KANALLAR[kanal]:'En az bir kanalda', ikon:'zincir', ton:'yesil', href:adres({filtre:'bagli'}) },
+    { ad:'Eşleşme bekleyen', deger:depoHazir?String(adet('bekliyor')):'—', not:'Taslaklar hariç', ikon:'saat', ton:'turuncu', href:adres({filtre:'bekliyor'}) },
+    { ad:'İlan bulunamayan', deger:depoHazir?String(adet('yok')):'—', not:'İlan kodunu inceleyin', ikon:'liste', ton:'mavi', href:adres({filtre:'yok'}) },
+    { ad:'Stok farkı', deger:depoHazir&&v.ayrilan?String(adet('fark')):'—', not:'Benzersiz ürün', ikon:'katman', ton:adet('fark')?'turuncu':'yesil', href:adres({filtre:'fark'}) },
+  ]}/>
+  <div class="y-suzgec y-suzgec--sabit es-suz">
     <div class="y-suzgec__govde">
       <div class="y-suzgec__cipler" role="group" aria-label="Kanal">
         <a href={adres({ kanal: undefined })} aria-current={!kanal ? 'true' : undefined}>İki kanal</a>
-        {KANAL_LISTESI.map((k) => <a href={adres({ kanal: k })} aria-current={kanal === k ? 'true' : undefined}>{KANALLAR[k]}</a>)}
+        {KANAL_LISTESI.map((k) => <a href={adres({ kanal: k })} aria-current={kanal === k ? 'true' : undefined}><KanalLogo kanal={k} boyut="kucuk" ad/></a>)}
       </div>
       <div class="y-suzgec__cipler" role="group" aria-label="Durum">
-        {(Object.keys(FILTRELER) as Filtre[]).map((f) => <a href={adres({ filtre: f === 'tumu' ? undefined : f })} aria-current={filtre === f ? 'true' : undefined}>{FILTRELER[f]} ({adet(f)})</a>)}
+        {(Object.keys(FILTRELER) as Filtre[]).map((f) => <a href={adres({ filtre: f === 'tumu' ? undefined : f })} aria-current={filtre === f ? 'true' : undefined}>{FILTRELER[f]} ({!depoHazir&&f!=='tumu'||!v.ayrilan&&f==='fark'?'—':adet(f)})</a>)}
       </div>
-      <input class="y-girdi" type="search" placeholder="Ürün adı, SKU veya barkod ara…" aria-label="Listede ara" data-es-ara hidden />
+      {liste.length > 0 && depoHazir && <div class="es-arac" data-es-arac hidden>
+        <input class="y-girdi" type="search" placeholder="Ürün adı, SKU veya barkod ara…" aria-label="Listede ara" data-es-ara />
+        <select class="y-girdi" data-es-marka aria-label="Marka"><option value="">Tüm markalar</option>{[...new Set(liste.map(u=>u.marka))].sort((a,b)=>a.localeCompare(b,'tr')).map(m=><option>{m}</option>)}</select>
+        <select class="y-girdi" data-es-kategori aria-label="Kategori"><option value="">Tüm kategoriler</option>{v.magaza.kategoriler.map(k=><option value={k.id}>{k.ad}</option>)}</select>
+        <span data-es-sayac role="status">{liste.length} ürün</span>
+        <button type="button" class="btn btn--cizgi btn--kucuk" data-es-incele disabled><PIkon ad="goz" boyut={16}/>Seçimi incele</button>
+      </div>}
     </div>
   </div>
   {!depoHazir && <p class="y-uyari" role="status">Veritabanına ulaşılamadığı için eşleştirme değiştirilemiyor.</p>}
   {kanallar.some((k) => ayar.kanallar[k].bekleyenStok) && <p class="y-uyari" role="status">{kanallar.flatMap((k) => ayar.kanallar[k].bekleyenStok?.kalemler.map((x) => urunler.find((u) => u.id === x.urunId)?.kisaAd ?? x.kod) ?? []).slice(0, 4).join(', ')} için kanalın stok onayı bekleniyor; bu sürede yalnız bu ürünlerin kodu değiştirilemez. Durum: <a class="y-link" href={YOL.senkron}>Senkronizasyon ve hatalar</a>.</p>}
 
-  {liste.length ? (
+  {liste.length && depoHazir ? (
     <div class="y-tablo-kap y-tablo-kap--kart">
       <table class="y-tablo es-tablo">
         <thead>
           <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Site ürünü ve depo</th>{kanallar.map((k) => <th class={k === 'trendyol' ? 'bolge--ty' : 'bolge--hb'}><KanalLogo kanal={k} boyut="kucuk" />{KANALLAR[k]} ilanı</th>)}</tr>
-          <tr><th>Ürün</th><th class="y-sayi">Depo</th>{kanallar.map((k) => <th class={k === 'trendyol' ? 'bolge--ty' : 'bolge--hb'}>{KOD_ADI[k]} ve durum</th>)}</tr>
+          <tr><th><label class="es-sec"><input type="checkbox" hidden data-es-hepsi aria-label="Görünen ürünlerin tümünü seç"/> Ürün</label></th><th class="y-sayi">Depo</th>{kanallar.map((k) => <th class={k === 'trendyol' ? 'bolge--ty' : 'bolge--hb'}>{KOD_ADI[k]} ve durum</th>)}</tr>
         </thead>
         <tbody>{liste.map((u) => (
-          <tr id={'u-' + u.id} data-es-satir={`${u.marka} ${u.ad} ${u.kisaAd} ${u.sku} ${kanallar.map((k) => `${ayar.kanallar[k].urunler[u.id]?.kod ?? ''} ${oneri(k, u) ?? ''}`).join(' ')}`}>
+          <tr id={'u-' + u.id} data-marka={u.marka} data-kategoriler={JSON.stringify(u.kategoriler)} data-es-satir={`${urunGtin(u)??''} ${u.marka} ${u.ad} ${u.kisaAd} ${u.sku} ${kanallar.map((k) => `${ayar.kanallar[k].urunler[u.id]?.kod ?? ''} ${oneri(k, u) ?? ''}`).join(' ')}`}>
             <td data-etiket="Site ürünü">
-              <UrunHucre urun={u} etiketler={[u.sku || 'SKU yok', u.durum !== 'yayinda' && 'Taslak']} />
+              <div class="es-sec">
+                <input type="checkbox" hidden data-es-sec aria-label={u.kisaAd+' seç'} data-ozet={JSON.stringify(kanallar.map(k=>({
+                  ad:u.marka+' '+u.kisaAd, sku:u.sku, kanal:KANALLAR[k], kod:ayar.kanallar[k].urunler[u.id]?.kod??'—',
+                  depo:u.stok, bildirilen:ayar.kanallar[k].urunler[u.id]?.bildirilen??'—', hedef:v.hedefStok(k,u.id)??'—',
+                  durum:FILTRELER[urunDurumu(k,u.id)],
+                })))}/>
+              <UrunHucre urun={u} etiketler={[u.sku || 'SKU yok', u.durum !== 'yayinda' && 'Taslak']} /></div>
             </td>
             <td data-etiket="Depo" class="y-sayi"><span class:list={['y-stok-rozet', u.stok === 0 ? 'y-stok-rozet--tukendi' : 'y-stok-rozet--normal']}>{u.stok} adet</span></td>
             {kanallar.map((k) => {
@@ -144,24 +165,42 @@ const oneri = (k: Kanal, u: (typeof urunler)[number]) => k === 'trendyol' ? urun
         ))}</tbody>
       </table>
     </div>
-  ) : <p class="y-bos">Bu filtreye uyan ürün yok.</p>}
+  ) : <p class="y-bos">{depoHazir?'Bu filtreye uyan ürün yok.':'Kanal verileri okunamadı.'}</p>}
   <p class="y-bos" role="status" data-es-bos hidden>Aramanıza uyan ürün yok.</p>
+  <dialog class="es-pencere" aria-labelledby="es-baslik" data-es-pencere>
+    <header><h2 id="es-baslik">Seçili ürünler ve kanal stokları</h2><button type="button" class="btn btn--cizgi btn--kucuk" data-es-kapat autofocus>Kapat</button></header>
+    <p class="y-help">Ana ilanlar için son bildirilen adet ile stok hedefini karşılaştırın. Bu inceleme kanallara veri göndermez. Bilinmeyen değerler “—” ile gösterilir.</p>
+    <div data-es-ozet></div>
+    <button class="btn btn--sepet" type="button" data-es-indir><PIkon ad="indir" boyut={16}/>Seçimi indir (CSV)</button>
+  </dialog>
   <p class="y-help">Trendyol barkodu: {KOD_YARDIM.trendyol} Hepsiburada kodu: {KOD_YARDIM.hepsiburada}</p>
 </Yonetim>
 <script>
-  const ara = document.querySelector<HTMLInputElement>('[data-es-ara]');
-  const satirlar = [...document.querySelectorAll<HTMLElement>('[data-es-satir]')];
-  const bos = document.querySelector<HTMLElement>('[data-es-bos]');
-  if (ara && satirlar.length) {
-    ara.hidden = false;
-    ara.addEventListener('input', () => {
-      const s = ara.value.trim().toLocaleLowerCase('tr');
-      for (const x of satirlar) x.hidden = !x.dataset.esSatir!.toLocaleLowerCase('tr').includes(s);
-      if (bos) bos.hidden = satirlar.some((x) => !x.hidden);
-    });
-  }
+  import '../../../scripts/eslestirme';
 </script>
 <style>
+  @media(max-width:760px){:global(body.y-panel) .es-aksiyon.y-ust-aksiyonlar{display:grid!important;grid-template-columns:1fr 1fr;white-space:normal;gap:6px}.es-aksiyon form .btn{width:100%;white-space:normal;line-height:1.25;padding:6px;font-size:12px}}
+  /* Kanal ve durum grupları yazı tipi yüklendiğinde satır değiştirmesin. */
+  @media(min-width:761px) and (max-width:1550px) {
+    .es-suz .y-suzgec__govde > .y-suzgec__cipler:first-child { flex-basis:100%; }
+  }
+  .es-sec,.es-arac,.es-pencere header{display:flex;gap:10px;align-items:center}
+  .es-sec{min-width:0}
+  .es-tablo input[type=checkbox]{width:18px;height:18px;accent-color:#c85705;flex-shrink:0;cursor:pointer}
+  .es-tablo tr:has([data-es-sec]:checked) td{background:#fff6eb}
+  .es-arac{width:100%;flex-wrap:wrap;font-size:var(--yb-kucuk)}
+  .es-arac [data-es-ara]{flex:2 1 255px;width:0;min-width:0}
+  .es-arac select{flex:1 1 125px;width:0;min-width:0}
+  .es-arac[hidden],.es-tablo tr[hidden],.es-tablo input[hidden]{display:none!important}
+  :global(body.y-panel) dialog.es-pencere{margin:0 0 0 auto;inset:0;width:min(490px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;box-sizing:border-box;border:0;padding:20px;background:#fff;color:var(--y-ink);overflow:auto}
+  .es-pencere[open]{max-height:100dvh!important;max-width:100vw!important}
+  .es-pencere::backdrop{background:#16213166}
+  .es-pencere header{justify-content:space-between}
+  .es-pencere h2{font-size:19px}
+  .es-pencere :global(article){display:grid;gap:5px;font-size:14px;padding:15px 0;border-top:1px solid var(--y-border);overflow-wrap:anywhere}
+  .es-pencere :global(article small){color:var(--y-muted);font-size:13px}
+  @media(max-width:760px){.es-arac [data-es-ara]{flex-basis:100%}.es-arac{justify-content:space-between}.es-suz{position:static!important}}
+
   .es-tablo td { vertical-align: middle; }
   .es-ust strong { padding: 3px 9px; border: 1px solid var(--bl); border-radius: var(--y-r2); background: var(--y-kutu); font-size: var(--yb-kucuk); font-variant-numeric: tabular-nums; }
   .es-kanal { min-width: 250px; }

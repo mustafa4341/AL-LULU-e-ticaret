@@ -1,6 +1,109 @@
 ---
+import '../../../../styles/kanal-ozet.css';
+import Yonetim from '../../../../layouts/Yonetim.astro';
+import PIkon from '../../../../components/yonetim/PIkon.astro';
+import UrunHucre from '../../../../components/yonetim/UrunHucre.astro';
+import KanalLogo from '../../../../components/yonetim/KanalLogo.astro';
+import Olculer from '../../../../components/yonetim/Olculer.astro';
+import Sayfalama from '../../../../components/yonetim/Sayfalama.astro';
 import { YOL } from '../../../../lib/panelNavigasyon';
+import { kanalPanelVerisi } from '../../../../lib/kanalPanel';
+import { DURUM, KAYNAK, ilanListesi, ilanFiltrele, type IlanKaynagi } from '../../../../lib/ilanGorunumu';
+import { formatTL } from '../../../../lib/fiyat';
+import { yTarih } from '../../../../lib/yonetimRapor';
+import { urunGtin } from '../../../../lib/urunKimlik';
 
-/** İlan yönetimi: kanal seçilmeden gelinirse Trendyol ilanları açılır (kanal sekmesi sayfanın içinde). */
-return Astro.redirect(YOL.tyIlanlar, 302);
+const hatalar: string[] = [];
+const v = await kanalPanelVerisi(hatalar);
+const q = new URLSearchParams();
+for (const k of ['kanal','durum','marka','kategori','ara','boyut','sayfa']) {
+  const deger = Astro.url.searchParams.get(k);
+  if (deger) q.set(k, deger.slice(0,120));
+}
+if (!Object.hasOwn(KAYNAK,q.get('kanal') ?? '')) q.delete('kanal');
+if (!Object.hasOwn(DURUM,q.get('durum') ?? '')) q.delete('durum');
+const tum = ilanListesi(v);
+const { bulunan, alt, say, sonuc, satirlar, boyut, sayfa } = ilanFiltrele(tum,q);
+const markalar = [...new Set(tum.map(s => s.u.marka))].sort((a,b) => a.localeCompare(b,'tr'));
+const adres = (ek: Record<string, string | number>) => {
+  const p = new URLSearchParams(q);
+  p.delete('sayfa');
+  for (const [k,d] of Object.entries(ek)) d ? p.set(k,String(d)) : p.delete(k);
+  return YOL.ilanlar + (p.size ? '?' + p : '');
+};
+const an = (s?: string) => s && Number.isFinite(Date.parse(s)) ? yTarih.format(new Date(s)) : '—';
+const sayac = (n: number) => v.depoHazir || q.get('kanal') === 'web' ? String(n) : '—';
+const gorunum = q.get('kanal');
 ---
+<Yonetim baslik="İlan Yönetimi" altBaslik="Web ürünleri ile paneldeki pazaryeri eşleşmelerini karşılaştırın. Kanalın tüm ilanları için ilgili kataloğu açın." {hatalar} genis>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <a class="btn btn--cizgi" href={YOL.eslestirme}><PIkon ad="zincir" boyut={17} />Ürün eşleştir</a>
+    <details class="il-menu"><summary class="btn btn--sepet"><PIkon ad="arti" boyut={17} />Yeni ilan</summary>
+      <div>{Object.entries({web:YOL.urunler + '/yeni',trendyol:YOL.tyYeniIlan,hepsiburada:YOL.hbYeniIlan}).map(([k,h])=>
+        <a href={h} data-astro-prefetch="false"><KanalLogo kanal={k} ad boyut="kucuk"/></a>)}</div>
+    </details>
+  </div>
+  {!v.depoHazir && <p class="y-uyari" role="alert">Kanal verileri doğrulanamadı. Yalnızca web ürünleri gösterilebilir. <a class="y-link" href={YOL.servisKontrol}>Bağlantıyı kontrol et</a></p>}
+  <Olculer etiket="Seçili kanal ve arama kapsamı" kutular={[
+    { ad:'Kayıt', deger:sayac(alt.length), not:'Tüm durumlar', ikon:'katman', ton:'altin', href:adres({durum:''}) },
+    { ad:'Stok farkı', deger:sayac(say('fark')), not:'Adetleri karşılaştır', ikon:'degistir', ton:'turuncu', href:adres({durum:'fark'}) },
+    { ad:'Onay bekliyor', deger:sayac(say('bekliyor')), not:'Stok veya fiyat', ikon:'saat', ton:'mavi', href:adres({durum:'bekliyor'}) },
+    { ad:'İncele', deger:sayac(say('sorun')), not:'İlan veya fiyat', ikon:'uyari', ton:say('sorun')?'kirmizi':'yesil', href:adres({durum:'sorun'}) },
+  ]}/>
+  <div class="il-ust">
+    <nav class="y-suzgec__cipler" aria-label="Kanal filtresi">
+      <a href={adres({kanal:''})} aria-current={!gorunum?'true':undefined}>Tümü ({sayac(bulunan.length)})</a>
+      {(Object.keys(KAYNAK) as IlanKaynagi[]).map(k=><a href={adres({kanal:k})} aria-current={gorunum===k?'true':undefined}>
+        <KanalLogo kanal={k} boyut="kucuk" ad/> ({k==='web'||v.depoHazir?bulunan.filter(s=>s.kanal===k).length:'—'})</a>)}
+    </nav>
+    <div class="y-ust-aksiyonlar">
+      <a class="y-link" href={YOL.tyIlanlar} data-astro-prefetch="false">Trendyol kataloğu ↗</a>
+      <a class="y-link" href={YOL.hbIlanlar} data-astro-prefetch="false">Hepsiburada kataloğu ↗</a>
+    </div>
+  </div>
+  <section class="y-kart il-kart" aria-label="İlan kayıtları">
+    <form method="get" class="il-filtre">
+      {gorunum && <input type="hidden" name="kanal" value={gorunum}/>}
+      <input type="hidden" name="boyut" value={boyut}/>
+      <input class="y-girdi" type="search" aria-label="İlan ara" name="ara" value={q.get('ara')} maxlength="120" placeholder="Ürün, SKU, barkod veya ilan kodu…"/>
+      <select class="y-girdi" name="durum" aria-label="İlan durumu"><option value="">Tüm durumlar</option>{Object.entries(DURUM).map(([k,[ad]])=><option value={k} selected={q.get('durum')===k}>{ad}</option>)}</select>
+      <select class="y-girdi" name="marka" aria-label="Marka"><option value="">Tüm markalar</option>{markalar.map(m=><option value={m} selected={q.get('marka')===m}>{m}</option>)}</select>
+      <select class="y-girdi" name="kategori" aria-label="Kategori"><option value="">Tüm kategoriler</option>{v.magaza.kategoriler.map(m=><option value={m.id} selected={q.get('kategori')===m.id}>{m.ad}</option>)}</select>
+      <button class="btn btn--sepet" type="submit"><PIkon ad="filtre" boyut={16}/>Filtrele</button>
+      <a href={YOL.ilanlar} class="y-link">Sıfırla</a>
+    </form>
+    {satirlar.length ? <>
+      <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+        <thead><tr><th>Ürün</th><th>Kanal ve kod</th><th class="y-sayi">Fiyat</th><th class="y-sayi">Stok</th><th>Durum</th><th>Stok kaydı</th><th>İşlem</th></tr></thead>
+        <tbody>{satirlar.map(({u,kanal,kod,stok,ek,fiyat,fiyatNotu,durum,not,tarih})=>{
+          const id=encodeURIComponent(u.id);
+          const href=kanal==='web'?YOL.urunler+'/'+id:ek?(kanal==='trendyol'?YOL.tyIlanlar:YOL.hbIlanlar)+'#ek-ilanlar':not==='Fiyat reddedildi'?YOL.fiyatlar+'?gorunum='+kanal+'#f-'+id:YOL.eslestirme+'?kanal='+kanal+'#u-'+id;
+          return <tr>
+            <td data-etiket="Ürün"><UrunHucre urun={u} etiketler={[u.sku,urunGtin(u)]} boyut="kucuk"/></td>
+            <td data-etiket="Kanal"><KanalLogo kanal={kanal} boyut="kucuk" ad/><small class="y-table-note">{kod}{ek?' · Ek ilan':''}</small></td>
+            <td data-etiket="Fiyat" class="y-sayi"><strong>{fiyat===undefined?'—':formatTL(fiyat)}</strong><small class="y-table-note">{fiyatNotu}</small></td>
+            <td data-etiket="Stok" class="y-sayi"><strong>{stok??'—'}</strong></td>
+            <td data-etiket="Durum"><span class={'y-chip y-chip--nokta y-chip--'+DURUM[durum][1]}>{DURUM[durum][0]}</span><small class="y-table-note">{not}</small></td>
+            <td data-etiket="Stok kaydı">{kanal==='web'?'Depo':an(tarih)}</td>
+            <td class="y-islem"><a class="btn btn--cizgi btn--kucuk" href={href} data-astro-prefetch="false" aria-label={KAYNAK[kanal]+' '+u.kisaAd+' kaydını aç'}>İncele <PIkon ad="ok-sag" boyut={14}/></a></td>
+          </tr>
+        })}</tbody>
+      </table></div>
+      <Sayfalama toplam={sonuc.length} {sayfa} {boyut} gorunen={satirlar.length} birim="kayıt" adres={n=>adres({sayfa:n})} boyutlar={[10,20,50]} boyutAdresi={n=>adres({boyut:n})}/>
+    </> : <p class="y-bos" role="status">{!v.depoHazir && gorunum && gorunum!=='web'?'Pazaryeri kayıtları okunamadı.':'Bu filtrelerle kayıt bulunamadı.'} <a class="y-link" href={YOL.ilanlar}>Tüm kayıtları göster</a></p>}
+  </section>
+  <p class="y-help">Her satır bir web ürünü veya bağlı ürün kodudur. Eşleşme, pazaryerinin yayın onayını göstermez. Gönderilen fiyat henüz doğrulanmamış olabilir. Setler ve bağlantısız ilanlar için kanal kataloglarını kullanın.</p>
+</Yonetim>
+<style>
+  .il-menu{position:relative}
+  .il-menu summary{list-style:none}
+  .il-menu>div{position:absolute;z-index:12;right:0;top:calc(100% + 5px);width:200px;background:#fff;border:1px solid var(--y-border);border-radius:12px;box-shadow:0 12px 30px #151e321a;padding:6px}
+  .il-menu a{display:block;padding:10px;color:var(--y-ink);text-decoration:none;border-radius:8px}
+  .il-menu a:hover{background:#fff2e5}
+  .il-ust,.il-filtre{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:16px}
+  .il-filtre .y-girdi{flex:1 1 132px;min-width:0;width:0}
+  .il-filtre input.y-girdi{flex:2 1 225px}
+  .il-kart td{vertical-align:middle;overflow-wrap:anywhere}
+  .il-kart .y-sayi strong{white-space:nowrap}
+  @media(max-width:760px){.il-filtre input.y-girdi{flex-basis:100%}.il-filtre .y-girdi{min-height:42px}.il-ust nav{display:grid;grid-template-columns:repeat(2,1fr);width:100%}.il-ust nav a{justify-content:center;padding:5px}.il-menu>div{right:0}}
+</style>

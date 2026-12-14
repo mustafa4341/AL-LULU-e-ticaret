@@ -1,4 +1,5 @@
 ---
+import '../../styles/kanal-ozet.css';
 import Yonetim from '../../layouts/Yonetim.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import { tumYorumlar, yorumGuncelle, type YorumDurumu } from '../../lib/yorum';
@@ -25,13 +26,23 @@ if (Astro.request.method === 'POST') {
     // Kayıttan sonra aynı sayfaya yönlendirilir: sayfa yenilenince işlem tekrar gönderilmez (denetim AUD-020)
     if (basari) {
       const q = new URLSearchParams({ durum: Astro.url.searchParams.get('durum') ?? 'bekliyor', sec: id, ok: basari });
+      for (const k of ['puan','yanitsiz']) {
+        const deger = Astro.url.searchParams.get(k);
+        if (deger && /^[1-5]$/.test(deger)) q.set(k, deger);
+      }
       return Astro.redirect('/yonetim/yorumlar?' + q, 303);
     }
   } catch (e) { hatalar = [(e as Error).message]; }
 }
 const filtre = (Astro.url.searchParams.get('durum') ?? 'bekliyor') as YorumDurumu | 'tumu';
-const tum = await tumYorumlar();
-const liste = filtre === 'tumu' ? tum : tum.filter((y) => y.durum === filtre);
+const okunan = await tumYorumlar({ hataBildir: true }).catch(() => null);
+const tum = okunan ?? [];
+const puan = [1,2,3,4,5].find(n=>String(n)===Astro.url.searchParams.get('puan'));
+const yanitsiz = Astro.url.searchParams.get('yanitsiz')==='1';
+const liste = tum.filter(y => (filtre==='tumu'||y.durum===filtre) && (!puan||y.puan===puan) && (!yanitsiz||!y.yanit));
+const oran = (n:number) => tum.length ? Math.round(n*100/tum.length) : 0;
+const yanitli = tum.filter(y=>!!y.yanit).length;
+const secim = (p?: number, bekle=false) => '/yonetim/yorumlar?durum=tumu'+(p?'&puan='+p:'')+(bekle?'&yanitsiz=1':'');
 const sayi = (d: YorumDurumu) => tum.filter((y) => y.durum === d).length;
 const urunBul = (id: string) => Astro.locals.katalog.urunBul(id);
 const urunAdi = (id: string) => urunBul(id)?.kisaAd ?? id;
@@ -50,6 +61,13 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
 };
 ---
 <Yonetim baslik="Müşteri Değerlendirmeleri" altBaslik="Teslim edilmiş web siparişlerine bırakılan müşteri yorumlarını inceleyin ve mağaza yanıtı yazın." aktif="yorumlar" basari={basari} hatalar={hatalar}>
+  {okunan === null ? (
+    <section class="y-kart" role="alert">
+      <h2>Yorumlar okunamadı</h2>
+      <p>Puan ve yanıt sayıları şu anda doğrulanamıyor. Tekrar denediğinizde yalnızca liste yenilenir.</p>
+      <a class="btn btn--cizgi" href={Astro.url.pathname + Astro.url.search}>Tekrar dene</a>
+    </section>
+  ) : <>
   <div class="y-metrics y-metrics--finans">
     <a class:list={['y-metric', { 'y-metric--turuncu': sayi('bekliyor') > 0 }]} href="/yonetim/yorumlar?durum=bekliyor"><PIkon ad="saat" /><span>Onay bekleyen</span><strong>{sayi('bekliyor')}</strong><small>Yayınlamadan önce okuyun</small></a>
     <a class="y-metric y-metric--yesil" href="/yonetim/yorumlar?durum=yayinda"><PIkon ad="tik-daire" /><span>Yayında</span><strong>{sayi('yayinda')}</strong><small>Ürün sayfasında görünüyor</small></a>
@@ -57,6 +75,26 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
     <a class="y-metric" href="/yonetim/yorumlar?durum=tumu"><PIkon ad="yildiz" /><span>Ortalama puan</span><strong>{tum.length ? (tum.reduce((n, y) => n + y.puan, 0) / tum.length).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : '—'}</strong><small>{tum.length} değerlendirme</small></a>
   </div>
 
+  {tum.length > 0 && <section class="y-kart ym-ozet" aria-label="Değerlendirme analizi">
+    <div>
+      <h2><PIkon ad="yildiz"/> Puan dağılımı</h2>
+      <p class="y-help">Tüm durumlar · {tum.length===500?'Son 500':tum.length} kayıt</p>
+      {[5,4,3,2,1].map(p=>{
+        const n=tum.filter(y=>y.puan===p).length;
+        return <a href={secim(p)} class="ym-bar" aria-label={p+' yıldız, '+n+' yorum'} aria-current={puan===p?'true':undefined}>
+          <span>{p} ★</span><span><i style={'width:'+oran(n)+'%'}></i></span><strong>%{oran(n)} ({n})</strong>
+        </a>
+      })}
+    </div>
+    <div>
+      <h2><PIkon ad="sohbet"/> Mağaza yanıtları</h2>
+      <div class="ym-yanitlar">
+        <div style={'--oran:'+oran(yanitli)+'%'}><b>%{oran(yanitli)}</b></div>
+        <div><strong>{yanitli} yanıtlı</strong><p>{tum.length-yanitli} yanıtsız değerlendirme</p>
+          <a href={secim(undefined,true)} class="y-link">Yanıtsızları aç →</a></div>
+      </div>
+    </div>
+  </section>}
   <div class="ym-bolunmus">
     {/* SOL SÜTUN: YORUM LİSTESİ */}
     <section class="y-kart ym-sol">
@@ -65,6 +103,7 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
         <span class="y-chip y-chip--gri" data-ym-sayac>{liste.length} kayıt</span>
       </div>
 
+      {(puan||yanitsiz) && <p class="y-help">{puan?puan+' yıldız':'Yanıtsız yorumlar'} · <a href={secim()} class="y-link">Filtreyi kaldır</a></p>}
       <div class="ym-filtre-cubuk">
         <input type="search" class="y-girdi" placeholder="Yorum, müşteri veya ürün ara…" aria-label="Yorum ara" data-ym-ara />
         <select class="y-girdi ym-durum-sec" aria-label="Durum filtresi" onchange="location.href='/yonetim/yorumlar?durum='+this.value">
@@ -81,7 +120,7 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
             const aktifMi = seciliYorum?.id === y.id;
             return (
               <a
-                href={`/yonetim/yorumlar?durum=${filtre}&sec=${y.id}#secili-yorum`}
+                href={`/yonetim/yorumlar?durum=${filtre}${puan?'&puan='+puan:''}${yanitsiz?'&yanitsiz=1':''}&sec=${y.id}#secili-yorum`}
                 class:list={['ym-satir-kart', { 'is-secili': aktifMi }]}
                 data-ym-kart
                 data-ym-aranan={`${y.ad} ${urunAdi(y.urunId)} ${y.metin ?? ''} ${y.siparisNo}`}
@@ -196,6 +235,7 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
       </section>
     </div>
   </div>
+  </>}
 </Yonetim>
 
 <script>
@@ -217,6 +257,19 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
 </script>
 
 <style>
+  .ym-ozet {display:grid;grid-template-columns:1fr 1fr;gap:clamp(20px,6vw,100px);align-items:start}
+  .ym-ozet h2{display:flex;gap:8px;align-items:center;font-size:16px}
+  .ym-bar {display:grid;grid-template-columns:36px 1fr 80px;align-items:center;min-height:27px;gap:8px;text-decoration:none;color:var(--y-ink);font-size:13px}
+  .ym-bar:hover,.ym-bar[aria-current]{background:#fff5e8}
+  .ym-bar span:first-child{color:#ab4504;font-weight:700}
+  .ym-bar span:nth-child(2){height:8px;background:#f0f1f5;border-radius:6px;overflow:hidden}
+  .ym-bar i {display:block;height:100%;background:#ff8617;border-radius:6px}
+  .ym-bar strong{text-align:right;font-variant-numeric:tabular-nums}
+  .ym-yanitlar{display:flex;align-items:center;gap:24px;font-size:14px;margin-top:25px}
+  .ym-yanitlar>div:first-child{flex-shrink:0;width:106px;aspect-ratio:1;display:grid;place-items:center;background:conic-gradient(#129865 var(--oran),#eef1f5 0);border-radius:50%}
+  .ym-yanitlar b{display:grid;place-items:center;width:80%;aspect-ratio:1;background:white;border-radius:50%;font-size:22px}
+  @media(max-width:760px){.ym-ozet{grid-template-columns:1fr}.ym-yanitlar{margin-top:10px;gap:14px}.ym-yanitlar>div:first-child{width:78px}.ym-bar{min-height:36px}}
+
   .ym-bolunmus { display: grid; grid-template-columns: minmax(340px, 0.92fr) minmax(0, 1.25fr); gap: 18px; align-items: start; }
   .ym-sol, .ym-sag > .y-kart { margin: 0; }
   .ym-sag { display: grid; gap: 16px; scroll-margin-top: 5rem; }

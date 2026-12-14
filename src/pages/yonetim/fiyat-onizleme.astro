@@ -4,7 +4,10 @@ import Yonetim from '../../layouts/Yonetim.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import Fiyat from '../../components/Fiyat.astro';
 import Ikon from '../../components/Ikon.astro';
-import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
+import UrunHucre from '../../components/yonetim/UrunHucre.astro';
+import { formatTL, YASAL_INDIRIM_GUN } from '../../lib/fiyat';
+import { Katalog } from '../../lib/katalog';
+import { satisAdetleri, DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { metin } from '../../lib/form';
 import type { FiyatBilgisi } from '../../lib/katalog';
 
@@ -36,17 +39,37 @@ const m = await magazaOku();
 const indirimli: FiyatBilgisi = { fiyat: 12999, onceki: 13999, yuzde: 7, enDusuk: true, enDusukGun: 30 };
 const normal: FiyatBilgisi = { fiyat: 12999, enDusuk: false, enDusukGun: 30 };
 const secili = m.site.fiyatSunumu;
+const katalog = new Katalog(m, await satisAdetleri());
+const urunler = m.urunler.filter(u=>u.durum==='yayinda');
+const urun = urunler.find(u=>u.id===Astro.url.searchParams.get('urun')) ?? urunler[0];
+const fiyat = urun && katalog.fiyatBilgisi(urun);
+const rozet = urun && katalog.rozetler(urun);
 ---
-<Yonetim baslik="Fiyat sunumu önizleme" altBaslik="Ürün kartlarında ve ürün detay sayfasında fiyat ile indirimlerin müşteriye nasıl göründüğünü karşılaştırın ve tek tıkla seçin." aktif="site" {basari} {hatalar}>
+<Yonetim baslik="Fiyat ve Rozet Sunumu" altBaslik="Ürün kartlarında ve ürün detay sayfasında fiyat ile indirimlerin müşteriye nasıl göründüğünü karşılaştırın ve tek tıkla seçin." aktif="site" {basari} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
     <a class="btn btn--cizgi" href="/yonetim/site-duzeni?bolum=duyuru"><PIkon ad="ok-sol" boyut={18} />Duyurular ve Fiyat Görünümü'ne dön</a>
   </div>
+  {urun && fiyat && rozet && <section class="y-kart">
+    <div class="y-kart__bas">
+      <h2><PIkon ad="goz"/> Mağazada görünen değerler</h2>
+      <form method="get" class="fr-urun"><select class="y-girdi" name="urun" aria-label="Vitrin ürünü">
+        {urunler.map(u=><option value={u.id} selected={urun.id===u.id}>{u.marka} · {u.kisaAd}</option>)}
+      </select><button type="submit" class="btn btn--cizgi btn--kucuk">Göster</button></form>
+    </div>
+    <div class="fr-ozet">
+      <UrunHucre urun={urun} etiketler={[urun.sku]}/>
+      <div><Fiyat bilgi={fiyat} boyut="kucuk" sunum={secili}/>
+        {fiyat.sepette && <small class="y-table-note">Sepette {formatTL(fiyat.sepette.fiyat)}</small>}
+        <small class="y-table-note">{fiyat.onceki ? urun.kampanya?.oncekiFiyat ? 'Önceki fiyat elle girildi. Geçmişi kontrol edin.' : 'Önceki fiyat · '+YASAL_INDIRIM_GUN+' günlük geçmiş' : 'Üstü çizili fiyat yok'}</small>
+      </div>
+      <div class="fr-rozet">{[rozet.damga,rozet.serit,rozet.stokSeridi,...rozet.kucuk].filter(Boolean).map(t=><span class="y-chip y-chip--turuncu">{t}</span>)}
+        <a class="y-link" href={'/yonetim/urunler/'+encodeURIComponent(urun.id)}>Ürün ve rozetleri düzenle →</a>
+      </div>
+    </div>
+  </section>}
   <div class="y-veri-not" style="margin-bottom:14px">
     <PIkon ad="bilgi" boyut={18} />
-    <p>
-      <strong>Canlı fiyat stili seçimi</strong>
-      Aşağıdaki kartlardan istediğinize tıklayarak mağazadaki tüm indirimli ürünlerin fiyat görünümünü (A, B veya C) anında değiştirebilirsiniz. Şu an mağazada aktif stil: <strong>{SECENEKLER.find((s) => s.id === secili)?.ad}</strong>
-    </p>
+    <p><strong>Örnek fiyatlarla stil karşılaştırması</strong> Aşağıdaki örnek tutarlar ürüne uygulanmaz. Seçtiğiniz stil mağazanın tümünde yayımlanır. Aktif stil <strong>{SECENEKLER.find(s=>s.id===secili)?.ad}</strong></p>
   </div>
   <div class="y-izgara y-izgara--3">
     {SECENEKLER.map((s) => (
@@ -58,7 +81,7 @@ const secili = m.site.fiyatSunumu;
           ) : (
             <form method="post" style="margin:0">
               <input type="hidden" name="fiyatSunumu" value={s.id} />
-              <button type="submit" class="btn btn--sepet btn--kucuk">Bu stili seç</button>
+              <button type="submit" data-onayla="Bu fiyat görünümü mağazanın tamamında yayımlansın mı? Ürün fiyatları değişmez." class="btn btn--sepet btn--kucuk">Bu stili seç</button>
             </form>
           )}
         </div>
@@ -69,7 +92,7 @@ const secili = m.site.fiyatSunumu;
         <div style="padding:10px;border:1px solid var(--line);border-radius:var(--y-r3);background:var(--y-kutu)"><Fiyat bilgi={indirimli} boyut="kucuk" sunum={s.id} /></div>
         <form method="post" style="margin-top:12px">
           <input type="hidden" name="fiyatSunumu" value={s.id} />
-          <button type="submit" class:list={['btn', s.id === secili ? 'btn--cizgi' : 'btn--sepet']} style="width:100%" disabled={s.id === secili}>
+          <button type="submit" data-onayla="Bu fiyat görünümü mağazanın tamamında yayımlansın mı? Ürün fiyatları değişmez." class:list={['btn', s.id === secili ? 'btn--cizgi' : 'btn--sepet']} style="width:100%" disabled={s.id === secili}>
             <PIkon ad="tik" boyut={16} />{s.id === secili ? 'Şu an bu stil kullanılıyor' : `${s.ad} stilini uygula`}
           </button>
         </form>
@@ -82,3 +105,11 @@ const secili = m.site.fiyatSunumu;
     <div class="urun-fiyat" style="max-width:420px"><Fiyat bilgi={normal} boyut="buyuk" /><p class="urun-fiyat__alt">Vergiler dahil · <strong class="yesil">Kargo Bedava</strong> · 2 yıl garanti</p></div>
   </section>
 </Yonetim>
+<style>
+  .fr-urun,.fr-rozet{display:flex;align-items:center;gap:8px;max-width:100%;min-width:0}
+  .fr-rozet{flex-wrap:wrap}
+  .fr-rozet a{flex-basis:100%}
+  .fr-urun select{max-width:340px;min-width:0}
+  .fr-ozet{display:grid;grid-template-columns:1.2fr 1fr 1.2fr;gap:20px;align-items:center}
+  @media(max-width:850px){.fr-ozet{grid-template-columns:1fr;gap:12px}.fr-urun{width:100%}.fr-urun select{width:0;flex:1}}
+</style>
