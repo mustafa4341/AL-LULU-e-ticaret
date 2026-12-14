@@ -54,6 +54,15 @@ const ayni = (a?: string, b?: string) => !!a && !!b && a.toLocaleLowerCase('tr')
 if (bolumMenu) kirinti.push([bolumMenu.ad, bolumMenu.adres]);
 if (secili && !ayni(secili.ad, bolumMenu?.ad)) kirinti.push([secili.ad, secili.adres]);
 if (!ayni(baslik, bolumMenu?.ad) && !ayni(baslik, secili?.ad)) kirinti.push([baslik, '']);
+/* Arama penceresindeki hızlı işlemler (muhasebeci yalnız kendi ekranlarını görür) */
+const HIZLI: { ad: string; alt: string; adres: string; ikon: PanelIkonAdi; ara: string }[] = [
+  { ad: 'Kargo etiketi bas', alt: 'Hazırlanacak siparişler', adres: YOL.hazirlik, ikon: 'yazici', ara: 'paketleme etiket barkod' },
+  { ad: 'Fatura kes', alt: 'Kesilecek faturalar', adres: YOL.faturalar, ikon: 'fatura', ara: 'gib e-arşiv' },
+  { ad: 'Yeni ürün ekle', alt: 'Ürün ve Stok', adres: '/yonetim/urunler/yeni', ikon: 'arti', ara: 'ürün oluştur' },
+  { ad: 'Fiyat değiştir', alt: 'Üç kanal yan yana', adres: YOL.fiyatlar, ikon: 'etiket', ara: 'fiyat kâr' },
+  { ad: 'Alış faturası gir', alt: 'Alış ve Tedarikçiler', adres: YOL.alis, ikon: 'kargo', ara: 'tedarikçi xml borç' },
+  { ad: 'Gider ekle', alt: 'Giderler', adres: YOL.giderler + '#gider-formu', ikon: 'cuzdan', ara: 'masraf reklam' },
+].filter((x) => Astro.locals.rol !== 'muhasebeci' || x.adres.startsWith('/yonetim/finans')) as never;
 const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti === 'yerel' ? 'Yerel veri deposu kullanılıyor' : 'Veritabanı okunamadı · yerel yedek gösteriliyor';
 ---
 <!doctype html>
@@ -76,14 +85,14 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
       <nav class="y-kirinti" aria-label="Bulunduğunuz yer">
         <ol>{kirinti.map(([ad, adres], i) => <li>{i === kirinti.length - 1 ? <span aria-current="location">{ad}</span> : adres ? <a href={adres}>{ad}</a> : <span>{ad}</span>}</li>)}</ol>
       </nav>
-      <button type="button" class="y-arama-cubugu" data-panel-ara aria-label="Panelde ara" title="Ara · Ctrl/⌘ K"><PIkon ad="buyutec" boyut={18} /><span>Sipariş, ürün, müşteri veya telefon ara…</span><kbd>Ctrl K</kbd></button>
+      <button type="button" class="y-arama-cubugu" data-panel-ara aria-label="Panelde ara" title="Her yerde ara · Ctrl K"><PIkon ad="buyutec" boyut={18} /><span>Sipariş, ürün, müşteri veya telefon ara…</span><kbd>Ctrl K</kbd></button>
       <div class="y-top-end">
         {baglanti !== 'bagli' && <span class:list={['y-baglanti-uyari', { 'is-hata': baglanti === 'hata' }]} role="status" title={baglantiYazisi}><PIkon ad="veritabani" boyut={16} /><span>{baglanti === 'hata' ? 'Bağlantı hatası' : 'Yerel veri'}</span></span>}
         <details class="y-ust-menu y-yardim">
           <summary class="y-ust-ikon" aria-label="Yardım ve kısayollar" title="Yardım"><PIkon ad="soru" boyut={20} /></summary>
           <div>
             <strong>Yardım ve kısayollar</strong>
-            <p><kbd>Ctrl</kbd> + <kbd>K</kbd> ile her sayfadan arama açılır.</p>
+            <p class="y-kisayol"><span><kbd>Ctrl</kbd> <kbd>K</kbd> Her yerde ara</span><span><kbd>/</kbd> Bu sayfada ara</span><span><kbd>Ctrl</kbd> <kbd>S</kbd> Kaydet</span><span><kbd>Esc</kbd> Yan paneli kapat</span></p>
             <a href="/yonetim#otomasyon"><PIkon ad="takvim-tik" boyut={17} /><span>İş Merkezi &amp; Otomasyon<small>Yapılacak işler ve arka plan kontrolleri</small></span></a>
             <a href={YOL.kanallar}><PIkon ad="zincir" boyut={17} /><span>Satış kanalları<small>Bağlantı, eşitleme ve stok eşleştirme</small></span></a>
             <a href={YOL.servisKontrol} data-astro-prefetch="false"><PIkon ad="hedef" boyut={17} /><span>Servis kontrolü<small>Bağlantıları sınar, sorunları onarır</small></span></a>
@@ -159,18 +168,35 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
         </div>
         <slot name="ust-sag" />
       </div>
-      {basari && <p class="y-toast" role="status" data-y-toast><PIkon ad="tik" boyut={16} />{basari}</p>}
+      {basari && <div class="y-toastlar"><div class="y-toast" role="status" data-y-toast><PIkon ad="tik-daire" boyut={20} /><span>{basari}</span><button type="button" data-toast-kapat aria-label="Bildirimi kapat"><PIkon ad="kapat" boyut={15} /></button></div></div>}
       {hatalar.length > 0 && <div class="y-bildirim y-bildirim--hata" role="alert"><PIkon ad="uyari" boyut={20} /><div><strong>İşlem tamamlanamadı</strong><ul>{hatalar.map((h) => <li>{h}</li>)}</ul></div></div>}
       <slot />
     </main>
-    <dialog class="y-search" data-panel-arama>
-      <div class="y-kart__bas"><strong>Panelde ara</strong><form method="dialog"><button class="y-icon-button" aria-label="Kapat"><PIkon ad="kapat" boyut={18} /></button></form></div>
-      <form method="get" action="/yonetim/urunler" data-genel-arama>
-        <label class="y-alan">Arama<input name="q" type="search" placeholder="Ürün, sipariş no, müşteri veya telefon" required /></label>
-        <div class="y-ust-aksiyonlar"><button class="btn btn--sepet" type="submit"><PIkon ad="kutu" boyut={17} />Ürünlerde ara</button><button class="btn btn--cizgi" type="submit" formaction="/yonetim/siparisler" name="durum" value="tumu"><PIkon ad="sepet" boyut={17} />Siparişlerde ara</button></div>
-      </form>
+    {/* Arama ve komut penceresi (Ctrl K): son ekranlar, hızlı işlemler, bütün sayfalar ve canlı sipariş/ürün/müşteri araması */}
+    <dialog class="y-search" data-panel-arama data-baslik={baslik} data-ikon={sayfaIkonu} aria-label="Panelde ara">
+      <form method="dialog" class="y-ara-ust"><PIkon ad="buyutec" boyut={22} /><input type="search" role="combobox" aria-expanded="true" aria-controls="y-ara-liste" aria-label="Sipariş, ürün, müşteri veya sayfa ara" placeholder="Sipariş, ürün, müşteri veya sayfa ara…" autocomplete="off" spellcheck="false" /><i class="y-ara-donen" aria-hidden="true"></i><button type="button" class="y-icon-button" aria-label="Kapat" data-ara-kapat><PIkon ad="kapat" boyut={18} /></button></form>
+      <div class="y-ara-govde" id="y-ara-liste" role="listbox" aria-label="Sonuçlar">
+        <div data-ara-son hidden></div>
+        <div data-ara-canli hidden></div>
+        <p class="y-ara-not" data-ara-yok hidden></p>
+        <div data-ara-grup><h3>Hızlı işlemler</h3>
+          {HIZLI.map((x) => <a class="y-ara-satir" role="option" href={x.adres} data-ara={x.ad + ' ' + x.ara}><i><PIkon ad={x.ikon} boyut={19} /></i><span><strong>{x.ad}</strong><small>{x.alt}</small></span></a>)}
+        </div>
+        <div data-ara-grup><h3>Sayfalar</h3>
+          {menu.flatMap((m) => (ALT_MENU[m.id].length ? ALT_MENU[m.id].map((x) => ({ ad: x.ad, ikon: x.ikon, adres: x.adres, alt: m.ad })) : [{ ad: m.ad, ikon: IKON[m.id], adres: m.adres, alt: 'Ana ekran' }])).map((x) => <a class="y-ara-satir" role="option" href={x.adres} data-yalniz-ara data-ara={x.ad + ' ' + x.alt}><i><PIkon ad={x.ikon} boyut={19} /></i><span><strong>{x.ad}</strong><small>{x.alt}</small></span></a>)}
+        </div>
+        <div data-ara-gitler hidden><h3>Listede ara</h3>
+          <a class="y-ara-satir" role="option" href="/yonetim/siparisler" data-ara-git="/yonetim/siparisler?durum=tumu&q=" data-ara-ne="siparişlerde ara"><i><PIkon ad="sepet" boyut={19} /></i><span><strong></strong><small>Sipariş no, müşteri, telefon, barkod</small></span></a>
+          <a class="y-ara-satir" role="option" href="/yonetim/urunler" data-ara-git="/yonetim/urunler?q=" data-ara-ne="ürünlerde ara"><i><PIkon ad="kutu" boyut={19} /></i><span><strong></strong><small>Ürün adı, marka, SKU, barkod</small></span></a>
+          <a class="y-ara-satir" role="option" href={YOL.musteriler} data-ara-git={YOL.musteriler + '?q='} data-ara-ne="müşterilerde ara"><i><PIkon ad="kullanicilar" boyut={19} /></i><span><strong></strong><small>Ad, telefon, e-posta, şehir</small></span></a>
+        </div>
+      </div>
+      <p class="y-ara-alt"><span><kbd>↑</kbd><kbd>↓</kbd> seç</span><span><kbd>Enter</kbd> aç</span><span><kbd>Esc</kbd> kapat</span><span class="y-ara-ipucu"><kbd>/</kbd> sayfada ara</span><span class="y-ara-ipucu"><kbd>Ctrl</kbd><kbd>S</kbd> kaydet</span></p>
     </dialog>
+    {/* Kaydet çubuğu: yalnız düzenleme formunda değişiklik varken görünür (scripts/etkilesim.ts) */}
+    <div class="y-kaydet-cubugu" data-kaydet-cubugu hidden role="region" aria-label="Kaydedilmemiş değişiklikler" aria-live="polite"><PIkon ad="uyari" boyut={20} /><span><strong data-kaydet-sayi>Değişiklik bekliyor</strong><small>Kaydedene kadar uygulanmaz</small></span><button type="button" class="btn btn--cizgi" data-kaydet-hayir>Vazgeç</button><button type="button" class="btn btn--sepet" data-kaydet-evet>Kaydet</button></div>
     <script>
+      import '../scripts/etkilesim';
       import '../scripts/yonetim';
       import '../scripts/kutucuk';
     </script>
