@@ -117,6 +117,14 @@ await test('UX-07', 'Toplu Excel: zarar kilidi atlamaları sonuçtan silinmez; d
   assert.match(oku('src/pages/yonetim/urunler/toplu-indir.ts'), /secili\.has\(u\.id\)/);
 });
 
+/* ───────── Paketleme ───────── */
+await test('UX-13', 'Barkodla paketleme: tamamlanmış pakette fazla veya yanlış ürün uyarısı "tüm ürünler doğru" ile ezilmez', () => {
+  const s = oku('src/pages/yonetim/siparisler/hazirlik/paketle.astro');
+  assert.match(s, /if \(tamam && !hata\)/);
+  assert.equal((s.match(/ciz\((undefined|adaylar\[0\]!\.i), true\)/g) ?? []).length, 2);
+  assert.ok(!/\bprompt\(/.test(s), 'tarayıcı penceresi yok');
+});
+
 /* ───────── Otomasyon Merkezi ───────── */
 const SIMDI = Date.parse('2026-12-14T12:00:00Z');
 const veri = (degistir = () => {}, d = {}) => {

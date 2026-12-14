@@ -3,6 +3,7 @@
  * Pazar Analizi: lider fiyat geçmişi, fiyat konumu, marka ve kanal sonuçları, veri kaynakları. Yalnız okur.
  * Yalnız kanaldan okunan fiyat ve kendi satış kaydımız kullanılır. Rakibin satış adedi, arama hacmi gibi alınamayan bilgi için sayı yazılmaz.
  */
+import '../../../styles/kanal-ozet.css';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import FiyatSekmeleri from '../../../components/yonetim/FiyatSekmeleri.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
@@ -16,7 +17,7 @@ import { finansPanelVerisi, isaretliPara, panelDefteri } from '../../../lib/fina
 import { tutarYaz } from '../../../lib/fiyat';
 import { eksen, gunEkle } from '../../../lib/genelBakis';
 import { YOL } from '../../../lib/panelNavigasyon';
-import { KANALLAR, type Kanal } from '../../../lib/pazaryeri';
+import { KANALLAR, kanalHedefFiyati, type Kanal } from '../../../lib/pazaryeri';
 import { DEFTER_KANAL_ADLARI, defterToplami } from '../../../lib/satisDefteri';
 
 const q = Astro.url.searchParams;
@@ -34,7 +35,8 @@ const yuzde = (n: number, hane = 1) => (n < 0 ? '−' : n > 0 ? '+' : '') + '%' 
 const ilanlar = v.magaza.urunler.filter((u) => u.durum === 'yayinda').flatMap((u) => KANAL.flatMap((kanal) => {
   const e = ayar?.kanallar[kanal].urunler[u.id];
   if (!e?.kod || e.satista === false) return [];
-  const g = e.buybox; const biz = g?.bizimFiyat ?? e.kanalFiyat ?? e.ozelFiyat; const lider = g?.fiyatlar[0];
+  const g = e.buybox; const lider = g?.fiyatlar[0];
+  const biz = g?.bizimFiyat ?? (e.kanalFiyat && e.kanalFiyat > 0 ? e.kanalFiyat : e.ozelFiyat ?? kanalHedefFiyati(u, ayar!.kanallar[kanal]).hedef);
   return [{ u, kanal, g, biz, lider, sizde: g?.sira === 1 || g?.cokSatici === false, fark: biz && lider ? (biz - lider) / lider : undefined }];
 }));
 const okunan = ilanlar.filter((x) => x.g);

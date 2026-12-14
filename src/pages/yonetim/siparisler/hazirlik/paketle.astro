@@ -198,7 +198,8 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
       const tamam = sayac.every((x, i) => x === kalemler[i]!.adet);
       bitir.disabled = !tamam;
       if (bitirNot) bitirNot.textContent = tamam ? 'Hepsi doğru. Paketi kapatıp tamamlayın.' : 'Tüm ürünler okutulunca açılır.';
-      if (tamam) { durum.textContent = '✓ Tüm ürünler doğru. Paketi tamamlayabilirsiniz.'; durum.dataset.ton = 'iyi'; }
+      // Hata yazısı ezilmez: tamamlanmış pakete fazla/yanlış ürün okutulursa uyarı ekranda kalır
+      if (tamam && !hata) { durum.textContent = '✓ Tüm ürünler doğru. Paketi tamamlayabilirsiniz.'; durum.dataset.ton = 'iyi'; }
     };
     /** Yanlış ürün: giriş kutusu kısa sarsılır (hareket azaltma açıksa yalnız renk ve ses) */
     const sars = () => { girdi.classList.remove('is-yanlis'); void girdi.offsetWidth; girdi.classList.add('is-yanlis'); };
@@ -206,9 +207,10 @@ const veri = s ? JSON.stringify(s.kalemler.map((k) => ({ kodlar: k.kodlar, adet:
       const kod = normal(ham);
       if (!kod) return;
       const adaylar = kalemler.map((k, i) => ({ k, i })).filter(({ k }) => k.kodlar.includes(kod));
-      if (!adaylar.length) { durum.textContent = `✗ ${ham} bu siparişte yok! Ürünü kontrol edin.`; durum.dataset.ton = 'hata'; bip(false); ciz(); sars(); return; }
+      if (!adaylar.length) { durum.textContent = `✗ ${ham} bu siparişte yok! Ürünü kontrol edin.`; durum.dataset.ton = 'hata'; bip(false); ciz(undefined, true); sars(); return; }
       const bos = adaylar.find(({ k, i }) => sayac[i]! < k.adet);
-      if (!bos) { durum.textContent = `✗ Fazla ürün: ${ham} zaten tamam.`; durum.dataset.ton = 'hata'; bip(false); ciz(adaylar[0]!.i, true); sars(); return; }
+      if (!bos) { durum.textContent = `✗ Fazla ürün: ${ham} için gereken adet tamam. Bu ürünü koliye koymayın.`; durum.dataset.ton = 'hata'; bip(false); ciz(adaylar[0]!.i, true); sars(); return; }
+      girdi.classList.remove('is-yanlis');
       sayac[bos.i]!++;
       okutmalar.push({ tur: 'barkod', kod: ham.trim().slice(0, 120) });
       okutmaAlani.value = JSON.stringify(okutmalar);
