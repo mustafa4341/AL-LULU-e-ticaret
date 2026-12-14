@@ -4,6 +4,9 @@ import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro
 import '../../../styles/panel-operasyon.css';
 import KarDokumu from '../../../components/yonetim/KarDokumu.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
+import Serit from '../../../components/yonetim/Serit.astro';
+import Degisim from '../../../components/yonetim/Degisim.astro';
+import { degisim, gelirDagilimi } from '../../../lib/genelBakis';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import { finansPara } from '../../../lib/finans';
@@ -40,35 +43,58 @@ const son6 = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(+ay.ay.slice(
   return { ay: a, ad: new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(a + '-01T00:00:00Z')), k: donemKari(finans, defter, a + '-01', son) };
 });
 const para = (n: number) => isaretliPara(n, finansPara);
+/* Satış geliri nereye gitti (kârı bilinen satışlar) ve bu ay bankaya geçen kayıtlı tahsilat */
+const dagilim = gelirDagilimi(kar);
+const DAGILIM_RENGI: Record<string, string> = { urun: '#ffb277', komisyon: '#7c3aed', kargo: '#2f95f5', diger: '#b9b8c3', kar: '#22a757' };
+const tahsilat = finans.tahsilatlar.filter((t) => t.tarih >= ay.bas && t.tarih <= ay.son);
+const gecenAySatis = son6[1] ? (son6[1].k.kanallar.web ?? 0) + (son6[1].k.kanallar.trendyol ?? 0) + (son6[1].k.kanallar.hepsiburada ?? 0) : 0;
 const donemQ = '?baslangic=' + ay.bas + '&bitis=' + ay.son;
 const karlilikHref = YOL.karlilik + donemQ;
 const giderQ = YOL.giderler + '?ay=' + ay.ay;
 const enCok = Math.max(1, ...son6.map((a) => Math.max((a.k.kanallar.web ?? 0) + (a.k.kanallar.trendyol ?? 0) + (a.k.kanallar.hepsiburada ?? 0), Math.abs(a.k.faaliyetKari))));
 ---
-<Yonetim operasyon baslik="Finans Özeti" altBaslik="İşletmenin genel durumu. Her tutar kendi ekranına açılır." aktif="finans" genis basari={Astro.url.searchParams.get('ok')} {hatalar}>
+<Yonetim operasyon baslik="Finans Özeti" altBaslik="Satış, kâr, vergi ve para tek bakışta. Her tutara basınca onu oluşturan kayıtlar açılır." aktif="finans" genis basari={Astro.url.searchParams.get('ok')} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <div class="y-ay-satiri">
+      <a class="y-icon-button" href={'?ay=' + ay.onceki} aria-label="Önceki ay">‹</a>
+      <h2>{ay.ad}{ay.buAyMi && <small> · bugüne kadar</small>}</h2>
+      {ay.sonraki ? <a class="y-icon-button" href={'?ay=' + ay.sonraki} aria-label="Sonraki ay">›</a> : <span class="y-icon-button" aria-hidden="true">›</span>}
+    </div>
     <a class="btn btn--sepet" href={YOL.raporlar + donemQ}><PIkon ad="indir" boyut={17} />Bu dönemin raporları</a>
-  </div>
-
-  <div class="y-ay-satiri">
-    <a class="y-icon-button" href={'?ay=' + ay.onceki} aria-label="Önceki ay">‹</a>
-    <h2>{ay.ad}{ay.buAyMi && <small> · bugüne kadar</small>}</h2>
-    {ay.sonraki ? <a class="y-icon-button" href={'?ay=' + ay.sonraki} aria-label="Sonraki ay">›</a> : <span class="y-icon-button" aria-hidden="true">›</span>}
   </div>
 
   <Olculer etiket="Ay özeti" kutular={[
     { ad: 'Satış (KDV dahil)', deger: finansPara(kar.musteriOdedigi), not: `${kar.siparis} sipariş · ${kar.adet} ürün`, ikon: 'sepet', href: karlilikHref },
-    { ad: 'Net kâr', deger: para(kar.faaliyetKari), not: kar.eksikSatir ? `${kar.eksikSatir} satış bilgisi eksik, katılmadı` : 'KDV hariç, giderler düşüldü', ikon: 'yukselis', ton: kar.faaliyetKari < 0 ? 'kirmizi' : 'yesil', href: karlilikHref },
-    { ad: 'Vergi sonrası tahmini kazanç', deger: netKazanc === undefined ? '—' : para(netKazanc), not: vergi.donemVergisi === undefined ? `${vergi.yil} vergi tarifesi tanımlı değil` : `Tahmini gelir vergisi ${finansPara(vergi.donemVergisi)}`, ikon: 'para', href: YOL.vergi },
-    { ad: 'Beklenen tahsilat (şu an)', deger: finansPara(hakedis.toplam), not: hakedis.kanallar.filter((k) => k.tutar !== 0).map((k) => `${DEFTER_KANAL_ADLARI[k.kanal]} ${finansPara(k.tutar)}`).join(' · ') || 'Bekleyen ödeme yok', ikon: 'banka', href: YOL.hakedis },
+    { ad: 'Ürün kârı', deger: para(kar.netKar), not: kar.eksikSatir ? `${kar.eksikSatir} satış eksik, katılmadı` : 'Maliyet ve kesinti düşüldü', ikon: 'etiket', ton: kar.netKar < 0 ? 'kirmizi' : 'yesil', href: karlilikHref },
+    { ad: 'Giderler', deger: finansPara(kar.faaliyetGideri), not: 'Reklam, koli, diğer · KDV hariç', ikon: 'cuzdan', ton: 'altin', href: giderQ },
+    { ad: 'Net kâr', deger: para(kar.faaliyetKari), not: netKazanc === undefined ? 'Vergi öncesi' : `Vergi sonrası tahmini ${para(netKazanc)}`, ikon: 'yukselis', ton: kar.faaliyetKari < 0 ? 'kirmizi' : 'yesil', href: karlilikHref },
+    { ad: 'Beklenen tahsilat (şu an)', deger: finansPara(hakedis.toplam), not: 'Kanalların ödeyeceği', ikon: 'saat', ton: 'mavi', href: YOL.hakedis },
+    { ad: 'Bankaya geçen', deger: finansPara(tahsilat.reduce((t, x) => t + x.tutar, 0)), not: tahsilat.length ? `${tahsilat.length} banka hareketi` : 'Bu ay tahsilat girilmedi', ikon: 'banka', href: YOL.hakedis + '#banka' },
   ]} />
 
-  <div class="y-iki-sutun">
+  <div class="yp-iki yp-iki--genis">
+    <section class="y-kart">
+      <div class="y-kart__bas"><h2><PIkon ad="grafik" /> Son 6 ay</h2><p class="fo-anahtar"><span><i></i>Satış</span><span><i class="kar"></i>Net kâr</span><span><i class="zarar"></i>Zarar</span></p></div>
+      <div class="fo-grafik" role="img" aria-label="Son 6 ayın satış ve net kârı">
+        {[...son6].reverse().map((a) => { const satis = (a.k.kanallar.web ?? 0) + (a.k.kanallar.trendyol ?? 0) + (a.k.kanallar.hepsiburada ?? 0); return <a href={'?ay=' + a.ay} class:list={{ 'is-secili': a.ay === ay.ay }} title={`${a.ad}: satış ${finansPara(satis)}, net kâr ${para(a.k.faaliyetKari)}`}>
+          <span class="fo-sutunlar"><i style={`height:${Math.max(2, Math.round(satis / enCok * 100))}%`}></i><i class:list={['kar', { zarar: a.k.faaliyetKari < 0 }]} style={`height:${Math.max(2, Math.round(Math.abs(a.k.faaliyetKari) / enCok * 100))}%`}></i></span>
+          <small>{a.ad}</small>
+        </a>; })}
+      </div>
+      <p class="fo-fark">Bu ay geçen ayın tamamına göre <Degisim oran={degisim(kar.musteriOdedigi, gecenAySatis)} aciklama="satış" /></p>
+    </section>
+    <section class="y-kart">
+      <div class="y-kart__bas"><h2><PIkon ad="katman" /> Satış geliri nereye gitti?</h2><small class="muted">KDV hariç</small></div>
+      {dagilim ? <Serit etiket="Satış gelirinin dağılımı" dilimler={dagilim.kalemler.map((k) => ({ ad: k.ad, deger: k.tutar, yazi: para(k.tutar), renk: DAGILIM_RENGI[k.kod]! }))} /> : <p class="y-bos">Maliyeti bilinen satış olunca görünür.</p>}
+    </section>
+  </div>
+
+  <div class="yp-iki yp-iki--genis">
     <section class="y-kart" id="ay-hesabi">
       <div class="y-kart__bas"><h2><PIkon ad="takvim" /> {ay.ad} kazanç dökümü</h2><a class="y-link" href={karlilikHref}>Satışları gör</a></div>
       <KarDokumu veri={kar} {karlilikHref} />
     </section>
-    <div>
+    <div class="yp-yigin">
       <section class="y-kart">
         <div class="y-kart__bas"><h2><PIkon ad="terazi" /> Vergi durumu</h2><a class="y-link" href={YOL.vergi}>Vergiler</a></div>
         <dl class="y-hesap">
@@ -112,14 +138,7 @@ const enCok = Math.max(1, ...son6.map((a) => Math.max((a.k.kanallar.web ?? 0) + 
   </div>
 
   <section class="y-kart">
-    <div class="y-kart__bas"><h2><PIkon ad="grafik" /> Son 6 ay</h2></div>
-    <div class="fo-grafik" role="img" aria-label="Son 6 ayın satış ve net kârı">
-      {[...son6].reverse().map((a) => { const satis = (a.k.kanallar.web ?? 0) + (a.k.kanallar.trendyol ?? 0) + (a.k.kanallar.hepsiburada ?? 0); return <a href={'?ay=' + a.ay} class:list={{ 'is-secili': a.ay === ay.ay }} title={`${a.ad}: satış ${finansPara(satis)}, net kâr ${para(a.k.faaliyetKari)}`}>
-        <span class="fo-sutunlar"><i style={`height:${Math.max(2, Math.round(satis / enCok * 100))}%`}></i><i class:list={['kar', { zarar: a.k.faaliyetKari < 0 }]} style={`height:${Math.max(2, Math.round(Math.abs(a.k.faaliyetKari) / enCok * 100))}%`}></i></span>
-        <small>{a.ad}</small>
-      </a>; })}
-    </div>
-    <p class="fo-anahtar"><span><i></i>Satış</span><span><i class="kar"></i>Net kâr</span><span><i class="zarar"></i>Zarar</span></p>
+    <div class="y-kart__bas"><h2><PIkon ad="takvim" /> Ay ay karşılaştırma</h2></div>
     <div class="y-tablo-kap y-tablo-kap--kart">
       <table class="y-tablo">
         <thead>
@@ -142,17 +161,21 @@ const enCok = Math.max(1, ...son6.map((a) => Math.max((a.k.kanallar.web ?? 0) + 
 </Yonetim>
 
 <style>
-  .fo-grafik { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; padding: 16px 14px 10px; border: 1px solid var(--y-border); border-radius: var(--y-r3); background: var(--y-surface-2); }
-  .fo-grafik a { display: grid; gap: 8px; padding: 8px 4px; border-radius: var(--y-r3); color: var(--y-muted); text-align: center; text-decoration: none; font-weight: 600; }
-  .fo-grafik a:hover, .fo-grafik a.is-secili { background: var(--alan-zemin); color: var(--y-ink); }
-  .fo-sutunlar { display: flex; align-items: flex-end; justify-content: center; gap: 6px; height: 150px; }
-  .fo-sutunlar i { width: min(34px, 38%); border-radius: var(--y-r2) var(--y-r2) 3px 3px; background: var(--y-mavi-zemin); }
-  .fo-sutunlar i.kar { background: var(--y-yesil); }
-  .fo-sutunlar i.zarar { background: var(--y-kirmizi); }
-  .fo-anahtar { display: flex; gap: 18px; margin: 0 0 14px; color: var(--y-muted); font-size: var(--yb-kucuk); font-weight: 600; }
-  .fo-anahtar span { display: inline-flex; align-items: center; gap: 7px; }
-  .fo-anahtar i { width: 12px; height: 12px; border-radius: 4px; background: var(--y-mavi-zemin); }
-  .fo-anahtar i.kar { background: var(--y-yesil); }
-  .fo-anahtar i.zarar { background: var(--y-kirmizi); }
-  @media (max-width: 560px) { .fo-grafik { gap: 4px; padding: 10px 4px; } .fo-sutunlar { height: 110px; } }
+  .fo-grafik { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; border-bottom: 1px solid var(--y-border); background: repeating-linear-gradient(180deg, #efeff3 0 1px, transparent 1px 25%) 0 0 / 100% 190px no-repeat; }
+  .fo-grafik a { display: grid; gap: 8px; padding: 0 4px 10px; border-radius: 10px 10px 0 0; color: var(--y-muted); font-size: var(--yb-kucuk); font-weight: 550; text-align: center; text-decoration: none; }
+  .fo-grafik a:hover { background: #fff8f1b3; color: var(--y-ink); }
+  .fo-grafik a.is-secili { background: linear-gradient(180deg, transparent 30%, #fff1e3); color: var(--y-vurgu-yazi); font-weight: 700; }
+  .fo-sutunlar { display: flex; align-items: flex-end; justify-content: center; gap: 5px; height: 190px; }
+  .fo-sutunlar i { width: min(30px, 36%); border-radius: 7px 7px 2px 2px; background: linear-gradient(180deg, #ff9a4d, #ff7a1a); transition: filter .12s; }
+  .fo-sutunlar i.kar { background: linear-gradient(180deg, #4cc67d, #1fa055); }
+  .fo-sutunlar i.zarar { background: #e5484d; }
+  .fo-grafik a:hover i { filter: brightness(1.06); }
+  .fo-anahtar { display: flex; gap: 15px; margin: 0; color: var(--y-muted); font-size: var(--yb-mini); font-weight: 550; }
+  .fo-anahtar span { display: inline-flex; align-items: center; gap: 6px; }
+  .fo-anahtar i { width: 10px; height: 10px; border-radius: 50%; background: #ff7a1a; }
+  .fo-anahtar i.kar { background: #1fa055; }
+  .fo-anahtar i.zarar { background: #e5484d; }
+  .fo-fark { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 13px 0 0; color: var(--y-muted); font-size: var(--yb-kucuk); }
+  .fo-fark :global(.y-degisim) { position: static; display: inline-flex !important; align-items: baseline; gap: 5px !important; }
+  @media (max-width: 560px) { .fo-grafik { gap: 2px; } .fo-grafik a { font-size: 11.5px; } }
 </style>

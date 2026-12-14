@@ -7,6 +7,7 @@ import { finansOku } from '../../../lib/finansDepo';
 import { gelirVergisiTahmini, gelirVergisiTarifesi } from '../../../lib/gelirVergisi';
 import { kdvBelgelerTamamsa, kdvTablosu, tyBilinenSiparisler, tySiparisDisiKesinti } from '../../../lib/onMuhasebe';
 import Olculer from '../../../components/yonetim/Olculer.astro';
+import { YOL } from '../../../lib/panelNavigasyon';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import { DEFTER_KANAL_ADLARI, faaliyetOzeti, satisDefteri } from '../../../lib/satisDefteri';
 
@@ -48,15 +49,30 @@ const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
   <Olculer etiket="Vergi özeti" kutular={[
     { ad: 'Bu ay tahmini ödenecek KDV', deger: buAy ? finansPara(buAy.odenecek) : '—', not: tamamsa && bekleyenKdv > 0 && tamamsa.odenecek !== buAy?.odenecek ? `Belgeler tamamlanırsa ${finansPara(tamamsa.odenecek)}` : (buAy?.sonrakineDevir ?? 0) > 0 ? `Tahmini devir ${finansPara(buAy!.sonrakineDevir)}` : 'Beyanname mutabakatı gerekir', ikon: 'terazi' },
     { ad: `${yil} kesilen stopaj`, deger: finansPara(yilOzet.stopaj), not: 'Gerçekleşen kesinti · mahsup edilir', ikon: 'yuzde', ton: 'yesil' },
-    { ad: `${yil} tahmini gelir vergisi`, deger: gv.vergi === undefined ? '—' : finansPara(gv.vergi), not: gv.vergi === undefined ? 'Bu yılın tarifesi tanımlı değil' : `Kazanç ${finansPara(gv.kazanc)} üzerinden`, ikon: 'fatura', ton: 'altin' },
+    { ad: 'Tahmini gelir vergisi', deger: gv.vergi === undefined ? '—' : finansPara(gv.vergi), not: gv.vergi === undefined ? 'Bu yılın tarifesi tanımlı değil' : `Kazanç ${finansPara(gv.kazanc)} üzerinden`, ikon: 'fatura', ton: 'mavi' },
     { ad: 'Stopajdan sonra kalan', deger: gv.kalan === undefined ? '—' : finansPara(gv.kalan), not: 'Geçici vergi ödemeleri ayrıca düşülür', ikon: 'para' },
   ]} />
-  {tamamsa && bekleyenKdv > 0 && <p class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>
-    Ürün alırken ödediğiniz <strong>{finansPara(bekleyenKdv)} KDV</strong> panelde kayıtlı ama henüz düşülmedi: deftere kayıt günü girilmemiş.
-    Tamamlanırsa bu ay ödenecek KDV <strong>{finansPara(tamamsa.odenecek)}</strong>{tamamsa.sonrakineDevir > 0 && <>, sonraki aya devreden <strong>{finansPara(tamamsa.sonrakineDevir)}</strong></>} olur.
-    <a class="y-link" href="/yonetim/finans/alis?kdv=bekleyen">Kayıt gününü gir</a>
-  </span></p>}
+  {bekleyenKdv > 0 && <div class="yp-uyari"><PIkon ad="uyari" /><div><strong>{finansPara(bekleyenKdv)} alış ve gider KDV’si henüz düşülmedi</strong><p>Kayıtlı ama deftere kayıt günü ya da belgesi girilmemiş.{tamamsa && <> Tamamlanırsa bu ay ödenecek KDV {finansPara(tamamsa.odenecek)}{tamamsa.sonrakineDevir > 0 && `, sonraki aya devreden ${finansPara(tamamsa.sonrakineDevir)}`} olur.</>}</p></div><a class="btn btn--sepet" href={YOL.alis + '?kdv=bekleyen'}>Kayıt gününü gir</a></div>}
   {yillar.length > 1 && <nav class="y-sekmeler">{yillar.map((y) => <a href={'?yil=' + y} aria-current={y === yil ? 'page' : undefined}>{y}</a>)}</nav>}
+
+  {buAy && <div class="yp-iki">
+    <section class="y-kart">
+      <div class="y-kart__bas"><h2><PIkon ad="terazi" /> Bu ayın KDV’si</h2><small class="muted">{ayAdi(buAy.ay)}</small></div>
+      <dl class="yp-sade">
+        <div><dt>Hesaplanan satış KDV’si<small>Fatura ve satış defteri</small></dt><dd>{finansPara(buAy.hesaplanan)}</dd></div>
+        <div><dt>İndirilebilir kayıtlı KDV<small>Alış, kanal kesintisi ve gider</small></dt><dd class="y-yazi-yesil">{buAy.indirilecekAlis + buAy.indirilecekKesinti + buAy.indirilecekGider ? '−' : ''}{finansPara(buAy.indirilecekAlis + buAy.indirilecekKesinti + buAy.indirilecekGider)}</dd></div>
+        {buAy.devreden > 0 && <div><dt>Önceki aydan devreden</dt><dd class="y-yazi-yesil">−{finansPara(buAy.devreden)}</dd></div>}
+        <div class="sonuc"><dt>Tahmini ödenecek</dt><dd>{finansPara(buAy.odenecek)}</dd></div>
+      </dl>
+    </section>
+    <section class:list={['y-kart', 'vg-senaryo', { 'is-bos': !tamamsa || bekleyenKdv === 0 }]}>
+      <div class="y-kart__bas"><h2><PIkon ad="belge" /> Belgeler tamamlanırsa</h2><span class="y-chip y-chip--mor">Senaryo</span></div>
+      {tamamsa && bekleyenKdv > 0 ? <>
+        <p class="vg-karsilastir"><span><small>Şu anki hesap</small><b>{finansPara(buAy.odenecek)}</b></span><PIkon ad="ok-sag" boyut={22} /><span class="sonra"><small>Belgeler girilince</small><b>{finansPara(tamamsa.odenecek)}</b></span></p>
+        <p class="y-help">Aradaki {finansPara(Math.abs(buAy.odenecek - tamamsa.odenecek))}, bekleyen alış ve gider KDV’sinden gelir.{tamamsa.sonrakineDevir > 0 && ` Kalan ${finansPara(tamamsa.sonrakineDevir)} sonraki aya devreder.`} Resmî beyanname değildir.</p>
+      </> : <p class="y-bos">Bekleyen alış veya gider KDV’si yok.</p>}
+    </section>
+  </div>}
 
   <section class="y-kart">
     <div class="y-kart__bas"><div><h2><PIkon ad="terazi" /> KDV çalışma tablosu · {yil}</h2><p class="y-kart__alt">Satış faturaları, kendi dönemindeki iade ve iptallerle birlikte gösterilir. Faturası eşleşmeyen satışlar çalışma tahminine satış defterinden eklenir. Alış KDV’si belge ve defter kayıt tarihi girildiğinde hesapta kullanılır. Giderler ve kanal kesintileri belge bilgisiyle tutara girer.</p></div></div>
@@ -88,12 +104,12 @@ const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
     ) : <p class="y-bos">Bu yıl için kayıt yok.</p>}
   </section>
 
-  <div class="vg-iki">
+  <div class="yp-iki">
     <section class="y-kart">
       <div class="y-kart__bas"><div><h2><PIkon ad="yuzde" /> Pazaryeri stopajı · {yil}</h2><p class="y-kart__alt">KDV hariç satış bedeli üzerinden kesilir. Gider değildir; gelir vergisinden mahsup edilir.</p></div></div>
-      <dl class="vg-liste">
+      <dl class="yp-sade">
         {stopajKanal.filter((x) => x.tutar).map((x) => <div><dt>{DEFTER_KANAL_ADLARI[x.k]}</dt><dd>{finansPara(x.tutar)}</dd></div>)}
-        <div class="vg-toplam"><dt>Mahsup edilebilir toplam</dt><dd>{finansPara(yilOzet.stopaj)}</dd></div>
+        <div class="sonuc"><dt>Mahsup edilebilir toplam</dt><dd>{finansPara(yilOzet.stopaj)}</dd></div>
       </dl>
       {tarife && <>
         <h3 class="vg-baslik">{yil} gelir vergisi dilimleri</h3>
@@ -105,14 +121,14 @@ const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
     </section>
     <section class="y-kart">
       <div class="y-kart__bas"><div><h2><PIkon ad="grafik" /> Tahmini gelir vergisi · {yil}</h2><p class="y-kart__alt">Şahıs işletmesi: yıllık kazanca artan oranlı tarife. {tarife ? tarife.kaynak : 'Bu yılın tarifesi sisteme girilmedi; vergi tahmini yapılmaz.'}</p></div></div>
-      <dl class="vg-liste">
+      <dl class="yp-sade">
         <div><dt>KDV hariç satış geliri</dt><dd>{finansPara(yilOzet.kdvHaricGelir)}</dd></div>
         <div><dt>Ürün satış kârı</dt><dd>{finansPara(yilOzet.netKar)}</dd></div>
         <div><dt>Diğer giderler</dt><dd>{yilOzet.faaliyetGideri ? '−' + finansPara(yilOzet.faaliyetGideri) : finansPara(0)}</dd></div>
-        <div class="vg-toplam"><dt>Yıllık kazanç (bugüne kadar)</dt><dd>{finansPara(yilOzet.faaliyetKari)}</dd></div>
+        <div class="sonuc"><dt>Yıllık kazanç (bugüne kadar)</dt><dd>{finansPara(yilOzet.faaliyetKari)}</dd></div>
         <div><dt>Tahmini gelir vergisi</dt><dd>{gv.vergi === undefined ? '—' : finansPara(gv.vergi)}</dd></div>
         <div><dt>Kesilen stopaj (gerçekleşen)</dt><dd>−{finansPara(yilOzet.stopaj)}</dd></div>
-        <div class="vg-toplam"><dt>Tahmini kalan</dt><dd>{gv.kalan === undefined ? '—' : finansPara(gv.kalan)}</dd></div>
+        <div class="sonuc"><dt>Tahmini kalan</dt><dd>{gv.kalan === undefined ? '—' : finansPara(gv.kalan)}</dd></div>
       </dl>
       <p class="y-help">Bağ-Kur primi, geçici vergi ödemeleri, geçmiş yıl zararı ve indirimler dahil değildir; kesin tutarı muhasebeciniz hesaplar.{yilOzet.eksikSatir ? ` ${yilOzet.eksikSatir} satışta maliyet/komisyon eksik olduğu için kazanç eksik görünebilir.` : ''}</p>
     </section>
@@ -120,12 +136,14 @@ const yillar = [...new Set(aylar.map((a) => a.slice(0, 4)))].reverse();
 </Yonetim>
 
 <style>
-  .vg-alt { display: block; font-size: var(--yb-mini); color: var(--y-soluk); }
-  .vg-iki { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 14px; }
-  .vg-liste { margin: 0; display: grid; gap: 6px; }
-  .vg-liste div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--y-cizgi); }
-  .vg-liste dd { margin: 0; font-variant-numeric: tabular-nums; }
-  .vg-toplam { font-weight: 600; padding: 8px 10px !important; border: 0 !important; border-radius: var(--y-r2); background: var(--alan-zemin); }
+  .vg-alt { display: block; color: var(--y-muted); font-size: var(--yb-mini); }
   .vg-baslik { margin: 20px 0 12px; }
-  .vg-iki > .y-kart { margin: 0; }
+  .vg-karsilastir { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 4px 0 14px; padding: 18px; border-radius: var(--y-r2); background: var(--y-surface-2); }
+  .vg-karsilastir span { display: grid; gap: 2px; }
+  .vg-karsilastir small { color: var(--y-muted); font-size: var(--yb-mini); }
+  .vg-karsilastir b { font-size: 22px; font-weight: 750; letter-spacing: -.03em; white-space: nowrap; }
+  .vg-karsilastir .sonra b { color: var(--y-yesil); }
+  .vg-karsilastir :global(svg) { flex: none; color: var(--y-faint); }
+  .vg-senaryo { border-style: dashed !important; border-color: #d5c8f5 !important; }
+  @media (max-width: 480px) { .vg-karsilastir { padding: 13px; } .vg-karsilastir b { font-size: 17px; } }
 </style>

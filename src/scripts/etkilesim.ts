@@ -264,3 +264,39 @@ document.addEventListener('keydown', (e) => {
     if (kapat && !document.querySelector('details[open].y-row-menu, details[open].y-ust-menu')) kapat.click();
   }
 });
+
+/* ───────────── 7. Başlığa basınca sıralanan tablo (table[data-siralanabilir]) ───────────── */
+
+/** "12.999,50 TL", "−%3,2", "41 adet" → sayı; sayı yoksa metin */
+const hucreDegeri = (h: HTMLTableCellElement | undefined): number | string => {
+  const ham = h?.dataset.v ?? h?.textContent?.trim() ?? '';
+  const m = /[−-]?\s*%?\s*\d[\d.]*(?:,\d+)?/.exec(ham);
+  if (h?.dataset.v !== undefined && ham !== '' && Number.isFinite(Number(ham))) return Number(ham);
+  if (!m || !/\d/.test(ham.slice(0, 4))) return ham.toLocaleLowerCase('tr');
+  return Number(m[0].replace(/[\s%.]/g, '').replace('−', '-').replace(',', '.'));
+};
+for (const tablo of document.querySelectorAll<HTMLTableElement>('table[data-siralanabilir]')) {
+  const basliklar = [...tablo.querySelectorAll<HTMLTableCellElement>('thead tr:last-child th')];
+  basliklar.forEach((th, i) => {
+    if (!th.textContent?.trim() || th.hasAttribute('data-sirasiz')) return;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'y-sirala'; b.append(...th.childNodes); b.insertAdjacentHTML('beforeend', '<i aria-hidden="true"></i>');
+    th.append(b);
+    b.addEventListener('click', () => {
+      const govde = tablo.tBodies[0]!; const satirlar = [...govde.rows];
+      const yon = th.getAttribute('aria-sort') === 'descending' ? 1 : -1;
+      basliklar.forEach((x) => x.removeAttribute('aria-sort'));
+      th.setAttribute('aria-sort', yon === 1 ? 'ascending' : 'descending');
+      satirlar.sort((x, y) => { const a = hucreDegeri(x.cells[i]), c = hucreDegeri(y.cells[i]); return typeof a === 'number' && typeof c === 'number' ? (a - c) * yon : typeof a === typeof c ? String(a).localeCompare(String(c), 'tr') * -yon : typeof a === 'number' ? -1 : 1; });
+      govde.append(...satirlar);
+    });
+  });
+}
+/* Aynı karttaki görünümler arasında geçiş: [data-gecis] kutusu, düğmede data-gecis-ac, içerikte data-gecis-icerik */
+for (const kap of document.querySelectorAll<HTMLElement>('[data-gecis]')) {
+  const dugmeler = [...kap.querySelectorAll<HTMLButtonElement>('[data-gecis-ac]')];
+  for (const b of dugmeler) b.addEventListener('click', () => {
+    for (const x of dugmeler) x.setAttribute('aria-pressed', String(x === b));
+    for (const x of kap.querySelectorAll<HTMLElement>('[data-gecis-icerik]')) x.hidden = x.dataset.gecisIcerik !== b.dataset.gecisAc;
+  });
+}

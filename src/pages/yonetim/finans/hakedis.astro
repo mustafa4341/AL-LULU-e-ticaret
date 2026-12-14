@@ -6,6 +6,8 @@ import Filtre from '../../../components/yonetim/Filtre.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
+import Serit from '../../../components/yonetim/Serit.astro';
+import Surec, { type SurecAdimi } from '../../../components/yonetim/Surec.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import { TAHSILAT_KANALLARI, finansGunu, finansPara, finansRaporSecimi, gecerliGun, hakEdis, paraOku, raporla } from '../../../lib/finans';
 import { hbFinansKaydet, tahsilatlariEkle, tahsilatSil, trendyolKaydet } from '../../../lib/finansDepo';
@@ -186,34 +188,40 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
     { ad: 'Kontrol gereken', deger: String(kontrol), not: [farkli && `${farkli} ekstre farkı`, bankaFarki && `${bankaFarki} kanalda banka farkı`, siniflanmamis && `${siniflanmamis} tanınmayan hareket`].filter(Boolean).join(' · ') || 'Fark yok', ikon: kontrol ? 'uyari' : 'tik-daire', ton: kontrol ? 'kirmizi' : undefined, href: '#kayitlar' },
   ]} />
 
-  <section class="y-kart">
-    <div class="y-kart__bas"><h2><PIkon ad="terazi" /> Kanal karşılaştırması</h2></div>
-    <div class="y-tablo-kap y-tablo-kap--kart">
-      <table class="y-tablo">
-        <thead>
-          <tr class="bolge-baslik"><th class="bolge--urun">Kanal</th><th colspan="2" class="bolge--islem">Bekleyen ödeme</th><th colspan="2" class="bolge--kar">Ödenen</th><th class="bolge--gider">Karşılaştırma</th></tr>
-          <tr><th>Kanal</th><th class="y-sayi bolge--islem">Kesinleşen</th><th class="y-sayi bolge--islem">Tahmini</th><th class="y-sayi bolge--kar">Kanalın bildirdiği</th><th class="y-sayi bolge--kar">Bankaya geçen</th><th class="y-sayi bolge--gider">Fark</th></tr>
-        </thead>
-        <tbody>{ozet.map((k) => {
-          const bildirim = kanalBildirimi.get(k.kanal);
-          const fark = k.tahsilat - (bildirim ?? k.platformOdenen);
-          return (
-          <tr>
-            <td data-etiket="Kanal"><div class="y-ikonlu"><KanalLogo kanal={k.kanal} /><strong>{KANAL_AD[k.kanal]}</strong></div></td>
-            <td data-etiket="Bekleyen (kesin)" class="y-sayi bolge--islem"><strong class="y-tutar">{finansPara(k.bekleyenKesin)}</strong></td>
-            <td data-etiket="Bekleyen (tahmini)" class="y-sayi bolge--islem">{k.bekleyenTahmini ? finansPara(k.bekleyenTahmini) : '—'}</td>
-            <td data-etiket="Kanalın bildirdiği" class="y-sayi bolge--kar">{bildirim === undefined
-              ? k.kanal === 'web' ? '—' : <span class="muted">{finansPara(k.platformOdenen)} <small class="y-table-note">Sipariş kalemleri</small></span>
-              : <><strong>{finansPara(bildirim)}</strong><small class="y-table-note">Ödeme kaydı</small></>}</td>
-            <td data-etiket="Bankaya geçen" class="y-sayi bolge--kar"><strong class="y-tutar y-tutar--yesil">{finansPara(k.tahsilat)}</strong></td>
-            <td data-etiket="Fark" class="y-sayi bolge--gider">{k.kanal === 'web' ? '—' : k.tahsilat === 0 ? <span class="muted">Tahsilat girilmedi</span>
-              : fark === 0 ? <span class="y-chip y-chip--yesil">{bildirim === undefined ? "Kalemlerle uyumlu" : "Eşleşti"}</span>
-              : <span class="y-chip y-chip--kirmizi" title="Tarih kayması, kesinti ya da eksik kayıt olabilir">{(fark > 0 ? '+' : '−') + finansPara(Math.abs(fark))}</span>}</td>
-          </tr>
-        ); })}</tbody>
-      </table>
-    </div>
-  </section>
+  {/* Ödeme kontrolü: satıştan bankaya kadar her kanalın durumu. Kanalın "ödedim" demesi bankaya geçti sayılmaz */}
+  <div class="yp-uc">
+    {ozet.map((k) => {
+      const bildirim = kanalBildirimi.get(k.kanal);
+      const bildirilen = bildirim ?? k.platformOdenen;
+      const fark = k.tahsilat - bildirilen;
+      const web = k.kanal === 'web';
+      const esit = !web && k.tahsilat !== 0 && fark === 0;
+      const adimlar: SurecAdimi[] = [
+        { ad: 'Hakediş oluştu', durum: k.bekleyenKesin || k.bekleyenTahmini || bildirilen ? 'tamam' : 'bekliyor', deger: finansPara(k.bekleyenKesin + k.bekleyenTahmini), alt: `Kesinleşen ${finansPara(k.bekleyenKesin)} · tahmini ${finansPara(k.bekleyenTahmini)}` },
+        ...(web ? [] : [{ ad: 'Kanal ödeme bildirdi', durum: bildirilen ? 'tamam' : 'bekliyor', deger: bildirilen ? finansPara(bildirilen) : '—', alt: bildirim !== undefined ? 'Ödeme kaydı' : k.platformOdenen ? 'Sipariş kalemlerinden' : 'Bu dönemde bildirim yok' } satisfies SurecAdimi]),
+        { ad: 'Bankaya geçti', durum: k.tahsilat ? 'tamam' : bildirilen ? 'simdi' : 'bekliyor', deger: k.tahsilat ? finansPara(k.tahsilat) : '—', alt: k.tahsilat ? 'Kayıtlı banka hareketi' : 'Eşleşen banka hareketi girilmedi', ...(k.tahsilat || saltOkunur ? {} : { href: '#banka', dugme: 'Banka hareketi ekle' }) },
+        ...(web ? [] : [{ ad: 'Karşılaştırma', durum: k.tahsilat === 0 ? 'bekliyor' : esit ? 'tamam' : 'sorun', deger: k.tahsilat === 0 ? '—' : esit ? 'Eşleşti' : (fark > 0 ? '+' : '−') + finansPara(Math.abs(fark)), alt: k.tahsilat === 0 ? 'Banka hareketi girilince yapılır' : esit ? (bildirim === undefined ? 'Kalemlerle uyumlu' : 'Tutarlar aynı') : 'Tarih kayması, kesinti ya da eksik kayıt olabilir' } satisfies SurecAdimi]),
+      ];
+      return <section class="y-kart hk-kanal" data-kanal={k.kanal}>
+        <header><KanalLogo kanal={k.kanal} /><h2>{KANAL_AD[k.kanal]}</h2>{!web && <span class:list={['y-chip', 'y-chip--nokta', esit ? 'y-chip--yesil' : k.tahsilat ? 'y-chip--kirmizi' : 'y-chip--gri']}>{esit ? 'Eşleşti' : k.tahsilat ? 'Fark var' : 'Banka bekleniyor'}</span>}</header>
+        <Surec etiket={KANAL_AD[k.kanal] + ' ödeme adımları'} {adimlar} />
+      </section>;
+    })}
+  </div>
+
+  <div class="yp-iki">
+    <section class="y-kart">
+      <div class="y-kart__bas"><h2><PIkon ad="katman" /> Bekleyen ödemenin dağılımı</h2><b class="hk-toplam">{finansPara(toplam((x) => x.bekleyenKesin + x.bekleyenTahmini))}</b></div>
+      <Serit etiket="Bekleyen ödeme" dilimler={[
+        { ad: 'Kesinleşen', deger: toplam((x) => x.bekleyenKesin), yazi: finansPara(toplam((x) => x.bekleyenKesin)), renk: '#2f80ed', alt: 'Ekstresi gelmiş satışlar' },
+        { ad: 'Tahmini', deger: toplam((x) => x.bekleyenTahmini), yazi: finansPara(toplam((x) => x.bekleyenTahmini)), renk: '#ffb277', alt: 'Ekstresi henüz gelmeyen satışlar' },
+      ]} />
+    </section>
+    <section class="y-kart">
+      <div class="y-kart__bas"><div><h2><PIkon ad="takvim" /> Ödeme takvimi</h2><p class="y-kart__alt">Ekstrede vadesi bulunan kayıtlar. Trendyol vadesi en erken ödeme günüdür.</p></div></div>
+      {takvim.length ? <ul class="yp-sade hk-takvim">{takvim.map((t) => <li><div><span class="yp-ikonlu"><KanalLogo kanal={t.kanal} boyut="kucuk" /><strong>{gun(t.tarih)}</strong>{t.tarih <= bugun && <span class="y-chip y-chip--turuncu">Vadesi geldi</span>}</span><strong class="y-tutar">{finansPara(t.tutar)}</strong></div></li>)}</ul> : <p class="y-bos">Ekstrede ödeme günü belli kayıt yok.</p>}
+    </section>
+  </div>
 
   {gosterTy && !tyKargoKapsami && <p class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>Seçili dönemde Trendyol ekstresinde kargo kesintisi kaydı yok. Kargo faturası gelene kadar sipariş tahminlerini satıcı panelindeki ödeme tutarıyla karşılaştırın.</span></p>}
   {ozet.some(k => (kanalBildirimi.get(k.kanal) ?? k.platformOdenen) !== 0 && k.tahsilat === 0) && <p class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>Mutabakatı tamamlamak için <a class="y-link" href="#banka">banka hareketini ekleyin</a>.</span></p>}
@@ -301,10 +309,6 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
         </details>}
       </section>}
 
-      {takvim.length > 0 && <section class="y-kart">
-        <div class="y-kart__bas"><div><h2><PIkon ad="takvim" /> Ödeme takvimi</h2><p class="y-kart__alt">Ekstrede vadesi bulunan kayıtlar. Trendyol vadeleri en erken ödeme tarihini gösterir. Erken ödeme tutarı satıcı panelinde görülür.</p></div></div>
-        <ul class="y-is-listesi">{takvim.map((t) => <li><span class="y-ikonlu"><KanalLogo kanal={t.kanal} boyut="kucuk" /><strong>{gun(t.tarih)}</strong>{t.tarih <= bugun && <span class="y-chip y-chip--turuncu">Vadesi geldi</span>}</span><strong class="y-tutar">{finansPara(t.tutar)}</strong></li>)}</ul>
-      </section>}
     </div>
   </>}
 
@@ -383,3 +387,12 @@ const csv = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tu
   </section>
   <PlanliOzellikler ekran="hakedis" />
 </Yonetim>
+<style>
+  .hk-kanal > header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .hk-kanal > header h2 { flex: 1; margin: 0; }
+  .hk-kanal { border-top: 4px solid var(--k-trendyol) !important; }
+  .hk-kanal[data-kanal="hepsiburada"] { border-top-color: var(--k-hepsiburada) !important; }
+  .hk-kanal[data-kanal="web"] { border-top-color: var(--k-web) !important; }
+  .hk-toplam { font-size: 20px; font-weight: 750; letter-spacing: -.02em; }
+  .hk-takvim { max-height: 300px; overflow-y: auto; scrollbar-width: thin; }
+</style>

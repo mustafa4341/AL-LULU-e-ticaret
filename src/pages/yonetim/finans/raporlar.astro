@@ -41,14 +41,33 @@ const CSV: [string, string, string, boolean][] = [
   ['hepsiburada', 'Hepsiburada cari kayıtları', 'Muhasebe ve kesinti hareketleri', false],
   ['belgeler', 'Sipariş belgeleri', 'Oluşturulan fiş, özet ve paketleme belgeleri', false],
 ];
+/* İndirmeden önce: dosyaya girecek kayıtlar ve eksikler (aynı veriden sayılır) */
+const donemde = (g: string) => g >= bas && g <= son;
+const defter = gecerli ? panelDefteri(v).filter((r) => donemde(r.gun) && (!kanal || r.kanal === kanal)) : [];
+const satislar = defter.filter((r) => r.tur === 'satis');
+const kontrol = [
+  { ad: 'Satış satırı', sayi: satislar.length, sorun: false, href: YOL.karlilik },
+  { ad: 'Maliyeti veya komisyonu eksik satış', sayi: satislar.filter((r) => r.netKar === undefined).length, sorun: true, href: YOL.maliyetGecmisi },
+  { ad: 'Ekstresi gelmeyen (tahmini) satır', sayi: satislar.filter((r) => r.netKar !== undefined && r.durum !== 'kesin').length, sorun: false, href: YOL.hakedis },
+  ...(kanal ? [] : [
+    { ad: 'Fişi veya faturası eksik gider', sayi: v.finans.giderler.filter((g) => donemde(g.tarih) && !g.ek && !g.belgeElde).length, sorun: true, href: YOL.giderler },
+    { ad: 'Defter kayıt günü girilmemiş alış faturası', sayi: v.finans.alisFaturalari.filter((x) => donemde(x.tarih) && x.durum === 'onayli' && !x.kdvKayitTarihi).length, sorun: true, href: YOL.alis + '?kdv=bekleyen' },
+  ]),
+];
+const eksikSayisi = kontrol.filter((x) => x.sorun).reduce((t, x) => t + x.sayi, 0);
 const anaListe = ANA.filter((x) => !kanal || x.kanalli);
 const csvListe = CSV.filter(([, , , kanalli]) => !kanal || kanalli);
 ---
-<Yonetim baslik="Muhasebe Raporları" altBaslik="Muhasebecinize göndereceğiniz dosyalar. Seçtiğiniz dönem ve kanal indirilen dosyaya yansır." aktif="finans" genis {hatalar}>
+<Yonetim baslik="Muhasebe Raporları" altBaslik="Muhasebecinize göndereceğiniz dosyalar. Önce eksikleri görün, sonra indirin." aktif="finans" genis {hatalar}>
   <Filtre yol={YOL.raporlar} {bas} {son} kanal={kanal ?? ''} kanallar={Object.entries(DEFTER_KANAL_ADLARI)} tumZaman="2020-01-01" hata={tarihHatasi} />
 
-  {gecerli && <div class:list={[kar && 'y-iki-sutun rp-duzen']}>
-    <div>
+  {gecerli && <div class="yp-iki yp-iki--genis rp-duzen">
+    <div class="yp-yigin">
+    <section class:list={['y-kart', 'rp-kontrol', eksikSayisi ? 'is-eksik' : 'is-tamam']}>
+      <div class="y-kart__bas"><div><h2><PIkon ad={eksikSayisi ? 'uyari' : 'tik-daire'} /> İndirmeden önce</h2><p class="y-kart__alt">{kapsam}</p></div><span class:list={['y-chip', 'y-chip--nokta', eksikSayisi ? 'y-chip--turuncu' : 'y-chip--yesil']}>{eksikSayisi ? `${eksikSayisi} eksik` : 'Eksik yok'}</span></div>
+      <ul class="yp-sade">{kontrol.map((x) => <li><a href={x.href}><span class="yp-ikonlu"><PIkon ad={x.sorun && x.sayi ? 'uyari' : 'tik'} boyut={18} class={x.sorun && x.sayi ? 'y-yazi-turuncu' : 'y-yazi-yesil'} />{x.ad}</span><strong>{x.sayi.toLocaleString('tr-TR')}</strong></a></li>)}</ul>
+      {eksikSayisi > 0 && <p class="y-help">Eksikler dosyayı indirmeyi engellemez; eksik satışlar kâra katılmaz ve dosyada “eksik” yazılır.</p>}
+    </section>
     <section class="y-kart">
       <div class="y-kart__bas"><div><h2><PIkon ad="indir" /> Ana dosyalar</h2><p class="y-kart__alt">{kapsam}</p></div></div>
       <ul class="y-dosya-liste">
@@ -70,6 +89,12 @@ const csvListe = CSV.filter(([, , , kanalli]) => !kanal || kanalli);
         </li>)}
       </ul>
     </details>
+    </div>
+    <div class="yp-yigin">
+      {kar ? <section class="y-kart">
+        <div class="y-kart__bas"><div><h2><PIkon ad="grafik" /> Dosyalardaki kâr dökümü</h2><p class="y-kart__alt">{kapsam} · Excel ve PDF ile aynı hesap</p></div></div>
+        <KarDokumu veri={kar} karlilikHref={YOL.karlilik + '?' + new URLSearchParams({ baslangic: bas, bitis: son })} />
+      </section> : <section class="y-kart"><p class="y-bos">Kâr dökümü bütün kanallar birlikteyken görünür.</p></section>}
       {rapor && <section class="y-kart">
         <div class="y-kart__bas"><h2><PIkon ad="banka" /> Para akışı <small class="muted">· kâr değildir</small></h2></div>
         <dl class="y-hesap">
@@ -80,13 +105,10 @@ const csvListe = CSV.filter(([, , , kanalli]) => !kanal || kanalli);
         <p class="y-help">Ödeme tarihleri ve banka karşılaştırması <a class="y-link" href={YOL.hakedis}>Hakediş ve mutabakat</a> ekranındadır. Resmî beyannameyi mali müşaviriniz hazırlar.</p>
       </section>}
     </div>
-      {kar && <section class="y-kart">
-        <div class="y-kart__bas"><div><h2><PIkon ad="grafik" /> Dosyalardaki kâr dökümü</h2><p class="y-kart__alt">{kapsam} · Excel ve PDF ile aynı hesap</p></div></div>
-        <KarDokumu veri={kar} karlilikHref={YOL.karlilik + '?' + new URLSearchParams({ baslangic: bas, bitis: son })} />
-      </section>}
   </div>}
 </Yonetim>
 <style>
-  .rp-duzen { grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); }
-  @media (max-width: 1200px) { .rp-duzen { grid-template-columns: minmax(0, 1fr); } }
+  .rp-duzen { align-items: start !important; }
+  .rp-kontrol.is-eksik { border-color: var(--y-turuncu-cizgi); }
+  .rp-kontrol :global(.y-yazi-turuncu) { color: var(--y-vurgu-canli); }
 </style>

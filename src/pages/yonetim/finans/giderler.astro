@@ -1,6 +1,7 @@
 ---
 import { randomUUID } from 'node:crypto';
 import Yonetim from '../../../layouts/Yonetim.astro';
+import Serit from '../../../components/yonetim/Serit.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import type { PanelIkonAdi } from '../../../components/yonetim/panelIkon';
@@ -102,14 +103,13 @@ const KATEGORI_IKON: Record<string, PanelIkonAdi> = { urun: 'kutu', kargo: 'karg
 ---
 <Yonetim baslik="Giderler" altBaslik="Reklam, ambalaj, kargo, yazılım ve diğer işletme giderlerinin tek kayıt ekranı." aktif="finans" genis basari={q0.get('ok')} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <div class="y-ay-satiri">
+      <a class="y-icon-button" href={YOL.giderler + '?ay=' + ay.onceki} aria-label="Önceki ay">‹</a>
+      <h2>{q ? `“${q}” araması` : ay.ad}</h2>
+      {ay.sonraki ? <a class="y-icon-button" href={YOL.giderler + '?ay=' + ay.sonraki} aria-label="Sonraki ay">›</a> : <span class="y-icon-button" aria-hidden="true">›</span>}
+    </div>
     <a class="btn btn--cizgi" href={csv}><PIkon ad="indir" boyut={17} />CSV indir</a>
     {!saltOkunur && <a class="btn btn--sepet" href={adres({ duzenle: undefined }) + '#gider-formu'}><PIkon ad="arti" boyut={17} />Gider ekle</a>}
-  </div>
-
-  <div class="y-ay-satiri">
-    <a class="y-icon-button" href={YOL.giderler + '?ay=' + ay.onceki} aria-label="Önceki ay">‹</a>
-    <h2>{q ? `“${q}” araması` : ay.ad}</h2>
-    {ay.sonraki ? <a class="y-icon-button" href={YOL.giderler + '?ay=' + ay.sonraki} aria-label="Sonraki ay">›</a> : <span class="y-icon-button" aria-hidden="true">›</span>}
   </div>
 
   <Olculer etiket="Gider özeti" kutular={[
@@ -119,7 +119,7 @@ const KATEGORI_IKON: Record<string, PanelIkonAdi> = { urun: 'kutu', kargo: 'karg
     ...(avans.yuklenen > 0 ? [{ ad: 'Kalan reklam bakiyesi', deger: finansPara(avans.kalan), not: `Yüklenen ${finansPara(avans.yuklenen)}`, ikon: 'grafik' as const }] : []),
   ]} />
 
-  <div class="y-iki-sutun gd-duzen">
+  <div class="yp-iki yp-iki--yan gd-duzen">
     <section class="y-kart">
       <div class="y-kart__bas"><h2><PIkon ad="liste" /> Gider kayıtları ({giderler.length})</h2></div>
       <form class="y-toolbar" method="get" role="search">
@@ -157,6 +157,7 @@ const KATEGORI_IKON: Record<string, PanelIkonAdi> = { urun: 'kutu', kargo: 'karg
       ) : <p class="y-bos">{q ? 'Aramaya uygun gider yok.' : `${ay.ad} için gider kaydı yok.`}</p>}
     </section>
 
+    <aside class="yp-yigin" aria-label="Gider ekleme ve dağılım">
     {!saltOkunur && <section class="y-kart" id="gider-formu">
       <div class="y-kart__bas">
         <h2><PIkon ad={duzen ? 'kalem' : 'arti'} /> {duzen ? 'Gideri düzenle' : 'Gider ekle'}</h2>
@@ -190,8 +191,14 @@ const KATEGORI_IKON: Record<string, PanelIkonAdi> = { urun: 'kutu', kargo: 'karg
         </ul>
       </details>
     </section>}
+    {kategoriler.length > 1 && <section class="y-kart">
+      <div class="y-kart__bas"><h2><PIkon ad="katman" /> Nereye gitti?</h2></div>
+      <Serit etiket="Kategoriye göre gider" dilimler={kategoriler.map(([id, n], i) => ({ ad: GIDER_KATEGORILERI[id as Gider['kategori']], deger: n, yazi: finansPara(n), renk: ['#ff7a1a', '#7c3aed', '#2f95f5', '#22a757', '#f5a524', '#b9b8c3'][i % 6]!, href: adres({ kategori: id }) }))} />
+    </section>}
+    </aside>
   </div>
 </Yonetim>
 <style>
-  @media (min-width: 1201px) { .gd-duzen { grid-template-columns: minmax(0, 1fr) 380px; } }
+  .gd-duzen { grid-template-columns: minmax(0, 1fr) 370px; }
+  @media (max-width: 1240px) { .gd-duzen { grid-template-columns: minmax(0, 1fr); } }
 </style>

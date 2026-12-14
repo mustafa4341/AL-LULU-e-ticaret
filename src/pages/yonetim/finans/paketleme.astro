@@ -82,25 +82,15 @@ const sonDegisiklikler = Object.entries(finans.paketlemeGecmisi)
 const anYaz = (iso: string) => new Date(iso).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' });
 const ambalaj = finans.onMuhasebe.ambalajFiyatlari;
 ---
-<Yonetim baslik="Paketleme maliyetleri" altBaslik="Her ürünün gönderi başına paketleme bütçesi ve ambalaj malzemesi birim fiyatları. Kargo ücreti bu tutarlara dahil değildir." aktif="finans" genis basari={Astro.url.searchParams.get('ok')} {hatalar}>
+<Yonetim baslik="Paketleme Maliyetleri" altBaslik="Ürün başına koli, bant ve koruyucu bütçesi. Kargo ücreti dahil değildir." aktif="finans" genis basari={Astro.url.searchParams.get('ok')} {hatalar}>
   <Olculer kutular={[
     { ad: 'Paketlemesi girilen ürün', deger: `${girilmis} / ${satirlar.length}`, not: girilmis === satirlar.length ? 'Hepsi tamam' : 'Eksikler kârı “tahmini” bırakır', ikon: 'paket-tik', ton: girilmis === satirlar.length ? 'yesil' : 'turuncu' },
     { ad: 'Ortalama paketleme', deger: ortalama === undefined ? '—' : finansPara(ortalama), not: ortalama === undefined ? 'Henüz girilmedi' : `KDV dahil · kârdan ${finansPara(haric(ortalama))} düşer`, ikon: 'kutu' },
     { ad: 'Listeden farklı', deger: String(oneriFarkli), not: 'Başlangıç listenizden farklı ya da girilmemiş', ikon: 'liste', ton: oneriFarkli ? 'altin' : undefined },
   ]} />
 
-  <BilgiKutusu baslik="Paketleme maliyeti nasıl işler?" anahtar="paketleme-kurallar" ton="ipucu" acik={girilmis < satirlar.length}>
-    <ul>
-      <li><strong>Fiyatlandırma ekranında</strong> her kanalın tahmini kârından paketleme düşülür (KDV hariç: 40 TL KDV dahil → {finansPara(haric(4000))}).</li>
-      <li><strong>Sipariş kargoya verilince</strong> o siparişin kârına, satış anında geçerli tutarla kendiliğinden işlenir. Bugün tutarı değiştirirseniz geçmiş satışların kârı değişmez.</li>
-      <li>Aynı pakette birden çok ürün varsa ortak koli iki kez yazılmaz: en büyük paketleme tam, diğerleri yarım sayılır.</li>
-      <li><strong>Ekstra koli</strong> kullandığınız siparişte, sipariş sayfasındaki “Paketleme” kutusundan o siparişin gerçek tutarını yazın; standart bütçeye zaten dahilse bir şey yapmayın.</li>
-      <li><strong>Ambalaj alış faturası</strong> (patpat, koli, bant) Giderler'e “Ambalaj alımı” olarak girilir ama kârdan ikinci kez düşülmez; KDV'si indirilir. Böylece aynı para iki kez gider olmaz.</li>
-      <li>İade edilen siparişte kullanılan ambalaj geri gelmez: paketleme gider olarak kalır.</li>
-    </ul>
-  </BilgiKutusu>
 
-  <form method="post" data-tek-gonder>
+  <form method="post" data-tek-gonder data-editor class="yp-iki yp-iki--yan">
     <input type="hidden" name="eylem" value="kaydet" />
     <section class="y-kart" id="urunler">
       <div class="y-kart__bas">
@@ -129,10 +119,11 @@ const ambalaj = finans.onMuhasebe.ambalajFiyatlari;
       </div>
     </section>
 
+    <aside class="yp-yigin" aria-label="Ambalaj fiyatları">
     <section class="y-kart" id="ambalaj">
-      <div class="y-kart__bas"><div><h2><PIkon ad="kutu" /> Ambalaj malzemesi birim fiyatları (KDV dahil)</h2>
-        <p class="y-kart__alt">Ürün sayfasındaki “Paketlemeyi malzemeden hesapla” bu fiyatları kullanır. Gerçek alış faturası gelince güncelleyin; değişiklik ürünlere kayıtlı tutarları kendiliğinden değiştirmez.</p></div></div>
-      <div class="y-izgara y-izgara--3">
+      <div class="y-kart__bas"><div><h2><PIkon ad="kutu" /> Ambalaj fiyatları</h2>
+        <p class="y-kart__alt">KDV dahil. Ürün sayfasındaki “Paketlemeyi malzemeden hesapla” bunları kullanır; kayıtlı ürün tutarlarını değiştirmez.</p></div></div>
+      <div class="y-izgara y-izgara--2">
         {AMBALAJ.map((a) => (
           <label class="y-alan">{a.etiket} <small>({a.birim})</small>
             <input name={'a_' + a.ad} inputmode="decimal" value={tlYaz(ambalaj[a.ad])} disabled={muhasebeci} />
@@ -141,10 +132,20 @@ const ambalaj = finans.onMuhasebe.ambalajFiyatlari;
       </div>
       <p class="y-help">Patpat rulosu 50 m × 1 m = 600 TL → {finansPara(ambalaj.patpatM2)}/m². Paketleme KDV oranı %{kdvOrani} (indirilebilir KDV).</p>
     </section>
-
-    {!muhasebeci && <div class="y-kart__alt" style="margin:8px 0 18px"><button type="submit" class="btn btn--sepet"><PIkon ad="tik" boyut={16} />Paketleme maliyetlerini kaydet</button></div>}
+      {!muhasebeci && <button type="submit" class="btn btn--sepet pk-kaydet"><PIkon ad="tik" boyut={17} />Paketleme maliyetlerini kaydet</button>}
+    </aside>
   </form>
 
+  <BilgiKutusu baslik="Paketleme maliyeti nasıl işler?" anahtar="paketleme-kurallar" ton="ipucu" acik={girilmis < satirlar.length}>
+    <ul>
+      <li><strong>Fiyatlandırma ekranında</strong> her kanalın tahmini kârından paketleme düşülür (KDV hariç: 40 TL KDV dahil → {finansPara(haric(4000))}).</li>
+      <li><strong>Sipariş kargoya verilince</strong> o siparişin kârına, satış anında geçerli tutarla kendiliğinden işlenir. Bugün tutarı değiştirirseniz geçmiş satışların kârı değişmez.</li>
+      <li>Aynı pakette birden çok ürün varsa ortak koli iki kez yazılmaz: en büyük paketleme tam, diğerleri yarım sayılır.</li>
+      <li><strong>Ekstra koli</strong> kullandığınız siparişte, sipariş sayfasındaki “Paketleme” kutusundan o siparişin gerçek tutarını yazın; standart bütçeye zaten dahilse bir şey yapmayın.</li>
+      <li><strong>Ambalaj alış faturası</strong> (patpat, koli, bant) Giderler'e “Ambalaj alımı” olarak girilir ama kârdan ikinci kez düşülmez; KDV'si indirilir. Böylece aynı para iki kez gider olmaz.</li>
+      <li>İade edilen siparişte kullanılan ambalaj geri gelmez: paketleme gider olarak kalır.</li>
+    </ul>
+  </BilgiKutusu>
   <section class="y-kart">
     <div class="y-kart__bas"><h2><PIkon ad="gecmis" /> Son değişiklikler</h2></div>
     {sonDegisiklikler.length === 0
@@ -161,3 +162,6 @@ const ambalaj = finans.onMuhasebe.ambalajFiyatlari;
     if (b) b.textContent = n ? `${n} kutu dolduruldu — kontrol edip Kaydet'e basın` : 'Doldurulacak boş kutu yok';
   });
 </script>
+<style>
+  .pk-kaydet { width: 100%; justify-content: center; }
+</style>
