@@ -29,20 +29,21 @@ const adet30 = kanallar.reduce((toplam,k) => toplam + (k.gerceklesen?.adet ?? 0)
 const gosterilen = kanallar.map(k => ({ k, ...fiyatKokpitiOzet(k) }));
 const pazarlar = kanallar.filter(k => k.bolge !== 'web');
 const kanalAdi = { web: 'web', ty: 'trendyol', hb: 'hepsiburada' };
+/** Döküm iki seviyelidir: `ana` satırlar her zaman görünür (kesinti ve hakediş), diğerleri “Tüm kalemler” ile açılır (vergi, gelir, maliyet). */
 const islemKalemleri = [
   { ad: 'Liste fiyatı', ikon: 'kalem' },
   { ad: 'Kampanyalar ve kuponlar', ikon: 'katman' },
-  { ad: 'Müşteri öder', ikon: 'sepet', vurgu: 'musteri' },
+  { ad: 'Müşteri öder', ikon: 'sepet', vurgu: 'musteri', ana: true },
   { ad: 'Satıcının karşıladığı indirim', ikon: 'yuzde' },
   { ad: 'Pazaryerinin karşıladığı indirim', ikon: 'yuzde' },
-  { ad: 'Komisyon', ikon: 'yuzde' },
-  { ad: 'Müşterinin ödediği kargo', ikon: 'kutu' },
-  { ad: 'Kargo', ikon: 'kargo' },
+  { ad: 'Komisyon', ikon: 'yuzde', ana: true },
+  { ad: 'Müşterinin ödediği kargo', ikon: 'kutu', ana: true },
+  { ad: 'Kargo', ikon: 'kargo', ana: true },
   { ad: 'İşlem bedeli', ikon: 'fatura' },
-  { ad: 'Hizmet bedeli', ikon: 'belge' },
+  { ad: 'Hizmet bedeli', ikon: 'belge', ana: true },
   { ad: 'Ödeme hizmet bedeli', ikon: 'para' },
-  { ad: 'Stopaj', ikon: 'banka' },
-  { ad: 'Hesaba yatan', ikon: 'cuzdan', vurgu: 'odeme' },
+  { ad: 'Stopaj', ikon: 'banka', ana: true },
+  { ad: 'Hesaba yatan', ikon: 'cuzdan', vurgu: 'odeme', ana: true },
   { ad: 'Satıcı geliri (KDV dahil)', ikon: 'para' },
   { ad: 'Satış geliri (KDV hariç)', ikon: 'para' },
   { ad: 'Alış (KDV hariç)', ikon: 'kutu' },
@@ -52,6 +53,9 @@ const islemKalemleri = [
   { ad: 'Net kâr (KDV hariç)', ikon: 'para', vurgu: 'net' },
   { ad: 'Kâr marjı', ikon: 'grafik', vurgu: 'marj' },
 ] as const;
+const musteriKargoVar = (i: number) => (tutarlar[i]?.get('Müşterinin ödediği kargo') ?? 0) > 0;
+const kampanyaVar = kanallar.some((k) => (k.kampanya?.sonuc.uygulanan.length ?? 0) > 0);
+const anaMi = (ad: string) => (ad === 'Müşterinin ödediği kargo' ? gosterilen.some((_, i) => musteriKargoVar(i)) : islemKalemleri.some((x) => x.ad === ad && 'ana' in x)) || (kampanyaVar && ['Kampanyalar ve kuponlar', 'Satıcının karşıladığı indirim', 'Pazaryerinin karşıladığı indirim'].includes(ad));
 const dokumler = gosterilen.map(({k,hesap}) => fiyatKokpitiDokum(k.fiyat, maliyet, k.kampanya?.sonuc, hesap, k.bolge === 'web'));
 const tutarlar = dokumler.map(dokum => new Map(dokum.map(kalem => [kalem.ad === 'Kart komisyonu (PayTR)' ? 'Komisyon' : kalem.ad, kalem.tutar])));
 const oneriler = [
@@ -74,6 +78,7 @@ const oneriler = [
           <div><PIkon ad="kutu" boyut={15} /><dt>Depo</dt><dd class:list={{ 'is-zarar': depo === 0 }}>{depo}</dd></div>
           <div><PIkon ad="katman" boyut={15} /><dt>Desi</dt><dd>{desi}</dd></div>
           <div><PIkon ad="yuzde" boyut={15} /><dt>KDV</dt><dd>%{kdv}</dd></div>
+          <div><PIkon ad="kart" boyut={15} /><dt>Alış</dt><dd>{maliyet === undefined ? <span class="is-zarar">Girilmedi</span> : <>{alis?.dahil !== undefined ? (alis.tahmini ? '≈ ' : '') + tutar(alis.dahil) + ' KDV dahil' : tutar(maliyet) + ' + KDV'}</>}</dd></div>
           {satisVerisiTam && adet30 > 0 && <>
             <div><PIkon ad="grafik" boyut={15} /><dt>Satış hızı</dt><dd>{(adet30 / 30).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} adet/gün</dd></div>
             <div><PIkon ad="takvim" boyut={15} /><dt>Stok yeterliliği</dt><dd>{Math.ceil(depo * 30 / adet30)} gün</dd></div>
@@ -82,30 +87,42 @@ const oneriler = [
       </div>
     </div>
     <div class="fiyat-detay-dugmeler">
+      <button class="btn btn--cizgi btn--kucuk" type="button" data-fkm-prova-ac={urunId}><PIkon ad="terazi" boyut={15} />Deneme modunda aç</button>
       <button class="btn btn--cizgi btn--kucuk" type="button" data-fkm-geri-al><PIkon ad="yenile" boyut={15} />Değişiklikleri geri al</button>
       <button class="btn btn--cizgi btn--kucuk fiyat-detay-kaydet" type="submit" name="eylem" value="kaydet"><PIkon ad="tik" boyut={15} />Yalnız kaydet</button>
       <button class="btn btn--cizgi btn--kucuk fiyat-detay-kapat" type="button" aria-label="Ayrıntıyı kapat" title="Ayrıntıyı kapat" data-fkm-kapat><PIkon ad="kapat" boyut={17} /></button>
     </div>
   </header>
 
-  <div class="fiyat-detay-serit">
-    <div class="fiyat-detay-serit-bas"><PIkon ad="grafik" boyut={24} /><div><strong>Finansal özet</strong><small>Tahmini net kâr · KDV hariç</small></div></div>
-    {gosterilen.map(({k,hesap}) => <div class="fiyat-detay-serit-kanal">
-      <span>{k.ad}</span>
-      <strong class:list={{ 'is-zarar': (hesap?.netKar ?? 0) < 0 }} data-kokpit-ozet={k.bolge + '-kar'}>{(hesap?.netKar ?? 0) < 0 && 'Zarar '}{tutar(hesap?.netKar)}</strong>
-    </div>)}
-  </div>
 
   <div class="fiyat-detay-yerlesim">
-    <section class="fiyat-detay-panel">
-      <h3><PIkon ad="liste" boyut={18} />Kanal karşılaştırması</h3>
+    <section class="fiyat-detay-panel fiyat-detay-ana">
+      <div class="fd-kanallar" role="list" aria-label="Kanal karşılaştırması">
+        {gosterilen.map(({ k, hesap }, i) => <article role="listitem" class:list={['fd-kanal', 'bolge--' + k.bolge]}>
+          <header><span aria-hidden="true"><KanalLogo kanal={kanalAdi[k.bolge]} boyut="kucuk" /></span><strong>{k.ad}</strong><small>{k.durum}{k.vade !== undefined && ` · vade ${k.vade} gün`}</small></header>
+          <dl>
+            <div><dt>Satış fiyatı</dt><dd data-kokpit-ozet={k.bolge + '-fiyat'}>{tutar(k.fiyat)}</dd></div>
+            {musteriKargoVar(i) && <div><dt>Müşteri öder <small>kargo dahil</small></dt><dd data-kokpit-ozet={k.bolge + '-musteri'}>{tutar(tutarlar[i]?.get('Müşteri öder'))}</dd></div>}
+            <div class:list={['fd-kar', { 'is-zarar': (hesap?.netKar ?? 0) < 0 }]}><dt>Ürün satış kârı <small>KDV hariç</small></dt><dd><strong data-kokpit-ozet={k.bolge + '-kar'}>{hesap?.netKar === undefined ? (maliyet === undefined ? 'Alış girilmedi' : 'Hesaplanamadı') : ((hesap.netKar < 0 ? 'Zarar ' : '') + tutar(hesap.netKar))}</strong></dd></div>
+            <div><dt>Marj</dt><dd data-kokpit-ozet={k.bolge + '-marj'} class:list={{ 'is-zarar': (hesap?.marj ?? 0) < 0 }}>{yuzde(hesap?.marj === undefined ? undefined : hesap.marj * 100)}</dd></div>
+            <div class="fd-hakedis"><dt>Hakediş <small>hesaba yatan</small></dt><dd data-kokpit-ozet={k.bolge + '-yatan'}>{tutar(tutarlar[i]?.get('Hesaba yatan'))}</dd></div>
+          </dl>
+          {(tutarlar[i]?.get('Hesaba yatan') ?? 0) < 0 && <p class="fd-not is-zarar">Hakediş eksi: kesintiler satış tutarını aşıyor; bu fiyatla her satışta kanala borçlanırsınız.</p>}
+          {k.kampanya?.gorunen && <p class="fd-not">Vitrinde okunan fiyat {tutar(k.kampanya.gorunen.fiyat)}; farkın kampanya payı doğrulanmayı bekliyor.</p>}
+          {!!k.eksikler?.length && k.fiyat !== undefined && <p class="fd-not">{k.eksikler.join(' · ')}</p>}
+        </article>)}
+      </div>
+      <div class="fd-dokum-bas">
+        <h3><PIkon ad="liste" boyut={17} />Kesintiler ve vergi dökümü <small>KDV dahil</small></h3>
+        <button type="button" class="btn btn--cizgi btn--kucuk" data-fd-tum data-sayi={islemKalemleri.length} aria-expanded="false">Tüm kalemler ({islemKalemleri.length})</button>
+      </div>
       <div class="kokpit-karsilastirma" tabindex="0" role="region" aria-label="Kanal karşılaştırması">
         <table>
           <thead><tr><th scope="col">İşlem kalemi</th>{kanallar.map(k => <th scope="col" class={'bolge--' + k.bolge}>
             <span><span aria-hidden="true"><KanalLogo kanal={kanalAdi[k.bolge]} boyut="kucuk" /></span>{k.ad}</span>
             <small>{k.durum}{k.vade !== undefined && ` · Vade ${k.vade} gün`}</small>
           </th>)}</tr></thead>
-          <tbody>{islemKalemleri.map(kalem => <tr class={'vurgu' in kalem ? 'fiyat-satir--' + kalem.vurgu : undefined}>
+          <tbody>{islemKalemleri.map(kalem => <tr class:list={['vurgu' in kalem && 'fiyat-satir--' + kalem.vurgu, !anaMi(kalem.ad) && 'fd-ikincil']} hidden={!anaMi(kalem.ad) || undefined}>
             <th scope="row"><span><PIkon ad={kalem.ikon} boyut={14} />{kalem.ad}</span></th>
             {gosterilen.map(({k,hesap},i) => {
               const deger = tutarlar[i]?.get(kalem.ad);
@@ -175,22 +192,6 @@ const oneriler = [
           </> : <p>Satış kaydı yok.</p>}
         </section>;
       })}
-    </div>
-  </details>
-  <details class="fiyat-detay-ek">
-    <summary><PIkon ad="belge" boyut={16} />Kampanyalar ve kanal dökümü<PIkon ad="asagi" boyut={15} /></summary>
-    <div class="fiyat-detay-ek-grid">
-      {gosterilen.map(({k},i) => <section class={'bolge--' + k.bolge}>
-        <h4>{k.ad}</h4>
-        {k.fiyat === undefined && <p>Satış fiyatı kayıtlı değil.</p>}
-        <dl class="kokpit-dokum" data-kokpit-dokum={k.bolge} hidden={k.fiyat === undefined}>
-          {dokumler[i]?.map(kalem => <div class:list={{ 'kokpit-vurgu': kalem.vurgu }}>
-            <dt>{kalem.ad}{kalem.not && <small>{kalem.not}</small>}</dt><dd>{tutar(kalem.tutar)}</dd>
-          </div>)}
-        </dl>
-        {k.kampanya?.gorunen && <p>Vitrinde okunan fiyat {tutar(k.kampanya.gorunen.fiyat)}. Bu fiyat farkının kampanya payı doğrulanmayı bekliyor.</p>}
-        {!!k.eksikler?.length && k.fiyat !== undefined && <p class="fiyat-detay-ikincil">{k.eksikler.join(' · ')}</p>}
-      </section>)}
     </div>
   </details>
 </section>

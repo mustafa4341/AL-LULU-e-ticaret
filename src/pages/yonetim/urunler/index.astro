@@ -1,9 +1,20 @@
 ---
+import FilterBar from '../../../components/yonetim/FilterBar.astro';
+import DataTable from '../../../components/yonetim/DataTable.astro';
 import AlisBilgisi from '../../../components/yonetim/AlisBilgisi.astro';
 import { finansOku } from '../../../lib/finansDepo';
+import { alisGosterimi } from '../../../lib/alisGosterimi';
+import { finansPara } from '../../../lib/finans';
 import Yonetim from '../../../layouts/Yonetim.astro';
+import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import ListeGorunumu from '../../../components/yonetim/ListeGorunumu.astro';
+import { urunListeFiltresi, fiyatGirilmedi } from '../../../lib/urunListeFiltresi';
+import OzetSatiri from '../../../components/yonetim/OzetSatiri.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
+import Sayfalama from '../../../components/yonetim/Sayfalama.astro';
+import { sayfala, sayfaAdresiOlustur } from '../../../lib/listeSayfalama';
 import { DogrulamaHatasi, gorselSil, magazaGuncelle, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
 import { yayinEksikleri } from '../../../lib/yonetimUrun';
 import { formatTL } from '../../../lib/fiyat';
@@ -11,7 +22,7 @@ import { metin, sayi } from '../../../lib/form';
 import { fiyatUygula, urunBazliSatislar } from '../../../lib/urunIslem';
 import { Katalog } from '../../../lib/katalog';
 import { YAYIN_ADLARI } from '../../../lib/yonetimRapor';
-import { KANALLAR, bosAyarlar, kanalHedefFiyati, kritikEsik, pazaryerindeYanlisStokKanallari, rutinStokUyarisiVarMi } from '../../../lib/pazaryeri';
+import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalHedefFiyati, kritikEsik, pazaryerindeYanlisStokKanallari, rutinStokUyarisiVarMi } from '../../../lib/pazaryeri';
 import { envanterAyarlariGuncelle, envanterAyarlariOku } from '../../../lib/pazaryeriDepo';
 import { stokDegisimiKuyrugaAl } from '../../../lib/pazaryeriSenkron';
 import BilgiKutusu from '../../../components/yonetim/BilgiKutusu.astro';
@@ -131,14 +142,12 @@ const [m, siparisler, finans, envanter] = await Promise.all([
 const k = new Katalog(m);
 const rapor = urunBazliSatislar(m, siparisler);
 const ayrilanMap = webAyrilanAdetleri(siparisler, Date.now(), m.paytrStokIslemleri);
-const aranan = soru.toLocaleLowerCase('tr').trim();
 const esik = (id: string) => kritikEsik(envanter, id);
 const kritikUrunler = m.urunler.filter((u) => rutinStokUyarisiVarMi(u, envanter)).sort((a, b) => a.stok - b.stok);
 const azalan = kritikUrunler.length;
 const barkodsuz = m.urunler.filter((u) => u.durum === 'yayinda' && !urunGtin(u)).length;
 const fotosuz = m.urunler.filter((u) => !u.gorseller.length).length;
 /* 1 TL = taslak ürünün fiyatı henüz girilmedi (yayinEksikleri ile aynı kural) */
-const fiyatGirilmedi = (u: (typeof m.urunler)[number]) => u.fiyat <= 1;
 const fiyatsiz = m.urunler.filter(fiyatGirilmedi).length;
 /* Şablonda "<=" yazılırsa Astro derleyicisi etiket sanıyor; rozet metni burada hesaplanır */
 const stokYazisi = (u: (typeof m.urunler)[number]) => {
@@ -155,145 +164,194 @@ const stokGorunumu = (u: (typeof m.urunler)[number]): [string, string] => {
   if (u.stok === 0 && envanter.bilerekStoktaYok[u.id]) return ['0 · Bilerek yok', 'gri'];
   return u.stok === 0 ? ['Tükendi', 'tukendi'] : u.stok <= esik(u.id) ? [`${u.stok} adet · Azalıyor`, 'kritik'] : [`${u.stok} adet`, 'normal'];
 };
+/* Stok çubuğu: uyarı eşiğinin 5 katı dolu sayılır; renk eşiğe göre (yeşil yeterli, turuncu azalıyor, kırmızı kritik/yok) */
+const stokCubugu = (u: (typeof m.urunler)[number]) => {
+  const e = Math.max(1, esik(u.id));
+  return { yuzde: Math.round(Math.min(1, Math.max(0, u.stok) / (e * 5)) * 100), ton: u.stok <= e ? 'kirmizi' : u.stok <= e * 3 ? 'turuncu' : 'yesil' };
+};
+/* Yayın durumu sütunu yalnız yayını gösterir; stok durumu (tükendi / azalıyor) Stok sütunundadır */
+const urunDurumu = (u: (typeof m.urunler)[number]): [string, string] => [YAYIN_ADLARI[u.durum], u.durum === 'yayinda' ? 'yesil' : u.durum === 'taslak' ? 'turuncu' : 'gri'];
+/** Kanal işaretleri her satırda aynı sırada: Trendyol · Hepsiburada · Web; bağlı olmayan soluk, satışı durdurulan çizgili */
+const kanalYuvalari = (u: (typeof m.urunler)[number]) => [
+  ...KANAL_LISTESI.map((kanal) => { const e = envanter.kanallar[kanal].urunler[u.id]; return { kanal: kanal as string, durum: !e?.kod ? 'yok' : e.satista === false ? 'durdu' : 'acik', not: !e?.kod ? 'bağlı değil' : e.satista === false ? 'satış durduruldu' : 'satışta' }; }),
+  { kanal: 'web', durum: u.durum === 'yayinda' ? 'acik' : 'yok', not: u.durum === 'yayinda' ? 'yayında' : YAYIN_ADLARI[u.durum].toLocaleLowerCase('tr-TR') },
+];
+const taslakGorunumu = filtre === 'taslak';
+const kategoriBul = (id?: string) => m.kategoriler.find((c) => c.id === id);
+const sayim = { tumu: m.urunler.length, yayinda: m.urunler.filter((u) => u.durum === 'yayinda').length, gizli: m.urunler.filter((u) => u.durum === 'gizli').length, taslak: m.urunler.filter((u) => u.durum === 'taslak').length };
 const tukenenSayisi = m.urunler.filter((u) => u.durum === 'yayinda' && u.stok === 0 && !envanter.bilerekStoktaYok[u.id]).length;
 const toplamStok = m.urunler.filter((u) => u.durum === 'yayinda').reduce((n, u) => n + u.stok, 0);
-const liste = m.urunler.filter((u) => {
-  const gtin = urunGtin(u);
-  const uygun = filtre === 'tumu' || u.durum === filtre
-    || (filtre === 'kritik' && rutinStokUyarisiVarMi(u, envanter))
-    || (filtre === 'barkod' && u.durum === 'yayinda' && !gtin)
-    || (filtre === 'fotosuz' && !u.gorseller.length)
-    || (filtre === 'fiyatsiz' && fiyatGirilmedi(u));
-  return uygun && (!kategori || u.kategoriler.includes(kategori))
-    && (!aranan || [u.ad, u.kisaAd, u.sku, u.marka, gtin ?? ''].some((x) => x.toLocaleLowerCase('tr').includes(aranan)));
-}).sort((a, b) => sira === 'stok' ? a.stok - b.stok : sira === 'fiyat' ? a.fiyat - b.fiyat : sira === 'ad' ? a.kisaAd.localeCompare(b.kisaAd, 'tr') : b.oncelik - a.oncelik);
-const url = (id?: string) => '?' + new URLSearchParams({ filtre, q: soru, sira, ...(kategori ? { kategori } : {}), ...(id ? { duzenle: id } : {}) }) + (id ? '#u-' + id : '');
-const acikEditor = liste.some((u) => u.id === duzenle);
+const filtreAktarim = '/yonetim/urunler/toplu-indir?' + new URLSearchParams({ kapsam:'filtre', filtre, kategori, q:soru });
+const liste = m.urunler.filter(urunListeFiltresi(p, envanter)).sort((a, b) => sira === 'stok' ? a.stok - b.stok : sira === 'fiyat' ? a.fiyat - b.fiyat : sira === 'ad' ? a.kisaAd.localeCompare(b.kisaAd, 'tr') : b.oncelik - a.oncelik);
+const sayfaSonucu = sayfala(liste, p, 50);
+const gorunen = sayfaSonucu.gorunen;
+const temelParam = { filtre: filtre === 'tumu' ? undefined : filtre, q: soru || undefined, sira: sira === 'katalog' ? undefined : sira, kategori: kategori || undefined, boyut: String(sayfaSonucu.boyut) };
+const sayfaAdresi = (n: number) => sayfaAdresiOlustur('/yonetim/urunler', temelParam, { sayfa: String(n) }, 50);
+const boyutAdresi = (b: number) => sayfaAdresiOlustur('/yonetim/urunler', temelParam, { boyut: String(b), sayfa: '1' }, 50);
+const url = (id?: string) => sayfaAdresiOlustur('/yonetim/urunler', temelParam, { sayfa: String(sayfaSonucu.sayfa), duzenle: id }, 50, id ? '#u-' + id : '');
+const hizliUrunler = duzenle && !gorunen.some((u) => u.id === duzenle)
+  ? [...gorunen, ...liste.filter((u) => u.id === duzenle)]
+  : gorunen;
+const acikEditor = hizliUrunler.some((u) => u.id === duzenle);
 // Etikete basılabilecek SKU (yalnız yazdırılabilir ASCII, en fazla 55 karakter).
 // Not: regex şablonun içinde yazılırsa Astro derleyicisi onu etiket sanıp sayfa açılmaz; burada kalmalı.
 const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
 ---
-<Yonetim baslik={filtre === 'taslak' ? 'Taslaklar' : 'Tüm Ürünler'} altBaslik="Ürün kataloğu ve depodaki adetler. Fiyat Fiyatlandırma ekranından değişir." aktif="urunler" basari={basari} hatalar={hatalar} genis>
+<Yonetim baslik={filtre === 'taslak' ? 'Taslaklar' : 'Tüm Ürünler'} aktif="urunler" basari={basari} hatalar={hatalar} genis>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <ListeGorunumu liste="urunler" />
+    <details class="y-tarih y-aktar-menu">
+      <summary class="btn btn--cizgi"><PIkon ad="degistir" boyut={17} /><span><span class="liste-uzun">İçe / dışa </span>Aktar</span><PIkon ad="asagi" boyut={14} /></summary>
+      <div role="menu" aria-label="İçe ve dışa aktarma">
+        <a role="menuitem" href="/yonetim/urunler/toplu-indir"><PIkon ad="indir" boyut={17} />Ürünleri dışa aktar</a>
+        <a role="menuitem" href="/yonetim/urunler/toplu"><PIkon ad="yukle" boyut={17} />Excel ile fiyat ve stok güncelle</a>
+      </div>
+    </details>
     <a class="btn btn--sepet" href="/yonetim/urunler/yeni"><PIkon ad="arti" boyut={18} />Yeni ürün</a>
   </div>
-  <div class="y-metrics y-metrics--finans">
-    <a class="y-metric" href="?filtre=tumu"><PIkon ad="kutu" /><span>Toplam ürün</span><strong>{m.urunler.length}</strong><small>Katalogdaki tüm kayıtlar</small></a>
-    <a class="y-metric y-metric--yesil" href="?filtre=yayinda"><PIkon ad="tik-daire" /><span>Yayında</span><strong>{m.urunler.filter((u) => u.durum === 'yayinda').length}</strong><small>Müşteri görüyor · depoda {toplamStok} adet</small></a>
-    <a class="y-metric y-metric--turuncu" href="?filtre=kritik"><PIkon ad="uyari" /><span>Azalan / tükenen stok</span><strong>{azalan}</strong><small>{tukenenSayisi} tükendi · {azalan - tukenenSayisi} azalıyor · eşik {envanter.kritikVarsayilan}</small></a>
-    <a class="y-metric" href="?filtre=taslak"><PIkon ad="kalem" /><span>Taslak</span><strong>{m.urunler.filter((u) => u.durum === 'taslak').length}</strong><small>Yayın dışı</small></a>
-  </div>
-  <BilgiKutusu baslik="Stok nasıl artar, nasıl azalır?" anahtar="urunler-stok" acik={false}>
-    <p>Stok <strong>tek</strong> sayıdır: web sitesi, Trendyol ve Hepsiburada aynı depodan satar.</p>
-    <ul>
-      <li><strong>Azalır:</strong> web siparişinin ödemesi alınınca, Trendyol/Hepsiburada siparişi gelince (kendiliğinden).</li>
-      <li><strong>Geri artar:</strong> sipariş iptal olunca (kendiliğinden). İade gelince ürünü kontrol edin; siparişin sayfasında iadeyi kaydedince (Trendyol/Hepsiburada’da “Satılabilir” seçince) stoğa eklenir.</li>
-      <li><strong>Elle:</strong> yeni mal gelince ya da sayım yapınca “Hızlı düzenle” ile stok sayısını yazın.</li>
-    </ul>
-    <p>Her değişiklik sebebiyle birlikte <a class="y-link" href="/yonetim/urunler/stok">Stok hareketleri</a> ekranına yazılır.</p>
-  </BilgiKutusu>
-  <form method="get" class="y-toolbar" data-filtre-form="urun">
-    <input class="y-girdi" name="q" type="search" value={soru} placeholder="Ürün, marka, SKU veya barkod" aria-label="Ürün ara" />
+  {/* Özet: yalnız sekmelerde olmayan sayılar (toplam ve yayındaki ürün sayısı sekmelerde yazıyor) */}
+  {!taslakGorunumu && <details data-liste-ozet open>
+  <summary>Stok özeti</summary>
+  <OzetSatiri etiket="Ürün özeti" ogeler={[
+    { ad: 'Fiziksel stok', deger: toplamStok, birim: 'adet', href: '?filtre=tumu&sira=stok' },
+    { ad: 'Azalan stok', deger: azalan - tukenenSayisi, birim: 'ürün', ton: azalan - tukenenSayisi > 0 ? 'turuncu' : undefined, not: `Eşik ${envanter.kritikVarsayilan} adet ve altı`, href: '?filtre=azalan' },
+    { ad: 'Tükenen', deger: tukenenSayisi, birim: 'ürün', ton: tukenenSayisi > 0 ? 'kirmizi' : undefined, not: 'Yayında ama satılamıyor', href: '?filtre=tukenen' },
+    { ad: 'Sanal set', deger: m.setler.length, birim: 'set', not: 'Ortak stoktan satar', href: '/yonetim/setler', yer: 'masaustu' },
+  ]} />
+  </details>}
+  {(() => { const SEKMELER = [['tumu', 'Tümü', sayim.tumu], ['yayinda', 'Yayında', sayim.yayinda], ['gizli', 'Gizli', sayim.gizli], ['taslak', 'Taslak', sayim.taslak], ['kritik', 'Stok uyarısı', azalan]] as const;
+    const adres = (id: string) => '?' + new URLSearchParams({ filtre: id, sira, boyut: String(sayfaSonucu.boyut), ...(kategori ? { kategori } : {}), ...(soru ? { q: soru } : {}) });
+    return <>
+      <label class="y-sekme-sec"><span class="visually-hidden">Ürün görünümü</span><select class="y-girdi" data-y-git aria-label="Ürün görünümü">{SEKMELER.map(([id, ad, n]) => <option value={adres(id)} selected={filtre === id}>{id === 'tumu' ? 'Tüm ürünler' : ad} ({n})</option>)}</select></label>
+      <nav class="y-filtreler y-filtreler--cizgi" aria-label="Ürün görünümleri">
+        {SEKMELER.map(([id, ad, n]) => <a href={adres(id)} aria-current={filtre === id ? 'page' : undefined}><span>{ad}</span><b>{n}</b></a>)}
+      </nav>
+    </>; })()}
+  <FilterBar sorgu={soru} yerTutucu="Ürün veya barkod ara" ipucu="Ürün, marka, SKU veya barkod" etiket="Ürün ara" tercih="urun">
+    <Fragment slot="durum">
+      <input type="hidden" name="boyut" value={sayfaSonucu.boyut} />
+      {(soru || kategori || filtre !== 'tumu') && <span data-suz-sonuc class="y-suz-sonuc" role="status">{liste.length} / {m.urunler.length} ürün · tüm katalog</span>}
+    </Fragment>
     <select class="y-girdi" name="filtre" aria-label="Ürün filtresi">
       {Object.entries({
         tumu: 'Tümü',
         ...YAYIN_ADLARI,
+        azalan: 'Azalan stok', tukenen: 'Tükenen',
         kritik: `Azalan / tükenen stok (${azalan})`,
         barkod: `Barkodu eksik (${barkodsuz})`,
         ...(fotosuz > 0 ? { fotosuz: `Fotoğrafı eksik (${fotosuz})` } : {}),
         ...(fiyatsiz > 0 ? { fiyatsiz: `Fiyatı girilmemiş (${fiyatsiz})` } : {}),
-      }).map(([id, ad]) => <option value={id} selected={filtre === id}>{ad}</option>)}
+      }).map(([id, ad]) => <option value={id} selected={filtre === id} data-sekmede={['yayinda', 'gizli', 'taslak', 'kritik'].includes(id) ? '' : undefined}>{ad}</option>)}
     </select>
     {m.kategoriler.length > 0 && <select class="y-girdi" name="kategori" aria-label="Kategori">
       <option value="">Tüm kategoriler</option>
       {m.kategoriler.map((c) => <option value={c.id} selected={kategori === c.id}>{c.ad}</option>)}
     </select>}
     <select class="y-girdi" name="sira" aria-label="Ürün sıralaması">{Object.entries({ katalog: 'Katalog sırası', stok: 'En az stok', fiyat: 'En düşük fiyat', ad: 'Ürün adı' }).map(([id, ad]) => <option value={id} selected={sira === id}>{ad}</option>)}</select>
-    <button class="btn btn--cizgi" type="submit"><PIkon ad="filtre" boyut={17} />Uygula</button>
-  </form>
+    <Fragment slot="gorunum">
+    {liste.length > 0 && <span class="ur-gorunum" role="group" aria-label="Liste görünümü"><button type="button" data-ur-gorunum="liste" aria-pressed="true" title="Liste"><PIkon ad="liste" boyut={21} /></button><button type="button" data-ur-gorunum="izgara" aria-pressed="false" title="Izgara"><PIkon ad="kategori" boyut={21} /></button></span>}
+    </Fragment>
+  </FilterBar>
   {filtre === 'barkod' && <p class="y-help">Yayındaki ürünlerin barkodunu Detaylar → Teknik özellikler bölümüne “Barkod (EAN)” olarak girin.</p>}
   {liste.length ? <div class="y-liste-detay ur-calisma-duzeni" data-panel-secim>
-  <div class="y-liste-ana y-tablo-kap y-tablo-kap--kart urun-tablo">
-    <table class="y-tablo ur-tablo">
+  <div class="y-liste-ana ur-liste" data-ur-liste data-liste-sonuc>
+  {/* Toplu işlem çubuğu ve liste / ızgara görünümü */}
+  <div class="ur-cubuk" data-ur-toplu hidden data-toplam-filtre={liste.length} data-sayfa-adet={gorunen.length} role="region" aria-label="Seçilen ürünler">
+    <strong data-ur-sayi>0 ürün seçildi</strong>
+    <a class="btn btn--cizgi btn--kucuk" data-ur-aktar data-filtre-href={filtreAktarim} download><PIkon ad="indir" boyut={17}/>Seçimi Excel’e aktar</a>
+    <button class="btn btn--tehlike btn--kucuk" type="button" hidden data-ur-temizle><Ikon ad="kapat" boyut={15} />Seçimi temizle</button>
+  </div>
+  <div class="y-secim-kapsam" data-ur-kapsam role="status" hidden>
+    <span data-ur-kapsam-metin></span>
+    <button type="button" class="y-link" data-ur-kapsam-degistir></button>
+  </div>
+  <DataTable etiket="Ürünler" kap="urun-tablo" tablo="ur-tablo">
       <thead>
-        <tr class="bolge-baslik">
-          <th class="bolge--urun">Ürün ve kimlik</th>
-          <th colspan="2" class="bolge--web">Vitrin fiyatı ve kampanya</th>
-          <th class="bolge--stok">Ortak depo ve kanallar</th>
-          <th colspan="2" class="bolge--islem">Yayın ve işlem</th>
-        </tr>
         <tr>
+          <th class="y-sec"><input type="checkbox" data-ur-tumu aria-label="Bu sayfadaki ürünlerin tümünü seç" /></th>
           <th>Ürün</th>
-          <th class="y-sayi bolge--web">Web fiyatı</th>
-          <th class="bolge--web">İndirim avantajı</th>
-          <th class="bolge--stok">Depoda sayılan ve eşleşme</th>
-          <th class="bolge--islem">Durum</th>
-          <th class="y-sayi bolge--islem">İşlem</th>
+          <th data-sutun="sku">SKU / Barkod</th>
+          <th data-sutun="maliyet" class="y-sayi">Maliyet <small>KDV hariç</small></th>
+          <th data-sutun="fiyat" class="y-sayi">Satış fiyatı</th>
+          <th data-sutun="stok">Stok <small>Ortak depo</small></th>
+          <th data-sutun="kanallar">Kanallar</th>
+          <th data-sutun="durum">Yayın durumu</th>
+          <th class="y-sayi">İşlemler</th>
         </tr>
       </thead>
       <tbody>
-        {liste.map((u) => {
+        {gorunen.map((u) => {
           const fiyat = k.fiyatBilgisi(u);
-          const tyBagli = Boolean(envanter.kanallar.trendyol.urunler[u.id]?.kod && envanter.kanallar.trendyol.urunler[u.id]?.satista !== false);
-          const hbBagli = Boolean(envanter.kanallar.hepsiburada.urunler[u.id]?.kod && envanter.kanallar.hepsiburada.urunler[u.id]?.satista !== false);
+          const bagliKanallar = KANAL_LISTESI.flatMap((kanal) => { const e = envanter.kanallar[kanal].urunler[u.id]; return e?.kod && e.satista !== false ? [{ kanal, e }] : []; });
           const gtin = urunGtin(u);
+          const alis = !finans || u.durum === 'gizli' ? undefined : alisGosterimi(finans, u.id);
+          const eksikler = u.durum === 'taslak' ? [
+            !u.gorseller.length && 'Fotoğraf', fiyatGirilmedi(u) && 'Fiyat',
+            !alis?.net && (finans ? 'Maliyet' : 'Maliyet okunamadı'),
+            !u.kategoriler.length && 'Kategori',
+            !bagliKanallar.length && 'Kanal bağlantısı',
+          ].filter(Boolean) : [];
           return (
             <tr id={'u-' + u.id} class:list={{ 'is-inceleme': duzenle === u.id }}>
+              <td class="y-sec"><input type="checkbox" value={u.id} data-ur-sec aria-label={u.kisaAd + ' seç'} /></td>
               <td class="urun-hucre">
                 <div class="ur-urun">
                   <a class="ur-foto" href={'/yonetim/urunler/' + u.id} tabindex="-1" aria-hidden="true">
-                    {u.gorseller[0] ? <img src={u.gorseller[0].src} alt="" width="58" height="58" loading="lazy" decoding="async" /> : <PIkon ad="kutu" boyut={22} />}
+                    {u.gorseller[0] ? <img src={u.gorseller[0].src} alt="" width="52" height="52" loading="lazy" decoding="async" /> : <PIkon ad="kutu" boyut={22} />}
                   </a>
                   <div class="ur-bilgi">
-                    <span class="ur-marka">{u.marka}</span>
-                    <a class="ur-ad" href={'/yonetim/urunler/' + u.id}>{u.kisaAd}</a>
-                    {u.durum !== 'gizli' && <AlisBilgisi {finans} id={u.id} />}
-                    <div class="ur-etiketler">
-                      <span class="ur-etiket">{u.gorseller.length ? (u.sku || 'SKU yok') : '⚠ Fotoğraf eksik'}</span>
-                      {gtin && gtin !== u.sku && <span class="ur-etiket">Barkod: {gtin}</span>}
-                    </div>
+                    <a class="ur-ad" href={'/yonetim/urunler/' + u.id} title={`${u.marka} ${u.kisaAd}`}>{u.kisaAd}</a>
+                    <span class="ur-kimlik">{u.marka} · {kategoriBul(u.kategoriler[0])?.ad ?? 'Kategorisiz'}{u.durum !== 'taslak' && !u.gorseller.length && <> · <b class="y-yazi-turuncu">Fotoğraf eksik</b></>}</span>
+                    {eksikler.length > 0 && <span class="ur-eksikler" aria-label={'Eksik: ' + eksikler.join(', ')}>{eksikler.map((x) => <span class="ur-eksik">{x}</span>)}</span>}
                   </div>
                 </div>
               </td>
 
-              <td class="y-sayi y-nowrap bolge--web" data-etiket="Fiyat">
-                {fiyatGirilmedi(u) ? (
-                  <span class="y-stok-rozet y-stok-rozet--kritik">Fiyat girilmedi</span>
-                ) : (
-                  <strong class="ur-fiyat">{formatTL(u.fiyat)}</strong>
-                )}
-                {fiyat.onceki && <small class="ur-eski-fiyat"><s>{formatTL(fiyat.onceki)}</s></small>}
+              <td data-sutun="sku" data-etiket="SKU"><span class="ur-sku">{u.sku ? <strong title={'SKU ' + u.sku}>{u.sku}</strong> : <b class="y-yazi-turuncu">SKU yok</b>}<small><PIkon ad="barkod" boyut={16} />{gtin ?? <span class="y-yazi-turuncu">Barkod girilmemiş</span>}</small></span></td>
+
+              <td data-sutun="maliyet" data-etiket="Maliyet" class="y-sayi y-nowrap">
+                    {alis && (alis.net === undefined ? <AlisBilgisi {finans} id={u.id} /> : <>
+                      <span class="ur-alis" data-kutucuk tabindex="0">{finansPara(alis.net)}</span>
+                      <template data-kutucuk-icerik><strong>Alış maliyeti</strong><dl><div><dt>KDV hariç</dt><dd>{finansPara(alis.net)}</dd></div><div><dt>KDV dahil</dt><dd>{alis.dahil === undefined ? '—' : (alis.tahmini ? '≈ ' : '') + finansPara(alis.dahil)}</dd></div></dl><p>{alis.aciklama}</p></template>
+                    </>)}
+                {!alis && <span class="muted">—</span>}
               </td>
 
-              <td data-etiket="İndirim" class="bolge--web">
-                {fiyat.yuzde ? (
-                  <span class="ur-indirim-rozet">%{fiyat.yuzde} fiyat indirimi</span>
-                ) : null}
-                {fiyat.sepette && (
-                  <small class="y-table-note" style="margin-top:4px">Sepette %{fiyat.sepette.yuzde} · <strong>{formatTL(fiyat.sepette.fiyat)}</strong></small>
-                )}
-                {!fiyat.yuzde && !fiyat.sepette && <span class="muted">—</span>}
+              <td class="y-sayi y-nowrap" data-sutun="fiyat" data-etiket="Fiyat">
+                {fiyatGirilmedi(u) ? <span class="y-chip y-chip--turuncu">Fiyat girilmedi</span> : <strong class="ur-fiyat">{formatTL(u.fiyat)}</strong>}
+                {(fiyat.onceki || fiyat.yuzde) && <small class="ur-eski-fiyat">{fiyat.onceki && <s>{formatTL(fiyat.onceki)}</s>}{fiyat.yuzde ? <b>−%{fiyat.yuzde}</b> : null}</small>}
+                {fiyat.sepette && <small class="ur-eski-fiyat">Sepette {formatTL(fiyat.sepette.fiyat)} <b>−%{fiyat.sepette.yuzde}</b></small>}
               </td>
 
-              <td data-etiket="Depo stoku" class="y-stok-hucre bolge--stok">
-                <span class={'y-stok-rozet y-stok-rozet--' + stokGorunumu(u)[1]} title={stokYazisi(u)}>{stokGorunumu(u)[0]}</span>
-                <div class="ur-kanal-durum">
-                  {tyBagli && <span class="ur-kanal-etiket is-ty">TY Bağlı</span>}
-                  {hbBagli && <span class="ur-kanal-etiket is-hb">HB Bağlı</span>}
-                  {u.durum === 'yayinda' && <small class="ur-esik-not">Eşik: {esik(u.id)}</small>}
-                </div>
+              <td data-sutun="stok" data-etiket="Stok" class="ur-stok-hucre">
+                <span class="ur-stok" data-kutucuk tabindex="0"><span class={'is-' + stokCubugu(u).ton}>{u.stok} adet</span><i><em class={'is-' + stokCubugu(u).ton} style={`width:${stokCubugu(u).yuzde}%`}></em></i></span>
+                <template data-kutucuk-icerik>
+                  <strong>{u.kisaAd}</strong>
+                  <dl><div><dt>Depoda</dt><dd>{u.stok}</dd></div><div><dt>Uyarı eşiği</dt><dd>{esik(u.id)}</dd></div>{bagliKanallar.map(({ kanal, e }) => <div><dt>{KANALLAR[kanal]}’da görünen</dt><dd>{e.bildirilen ?? '—'}</dd></div>)}</dl>
+                  <p>{stokYazisi(u)}</p>
+                </template>
+                {stokGorunumu(u)[0].includes('stoklu!') && <small class="y-yazi-kirmizi">{stokGorunumu(u)[0]}</small>}
               </td>
 
-              <td data-etiket="Durum" class="bolge--islem">
-                <span class={'y-yayin-rozet y-yayin-rozet--' + u.durum}>{YAYIN_ADLARI[u.durum]}</span>
-                {u.durum !== 'yayinda' && <small class="y-table-note">Müşteri görmüyor</small>}
+              <td data-sutun="kanallar" data-etiket="Kanallar">
+                <span class="ur-kanallar" data-kutucuk tabindex="0" aria-label={kanalYuvalari(u).map((y) => `${y.kanal === 'web' ? 'Web' : KANALLAR[y.kanal as 'trendyol']}: ${y.not}`).join(', ')}>{kanalYuvalari(u).map((y) => <span class:list={['ur-kanal', 'is-' + y.durum]}><KanalLogo kanal={y.kanal} boyut="kucuk" /></span>)}</span>
+                <template data-kutucuk-icerik>
+                  <strong>Kanaldaki fiyat ve stok</strong>
+                  <dl>{bagliKanallar.map(({ kanal, e }) => <div><dt>{KANALLAR[kanal]}</dt><dd>{e.fiyat ? formatTL(e.fiyat) : '—'} · {e.bildirilen ?? '—'} adet</dd></div>)}<div><dt>Web sitesi</dt><dd>{u.durum === 'yayinda' ? formatTL(u.fiyat) : 'Yayında değil'}</dd></div></dl>
+                  <p>Pazaryerine son bildirilen değerler.</p>
+                </template>
               </td>
 
-              <td class="urun-islem y-sayi bolge--islem">
-                <div class="y-row-actions" style="justify-content:flex-end">
-                  <a class="btn btn--cizgi btn--kucuk" href={url(duzenle === u.id ? undefined : u.id)} data-astro-prefetch="false" data-panel-sec={'urun-hizli-' + u.id} aria-controls={'urun-hizli-' + u.id} aria-expanded={duzenle === u.id ? 'true' : 'false'}>Hızlı düzenle</a>
-                  <details class="y-row-menu y-row-menu--sag"><summary aria-label="Ürün işlemleri">•••</summary><div>
+              <td data-sutun="durum" data-etiket="Durum"><span class={'y-chip y-chip--nokta y-chip--' + urunDurumu(u)[1]}>{urunDurumu(u)[0]}</span>{u.durum === 'taslak' && <small class="ur-hazirlik">{5 - eksikler.length}/5 hazır</small>}</td>
+
+              <td class="urun-islem y-sayi">
+                <div class="y-ikon-dugmeler">
+                  <a class="y-ikon-dugme" href={url(duzenle === u.id ? undefined : u.id)} data-astro-prefetch="false" data-panel-sec={'urun-hizli-' + u.id} aria-controls={'urun-hizli-' + u.id} aria-expanded={duzenle === u.id ? 'true' : 'false'} title="Stok ve fiyatı hızlı düzenle" aria-label={`${u.kisaAd} hızlı düzenle`}><PIkon ad="kalem" boyut={18} /></a>
+                  <button type="button" class="y-ikon-dugme" data-kopyala={u.sku || u.id} title="SKU’yu kopyala" aria-label={`${u.kisaAd} SKU kopyala`}><PIkon ad="kopya" boyut={18} /></button>
+                  <details class="y-row-menu y-row-menu--sag"><summary aria-label="Ürün işlemleri"><PIkon ad="uc-nokta" boyut={18} /></summary><div>
                     <a href={'/yonetim/urunler/' + u.id}>Ürünü düzenle</a>
+                    <a class="liste-mobil" href={url(u.id)} data-panel-sec={'urun-hizli-' + u.id}>Stok ve fiyatı düzenle</a>
+                    <button class="liste-mobil" type="button" data-kopyala={u.sku || u.id}>SKU’yu kopyala</button>
                     <a href={'/yonetim/fiyatlar#f-' + encodeURIComponent(u.id)}>Fiyatı değiştir</a>
                     {skuGecerli(u.sku) && <a href={'/yonetim/finans/etiket?sku=' + encodeURIComponent(u.sku)} target="_blank" rel="noopener">SKU etiketi</a>}
                     <form method="post" class="y-satir-form">
@@ -310,14 +368,17 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
           );
         })}
       </tbody>
-    </table>
+    </DataTable>
+  <div class="ur-sayfalama-kap">
+    <Sayfalama toplam={sayfaSonucu.toplam} sayfa={sayfaSonucu.sayfa} boyut={sayfaSonucu.boyut} gorunen={gorunen.length} birim="ürün" etiket="Ürün sayfaları" adres={sayfaAdresi} boyutlar={sayfaSonucu.boyutlar} {boyutAdresi} />
+  </div>
   </div>
   <aside class="y-kart y-liste-secim y-urun-secim" aria-label="Hızlı ürün düzenleme">
     <div data-panel-bos hidden={acikEditor}>
       <h2><PIkon ad="kalem" /> Hızlı düzenleme</h2>
       <p class="y-help">Bir ürünün <strong>Hızlı düzenle</strong> düğmesine basarak depo adedini ve sepet indirimini listeden ayrılmadan güncelleyin.</p>
     </div>
-    {liste.map((u) => {
+    {hizliUrunler.map((u) => {
       const ayrilan = ayrilanMap.get(u.id) ?? 0;
       const satilabilir = Math.max(0, u.stok - ayrilan);
       return <section id={'urun-hizli-' + u.id} data-panel-kayit hidden={duzenle !== u.id}>
@@ -345,7 +406,7 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
             <input type="checkbox" name="bilerekStoktaYok" checked={Boolean(envanter.bilerekStoktaYok[u.id])} />
             <span>Stok 0 iken bilerek stokta tutmuyorum (rutin “tükendi” uyarısı gösterme)</span>
           </label>
-          <div class="urun-hizli-kanallar" style="padding:8px 10px;border-radius:10px;background:var(--y-surface-2);border:1px solid var(--y-border);font-size:12.5px;display:grid;gap:4px">
+          <div class="urun-hizli-kanallar" style="padding:8px 10px;border-radius:var(--y-r2);background:var(--y-surface-2);border:1px solid var(--y-border);font-size:var(--yb-mini);display:grid;gap:4px">
             <strong>Fiyatlar</strong>
             <span>Web: <strong>{formatTL(u.fiyat)}</strong> · Trendyol: <strong>{envanter.kanallar.trendyol.urunler[u.id]?.kod ? formatTL(kanalHedefFiyati(u, envanter.kanallar.trendyol).hedef) : 'Bağlı değil'}</strong> · Hepsiburada: <strong>{envanter.kanallar.hepsiburada.urunler[u.id]?.kod ? formatTL(kanalHedefFiyati(u, envanter.kanallar.hepsiburada).hedef) : 'Bağlı değil'}</strong></span>
             <a class="y-link" href={'/yonetim/fiyatlar#f-' + encodeURIComponent(u.id)}>Fiyatlandırma’da değiştir</a>
@@ -364,8 +425,32 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
       <a class="btn btn--cizgi btn--kucuk" href="/yonetim/urunler/stok">Stok hareketleri</a>
     </div>}
   </aside>
-  </div> : <p class="y-kart muted">Bu görünümde ürün bulunamadı.</p>}
-  <details class="y-kart" id="urun-satis-raporu" style="margin-top:18px">
+  </div> : taslakGorunumu && !soru && !kategori ? <section class="y-kart ur-bos" aria-labelledby="ur-bos-baslik">
+    <span class="ur-bos__ikon"><PIkon ad="kalem" boyut={26} /></span>
+    <h2 id="ur-bos-baslik">Taslak ürün yok</h2>
+    <p>Kaydedip yayına almadığınız ürünler burada toplanır. Eksik fotoğraf, fiyat, maliyet, kategori ve kanal bilgileri satırında ayrı ayrı görünür.</p>
+    <div class="ur-bos__dugmeler">
+      <a class="btn btn--sepet" href="/yonetim/urunler/yeni"><PIkon ad="arti" boyut={18} />Yeni ürün oluştur</a>
+      <a class="btn btn--cizgi" href="/yonetim/urunler/toplu"><PIkon ad="yukle" boyut={17} />Excel ile toplu güncelle</a>
+      {sayim.gizli > 0 && <a class="btn btn--cizgi" href="?filtre=gizli">Gizli ürünler ({sayim.gizli})</a>}
+      <a class="y-link" href="?filtre=tumu">Tüm ürünlere dön</a>
+    </div>
+  </section> : <section class="y-kart ur-bos" aria-live="polite">
+    <h2>Bu görünümde ürün yok</h2>
+    <p>{soru ? `“${soru}” aramasına uyan ürün bulunamadı.` : 'Seçili süzgeçlere uyan ürün bulunamadı.'} Ürün adı, marka, SKU ya da barkodla arayabilirsiniz.</p>
+    <div class="ur-bos__dugmeler"><a class="btn btn--cizgi" href="?filtre=tumu">Süzgeçleri temizle</a><a class="btn btn--sepet" href="/yonetim/urunler/yeni"><PIkon ad="arti" boyut={18} />Yeni ürün</a></div>
+  </section>}
+  {!taslakGorunumu && <>
+  <BilgiKutusu baslik="Stok nasıl artar, nasıl azalır?" anahtar="urunler-stok" acik={false}>
+    <p>Stok <strong>tek</strong> sayıdır: web sitesi, Trendyol ve Hepsiburada aynı depodan satar.</p>
+    <ul>
+      <li><strong>Azalır:</strong> web siparişinin ödemesi alınınca, Trendyol/Hepsiburada siparişi gelince (kendiliğinden).</li>
+      <li><strong>Geri artar:</strong> sipariş iptal olunca (kendiliğinden). İade gelince ürünü kontrol edin; siparişin sayfasında iadeyi kaydedince (Trendyol/Hepsiburada’da “Satılabilir” seçince) stoğa eklenir.</li>
+      <li><strong>Elle:</strong> yeni mal gelince ya da sayım yapınca “Hızlı düzenle” ile stok sayısını yazın.</li>
+    </ul>
+    <p>Her değişiklik sebebiyle birlikte <a class="y-link" href="/yonetim/urunler/stok">Stok hareketleri</a> ekranına yazılır.</p>
+  </BilgiKutusu>
+  <details class="y-kart" id="urun-satis-raporu" style="margin-top:14px">
     <summary><strong>Web sitesi satış adetleri</strong> <small class="muted">· onaylı, kargolanan, bekleyen, iptal</small></summary>
         <div class="y-kaydir-kutu">
           <div class="y-tablo-kap y-tablo-kap--kart">
@@ -386,61 +471,145 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
           </div>
         </div>
   </details>
+  </>}
+  <PlanliOzellikler ekran="urunler" />
 </Yonetim>
+<script>
+  const cubuk = document.querySelector<HTMLElement>('[data-ur-toplu]');
+  const kapsamKutu = document.querySelector<HTMLElement>('[data-ur-kapsam]');
+  const kapsamMetin = document.querySelector<HTMLElement>('[data-ur-kapsam-metin]');
+  const kapsamBtn = document.querySelector<HTMLButtonElement>('[data-ur-kapsam-degistir]');
+  const toplamFiltre = Number(cubuk?.dataset.toplamFiltre ?? 0);
+  const kutular = [...document.querySelectorAll<HTMLInputElement>('[data-ur-sec]')];
+  const tumu = document.querySelector<HTMLInputElement>('[data-ur-tumu]');
+  let son = -1;
+  let tumFiltreSecili = false;
+  const yaz = () => {
+    const n = kutular.filter((k) => k.checked).length;
+    const tumSayfaSecili = n > 0 && n === kutular.length;
+    if (!tumSayfaSecili) tumFiltreSecili = false;
+    if (cubuk) {
+      cubuk.hidden = n === 0;
+      const aktar = cubuk.querySelector<HTMLAnchorElement>('[data-ur-aktar]')!;
+      const secili = kutular.filter(k => k.checked).map(k => k.value);
+      aktar.href = tumFiltreSecili ? aktar.dataset.filtreHref! : '/yonetim/urunler/toplu-indir?' + new URLSearchParams({ urun: secili.join(',') });
+      cubuk.classList.toggle('is-secili', n > 0);
+      cubuk.querySelector('[data-ur-sayi]')!.textContent = tumFiltreSecili
+        ? `Filtreye uyan tüm ${toplamFiltre} ürün seçildi`
+        : `${n} ürün seçildi${toplamFiltre > kutular.length && n > 0 ? ' (bu sayfada)' : ''}`;
+      cubuk.querySelector<HTMLElement>('[data-ur-temizle]')!.hidden = n === 0;
+    }
+    if (kapsamKutu && kapsamMetin && kapsamBtn) {
+      const cokluSayfa = tumSayfaSecili && toplamFiltre > kutular.length;
+      kapsamKutu.hidden = !cokluSayfa;
+      if (cokluSayfa) {
+        kapsamMetin.textContent = tumFiltreSecili
+          ? `Filtreye uyan tüm ${toplamFiltre} ürün seçildi (diğer sayfalardaki kayıtlar dahil).`
+          : `Bu sayfadaki ${n} ürün seçildi (toplam filtrelenen: ${toplamFiltre}).`;
+        kapsamBtn.textContent = tumFiltreSecili
+          ? `Yalnız bu sayfadaki ${n} ürünü seç`
+          : `Filtreye uyan tüm ${toplamFiltre} ürünü seç`;
+      }
+    }
+    if (tumu) { tumu.checked = tumSayfaSecili; tumu.indeterminate = n > 0 && n < kutular.length; }
+    for (const k of kutular) k.closest('tr')?.classList.toggle('is-secili', k.checked);
+  };
+  window.addEventListener('pageshow', yaz);
+  kapsamBtn?.addEventListener('click', () => { tumFiltreSecili = !tumFiltreSecili; yaz(); });
+  kutular.forEach((k, i) => k.addEventListener('click', (e) => {
+    // Shift ile aralık seçimi
+    if (e.shiftKey && son >= 0) for (let j = Math.min(son, i); j <= Math.max(son, i); j++) kutular[j]!.checked = k.checked;
+    son = i; yaz();
+  }));
+  tumu?.addEventListener('change', () => { for (const k of kutular) k.checked = tumu.checked; if (!tumu.checked) tumFiltreSecili = false; yaz(); });
+  /* Liste / ızgara: tercih bu tarayıcıda hatırlanır */
+  const listeAlani = document.querySelector<HTMLElement>('[data-ur-liste]');
+  const gorunumler = [...document.querySelectorAll<HTMLButtonElement>('[data-ur-gorunum]')];
+  const gorunumSec = (ad: string) => { listeAlani?.classList.toggle('is-izgara', ad === 'izgara'); for (const g of gorunumler) g.setAttribute('aria-pressed', String(g.dataset.urGorunum === ad)); };
+  try { gorunumSec(localStorage.getItem('y-urun-gorunum') ?? 'liste'); } catch { /* depolama kapalı */ }
+  for (const g of gorunumler) g.addEventListener('click', () => { gorunumSec(g.dataset.urGorunum!); try { localStorage.setItem('y-urun-gorunum', g.dataset.urGorunum!); } catch { /* depolama kapalı */ } });
+  document.querySelector('[data-ur-temizle]')?.addEventListener('click', () => { for (const k of kutular) k.checked = false; tumFiltreSecili = false; yaz(); });
+</script>
 
 <style>
   .y-kaydir-kutu { max-height: 290px; overflow: auto; padding-right: 4px; }
-  .urun-tablo { border-radius: 15px; border: 1px solid #e4d9ca; }
-  .ur-tablo { width: 100%; border-collapse: separate; border-spacing: 0; }
-  .ur-tablo th, .ur-tablo td { padding: 16px 15px !important; vertical-align: middle; }
-
-  .ur-urun { display: flex; align-items: center; gap: 14px; min-width: 230px; }
-  .ur-foto {
-    width: 58px;
-    height: 58px;
-    border-radius: 12px;
-    border: 1px solid #e5dacb;
-    background: #fff;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    flex-shrink: 0;
-    color: #8c7d6e;
+  .ur-tablo { width: 100%; }
+  .ur-tablo .y-sec { width: 46px; padding-right: 0 !important; }
+  .ur-tablo td, .ur-tablo th { padding-inline: 11px !important; vertical-align: middle; }
+  .ur-urun { display: flex; align-items: center; gap: 15px; min-width: 250px; }
+  .ur-foto { position: relative; display: grid; place-items: center; flex: none; width: 52px; height: 52px; border: 1px solid var(--y-border); border-radius: 10px; background: #fff; color: var(--y-faint); overflow: hidden; }
+  .ur-foto img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; mix-blend-mode: multiply; }
+  .ur-bilgi { display: grid; gap: 1px; min-width: 0; }
+  .ur-ad { color: var(--y-ink); font-size: 15.5px; font-weight: 650; line-height: 1.35; text-decoration: none; }
+  .ur-ad:hover { color: #d9480f; }
+  .ur-kimlik { color: var(--y-muted); font-size: var(--yb-mini); }
+  .ur-bilgi :global(.alis-bilgisi) { margin: 0; color: var(--y-muted); font-size: 12.5px; white-space: nowrap; }
+  .ur-kutular { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+  .ur-liste { border: 1px solid var(--y-border); border-radius: var(--y-r3); background: #fff; box-shadow: var(--y-shadow); overflow: hidden; }
+  .ur-liste > .y-tablo-kap { border: 0; border-radius: 0; box-shadow: none; }
+  .ur-cubuk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--y-border); }
+  .ur-cubuk.is-secili { background: #fff9f3; }
+  .ur-cubuk > strong { min-width: 128px; padding-left: 4px; font-size: var(--yb-metin); font-weight: 600; }
+  .ur-gorunum { display: inline-flex; gap: 2px; margin-left: auto; padding: 3px; border: 1px solid var(--y-border); border-radius: var(--y-r2); }
+  .ur-gorunum button { display: grid; place-items: center; width: 42px; height: 34px; border: 0; border-radius: 7px; background: none; color: var(--y-ink-2); cursor: pointer; }
+  .ur-gorunum button[aria-pressed="true"] { background: var(--y-vurgu-zemin); color: #e85d00; }
+  .ur-alt { margin: 0; padding: 14px 18px; border-top: 1px solid var(--y-border); color: var(--y-ink-2); font-size: var(--yb-kucuk); }
+  .ur-sayfalama-kap { padding: 12px 16px; border-top: 1px solid var(--y-border); }
+  .y-secim-kapsam { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 14px; border-bottom: 1px solid #ffd9b8; background: #fff7ef; font-size: 13px; color: var(--y-ink); }
+  .y-secim-kapsam[hidden] { display: none; }
+  .ur-tablo th small { display: block; color: var(--y-muted); font-size: 12px; font-weight: 500; }
+  .ur-sku { display: grid; gap: 4px; }
+  .ur-sku strong { max-width: 170px; overflow: hidden; font-size: var(--yb-kucuk); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .ur-sku small { display: flex; align-items: center; gap: 7px; color: var(--y-muted); font-size: var(--yb-mini); }
+  .ur-liste.is-izgara {
+    & .ur-tablo, & .ur-tablo tbody { display: block; }
+    & .ur-tablo thead { display: none; }
+    & .ur-tablo tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(272px, 1fr)); gap: 14px; padding: 16px; }
+    & .ur-tablo tr { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 8px 10px; padding: 15px; border: 1px solid var(--y-border); border-radius: var(--y-r3); background: #fff; }
+    & .ur-tablo tr:hover { border-color: var(--y-vurgu-2); }
+    & .ur-tablo td { padding: 0 !important; border: 0 !important; background: none !important; text-align: left; }
+    & .ur-tablo td:is(.urun-hucre, .urun-islem) { grid-column: 1 / -1; }
+    & .ur-tablo td.y-sec { position: absolute; z-index: 2; top: 13px; left: 13px; width: auto; }
+    & .ur-tablo td:is([data-etiket="SKU"], [data-etiket="Maliyet"]) { display: none; }
+    & .ur-tablo td:is([data-etiket="Kanallar"], [data-etiket="Durum"]) { align-self: center; }
+    & .ur-tablo td[data-etiket="Durum"] { justify-self: end; }
+    & .ur-tablo td.y-sayi { text-align: left !important; }
+    & .ur-urun { display: grid; gap: 11px; min-width: 0; }
+    & .ur-foto { width: 100%; height: 170px; }
+    & .ur-eski-fiyat { justify-content: flex-start; }
+    & .urun-islem { padding-top: 10px !important; border-top: 1px solid var(--y-border) !important; }
+    & .ur-stok-hucre { min-width: 0; }
   }
-  .ur-foto img { width: 100%; height: 100%; object-fit: contain; padding: 3px; }
-  .ur-bilgi { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .ur-marka { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #8a7967; }
-  .ur-ad { font-size: 15.5px; font-weight: 750; color: #241a11; text-decoration: none; line-height: 1.28; }
-  .ur-ad:hover { color: #8c4f19; text-decoration: underline; }
-  .ur-etiketler { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
-  .ur-etiket { font-size: 12px; font-weight: 600; color: #5f5244; background: #f4efe8; border-radius: 6px; padding: 2px 7px; }
-
-  .ur-fiyat { display: block; font-size: 16.5px; font-weight: 800; color: #21180f; font-variant-numeric: tabular-nums; }
-  .ur-eski-fiyat { display: block; font-size: 13px; color: #8a7c6d; margin-top: 2px; font-variant-numeric: tabular-nums; }
-  .ur-indirim-rozet {
-    display: inline-block;
-    padding: 4px 10px;
-    border-radius: 999px;
-    background: #fff1ed;
-    border: 1px solid #f5cdc3;
-    color: #a62b17;
-    font-size: 12.5px;
-    font-weight: 750;
-    white-space: nowrap;
-  }
-  .ur-kanal-durum { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
-  .ur-kanal-etiket { font-size: 11px; font-weight: 750; padding: 2px 6px; border-radius: 5px; }
-  .ur-kanal-etiket.is-ty { background: #fff1e5; color: #b85000; }
-  .ur-kanal-etiket.is-hb { background: #ffefe5; color: #c24100; }
-  .ur-esik-not { font-size: 12px; color: #75685a; }
+  .ur-alis { border-radius: 4px; color: var(--y-ink); font-size: var(--yb-metin); font-weight: 500; text-decoration: underline dotted #b5b0aa; text-underline-offset: 3px; }
+  .ur-stok-hucre { min-width: 104px; }
+  .ur-stok { display: grid; gap: 7px; max-width: 150px; border-radius: 6px; font-size: var(--yb-metin); font-weight: 600; }
+  .ur-stok > span { width: max-content; padding: 5px 13px; border-radius: 8px; background: var(--y-yesil-zemin); color: var(--y-yesil); font-size: var(--yb-kucuk); font-weight: 700; }
+  .ur-stok > span.is-turuncu { background: #fff1d6 !important; color: #b45309; }
+  .ur-stok > span.is-kirmizi { background: var(--y-kirmizi-zemin) !important; color: var(--y-kirmizi); }
+  .ur-stok i { display: block; width: 78px; height: 5px; overflow: hidden; border-radius: 999px; background: #e7e5e2; }
+  .ur-stok em { display: block; height: 100%; border-radius: 999px; }
+  .ur-stok em.is-yesil { background: #22b455; }
+  .ur-stok em.is-turuncu { background: #ff8a24; }
+  .ur-stok em.is-kirmizi { background: #ef4444; }
+  .ur-kanallar { display: inline-flex; flex-wrap: nowrap; gap: 4px; border-radius: 6px; }
+  .ur-kanal { display: inline-flex; transition: opacity .12s ease, filter .12s ease; }
+  .ur-kanal.is-yok { opacity: .22; filter: grayscale(1); }
+  .ur-kanal.is-durdu { opacity: .55; filter: grayscale(.6); }
+  .ur-eksikler { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .ur-eksik { padding: 1px 7px; border: 1px solid #f5c08a; border-radius: 999px; background: #fff7ed; color: #b45309; font-size: 11.5px; font-weight: 600; }
+  .ur-hazirlik { display: block; margin-top: 4px; color: var(--y-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .ur-bos { display: grid; justify-items: center; gap: 10px; padding: 40px 20px !important; text-align: center; }
+  .ur-bos h2 { margin: 0; font-size: 18px; }
+  .ur-bos p { margin: 0; max-width: 520px; color: var(--y-ink-2); font-size: 14px; }
+  .ur-bos__ikon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--y-vurgu-zemin); color: #e85d00; }
+  .ur-bos__dugmeler { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 4px; }
+  .ur-fiyat { display: block; font-size: 16px; font-weight: 700; }
+  .ur-eski-fiyat { display: flex; justify-content: flex-end; gap: 7px; margin-top: 2px; color: var(--y-muted); font-size: var(--yb-mini); }
+  .ur-eski-fiyat b { color: var(--y-yesil); font-weight: 650; }
 
   .urun-tablo .urun-hucre { min-width: 240px; white-space: normal; overflow-wrap: break-word; }
   .urun-tablo :is(td[data-etiket="İndirim"], td[data-etiket="Depo stoku"], td[data-etiket="Durum"], small.y-table-note) { white-space: normal; overflow-wrap: break-word; }
   .urun-tablo .urun-islem { width: 1%; white-space: nowrap; }
-  @media (max-width: 1024px) {
-
-  }
   /* Telefonda ürün tablosu kart olur (yatay kaydırma yok): ürün adı üstte, fiyat/indirim/stok/durum ikişer, işlemler altta */
   @media (max-width: 760px) {
     :global(.y-panel) .urun-tablo .urun-hucre, :global(.y-panel) .urun-tablo .urun-islem { grid-column: 1 / -1; }
@@ -448,16 +617,18 @@ const skuGecerli = (sku: string) => /^[ -~]{1,55}$/.test(sku);
     :global(.y-panel) .urun-tablo .y-row-actions { align-items: center; gap: 8px 16px; }
   }
   .urun-hizli-baslik { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-  .urun-hizli-baslik img { width: 48px; height: 48px; border-radius: 10px; object-fit: contain; background: #faf7f2; border: 1px solid var(--y-border); }
+  .urun-hizli-baslik img { width: 48px; height: 48px; border-radius: var(--y-r2); object-fit: contain; background: var(--y-surface-2); border: 1px solid var(--y-border); }
   .urun-hizli-stoklar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0 0 12px; }
-  .urun-hizli-stoklar div { padding: 8px 10px; border-radius: 10px; background: var(--y-surface-2); border: 1px solid var(--y-border); }
-  .urun-hizli-stoklar dt { font-size: 12px; color: var(--y-muted); }
-  .urun-hizli-stoklar dd { margin: 2px 0 0; font-weight: 750; font-size: 14px; }
-  .urun-hizli-not { margin: 4px 0 !important; font-size: 13px !important; }
+  .urun-hizli-stoklar div { padding: 8px 10px; border-radius: var(--y-r2); background: var(--y-surface-2); border: 1px solid var(--y-border); }
+  .urun-hizli-stoklar dt { font-size: var(--yb-mini); color: var(--y-muted); }
+  .urun-hizli-stoklar dd { margin: 2px 0 0; font-weight: 700; font-size: var(--yb-kucuk); }
+  .urun-hizli-not { margin: 4px 0 !important; font-size: var(--yb-kucuk) !important; }
   .urun-yan-uyarilar { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--y-border); display: grid; gap: 8px; justify-items: start; }
-  .urun-yan-uyarilar h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 15px; }
+  .urun-yan-uyarilar h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--yb-metin); }
   .urun-yan-uyarilar ul { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; gap: 6px; }
-  .urun-yan-uyarilar li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--y-border); font-size: 13.5px; }
+  .urun-yan-uyarilar li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--y-border); font-size: var(--yb-kucuk); }
   .urun-yan-uyarilar li a { color: var(--y-ink); text-decoration: none; font-weight: 600; }
   .urun-yan-uyarilar li a:hover { text-decoration: underline; }
+  @media (max-width: 1240px) { .ur-kutular { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important; } }
+  @media (max-width: 760px) { .ur-kutular { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } .ur-planli, .ur-gorunum { display: none; } .ur-liste { border: 0; background: none; box-shadow: none; } }
 </style>

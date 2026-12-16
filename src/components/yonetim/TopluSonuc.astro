@@ -1,0 +1,31 @@
+---
+/**
+ * Toplu işlem sonucu, ilan bazında (bölüm 7.4/7.5): her ilan için Tamam / Atlandı / Hata / Bekliyor ve kısa neden.
+ * Trendyol ve Hepsiburada ekranlarının ortak görsel bileşeni; kanalın kendi iş kuralına dokunmaz.
+ */
+import { topluSonucCoz } from '../../lib/topluSonuc';
+interface Props { baslik?: string; kapat: string }
+const { baslik = 'Toplu işlem sonucu', kapat } = Astro.props;
+const liste = topluSonucCoz(Astro.url.searchParams.get('sn'));
+const ADI = { tamam: ['Tamam', 'dogrulandi'], atlandi: ['Atlandı', 'bekliyor'], hata: ['Hata', 'hata'], bekliyor: ['Kanal yanıtı bekleniyor', 'gonderildi'] } as const;
+const say = (s: keyof typeof ADI) => liste.filter((x) => x.sonuc === s).length;
+---
+{liste.length > 0 && <section class="y-kart ts-kart" id="toplu-sonuc" aria-live="polite">
+  <div class="y-kart__bas"><div><h2>{baslik}</h2><p class="y-kart__alt">{liste.length} ilan · {say('tamam')} tamam{say('atlandi') ? ` · ${say('atlandi')} atlandı` : ''}{say('hata') ? ` · ${say('hata')} hata` : ''}{say('bekliyor') ? ` · ${say('bekliyor')} bekliyor` : ''}</p></div><a class="y-link" href={kapat}>Kapat ✕</a></div>
+  <ul class="ts-liste">{liste.map((x) => <li class={'is-' + x.sonuc}>
+    <span class={'fk-sonuc fk-sonuc--' + ADI[x.sonuc][1]}>{ADI[x.sonuc][0]}</span>
+    <strong>{x.kod}</strong>
+    <small>{x.not}</small>
+  </li>)}</ul>
+</section>}
+<style>
+  .ts-kart { border-color: #cfe0fb; }
+  .ts-liste { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border: 1px solid var(--y-border); border-radius: var(--y-r2); overflow: hidden; }
+  .ts-liste li { display: grid; grid-template-columns: 150px minmax(120px, 220px) minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 12px; font-size: var(--yb-kucuk); }
+  .ts-liste li + li { border-top: 1px solid var(--y-border); }
+  .ts-liste li.is-hata { background: #fff8f8; }
+  .ts-liste strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .ts-liste small { color: var(--y-muted); }
+  .ts-liste .fk-sonuc { justify-self: start; }
+  @media (max-width: 760px) { .ts-liste li { grid-template-columns: auto minmax(0, 1fr); } .ts-liste small { grid-column: 1 / -1; } }
+</style>

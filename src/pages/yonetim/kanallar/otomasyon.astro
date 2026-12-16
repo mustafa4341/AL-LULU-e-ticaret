@@ -1,0 +1,258 @@
+---
+import DataTable from '../../../components/yonetim/DataTable.astro';
+/**
+ * Otomasyon Merkezi: kuralların durumu ve işlerin sonucu tek ekranda (lib/otomasyonMerkezi.ts). Yalnız okur.
+ * Ayarın tek sahibi ilgili ekrandır; burada aynı ayarın ikinci düğmesi yoktur. Stok farkı kararı Senkronizasyon ekranındadır.
+ */
+import '../../../styles/kanal-ozet.css';
+import Yonetim from '../../../layouts/Yonetim.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import Olculer from '../../../components/yonetim/Olculer.astro';
+import PIkon from '../../../components/yonetim/PIkon.astro';
+import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
+import Sayfalama from '../../../components/yonetim/Sayfalama.astro';
+import FormCekmece from '../../../components/yonetim/FormCekmece.astro';
+import { otomasyonGunluguOku } from '../../../lib/otomasyonGunlugu';
+import { epostaBagli } from '../../../lib/altyapi';
+import { finansOku } from '../../../lib/finansDepo';
+import { kanalPanelVerisi, stokYazmaAcik, zamanlayiciAcik } from '../../../lib/kanalPanel';
+import { IS_DURUMU, IS_SURECI, KURAL_DURUMU, otomasyonIsleri, otomasyonKurallari, type IsDurumu, type IsSureci } from '../../../lib/otomasyonMerkezi';
+import { YOL } from '../../../lib/panelNavigasyon';
+import { KANALLAR } from '../../../lib/pazaryeri';
+import { yTarih } from '../../../lib/yonetimRapor';
+
+const q = Astro.url.searchParams;
+const hatalar: string[] = [];
+const [v, finans] = await Promise.all([
+  kanalPanelVerisi(hatalar),
+  finansOku().catch(() => { hatalar.push('Fatura kayıtları okunamadı; fatura işleri bu listede eksik.'); return undefined; }),
+]);
+const simdi = Date.now();
+const kurallar = v.depoHazir ? otomasyonKurallari({ v, faturalar: finans?.faturalar, zamanlayici: zamanlayiciAcik(), stokYazma: stokYazmaAcik(), epostaAcik: epostaBagli(), simdi }) : [];
+const isler = v.depoHazir ? otomasyonIsleri({ v, faturalar: finans?.faturalar, simdi }) : [];
+
+const KANAL_AD = { web: 'Web sitesi', ...KANALLAR } as const;
+const sec = <T extends string>(ad: string, liste: object) => Object.hasOwn(liste, q.get(ad) ?? '') ? q.get(ad) as T : undefined;
+const durum = sec<IsDurumu>('durum', IS_DURUMU);
+const kanal = sec<keyof typeof KANAL_AD>('kanal', KANAL_AD);
+const surec = sec<IsSureci>('surec', IS_SURECI);
+const arama = (q.get('q') ?? '').trim().slice(0, 100);
+const aramaKucuk = arama.toLocaleLowerCase('tr');
+const alt = isler.filter((x) =>
+  (!kanal || x.kanal === kanal)
+  && (!surec || x.surec === surec)
+  && (!aramaKucuk || `${x.ad} ${x.neden} ${IS_SURECI[x.surec]} ${KANAL_AD[x.kanal]}`.toLocaleLowerCase('tr').includes(aramaKucuk)));
+const liste = alt.filter((x) => !durum || x.durum === durum);
+const BOYUT = 20;
+const sayfa = Math.min(Math.max(1, Math.ceil(liste.length / BOYUT)), Math.max(1, Math.trunc(Number(q.get('sayfa'))) || 1));
+/** 7.8: iki görünüm — Kurallar ve Çalışma geçmişi */
+const gorunum = q.get('gorunum') === 'gecmis' ? 'gecmis' : 'kurallar';
+const adres = (ek: Record<string, string | undefined>) => {
+  const p = new URLSearchParams();
+  for (const [k, x] of Object.entries({ gorunum: 'gecmis', durum, kanal, surec, q: arama || undefined, ...ek })) if (x) p.set(k, x);
+  return Astro.url.pathname + (p.size ? '?' + p : '') + '#isler';
+};
+const sonuclar = (Object.keys(IS_DURUMU) as IsDurumu[]).map((x) => [x, alt.filter((y) => y.durum === x).length] as const).filter(([x, n]) => n > 0 || x === durum);
+
+const dikkat = isler.filter((x) => x.durum === 'kalici-hata' || x.durum === 'belirsiz').length;
+const bekleyen = isler.filter((x) => (x.durum === 'bekliyor' || x.durum === 'gecici-hata') && x.tarih).sort((a, b) => Date.parse(a.tarih!) - Date.parse(b.tarih!))[0];
+const once = (t?: string) => {
+  const ms = simdi - Date.parse(t ?? '');
+  if (!Number.isFinite(ms)) return 'Kayıt yok';
+  const dk = Math.max(0, Math.round(ms / 60_000));
+  return dk < 1 ? 'Şimdi' : dk < 60 ? `${dk} dk önce` : dk < 48 * 60 ? `${Math.round(dk / 60)} sa önce` : `${Math.round(dk / 1440)} gün önce`;
+};
+const zaman = (t?: string) => t && Number.isFinite(Date.parse(t)) ? yTarih.format(Date.parse(t)) : '—';
+/** Günlük işlerin kaydı yalnız gün tutar (YYYY-AA-GG) */
+const kanit = (t?: string) => !t ? 'Kayıt yok' : t.length === 10 ? t.split('-').reverse().join('.') : once(t);
+const acik = kurallar.filter((x) => x.durum !== 'kapali').length;
+const sorunlu = kurallar.filter((x) => x.durum === 'engelli' || x.durum === 'gecikti').length;
+const ONCELIK = { engelli: 0, gecikti: 1, calisiyor: 2, kanitsiz: 3, kapali: 4 } as const;
+const siraliKurallar = [...kurallar].sort((a, b) => ONCELIK[a.durum] - ONCELIK[b.durum]);
+const dikkatKurallari = kurallar.filter((x) => x.durum === 'engelli' || x.durum === 'gecikti');
+const seciliKural = kurallar.find((x) => x.id === q.get('kural'));
+const KURAL_SURECI: Record<string, IsSureci | undefined> = { siparis: 'siparis', toplama: 'siparis', stok: 'stok', fiyat: 'fiyat', fatura: 'fatura' };
+const DENEME = { otomatik: ['Otomatik tekrar', 'yesil'], 'manuel-guvenli': ['Güvenli manuel tekrar', 'mavi'], 'once-kontrol': ['Önce kanalda kontrol', 'turuncu'], yok: ['Olay bazlı', 'gri'] } as const;
+const kuralAdresi = (id?: string) => Astro.url.pathname + (id ? '?kural=' + encodeURIComponent(id) : '') + '#kurallar';
+// Kalıcı çalışma günlüğü (tablo canlıda yoksa boş döner; panel eski hâliyle çalışır)
+const GSONUC = { basarili: ['Başarılı', 'yesil'], 'kismi-basari': ['Kısmi başarı', 'turuncu'], 'gecici-hata': ['Geçici hata', 'turuncu'], 'kalici-hata': ['Kalıcı hata', 'kirmizi'], belirsiz: ['Belirsiz', 'kirmizi'], atlandi: ['Atlandı', 'gri'] } as const;
+const TETIK = { zamanlayici: 'Zamanlayıcı', webhook: 'Anlık bildirim', olay: 'Olay', manuel: 'Panelden' } as const;
+const gSonuc = Object.hasOwn(GSONUC, q.get('gsonuc') ?? '') ? q.get('gsonuc') as keyof typeof GSONUC : undefined;
+const gunlukOkuma = v.depoHazir && (gorunum === 'gecmis' || seciliKural) ? await otomasyonGunluguOku({ limit: 150 }) : { kayitlar: [], tabloVar: false };
+const kaliciKayitlar = gunlukOkuma.kayitlar.filter((x) => !gSonuc || x.sonuc === gSonuc);
+---
+<Yonetim baslik="Otomasyon Merkezi" altBaslik="Kendiliğinden yapılan işler, neden çalışıp çalışmadıkları ve sonuçları." {hatalar} genis>
+  <div slot="ust-sag" class="y-ust-aksiyonlar"><a class="btn btn--cizgi" href={YOL.senkron + '#gunluk'}><PIkon ad="gecmis" boyut={18} />Çalışma günlüğü</a></div>
+
+  {!v.depoHazir ? <div class="y-kart y-bos" role="alert"><p>Kanal ayarları okunamadı. Bu, “çalışan iş yok” anlamına gelmez.</p><a class="btn btn--cizgi" href={Astro.url.pathname}>Yeniden dene</a></div> : <>
+    <Olculer etiket="Otomasyon özeti" kutular={[
+      { ad: 'Dikkat bekleyen', deger: String(dikkat), not: dikkat ? 'Kalıcı hata ve belirsiz sonuç' : 'Müdahale gerekmiyor', ikon: dikkat ? 'uyari' : 'tik-daire', ton: dikkat ? 'kirmizi' : 'yesil', href: dikkat ? Astro.url.pathname + '?durum=' + (isler.some((x) => x.durum === 'kalici-hata') ? 'kalici-hata' : 'belirsiz') + '#isler' : undefined },
+      { ad: 'En eski bekleyen', deger: bekleyen ? once(bekleyen.tarih) : 'Yok', not: bekleyen ? `${KANAL_AD[bekleyen.kanal]}, ${bekleyen.ad}` : 'Sırada iş yok', ikon: 'saat', ton: 'mavi', href: bekleyen ? Astro.url.pathname + '?durum=' + bekleyen.durum + '#isler' : undefined },
+      { ad: 'Son çalışma', deger: once(v.ayar.otomasyon.sonCalisma), not: v.ayar.otomasyon.sonCalisma ? zaman(v.ayar.otomasyon.sonCalisma) : 'Zamanlayıcı kayıt bırakmadı', ikon: 'takvim-tik' },
+      { ad: 'Çalıştığı kanıtlı kural', deger: `${kurallar.filter((x) => x.durum === 'calisiyor').length} / ${acik}`, not: sorunlu ? `${sorunlu} kural engelli veya gecikiyor` : 'Açık kurallar içinde', ikon: 'nabiz', ton: sorunlu ? 'turuncu' : undefined, href: '#kurallar' },
+    ]} />
+
+    <nav class="fk-gorunum" aria-label="Otomasyon görünümü">
+      <a href={Astro.url.pathname + '#kurallar'} aria-current={gorunum === 'kurallar' ? 'page' : undefined}>Kurallar <b>{kurallar.length}</b></a>
+      <a href={Astro.url.pathname + '?gorunum=gecmis#gecmis'} aria-current={gorunum === 'gecmis' ? 'page' : undefined}>Çalışma geçmişi <b>{isler.length + gunlukOkuma.kayitlar.length}</b></a>
+    </nav>
+
+    {gorunum === 'kurallar' ? <>
+      {dikkatKurallari.length > 0 && <section class="y-kart ot-dikkat" aria-label="Dikkat gerektiren kurallar">
+        <div class="y-kart__bas"><h2><PIkon ad="uyari" /> Dikkat gerektiren ({dikkatKurallari.length})</h2></div>
+        <ul>{dikkatKurallari.map((x) => <li>
+          <span><strong>{x.ad}</strong><small>{x.neden}</small></span>
+          <span class={'y-chip y-chip--nokta y-chip--' + KURAL_DURUMU[x.durum][1]}>{KURAL_DURUMU[x.durum][0]}</span>
+          <a class="btn btn--cizgi btn--kucuk" href={kuralAdresi(x.id)} data-cekmece-ac={seciliKural?.id === x.id ? 'kural-ayrinti' : undefined}>Ayrıntı</a>
+        </li>)}</ul>
+      </section>}
+
+      <section class="y-kart" id="kurallar" data-ot-kurallar>
+        <div class="y-kart__bas"><div><h2><PIkon ad="ayarlar-cubuk" /> Kurallar ({kurallar.length})</h2>
+          <p class="y-kart__alt">Açık olması çalıştığı anlamına gelmez. Önce engelli ve gecikenler; satıra basınca kuralın ayrıntısı ve geçmişi açılır.</p></div></div>
+        <DataTable etiket="Otomasyon kuralları" tablo="ot-tablo">
+          <thead><tr><th>Kural</th><th>Durum</th><th>Tetikleyici</th><th>Son çalışma</th><th>Sonraki</th><th class="y-sayi">Etkilenen · hata</th><th>Yeniden deneme</th><th><span class="sr-only">Ayrıntı</span></th></tr></thead>
+          <tbody>{siraliKurallar.map((x) => <tr class:list={{ 'is-secili': seciliKural?.id === x.id }} data-ot-kural={x.id}>
+            <td data-etiket="Kural"><strong>{x.ad}</strong><small class="y-table-note">{x.grup} · {x.siklik}</small>{x.ilgiliHata && <small class="ot-kural__hata"><PIkon ad="uyari" boyut={13} /> {x.ilgiliHata}</small>}</td>
+            <td data-etiket="Durum"><span class={'y-chip y-chip--nokta y-chip--' + KURAL_DURUMU[x.durum][1]}>{KURAL_DURUMU[x.durum][0]}</span></td>
+            <td data-etiket="Tetikleyici" class="ot-kucuk">{x.tetikleyici}</td>
+            <td data-etiket="Son çalışma" class="y-nowrap" title={x.kanit && x.kanit.length > 10 ? zaman(x.kanit) : undefined}>{kanit(x.kanit)}</td>
+            <td data-etiket="Sonraki" class="ot-kucuk">{x.sonrakiCalisma}</td>
+            <td data-etiket="Etkilenen" class="y-sayi">{x.etkilenen !== undefined ? <>{x.etkilenen}{x.hatali !== undefined && <small class:list={['y-table-note', { 'y-yazi-kirmizi': (x.hatali ?? 0) > 0 }]}>{x.hatali} hata</small>}</> : <span class="muted">—</span>}</td>
+            <td data-etiket="Yeniden deneme"><span class={'y-chip y-chip--' + DENEME[x.yenidenDeneme.durum][1]} title={x.yenidenDeneme.aciklama}>{DENEME[x.yenidenDeneme.durum][0]}</span></td>
+            <td class="y-islem"><a class="btn btn--cizgi btn--kucuk" href={kuralAdresi(x.id)}>Ayrıntı</a></td>
+          </tr>)}</tbody>
+        </DataTable>
+      </section>
+    </> : <>
+      <section class="y-kart" id="gecmis">
+        <div class="y-kart__bas"><div><h2><PIkon ad="gecmis" /> Kalıcı çalışma geçmişi</h2>
+          <p class="y-kart__alt">Her otomatik çalışma bir satır: tetikleyici, süre, etkilenen, başarılı ve hatalı sayı. Kişisel veri yazılmaz.</p></div></div>
+        {!gunlukOkuma.tabloVar ? <div class="fk-serit fk-serit--mavi" role="note"><PIkon ad="bilgi" boyut={18} /><span><strong>Kalıcı günlük tablosu bu veritabanında yok.</strong> Tablo için hazırlanan veritabanı güncellemesi (otomasyon_calisma_gunlugu) onayınızı bekliyor; uygulanana kadar aşağıdaki iş kayıtları ve <a class="y-link" href={YOL.senkron + '#gunluk'}>son 20 satırlık özet</a> kullanılır. Otomasyonlar bundan etkilenmez.</span></div> : <>
+          <div class="y-suzgec__cipler" role="group" aria-label="Sonuca göre süz" style="margin-bottom:10px">
+            <a href={Astro.url.pathname + '?gorunum=gecmis#gecmis'} aria-current={!gSonuc ? 'true' : undefined}>Tümü ({gunlukOkuma.kayitlar.length})</a>
+            {(Object.keys(GSONUC) as (keyof typeof GSONUC)[]).filter((x) => gunlukOkuma.kayitlar.some((y) => y.sonuc === x)).map((x) => <a href={Astro.url.pathname + '?gorunum=gecmis&gsonuc=' + x + '#gecmis'} aria-current={gSonuc === x ? 'true' : undefined}>{GSONUC[x][0]} ({gunlukOkuma.kayitlar.filter((y) => y.sonuc === x).length})</a>)}
+          </div>
+          {kaliciKayitlar.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+            <thead><tr><th>Başlangıç</th><th>Otomasyon</th><th>Tetikleyici</th><th>Sonuç</th><th class="y-sayi">Etkilenen · başarılı · hata</th><th>Ayrıntı</th></tr></thead>
+            <tbody>{kaliciKayitlar.map((x) => <tr>
+              <td data-etiket="Başlangıç" class="y-nowrap">{zaman(x.baslangic)}{x.bitis && <small class="y-table-note">{Math.max(0, Math.round((Date.parse(x.bitis) - Date.parse(x.baslangic)) / 1000))} sn</small>}</td>
+              <td data-etiket="Otomasyon">{x.otomasyonId === 'otomatik-isler' ? 'Otomatik işler (5 dk)' : x.otomasyonId}</td>
+              <td data-etiket="Tetikleyici">{TETIK[x.tetikleyici] ?? x.tetikleyici}</td>
+              <td data-etiket="Sonuç"><span class={'y-chip y-chip--' + GSONUC[x.sonuc][1]}>{GSONUC[x.sonuc][0]}</span></td>
+              <td data-etiket="Sayılar" class="y-sayi">{x.etkilenenKayitlar} · {x.basariliSayi} · {x.hataliSayi}{x.yenidenDenemeSayisi > 0 && <small class="y-table-note">{x.yenidenDenemeSayisi} tekrar</small>}</td>
+              <td data-etiket="Ayrıntı">{x.hataOzeti || Object.keys(x.kaynakKaniti).length ? <details class="fk-teknik ot-teknik"><summary>{x.hataOzeti ? 'Hata özeti' : 'Kanıt'}</summary>{x.hataOzeti && <p>{x.hataOzeti}</p>}<code>{Object.entries(x.kaynakKaniti).map(([k, d]) => `${k}: ${d}`).join(' · ')}</code></details> : <span class="muted">—</span>}</td>
+            </tr>)}</tbody>
+          </table></div> : <p class="y-bos y-bos--satir">{gunlukOkuma.kayitlar.length ? 'Bu süzgece uyan çalışma yok.' : 'Henüz kalıcı çalışma kaydı yok; bir sonraki otomatik çalışmadan sonra görünür.'}</p>}
+        </>}
+      </section>
+
+    <section class="y-kart" id="isler">
+      <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> İş kayıtları</h2><p class="y-kart__alt">Yalnız kaydı olan işler. Önce hata ve belirsiz sonuç, sonra en uzun bekleyen.</p></div></div>
+      <div class="ot-arac">
+        <div class="y-suzgec__cipler" role="group" aria-label="Sonuca göre süz">
+          <a href={adres({ durum: undefined })} aria-current={!durum ? 'true' : undefined}>Tümü ({alt.length})</a>
+          {sonuclar.map(([x, n]) => <a href={adres({ durum: x })} aria-current={durum === x ? 'true' : undefined}>{IS_DURUMU[x][0]} ({n})</a>)}
+        </div>
+        <form method="get" class="y-toolbar ot-sec" action="#isler" data-oto-suz>
+          <input type="hidden" name="gorunum" value="gecmis" />
+          {durum && <input type="hidden" name="durum" value={durum} />}
+          <input type="search" class="y-girdi" name="q" value={arama} maxlength="100" placeholder="İş adı, hata nedeni veya kanal ara…" aria-label="İş kayıtlarında ara" />
+          <select class="y-girdi" name="kanal" aria-label="Kanal"><option value="">Tüm kanallar</option>{Object.entries(KANAL_AD).map(([id, ad]) => <option value={id} selected={kanal === id}>{ad}</option>)}</select>
+          <select class="y-girdi" name="surec" aria-label="İş türü"><option value="">Tüm işler</option>{Object.entries(IS_SURECI).map(([id, ad]) => <option value={id} selected={surec === id}>{ad}</option>)}</select>
+          <button class="btn btn--cizgi" type="submit" data-oto-dugme>Süz</button>
+          <span class="y-suz-sonuc" data-suz-sonuc>{liste.length} / {isler.length} iş</span>
+        </form>
+      </div>
+      {liste.length ? <><div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+        <thead><tr><th>İş</th><th>Sonuç</th><th>Neden</th><th>Zaman</th><th><span class="sr-only">İşlem</span></th></tr></thead>
+        <tbody>{liste.slice((sayfa - 1) * BOYUT, sayfa * BOYUT).map((x) => <tr>
+          <td data-etiket="İş"><span class="y-ikonlu"><KanalLogo kanal={x.kanal} boyut="kucuk" /><span><strong>{x.ad}</strong><small class="y-table-note">{IS_SURECI[x.surec]}</small></span></span></td>
+          <td data-etiket="Sonuç"><span class={'y-chip y-chip--' + IS_DURUMU[x.durum][1]}>{IS_DURUMU[x.durum][0]}</span></td>
+          <td data-etiket="Neden" class="ot-neden">{x.neden}</td>
+          <td data-etiket="Zaman" class="y-nowrap">{x.tarih ? once(x.tarih) : '—'}{x.tarih && <small class="y-table-note">{zaman(x.tarih)}</small>}</td>
+          <td class="y-islem">{x.islem && <a class="btn btn--cizgi btn--kucuk" href={x.islem.href}>{x.islem.ad}</a>}</td>
+        </tr>)}</tbody>
+      </table></div>
+      <Sayfalama toplam={liste.length} {sayfa} boyut={BOYUT} gorunen={Math.min(BOYUT, liste.length - (sayfa - 1) * BOYUT)} birim="iş" etiket="İş sayfaları" adres={(n: number) => adres({ sayfa: n > 1 ? String(n) : undefined })} /></> : <p class="y-bos">{isler.length ? 'Bu süzgeçte iş yok.' : 'Kaydı olan iş yok.'} {isler.length > 0 && <a class="y-link" href={Astro.url.pathname + '?gorunum=gecmis#isler'}>Süzgeci temizle</a>}</p>}
+    </section>
+
+    </>}
+
+    {seciliKural && <FormCekmece id="kural-ayrinti" acik baslik={seciliKural.ad} alt={`${seciliKural.grup} · ${seciliKural.siklik}`} ikon="ayarlar-cubuk">
+      <dl class="ot-ayrinti">
+        <div><dt>Ne yapar</dt><dd>{seciliKural.ne}</dd></div>
+        <div><dt>Durum</dt><dd><span class={'y-chip y-chip--nokta y-chip--' + KURAL_DURUMU[seciliKural.durum][1]}>{KURAL_DURUMU[seciliKural.durum][0]}</span> <small>{seciliKural.neden}</small></dd></div>
+        <div><dt>Tetikleyici</dt><dd>{seciliKural.tetikleyici}</dd></div>
+        <div><dt>Son kanıtlı çalışma</dt><dd>{kanit(seciliKural.kanit)}{seciliKural.kanit && seciliKural.kanit.length > 10 && <small> · {zaman(seciliKural.kanit)}</small>}</dd></div>
+        <div><dt>Sonraki çalışma</dt><dd>{seciliKural.sonrakiCalisma}</dd></div>
+        <div><dt>Etkilenen / başarılı / hata</dt><dd>{seciliKural.etkilenen ?? '—'} / {seciliKural.basarili ?? '—'} / {seciliKural.hatali ?? '—'}</dd></div>
+        {seciliKural.ilgiliHata && <div><dt>Son hata</dt><dd class="y-yazi-kirmizi">{seciliKural.ilgiliHata}</dd></div>}
+        <div><dt>Yeniden deneme</dt><dd><span class={'y-chip y-chip--' + DENEME[seciliKural.yenidenDeneme.durum][1]}>{DENEME[seciliKural.yenidenDeneme.durum][0]}</span> <small>{seciliKural.yenidenDeneme.aciklama}</small></dd></div>
+      </dl>
+      <div class="ot-ayrinti__eylem">
+        <a class="btn btn--sepet btn--kucuk" href={seciliKural.guvenliKontrol.href}>{seciliKural.guvenliKontrol.ad}</a>
+        <a class="btn btn--cizgi btn--kucuk" href={seciliKural.ayar.href}>{seciliKural.ayar.ad}</a>
+      </div>
+      <p class="y-help">Güvenli tekrar: belirsiz sonuçta kör tekrar yapılmaz; önce kanalda kontrol edilir. Tekrar düğmesi yalnız ilgili ekranda, kontrolden sonra çalışır.</p>
+      <h3 class="ot-ayrinti__bas">Bu kuralın iş geçmişi</h3>
+      {(() => { const l = KURAL_SURECI[seciliKural.id] ? isler.filter((x) => x.surec === KURAL_SURECI[seciliKural.id]).slice(0, 12) : []; return l.length ? <ul class="ot-gecmis">{l.map((x) => <li><span class={'y-chip y-chip--' + IS_DURUMU[x.durum][1]}>{IS_DURUMU[x.durum][0]}</span><span><strong>{x.ad}</strong><small>{x.neden}{x.tarih ? ' · ' + once(x.tarih) : ''}</small></span></li>)}</ul> : <p class="y-help">Bu kural için kayıtlı iş yok.</p>; })()}
+      <h3 class="ot-ayrinti__bas">Ortak otomatik çalışmalar (son 8)</h3>
+      {gunlukOkuma.tabloVar ? (gunlukOkuma.kayitlar.length ? <ul class="ot-gecmis">{gunlukOkuma.kayitlar.slice(0, 8).map((x) => <li><span class={'y-chip y-chip--' + GSONUC[x.sonuc][1]}>{GSONUC[x.sonuc][0]}</span><span><strong>{zaman(x.baslangic)}</strong><small>{TETIK[x.tetikleyici] ?? x.tetikleyici} · {x.etkilenenKayitlar} satır · {x.hataliSayi} hata</small></span></li>)}</ul> : <p class="y-help">Henüz kayıt yok.</p>) : <p class="y-help">Kalıcı günlük tablosu onay bekliyor; şimdilik <a class="y-link" href={YOL.senkron + '#gunluk'}>son çalışma özeti</a>.</p>}
+      <a class="y-link" href={Astro.url.pathname + '#kurallar'}>Kurallara dön</a>
+    </FormCekmece>}
+  </>}
+  <PlanliOzellikler ekran="otomasyon" />
+</Yonetim>
+<style>
+  .ot-arac { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .ot-sec { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+  .ot-sec select { width: auto; min-width: 145px; }
+  .ot-neden { max-width: 420px; color: var(--y-ink-2); overflow-wrap: anywhere; }
+  .ot-grup + .ot-grup { margin-top: 20px; }
+  .ot-grup h3 { margin: 0 0 4px; color: var(--y-muted); font-size: var(--yb-kucuk) !important; font-weight: 650 !important; }
+  .ot-grup ul { margin: 0; padding: 0; list-style: none; }
+  .ot-kural { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, .95fr) minmax(0, 1.25fr) 186px; align-items: start; gap: 10px 18px; padding: 14px 0; border-top: 1px solid var(--y-border); }
+  .ot-kural__ad strong { font-weight: 650; }
+  .ot-kural__ad p { margin: 2px 0 0; color: var(--y-muted); font-size: var(--yb-kucuk); line-height: 1.45; }
+  .ot-kural__etiketler { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; }
+  .ot-meta-cip { padding: 2px 8px; border-radius: 999px; background: var(--y-surface-2); border: 1px solid var(--y-border); font-size: 11.5px; color: var(--y-ink-2); font-weight: 550; }
+  .ot-kural__hata { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px !important; padding: 5px 8px; border-radius: var(--y-r1); background: var(--y-kirmizi-zemin); color: var(--y-kirmizi) !important; font-size: 12px !important; font-weight: 600; }
+  .ot-kural__durum { display: grid; justify-items: start; gap: 5px; }
+  .ot-kural__durum small { color: var(--y-ink-2); font-size: var(--yb-mini); line-height: 1.4; overflow-wrap: anywhere; }
+  .ot-kural dl { display: grid; gap: 6px; margin: 0; font-size: var(--yb-mini); }
+  .ot-kural dl > div { display: grid; gap: 1px; }
+  .ot-kural dt { color: var(--y-muted); font-size: 11.5px; }
+  .ot-kural dd { margin: 0; font-weight: 600; color: var(--y-ink); }
+  .ot-kural__aksiyon { display: grid; justify-items: end; gap: 6px; }
+  .ot-ayar-link { font-size: 12.5px; }
+  /* 7.8 */
+  .ot-dikkat { border-color: #f6caca; }
+  .ot-dikkat ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .ot-dikkat li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--y-border); }
+  .ot-dikkat li small { display: block; color: var(--y-muted); font-size: var(--yb-mini); }
+  .ot-tablo td { vertical-align: top; }
+  .ot-tablo .ot-kucuk { font-size: var(--yb-mini); color: var(--y-ink-2); max-width: 200px; }
+  .ot-tablo tr.is-secili td { background: var(--y-vurgu-zemin); }
+  .ot-tablo .ot-kural__hata { display: flex; margin-top: 4px !important; font-size: 11.5px !important; }
+  .ot-teknik summary { cursor: pointer; font-size: var(--yb-mini); }
+  .ot-teknik code, .ot-teknik p { display: block; margin: 4px 0 0; font-size: 11.5px; overflow-wrap: anywhere; }
+  .ot-ayrinti { display: grid; gap: 10px; margin: 0 0 14px; }
+  .ot-ayrinti > div { display: grid; gap: 2px; }
+  .ot-ayrinti dt { color: var(--y-muted); font-size: var(--yb-mini); }
+  .ot-ayrinti dd { margin: 0; font-size: var(--yb-kucuk); }
+  .ot-ayrinti dd small { color: var(--y-muted); }
+  .ot-ayrinti__eylem { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .ot-ayrinti__bas { margin: 16px 0 8px; font-size: var(--yb-kucuk); }
+  .ot-gecmis { display: grid; gap: 8px; margin: 0 0 10px; padding: 0; list-style: none; }
+  .ot-gecmis li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; font-size: var(--yb-kucuk); }
+  .ot-gecmis small { display: block; color: var(--y-muted); font-size: var(--yb-mini); }
+  @media (max-width: 760px) { .ot-dikkat li { grid-template-columns: minmax(0, 1fr) auto; } .ot-dikkat li .btn { grid-column: 1 / -1; justify-self: start; } }
+  @media (max-width: 1140px) { .ot-kural { grid-template-columns: minmax(0, 1fr) auto; } .ot-kural dl { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-column: 1 / -1; gap: 10px; } .ot-kural__aksiyon { justify-items: start; grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; } }
+  @media (max-width: 640px) {
+    .ot-kural { grid-template-columns: minmax(0, 1fr); }
+    .ot-kural dl { grid-template-columns: minmax(0, 1fr); }
+    .ot-sec { width: 100%; }
+    .ot-sec select { flex: 1; min-width: 0; }
+  }
+</style>

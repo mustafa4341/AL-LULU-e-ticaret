@@ -279,6 +279,23 @@ if (taslak && apiHazir) {
   ]);
 }
 const eksikler = taslak ? hbEksikler(gonderimHali(taslak), ozellikler) : [];
+/** 7.6: hbEksikler (HB'nin kendi kuralları) alan alan eşlenir: hata alanın yanında, özet sağdaki kalite kontrolünde */
+const HB_ALAN: [RegExp, string][] = [[/^Kategori/, 'kategori'], [/^Ürün adı/, 'baslik'], [/^Marka/, 'marka'], [/^Açıklama/, 'aciklama'], [/^Barkod/, 'barkod'], [/^Satıcı stok kodu/, 'stokKodu'], [/[Gg]örsel/, 'gorseller'], [/^Desi/, 'desi'], [/^Satış fiyatı/, 'fiyat'], [/^Stok girilmedi/, 'stok']];
+const hbHata = new Map<string, string>();
+if (taslak && taslak.durum !== 'onaylandi') for (const m of eksikler) {
+  const oz = ozellikler?.find((o) => m === `Zorunlu özellik boş: ${o.ad}.` || m.startsWith(`${o.ad}: “`));
+  const alan = oz ? 'oz-' + oz.id : HB_ALAN.find(([r]) => r.test(m))?.[1];
+  if (alan && !hbHata.has(alan)) hbHata.set(alan, m);
+}
+const hbKontrol = taslak ? [
+  { ad: 'Kategori', href: '#kategori', alanlar: ['kategori'], not: taslak.kategoriAdi?.split('›').at(-1)?.trim() },
+  { ad: 'Ürün adı ve marka', href: '#ozellikler', alanlar: ['baslik', 'marka'], not: taslak.marka },
+  { ad: 'Barkod ve satıcı stok kodu', href: '#ozellikler', alanlar: ['barkod', 'stokKodu'], not: taslak.stokKodu },
+  { ad: 'Görseller', href: '#ozellikler', alanlar: ['gorseller'], not: `${taslak.gorseller.length} görsel` },
+  { ad: 'Açıklama', href: '#ozellikler', alanlar: ['aciklama'] },
+  { ad: 'Fiyat, stok ve desi', href: '#ozellikler', alanlar: ['fiyat', 'stok', 'desi'] },
+  { ad: 'Kategori özellikleri', href: '#ozellikler', alanlar: [...hbHata.keys()].filter((x) => x.startsWith('oz-')), not: !taslak.kategoriId ? 'Önce kategori' : undefined, bekle: !taslak.kategoriId },
+] : [];
 const grupTaslaklari = taslak?.varyantGrup ? Object.entries(k.hbIlanlar).filter(([ad, x]) => ad !== anahtar && x.varyantGrup === taslak.varyantGrup) : [];
 
 /* Trendyol'dan aktarım listesi (isteğe bağlı, ?ty=1) */
@@ -315,7 +332,8 @@ const bekliyor = taslak ? ['gonderildi', 'incelemede', 'eslesen'].includes(tasla
     <div class="y-metric y-metric--kirmizi"><PIkon ad="carpi-daire" /><span>Reddedilen / hatalı</span><strong>{taslaklar.filter(([, t]) => t.durum === 'reddedildi' || t.durum === 'hata').length}</strong></div>
   </div>}
 
-  {taslak && <section class="y-kart" id="ilan">
+  {taslak && <div class="y-ilan-duzen hb-duzen">
+  <section class="y-kart" id="ilan">
     <div class="y-kart__bas"><h2><PIkon ad="kalem" /> {taslak.baslik || taslak.barkod}</h2><span class:list={['y-chip', 'y-chip--' + DURUM[taslak.durum][1]]}>{DURUM[taslak.durum][0]}</span></div>
     <p class="y-help">Kaynak: {taslak.kaynak === 'trendyol' ? 'Trendyol ilanı' : 'Site ürün kartı'}{taslak.urunId ? ' · stok sitedeki ürünle ortak' : ' · sitede bağlı ürün yok, stok aşağıdaki sayıdır'}{taslak.gonderim ? ' · Son gönderim: ' + yTarih.format(new Date(taslak.gonderim)) : ''}{taslak.kontrol ? ' · Son kontrol: ' + yTarih.format(new Date(taslak.kontrol)) : ''}{taslak.hbDurum ? ' · HB durumu: ' + taslak.hbDurum : ''}{taslak.hbSku ? ' · HB SKU: ' + taslak.hbSku : ''}</p>
     {taslak.mesajlar.length > 0 && <div class="y-uyari hb-ret" role="alert"><strong>Hepsiburada’nın notu:</strong><ul>{taslak.mesajlar.map((m) => <li>{m}</li>)}</ul></div>}
@@ -330,6 +348,7 @@ const bekliyor = taslak ? ['gonderildi', 'incelemede', 'eslesen'].includes(tasla
     <div class="hb-adim" id="kategori">
       <h3>1. Hepsiburada kategorisi</h3>
       <p>{taslak.kategoriAdi ? <strong>{taslak.kategoriAdi}</strong> : <span class="muted">Seçilmedi</span>}</p>
+      {hbHata.has('kategori') && <small class="alan-hata">{hbHata.get('kategori')}</small>}
       <form method="get" action="#kategori" class="y-toolbar">
         <input type="hidden" name="t" value={anahtar} />
         <label class="y-alan">Kategori ara<input name="kara" value={kategoriAra} placeholder="ör. Zigon Sehpa, Düdüklü Tencere" minlength="2" /></label>
@@ -346,29 +365,30 @@ const bekliyor = taslak ? ['gonderildi', 'incelemede', 'eslesen'].includes(tasla
       <input type="hidden" name="t" value={anahtar} />
       <h3>2. İlan bilgileri</h3>
       <div class="y-izgara y-izgara--2">
-        <label class="y-alan">Ürün adı (markayla başlamalı)<input name="baslik" value={taslak.baslik} maxlength="200" required /></label>
-        <label class="y-alan">Marka<input name="marka" value={taslak.marka} maxlength="120" placeholder="Hepsiburada’da kayıtlı marka" /><small class="muted">HB marka listesinde olmalı. Yoksa HB satıcı panelinden marka başvurusu gerekir.</small></label>
-        <label class="y-alan">Barkod<input name="barkod" value={taslak.barkod} maxlength="60" required autocomplete="off" /><small class="muted">Trendyol’la aynı barkod kalırsa stok iki kanalda ortak eşleşir.</small></label>
-        <label class="y-alan">Satıcı stok kodu<input name="stokKodu" value={taslak.stokKodu} maxlength="100" required /></label>
+        <label class:list={["y-alan", { "is-hata": hbHata.has("baslik") }]}>Ürün adı (markayla başlamalı)<input name="baslik" value={taslak.baslik} maxlength="200" required />{hbHata.has("baslik") && <small class="alan-hata">{hbHata.get("baslik")}</small>}</label>
+        <label class:list={["y-alan", { "is-hata": hbHata.has("marka") }]}>Marka<input name="marka" value={taslak.marka} maxlength="120" placeholder="Hepsiburada’da kayıtlı marka" /><small class="muted">HB marka listesinde olmalı. Yoksa HB satıcı panelinden marka başvurusu gerekir.</small>{hbHata.has("marka") && <small class="alan-hata">{hbHata.get("marka")}</small>}</label>
+        <label class:list={["y-alan", { "is-hata": hbHata.has("barkod") }]}>Barkod<input name="barkod" value={taslak.barkod} maxlength="60" required autocomplete="off" /><small class="muted">Trendyol’la aynı barkod kalırsa stok iki kanalda ortak eşleşir.</small>{hbHata.has("barkod") && <small class="alan-hata">{hbHata.get("barkod")}</small>}</label>
+        <label class:list={["y-alan", { "is-hata": hbHata.has("stokKodu") }]}>Satıcı stok kodu<input name="stokKodu" value={taslak.stokKodu} maxlength="100" required />{hbHata.has("stokKodu") && <small class="alan-hata">{hbHata.get("stokKodu")}</small>}</label>
         <label class="y-alan">Model (varyant grup) kodu<input name="varyantGrup" value={taslak.varyantGrup} maxlength="100" /><small class="muted">Renk seçenekleri aynı kodla HB’de tek sayfada birleşir.</small></label>
-        <label class="y-alan">Satış fiyatı (TL)<input name="fiyat" inputmode="decimal" value={taslak.fiyat === undefined ? '' : String(taslak.fiyat).replace('.', ',')} placeholder="ör. 4000" required /></label>
+        <label class:list={["y-alan", { "is-hata": hbHata.has("fiyat") }]}>Satış fiyatı (TL)<input name="fiyat" inputmode="decimal" value={taslak.fiyat === undefined ? '' : String(taslak.fiyat).replace('.', ',')} placeholder="ör. 4000" required />{hbHata.has("fiyat") && <small class="alan-hata">{hbHata.get("fiyat")}</small>}</label>
         <ZararOnayAlani acik={hatalar.some((h) => h.includes('zarar'))} />
         <label class="y-alan">Stok{taslak.urunId ? ' (sitedeki ürünle ortak)' : ''}<input name="stok" inputmode="numeric" value={taslak.urunId ? String(siteStogu(taslak.urunId) ?? '') : taslak.stok ?? ''} readonly={!!taslak.urunId} /></label>
-        <label class="y-alan">Desi<input name="desi" inputmode="decimal" value={taslak.desi === undefined ? '' : String(taslak.desi).replace('.', ',')} placeholder="ör. 12" /><small class="muted">Koli en × boy × yükseklik (cm) ÷ 3000.</small></label>
+        <label class:list={["y-alan", { "is-hata": hbHata.has("desi") }]}>Desi<input name="desi" inputmode="decimal" value={taslak.desi === undefined ? '' : String(taslak.desi).replace('.', ',')} placeholder="ör. 12" /><small class="muted">Koli en × boy × yükseklik (cm) ÷ 3000.</small>{hbHata.has("desi") && <small class="alan-hata">{hbHata.get("desi")}</small>}</label>
         <label class="y-alan">KDV<select name="kdv">{[20, 10, 1, 0].map((o) => <option value={o} selected={o === taslak.kdv}>%{o}</option>)}</select></label>
         <label class="y-alan">Garanti (ay)<input name="garanti" inputmode="numeric" value={taslak.garanti} /></label>
       </div>
-      <label class="y-alan">Görsel adresleri (her satıra bir tane, en fazla 10)<textarea name="gorseller" rows="4">{taslak.gorseller.join('\n')}</textarea></label>
+      <label class:list={["y-alan", { "is-hata": hbHata.has("gorseller") }]}>Görsel adresleri (her satıra bir tane, en fazla 10)<textarea name="gorseller" rows="4">{taslak.gorseller.join('\n')}</textarea>{hbHata.has("gorseller") && <small class="alan-hata">{hbHata.get("gorseller")}</small>}</label>
       {taslak.gorseller.length > 0 && <div class="hb-gorseller">{taslak.gorseller.map((g) => <img src={g} alt="" loading="lazy" width="80" height="80" />)}</div>}
-      <details class="hb-acilir"><summary>Açıklama (HTML kullanılabilir)</summary><textarea name="aciklama" rows="10">{taslak.aciklama}</textarea></details>
+      <details class="hb-acilir" open={hbHata.has('aciklama')}><summary>Açıklama (HTML kullanılabilir)</summary><textarea name="aciklama" rows="10">{taslak.aciklama}</textarea>{hbHata.has('aciklama') && <small class="alan-hata">{hbHata.get('aciklama')}</small>}</details>
 
       <h3 style="margin-top:16px">3. Kategori özellikleri</h3>
       {!taslak.kategoriId && <p class="y-help">Özellikleri görmek için önce kategori seçin.</p>}
       {taslak.kategoriId && !ozellikler && apiHazir && <p class="y-uyari">Kategori özellikleri Hepsiburada’dan okunamadı. Sayfayı yenileyin.</p>}
       {ozellikler && [{ ad: 'Zorunlu özellikler', l: ozellikler.filter((o) => o.zorunlu), acik: true }, { ad: 'İsteğe bağlı özellikler', l: ozellikler.filter((o) => !o.zorunlu), acik: false }].map((g) => g.l.length > 0 && <details class="hb-acilir" open={g.acik}>
         <summary>{g.ad} ({g.l.length})</summary>
-        <div class="y-izgara y-izgara--2">{g.l.map((o) => <label class="y-alan">
+        <div class="y-izgara y-izgara--2">{g.l.map((o) => <label class:list={['y-alan', { 'is-hata': hbHata.has('oz-' + o.id) }]}>
           <span>{o.ad}{o.zorunlu && <b class="hb-zorunlu"> *</b>}{o.grup === 'varyant' && <small class="muted"> (renk/seçenek)</small>}</span>
+          {hbHata.has('oz-' + o.id) && <small class="alan-hata">{hbHata.get('oz-' + o.id)}</small>}
           {o.tur === 'enum' && o.degerler?.length
             ? <select name={'oz-' + o.id}><option value="">— Seçin —</option>{o.degerler.map((d) => <option value={d} selected={taslak.ozellikler[o.id] === d}>{d}</option>)}</select>
             : <input name={'oz-' + o.id} value={taslak.ozellikler[o.id] ?? ''} maxlength="2000" placeholder={o.tur === 'media' ? 'Görsel adresi (https://…)' : 'Değer yazın'} />}
@@ -390,7 +410,16 @@ const bekliyor = taslak ? ['gonderildi', 'incelemede', 'eslesen'].includes(tasla
       <ul class="hb-grup">{grupTaslaklari.map(([ad, x]) => <li><a href={`${yol}?t=${encodeURIComponent(ad)}#ilan`}>{x.baslik}</a> <span class:list={['y-chip', 'y-chip--' + DURUM[x.durum][1]]}>{DURUM[x.durum][0]}</span></li>)}</ul>
     </div>}
     <a class="btn btn--cizgi" href={yol + '#liste'}>Tüm taslaklara dön</a>
-  </section>}
+  </section>
+  <aside class="y-kart hb-kalite" aria-label="Hepsiburada kalite kontrolü">
+    <h2><PIkon ad="tik-daire" /> Kanal kalite kontrolü</h2>
+    <ul class="kk-liste">{hbKontrol.map((x) => { const hata = x.alanlar.map((a) => hbHata.get(a)).find(Boolean); return <li class:list={[hata ? 'is-hata' : x.bekle ? 'is-uyari' : 'is-tamam']}>
+      <a href={x.href}><span class="kk-isaret" aria-hidden="true">{hata ? '!' : x.bekle ? '…' : '✓'}</span><span><strong>{x.ad}</strong><small>{hata ?? x.not ?? 'Tamam'}</small></span></a>
+    </li>; })}</ul>
+    <p class="y-help">{taslak.durum === 'onaylandi' ? 'Ürün Hepsiburada’da onaylı.' : bekliyor ? 'Hepsiburada kontrolü sürüyor.' : hbHata.size ? `${hbHata.size} alan eksik; Hepsiburada kurallarına göre tamamlanmadan gönderilmez.` : 'Hepsiburada kurallarına göre gönderime hazır.'}</p>
+    <p class="y-help">Kurallar Hepsiburada’nın kendi kataloğuna göredir (ürün adı markayla başlar, açıklama en az 20 karakter, görsel https). Trendyol kuralları burada uygulanmaz.</p>
+  </aside>
+  </div>}
 
   {!taslak && <section class="y-kart" id="yeni">
     <div class="y-kart__bas"><h2><PIkon ad="indir" /> Yeni Hepsiburada ilanı</h2></div>
@@ -450,18 +479,31 @@ const bekliyor = taslak ? ['gonderildi', 'incelemede', 'eslesen'].includes(tasla
   </section>}
 </Yonetim>
 <style>
-  h3 { font-size: 15px; margin: 0 0 6px; }
+  h3 { font-size: var(--yb-metin); margin: 0 0 6px; }
   .hb-adim { border-top: 1px solid var(--y-border); padding-block: 14px; scroll-margin-top: 5rem; }
   .hb-secenekler { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; max-height: 340px; overflow: auto; }
-  .hb-secenek { width: 100%; display: grid; gap: 2px; text-align: left; padding: 10px 12px; min-height: 44px; border: 1px solid var(--y-border); border-radius: 8px; background: var(--y-bg); cursor: pointer; font: inherit; }
-  .hb-secenek small { color: var(--y-muted); font-size: 12px; }
-  .hb-secenek:hover, .hb-secenek:focus-visible { border-color: #ff6000; }
+  .hb-secenek { width: 100%; display: grid; gap: 2px; text-align: left; padding: 10px 12px; min-height: 44px; border: 1px solid var(--y-border); border-radius: var(--y-r2); background: var(--y-bg); cursor: pointer; font: inherit; }
+  .hb-secenek small { color: var(--y-muted); font-size: var(--yb-mini); }
+  .hb-secenek:hover, .hb-secenek:focus-visible { border-color: var(--y-kirmizi); }
   .hb-acilir { margin-top: 12px; }
-  .hb-acilir > summary { cursor: pointer; font-weight: 700; min-height: 44px; padding-block: 10px; }
-  .hb-acilir textarea, .y-alan textarea { width: 100%; font: inherit; font-size: 13.5px; }
-  .hb-zorunlu { color: #8a2d22; }
+  .hb-acilir > summary { cursor: pointer; font-weight: 600; min-height: 44px; padding-block: 10px; }
+  .hb-acilir textarea, .y-alan textarea { width: 100%; font: inherit; font-size: var(--yb-kucuk); }
+  .hb-zorunlu { color: var(--y-kirmizi); }
   .hb-gorseller { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
-  .hb-gorseller img { width: 80px; height: 80px; object-fit: contain; border: 1px solid var(--y-border); border-radius: 8px; background: #fff; }
-  .hb-ret { border-color: #f1c4be !important; background: #fdf1ef !important; color: #7b1d14 !important; margin-bottom: 12px; }
+  .hb-gorseller img { width: 80px; height: 80px; object-fit: contain; border: 1px solid var(--y-border); border-radius: var(--y-r2); background: var(--y-kutu); }
+  .hb-ret { border-color: var(--y-kirmizi-cizgi) !important; background: var(--y-surface-2) !important; color: var(--y-kirmizi) !important; margin-bottom: 12px; }
   .hb-grup { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }
+  /* 7.6: sağda kanal kalite kontrolü, hatalar alan yanında */
+  .hb-kalite h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: var(--yb-baslik); }
+  .kk-liste { display: grid; gap: 4px; margin: 8px 0; padding: 0; list-style: none; }
+  .kk-liste a { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: start; padding: 7px 8px; border-radius: 8px; color: inherit; text-decoration: none; transition: background-color 120ms var(--y-hareket); }
+  .kk-liste a:hover { background: var(--y-soft); }
+  .kk-liste strong { display: block; font-size: var(--yb-kucuk); }
+  .kk-liste small { display: block; color: var(--y-muted); font-size: var(--yb-mini); overflow-wrap: anywhere; }
+  .kk-isaret { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 800; color: #fff; background: #1fa055; }
+  .is-hata .kk-isaret { background: #e5484d; }
+  .is-hata small { color: #b42318; }
+  .is-uyari .kk-isaret { background: #f59e0b; }
+  .alan-hata { display: block; color: #b42318; font-size: var(--yb-mini); font-weight: 600; }
+  .y-alan.is-hata :is(input, select, textarea) { border-color: #e5484d; box-shadow: 0 0 0 3px #e5484d1a; }
 </style>

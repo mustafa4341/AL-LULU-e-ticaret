@@ -351,7 +351,7 @@ export function stokUyariEpostasi(site: SiteAyarlari, satirlar: StokUyariSatiri[
   const satir = satirlar.map((x) => `<tr><td style="padding:10px 0;border-bottom:1px solid ${R.cizgi};font-size:14px">${kacis(x.ad)}<br><span style="font-size:12px;color:${renk(x)};font-weight:bold">${kacis(etiket(x))}</span></td>
 <td align="right" style="padding:10px 0;border-bottom:1px solid ${R.cizgi};${SERIF};font-size:20px;font-weight:bold;color:${renk(x)};white-space:nowrap">${x.stok} adet</td></tr>`).join('');
   const kanalNotu = kanallar.length
-    ? kutu(`<strong>Unutmayın:</strong> Bu ürünler ${kacis(kanallar.join(' ve '))} mağazanızda da satılıyor. Otomatik stok gönderimi açık değilse oradaki stok adedini de güncelleyin; panelde “Siparişler → Satış kanalları → Ürün eşleştirmeleri” hangi ürüne kaç yazılacağını gösterir.`, R.kirmiziAcik, '#F2C9C4')
+    ? kutu(`<strong>Unutmayın:</strong> Bu ürünler ${kacis(kanallar.join(' ve '))} mağazanızda da satılıyor. Otomatik stok gönderimi açık değilse oradaki stok adedini de güncelleyin; panelde “Siparişler → Satış kanalları → Ürün Eşleştirmeleri” hangi ürüne kaç yazılacağını gösterir.`, R.kirmiziAcik, '#F2C9C4')
     : '';
   const baslik = fazla ? 'Fazla satış var, stoğu kontrol edin' : tukenen ? 'Ürün tükendi' : 'Stok azalıyor';
   return {

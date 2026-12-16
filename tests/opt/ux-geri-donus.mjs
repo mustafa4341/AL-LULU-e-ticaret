@@ -64,9 +64,12 @@ await test('OPT03-UX-03', 'Fiyat kilidi hatasında kullanıcının yazdığı de
 await test('OPT03-P21-01', 'Sipariş listesi yalnız seçili siparişin çalışma panelini basar; komşu panel yoksa önceki/sonraki o satırın adresine gider', async () => {
   const k = oku('src/pages/yonetim/siparisler/index.astro');
   assert.match(k, /gorunen\.map\(\(s, i\) => i === acikIndeks && \(/);
-  const js = oku('src/scripts/yonetim.ts');
-  assert.match(js, /if \(!kayitlar\.some\(\(x\) => x\.id === hedefId\)\) \{/);
-  assert.match(js, /location\.assign\(adres\.href\)/);
+  const panel = oku('src/components/yonetim/SiparisCalismaPaneli.astro');
+  assert.ok(k.includes('oncekiAdres={komsuAdresi(ilkSatir + i - 1)}'));
+  assert.ok(k.includes('sonrakiAdres={komsuAdresi(ilkSatir + i + 1)}'));
+  assert.ok(k.includes('Math.floor(indeks / SAYFA_BOYUTU) + 1'));
+  assert.ok(k.includes("filtreAdresi(sekme) + '&sayfa=' + sayfaNo + '&sec=' + encodeURIComponent(kayit.anahtar)"));
+  assert.ok(panel.includes('href={oncekiAdres}') && panel.includes('href={sonrakiAdres}'));
 });
 
 await test('OPT03-P21-02', 'Fiyatlandırma: HB uyarısı tek bant; kompakt tablo ve satır altı ayrıntılar; kaydet çubuğu yalnız değişiklik varken yapışkan', async () => {

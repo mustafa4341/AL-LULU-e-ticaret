@@ -1,6 +1,7 @@
 ---
 /** Sayfa başı özet kutuları: bütün ekranlarda aynı görünüm (en fazla 4–5 kutu; ayrıntı ekranına bağlanabilir). */
-import PIkon from './PIkon.astro';
+import MetricCard from './MetricCard.astro';
+import OzetSatiri from './OzetSatiri.astro';
 import type { PanelIkonAdi } from './panelIkon';
 
 export type Olcu = {
@@ -10,20 +11,16 @@ export type Olcu = {
   ton?: 'yesil' | 'kirmizi' | 'turuncu' | 'altin' | 'mavi';
   href?: string;
   ikon?: PanelIkonAdi;
+  /** Son günlerin gerçek serisi; kutunun köşesinde küçük eğilim çizgisi olur */
+  seri?: number[];
+  /** Yalnız masaüstünde ya da yalnız telefonda (ince görünümde) */
+  yer?: 'masaustu' | 'telefon';
 };
-interface Props { kutular: Olcu[]; etiket?: string }
-const { kutular, etiket = 'Özet' } = Astro.props;
+/** ince: liste ekranlarında tek satırlık özet şeridi (V2 · süzgeç düzeni). Ana içerik özet olan ekranlarda verilmez. */
+interface Props { kutular: Olcu[]; etiket?: string; ince?: boolean }
+const { kutular, etiket = 'Özet', ince = false } = Astro.props;
 ---
-<section class="y-metrics y-metrics--finans" aria-label={etiket}>
-  {kutular.map((k) => {
-    const Etiket = k.href ? 'a' : 'div';
-    return (
-      <Etiket class:list={['y-metric', k.ton && 'y-metric--' + k.ton]} href={k.href}>
-        {k.ikon && <PIkon ad={k.ikon} />}
-        <span>{k.ad}</span>
-        <strong>{k.deger}</strong>
-        {k.not && <small>{k.not}</small>}
-      </Etiket>
-    );
-  })}
-</section>
+{ince ? <OzetSatiri etiket={etiket} ogeler={kutular.map((k) => ({ ad: k.ad, deger: k.deger, not: k.not, href: k.href, yer: k.yer, ton: k.ton === 'kirmizi' ? 'kirmizi' as const : k.ton === 'yesil' ? 'yesil' as const : k.ton === 'turuncu' || k.ton === 'altin' ? 'turuncu' as const : undefined }))} /> :
+<section class:list={['y-metrics', 'y-metrics--finans', kutular.length >= 5 && 'y-metrics--' + Math.min(6, kutular.length), ince && 'y-metrics--ince']} aria-label={etiket}>
+  {kutular.map((k, i) => <MetricCard veri={k} ilk={i === 0} />)}
+</section>}

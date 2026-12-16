@@ -87,8 +87,8 @@ await test('SD-02', 'Otomasyon özetleri gerçek menüye yönlendirir: eski men�
     assert.ok(!ot.includes(eski), 'eski yol kaldı: ' + eski);
   }
   const menu = oku('src/lib/panelNavigasyon.ts');
-  for (const ad of ['Müşteri soruları', 'İade ve iptaller', 'Ürün eşleştirme', 'İlan yönetimi', 'Fiyatlandırma']) assert.ok(menu.includes(`ad: '${ad}'`), 'menüde yok: ' + ad);
-  for (const yol of ['Siparişler › Müşteri soruları', 'Siparişler › İade ve iptaller', 'Satış Kanalları › Ürün eşleştirme', 'Satış Kanalları › İlan yönetimi']) assert.ok(ot.includes(yol), 'yeni yol yazılmadı: ' + yol);
+  for (const ad of ['Müşteri Soruları', 'İade ve İptaller', 'Ürün Eşleştirme', 'İlan Yönetimi', 'Fiyatlandırma']) assert.ok(menu.includes(`ad: '${ad}'`), 'menüde yok: ' + ad);
+  for (const yol of ['Siparişler › Müşteri Soruları', 'Siparişler › İade ve İptaller', 'Satış Kanalları › Ürün Eşleştirme', 'Satış Kanalları › İlan Yönetimi']) assert.ok(ot.includes(yol), 'yeni yol yazılmadı: ' + yol);
 });
 
 await test('SD-03', 'Panel istekleri vitrinin "çok satan" sorgusunu çalıştırmaz (yalnız vitrin sayfaları)', () => {

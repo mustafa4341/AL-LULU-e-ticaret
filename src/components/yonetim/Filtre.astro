@@ -3,6 +3,8 @@
  * Ortak dönem + kanal filtresi. Seçim adres çubuğunda durur (geri/ileri ve paylaşılan bağlantı aynı görünümü açar).
  * Masaüstünde açık, telefonda tek satırlık özet olarak kapalı gelir.
  */
+import KanalLogo from './KanalLogo.astro';
+import PIkon from './PIkon.astro';
 import { finansGunu, gecerliGun } from '../../lib/finans';
 
 interface Props {
@@ -41,32 +43,47 @@ const seciliHazir = hazir.find(([, b, s]) => b === bas && s === son)?.[0];
 const gun = (g: string) => g.split('-').reverse().join('.');
 const ozet = [seciliHazir ?? (gecerliGun(bas) && gecerliGun(son) ? `${gun(bas)} – ${gun(son)}` : 'Tarih seçin'), kanallar && (kanallar.find(([id]) => id === kanal)?.[1] ?? 'Tüm kanallar')].filter(Boolean).join(' · ');
 ---
-<details class="y-suzgec" open data-genis-acik>
+<details class="y-suzgec y-donem-suzgec" open data-genis-acik>
   <summary><span>Dönem ve kanal</span><strong>{ozet}</strong></summary>
   <div class="y-suzgec__govde">
     {kanallar && (
       <div class="y-suzgec__cipler" role="group" aria-label="Kanal">
         <a href={adres(bas, son, '')} aria-current={!kanal ? 'true' : undefined}>Tüm kanallar</a>
-        {kanallar.map(([id, ad]) => <a href={adres(bas, son, id)} aria-current={kanal === id ? 'true' : undefined}>{ad}</a>)}
+        {kanallar.map(([id, ad]) => <a href={adres(bas, son, id)} aria-current={kanal === id ? 'true' : undefined}>{['web', 'trendyol', 'hepsiburada'].includes(id) && <KanalLogo kanal={id} boyut="kucuk" />}{ad}</a>)}
       </div>
     )}
-    <div class="y-suzgec__cipler" role="group" aria-label="Dönem">
-      {hazir.map(([ad, b, s]) => <a href={adres(b, s)} aria-current={b === bas && s === son ? 'true' : undefined}>{ad}</a>)}
-    </div>
-    <form method="get" action={yol} class="y-suzgec__tarih">
-      {korunan.map(([k, v]) => <input type="hidden" name={k} value={v} />)}
-      {kanal && <input type="hidden" name="kanal" value={kanal} />}
-      <label>Başlangıç <input type="date" name="baslangic" value={gecerliGun(bas) ? bas : ''} max={bugun} required aria-invalid={hata ? 'true' : undefined} aria-describedby={hata ? hataId : undefined} /></label>
-      <label>Bitiş <input type="date" name="bitis" value={gecerliGun(son) ? son : ''} max={bugun} required aria-invalid={hata ? 'true' : undefined} aria-describedby={hata ? hataId : undefined} /></label>
-      <button class="btn btn--cizgi btn--kucuk" type="submit">Göster</button>
-    </form>
+    {/* Dönem: hazır aralıklar ve elle tarih tek açılır menüde (V2 · süzgeç düzeni). Tarih hatasında açık gelir. */}
+    <details class="y-tarih y-donem" open={Boolean(hata)}>
+      <summary class="btn btn--cizgi"><PIkon ad="takvim" boyut={17} /><span>{seciliHazir ?? (gecerliGun(bas) && gecerliGun(son) ? `${gun(bas)} – ${gun(son)}` : 'Dönem seçin')}</span><PIkon ad="asagi" boyut={14} /></summary>
+      <div>
+        <nav class="y-donem__hazir" aria-label="Hazır dönemler">
+          {hazir.map(([ad, b, s]) => <a href={adres(b, s)} aria-current={b === bas && s === son ? 'true' : undefined}>{ad}</a>)}
+        </nav>
+        <form method="get" action={yol} class="y-suzgec__tarih">
+          {korunan.map(([k, v]) => <input type="hidden" name={k} value={v} />)}
+          {kanal && <input type="hidden" name="kanal" value={kanal} />}
+          <label>Başlangıç <input type="date" name="baslangic" value={gecerliGun(bas) ? bas : ''} max={bugun} required aria-invalid={hata ? 'true' : undefined} aria-describedby={hata ? hataId : undefined} /></label>
+          <label>Bitiş <input type="date" name="bitis" value={gecerliGun(son) ? son : ''} max={bugun} required aria-invalid={hata ? 'true' : undefined} aria-describedby={hata ? hataId : undefined} /></label>
+          <button class="btn btn--cizgi btn--kucuk" type="submit">Bu aralığı göster</button>
+        </form>
+      </div>
+    </details>
   </div>
 </details>
 {hata && <p id={hataId} class="y-uyari" role="alert">{hata}</p>}
-<script>
+<style>
+  .y-suzgec, .y-suzgec__govde, .y-suzgec__cipler, .y-suzgec__tarih { max-width: 100%; min-width: 0; }
+  @media (max-width: 759px) {
+    .y-suzgec__cipler { flex-wrap: wrap !important; overflow-x: visible !important; }
+    .y-suzgec__tarih { flex-wrap: wrap !important; }
+    .y-suzgec__tarih label { min-width: 0; flex: 1 1 130px; }
+    .y-suzgec__tarih input { max-width: 100%; min-width: 0; }
+  }
+</style>
+<script is:inline>
   // Telefonda süzgeç kapalı gelir; tarih hatası varsa açık kalır
   if (matchMedia('(max-width: 759px)').matches) {
-    for (const d of document.querySelectorAll<HTMLDetailsElement>('details[data-genis-acik]')) {
+    for (const d of document.querySelectorAll('details.y-donem-suzgec[data-genis-acik]')) {
       if (!d.querySelector('[aria-invalid="true"]')) d.open = false;
     }
   }

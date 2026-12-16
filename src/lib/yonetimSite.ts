@@ -1,4 +1,4 @@
-import { ciftler, evet, liste, metin, satirlar, sayi, sayiCoz } from './form';
+import { evet, liste, metin, satirlar, sayi, sayiCoz } from './form';
 import { takipBaglantisi } from './kargoTakip';
 import { BOLUMLER, SOSYAL_ADLARI, SOSYAL_AGLAR, type Magaza } from './sema';
 
@@ -33,6 +33,8 @@ export function siteFormu(f: FormData, m: Magaza, bolumler: string[], onizleme =
   const s = m.site;
   const a = m.anaSayfa;
   if (bolumler.includes('iletisim')) {
+    if (f.has('seoBaslik')) s.seoBaslik = metin(f, 'seoBaslik');
+    if (f.has('seoAciklama')) s.seoAciklama = metin(f, 'seoAciklama');
     const d = metin(f, 'telefon').replace(/\D/g, '').replace(/^90(?=\d{10}$)|^0(?=\d{10}$)/, '');
     const url = URL.parse(metin(f, 'url'));
     if (!onizleme && d.length !== 10) throw new Error('Telefon numarası alan koduyla birlikte 10 haneli olmalı.');
@@ -62,6 +64,21 @@ export function siteFormu(f: FormData, m: Magaza, bolumler: string[], onizleme =
   }
   if (bolumler.includes('duyuru')) {
     s.duyurular = satirlar(f, 'duyurular');
+    if (f.has('vitrinUrun')) {
+      const urunId = metin(f, 'vitrinUrun');
+      const metni = metin(f, 'vitrinMetin');
+      const baslangic = metin(f, 'vitrinBaslangic');
+      const bitis = metin(f, 'vitrinBitis');
+      if (urunId) {
+        const onceki = s.vitrinDuyurusu;
+        const ayni = onceki?.urunId === urunId && onceki.metin === metni && onceki.baslangic === baslangic && onceki.bitis === bitis;
+        s.vitrinDuyurusu = { urunId, metin: metni, baslangic, bitis };
+        if (!onizleme && !ayni) {
+          if (!m.urunler.some((u) => u.id === urunId && u.durum === 'yayinda' && u.gorseller.length)) throw new Error('Kampanya için görseli olan, yayındaki bir ürün seçin.');
+          if (!metni || !baslangic || !bitis || bitis < baslangic) throw new Error('Kampanya metnini ve geçerli bir başlangıç ve bitiş aralığını girin.');
+        }
+      } else delete s.vitrinDuyurusu;
+    }
     s.indirimReferansGun = sayi(f, 'indirimReferansGun', 30);
     s.cokSatanEsik = sayi(f, 'cokSatanEsik', 10);
     s.fiyatSunumu = (['sade', 'kampanya', 'dengeli'] as const).find((x) => x === metin(f, 'fiyatSunumu')) ?? 'dengeli';
@@ -89,7 +106,14 @@ export function siteFormu(f: FormData, m: Magaza, bolumler: string[], onizleme =
     a.setlerBaslik = metin(f, 'setlerBaslik');
   }
   if (bolumler.includes('sss')) {
-    a.sss = ciftler(f, 'sss_soru', 'sss_cevap').map(([soru, cevap]) => ({ soru, cevap }));
+    const cevaplar = liste(f, 'sss_cevap');
+    const durumlar = liste(f, 'sss_durum');
+    a.sss = liste(f, 'sss_soru').flatMap((soru, i) => {
+      const cevap = cevaplar[i];
+      if (!soru && !cevap) return [];
+      if (!onizleme && (!soru || !cevap)) throw new Error('Her soru için soru ve yanıt alanlarını doldurun.');
+      return [{ soru, cevap, ...(durumlar[i] === 'gizli' ? { gizli: true } : {}) }];
+    });
   }
   if (bolumler.includes('tadilat')) {
     Object.assign(s.tadilat, {

@@ -1,0 +1,45 @@
+---
+/**
+ * Tablo altı: "Toplam 212 siparişten 1–30 arası", sayfa başına seçim ve numaralı sayfalar. Bütün uzun listelerde aynı.
+ * `adres(n)` n. sayfanın adresini, `boyutAdresi(n)` sayfa başına n kayıtlık ilk sayfanın adresini verir.
+ */
+import PIkon from './PIkon.astro';
+interface Props {
+  toplam: number; sayfa: number; boyut: number; gorunen: number; birim: string;
+  adres: (sayfa: number) => string;
+  boyutlar?: readonly number[];
+  boyutAdresi?: (boyut: number) => string;
+  etiket?: string;
+}
+const { toplam, sayfa, boyut, gorunen, birim, adres, boyutlar, boyutAdresi, etiket = 'Liste sayfaları' } = Astro.props;
+const son = Math.max(1, Math.ceil(toplam / boyut));
+const ilk = toplam ? (sayfa - 1) * boyut + 1 : 0;
+/** 1 2 3 … 12 biçimi: ilk, son ve bulunulan sayfanın komşuları */
+const numaralar: (number | '…')[] = [];
+for (let n = 1; n <= son; n++) {
+  if (n === 1 || n === son || Math.abs(n - sayfa) <= 1 || (sayfa <= 3 && n <= 5) || (sayfa >= son - 2 && n >= son - 4)) numaralar.push(n);
+  else if (numaralar.at(-1) !== '…') numaralar.push('…');
+}
+const bicim = (n: number) => n.toLocaleString('tr-TR');
+---
+<div class="y-sayfalama">
+  <p>{toplam ? <>Toplam <strong>{bicim(toplam)}</strong> {birim} · {bicim(ilk)}–{bicim(ilk + gorunen - 1)} arası gösteriliyor</> : `Kayıt yok`}<slot /></p>
+  <div>
+    {boyutlar && boyutAdresi && toplam > Math.min(...boyutlar) && <label>Sayfa başına
+      <select data-y-git aria-label="Sayfa başına kayıt">{boyutlar.map((n) => <option value={boyutAdresi(n)} selected={n === boyut}>{n}</option>)}</select>
+    </label>}
+    {son > 1 && <nav aria-label={etiket}>
+      {sayfa > 1 ? <a class="is-ok" href={adres(sayfa - 1)} rel="prev" aria-label="Önceki sayfa"><PIkon ad="ok-sol" boyut={17} /></a> : <span class="is-ok" aria-disabled="true"><PIkon ad="ok-sol" boyut={17} /></span>}
+      {numaralar.map((n) => n === '…' ? <span aria-hidden="true">…</span> : n === sayfa ? <span aria-current="page">{n}</span> : <a class:list={{ 'y-ek-sayfa': n !== 1 && n !== son && Math.abs(n - sayfa) > 1 }} href={adres(n)} aria-label={n + '. sayfa'}>{n}</a>)}
+      {sayfa < son ? <a class="is-ok" href={adres(sayfa + 1)} rel="next" aria-label="Sonraki sayfa"><PIkon ad="ok-sag" boyut={17} /></a> : <span class="is-ok" aria-disabled="true"><PIkon ad="ok-sag" boyut={17} /></span>}
+    </nav>}
+  </div>
+</div>
+<style>
+  @media (max-width: 760px) {
+    .y-sayfalama > div, .y-sayfalama nav { min-width: 0; max-width: 100%; }
+    .y-sayfalama nav { flex-wrap: wrap; }
+    :global(body.y-panel) .y-sayfalama nav:has(> [aria-hidden]) > .y-ek-sayfa { display: none; }
+    :global(body.y-panel) .y-sayfalama nav > [aria-hidden] { min-width: 12px; padding: 0 2px; }
+  }
+</style>

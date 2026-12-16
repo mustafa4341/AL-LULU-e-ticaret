@@ -1,6 +1,6 @@
 /**
  * Trendyol'a gönderilen ilanların durum takibi ve fiyat gönderimi.
- * Onaylanan ilan, aynı barkodla "Satış kanalları › Ürün eşleştirmeleri"ne otomatik bağlanır; stok eşitlemesi oradan devam eder.
+ * Onaylanan ilan, aynı barkodla "Satış kanalları › Ürün Eşleştirmeleri"ne otomatik bağlanır; stok eşitlemesi oradan devam eder.
  */
 import type { KanalIlanTaslagi } from './pazaryeri';
 import { PazaryeriApiHatasi } from './pazaryeriApi';

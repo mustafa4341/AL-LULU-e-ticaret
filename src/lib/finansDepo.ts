@@ -11,8 +11,9 @@ import { A4, siparisBelgesiSvg, type SaticiBilgisi } from './belgeSablon';
 import type { Siparis } from './sema';
 import { bosYasalBilgi } from './yonetimSite';
 import { trendyolBirlestir } from './trendyolFinans';
-import { alisToplamla, birimMaliyetler, mukerrerAlis, ortalamaMaliyet, tedarikciKartHesabi } from './onMuhasebe';
-import { gecerliGun, KartEkstreOdemesiSema, type KartEkstreOdemesi } from './finans';
+import { alisToplamla, birimMaliyetler, kanalOdemeBildirimleri, mukerrerAlis, ortalamaMaliyet, tedarikciKartHesabi } from './onMuhasebe';
+import { aktifKayitlar, bildirimAnahtari, dagitimHatasi, mutabakatOzeti } from './hakedisDagitim';
+import { gecerliGun, HakedisDagitimSema, HakedisKesintiSema, KartEkstreOdemesiSema, type HakedisKesinti, type KartEkstreOdemesi } from './finans';
 
 const kok = path.join(VERI_KOKU, 'finans');
 const kayit = path.join(kok, 'kayitlar.json');
@@ -509,9 +510,15 @@ const gunBasi = (gun: string) => new Date(Date.parse(gun + 'T00:00:00.000+03:00'
  * "Bu maliyet şu günden beri geçerli" kaydı eklenir; eski kayıtlar silinmez, kaydeden/gerekçe/kayıt anı saklanır.
  * Sonraki gerçek değişiklikler (daha yeni tarihli kayıtlar) kendi tarihlerinden itibaren geçerli kalır.
  */
+export const maliyetSurumu = (f: Finans) => createHash('sha256').update(JSON.stringify(f.maliyetGecmisi)).digest('hex');
+function maliyetSurumunuDogrula(f: Finans, beklenen?: string) {
+  if (beklenen && maliyetSurumu(f) !== beklenen) throw new Error('Maliyetler bu sırada değişti. Etkiyi yeniden inceleyin.');
+}
+
 export async function maliyetGecerlilikDuzelt(
   urunId: string,
   girdi: { gecerlilik: string; maliyet: number; gerekce: string; kaydeden?: string; belgeId?: string },
+  beklenenSurum?: string,
 ) {
   if (!/^[a-z0-9-]{1,80}$/.test(urunId)) throw new Error('Ürün bulunamadı.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(girdi.gecerlilik) || Number.isNaN(Date.parse(girdi.gecerlilik))) throw new Error('Geçerlilik tarihini seçin.');
@@ -522,6 +529,7 @@ export async function maliyetGecerlilikDuzelt(
   if (gerekce.length < 5) throw new Error('Düzeltmenin gerekçesini yazın (ör. alış faturası no veya “maliyet bu tarihten beri değişmedi”).');
   return sirala(async () => {
     const f = await finansOku();
+    maliyetSurumunuDogrula(f, beklenenSurum);
     const an = gunBasi(girdi.gecerlilik);
     const onceki = maliyetBul(f, urunId, Date.parse(an)).maliyet;
     (f.maliyetGecmisi[urunId] ??= []).push({
@@ -537,6 +545,7 @@ export async function maliyetGecerlilikDuzelt(
 export async function topluMaliyetGecerlilikDuzelt(
   kayitlar: { urunId: string; gecerlilik: string; maliyet: number; kdv?: number; gerekce: string; belgeId?: string; guncelMaliyetiGuncelle?: boolean }[],
   kaydeden?: string,
+  beklenenSurum?: string,
 ) {
   if (!kayitlar.length) throw new Error('Uygulanacak maliyet kaydı yok.');
   if (kayitlar.length > 500) throw new Error('Tek seferde en fazla 500 ürün maliyeti güncellenebilir.');
@@ -550,6 +559,7 @@ export async function topluMaliyetGecerlilikDuzelt(
   }
   return sirala(async () => {
     const f = await finansOku();
+    maliyetSurumunuDogrula(f, beklenenSurum);
     const kayitAni = simdi();
     let guncellenen = 0;
     for (const g of kayitlar) {
@@ -852,9 +862,55 @@ export function kargoEtiketiBasildi(kayitlar: { anahtar: string; barkod?: string
     for (const [anahtar, grup] of Map.groupBy(temiz, (k) => k.anahtar)) {
       const eski = f.kargoEtiketleri[anahtar];
       const barkodlar = [...new Set([...(eski?.barkodlar ?? []), ...grup.map((g) => g.barkod).filter((b): b is string => !!b)])].slice(-10);
-      f.kargoEtiketleri[anahtar] = { ilk: eski?.ilk ?? an, son: an, sayi: (eski?.sayi ?? 0) + 1, ...(barkodlar.length ? { barkodlar } : {}), ...(kaydeden ? { kaydeden: kaydeden.slice(0, 60) } : {}) };
+      f.kargoEtiketleri[anahtar] = {
+        ilk: eski?.ilk ?? an,
+        son: an,
+        sayi: (eski?.sayi ?? 0) + 1,
+        olusturuldu: eski?.olusturuldu ?? eski?.ilk ?? an,
+        acildi: an,
+        ...(eski?.baskiDogrulandi ? { baskiDogrulandi: eski.baskiDogrulandi } : {}),
+        ...(eski?.baskiDogrulayan ? { baskiDogrulayan: eski.baskiDogrulayan } : {}),
+        ...(eski?.paketHazir ? { paketHazir: eski.paketHazir } : {}),
+        ...(barkodlar.length ? { barkodlar } : {}),
+        ...(kaydeden ? { kaydeden: kaydeden.slice(0, 60) } : {}),
+      };
     }
     await kaydet(f);
+  });
+}
+
+/**
+ * Kargo etiketinin fiziksel baskısını ve/veya paket hazır durumunu doğrular (Paket D · PD-01).
+ * Her etiket için ayrı pencere açmadan barkodlu paketleme ya da toplu onay sırasında çağrılır.
+ */
+export function kargoEtiketiBaskiDogrula(
+  anahtarlar: string[],
+  kaydeden?: string,
+  secenek?: { baski?: boolean; paketHazir?: boolean },
+) {
+  const temiz = [...new Set(anahtarlar)].filter((a) => /^(web:[A-Za-z0-9_-]{4,40}|(trendyol|hepsiburada)-\d{1,20})$/.test(a));
+  if (!temiz.length) return Promise.resolve(0);
+  const baski = secenek?.baski !== false;
+  const paketHazir = Boolean(secenek?.paketHazir);
+  return sirala(async () => {
+    const f = await finansOku();
+    const an = simdi();
+    for (const anahtar of temiz) {
+      const eski = f.kargoEtiketleri[anahtar];
+      f.kargoEtiketleri[anahtar] = {
+        ilk: eski?.ilk ?? an,
+        son: eski?.son ?? an,
+        sayi: eski?.sayi ?? 1,
+        olusturuldu: eski?.olusturuldu ?? eski?.ilk ?? an,
+        ...(eski?.acildi ? { acildi: eski.acildi } : {}),
+        ...(baski ? { baskiDogrulandi: an, ...(kaydeden ? { baskiDogrulayan: kaydeden.slice(0, 60) } : {}) } : eski?.baskiDogrulandi ? { baskiDogrulandi: eski.baskiDogrulandi, ...(eski.baskiDogrulayan ? { baskiDogrulayan: eski.baskiDogrulayan } : {}) } : {}),
+        ...(paketHazir ? { paketHazir: an } : eski?.paketHazir ? { paketHazir: eski.paketHazir } : {}),
+        ...(eski?.barkodlar?.length ? { barkodlar: eski.barkodlar } : {}),
+        ...(eski?.kaydeden ? { kaydeden: eski.kaydeden } : kaydeden ? { kaydeden: kaydeden.slice(0, 60) } : {}),
+      };
+    }
+    await kaydet(f);
+    return temiz.length;
   });
 }
 
@@ -1189,8 +1245,93 @@ export function tahsilatSil(id: string) {
     const t = f.tahsilatlar.find((x) => x.id === id);
     if (!t) throw new Error('Tahsilat bulunamadı.');
     if (f.kapaliGunler.some((k) => k.gun === t.tarih)) throw new Error('Bu tahsilat kapatılmış bir güne ait; silinemez.');
+    if (aktifKayitlar(f).dagitimlar.some((d) => d.tahsilatId === id)) throw new Error('Bu banka hareketi hakedişlere dağıtılmış. Önce dağıtımları geri alın (ters kayıt), sonra silin.');
     f.tahsilatlar = f.tahsilatlar.filter((x) => x.id !== id);
     f.olaylar.push({ tarih: simdi(), islem: 'tahsilat-silindi:' + id + ':' + t.tarih + ':' + t.tutar });
+    await kaydet(f);
+  });
+}
+
+/* ───────────── Hakediş ↔ banka dağıtımı (bölüm 6.5): çoktan çoğa, ters kayıtlı, fazla dağıtım engelli ───────────── */
+const tumBildirimler = (f: Finans) => kanalOdemeBildirimleri(f, '0001-01-01', '9999-12-31');
+// Sunucuda üretilen form UUID'si kalıcı kayıt id'sidir. Aynı POST tekrarında
+// işlem ikinci kez uygulanmaz. Kontrol koşullu yazmanın HER denemesinde yenilenir.
+function mutabakatIslemi(f: Finans, id: string) {
+  if (!id || !idGecerli(id)) throw new Error('İşlem kimliği geçersiz. Sayfayı yenileyin.');
+  return f.hakedisDagitimlari.find(x => x.id === id) ?? f.hakedisKesintileri.find(x => x.id === id);
+}
+const islemCakismasi = () => new Error('Bu işlem kimliği kullanılmış. Güncel kayıtları kontrol edin.');
+
+/** Banka hareketinin bir kısmını ya da tamamını bir ödeme bildirimine dağıtır. Denetim ve yazma aynı sıralı işlemde yapılır. */
+export function hakedisDagit(g: { islemId: string; bildirim: string; tahsilatId: string; tutar: number; neden?: string }, kaydeden?: string) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const eski = mutabakatIslemi(f, g.islemId);
+    if (eski) {
+      if (eski.tur === 'dagitim' && eski.bildirim === g.bildirim && eski.tahsilatId === g.tahsilatId
+        && eski.tutar === g.tutar && eski.neden === (g.neden?.trim() || undefined)
+        && !f.hakedisDagitimlari.some(x => x.tersId === eski.id)) return eski;
+      throw islemCakismasi();
+    }
+    const bildirimler = tumBildirimler(f);
+    const hata = dagitimHatasi(f, bildirimler, g);
+    if (hata) throw new Error(hata);
+    const b = bildirimler.find((x) => bildirimAnahtari(x) === g.bildirim)!;
+    const d = HakedisDagitimSema.parse({ id: g.islemId, bildirim: g.bildirim, kanal: b.kanal, tahsilatId: g.tahsilatId, tur: 'dagitim', tutar: g.tutar, neden: g.neden?.trim() || undefined, olusturma: simdi(), kaydeden });
+    f.hakedisDagitimlari.push(d);
+    f.olaylar.push({ tarih: d.olusturma, islem: `hakedis-dagitim:${d.id}:${g.bildirim}:${g.tahsilatId}:${g.tutar}` });
+    await kaydet(f);
+    return d;
+  });
+}
+/** Dağıtımı geri alır: kayıt silinmez, aynı tutarda ters kayıt eklenir (gerekçe zorunlu). */
+export function hakedisDagitimGeriAl(id: string, neden: string, kaydeden?: string) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const d = f.hakedisDagitimlari.find((x) => x.id === id && x.tur === 'dagitim');
+    if (!d) throw new Error('Dağıtım kaydı bulunamadı.');
+    if (f.hakedisDagitimlari.some((x) => x.tur === 'ters' && x.tersId === id)) throw new Error('Bu dağıtım zaten geri alınmış.');
+    if (neden.trim().length < 3) throw new Error('Geri alma nedenini yazın.');
+    const t = HakedisDagitimSema.parse({ id: randomUUID(), bildirim: d.bildirim, kanal: d.kanal, tahsilatId: d.tahsilatId, tur: 'ters', tutar: d.tutar, tersId: d.id, neden: neden.trim(), olusturma: simdi(), kaydeden });
+    f.hakedisDagitimlari.push(t);
+    f.olaylar.push({ tarih: t.olusturma, islem: `hakedis-dagitim-ters:${d.id}:${d.tutar}` });
+    await kaydet(f);
+  });
+}
+/** Ödeme bildiriminden sonra gelen kesintiyi (kargo farkı, ceza, iade kesintisi…) kaydeder. Satış kârını değiştirmez. */
+export function hakedisKesintiEkle(g: { islemId: string; bildirim: string; tarih: string; tur: Exclude<HakedisKesinti['tur'], 'ters'>; tutar: number; aciklama: string }, kaydeden?: string) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const eski = mutabakatIslemi(f, g.islemId);
+    if (eski) {
+      if ('aciklama' in eski && eski.tur === g.tur && eski.bildirim === g.bildirim && eski.tarih === g.tarih
+        && eski.tutar === g.tutar && eski.aciklama === g.aciklama.trim().slice(0, 300)
+        && !f.hakedisKesintileri.some(x => x.tersId === eski.id)) return;
+      throw islemCakismasi();
+    }
+    const bildirimler = tumBildirimler(f);
+    const [b, cakisiyor] = mutabakatOzeti(f, bildirimler).satirlar.filter(x => x.anahtar === g.bildirim);
+    if (!b || cakisiyor) throw new Error('Ödeme bildirimi bulunamadı veya kimliği tekil değil.');
+    if (!gecerliGun(g.tarih) || g.tarih > finansGunu()) throw new Error('Kesinti tarihi geçersiz.');
+    if (!Number.isSafeInteger(g.tutar) || g.tutar <= 0 || g.tutar > b.kalan)
+      throw new Error('Kesinti sıfırdan büyük olmalı ve bildirimin açık tutarını aşmamalı.');
+    const k = HakedisKesintiSema.parse({ id: g.islemId, bildirim: g.bildirim, kanal: b.kanal, tarih: g.tarih, tur: g.tur, tutar: g.tutar, aciklama: g.aciklama.trim().slice(0, 300), olusturma: simdi(), kaydeden });
+    f.hakedisKesintileri.push(k);
+    f.olaylar.push({ tarih: k.olusturma, islem: `hakedis-kesinti:${k.id}:${g.bildirim}:${g.tur}:${g.tutar}` });
+    await kaydet(f);
+  });
+}
+/** Sonradan kesintiyi ters kayıtla geri alır (silmez). */
+export function hakedisKesintiGeriAl(id: string, neden: string, kaydeden?: string) {
+  return sirala(async () => {
+    const f = await finansOku();
+    const k = f.hakedisKesintileri.find((x) => x.id === id && x.tur !== 'ters');
+    if (!k) throw new Error('Kesinti kaydı bulunamadı.');
+    if (f.hakedisKesintileri.some((x) => x.tur === 'ters' && x.tersId === id)) throw new Error('Bu kesinti zaten geri alınmış.');
+    if (neden.trim().length < 3) throw new Error('Geri alma nedenini yazın.');
+    const t = HakedisKesintiSema.parse({ id: randomUUID(), bildirim: k.bildirim, kanal: k.kanal, tarih: k.tarih, tur: 'ters', tutar: k.tutar, aciklama: neden.trim(), tersId: k.id, olusturma: simdi(), kaydeden });
+    f.hakedisKesintileri.push(t);
+    f.olaylar.push({ tarih: t.olusturma, islem: `hakedis-kesinti-ters:${k.id}:${k.tutar}` });
     await kaydet(f);
   });
 }

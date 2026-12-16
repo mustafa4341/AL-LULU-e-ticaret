@@ -1,4 +1,6 @@
 ---
+import TopluSonuc from '../../../../../components/yonetim/TopluSonuc.astro';
+import { topluSonucKodla, type TopluSonuc as TopluSatir } from '../../../../../lib/topluSonuc';
 import Yonetim from '../../../../../layouts/Yonetim.astro';
 import IlanSekmeleri from '../../../../../components/yonetim/IlanSekmeleri.astro';
 import { YOL } from '../../../../../lib/panelNavigasyon';
@@ -88,8 +90,19 @@ if (Astro.request.method === 'POST') {
     const f = await Astro.request.formData();
     const eylem = metin(f, 'eylem');
     if (eylem === 'durum-yenile') {
+      // 7.4: toplu durum yenilemenin sonucu ilan bazında gösterilir (önceki → yeni durum ve ret notu)
+      const onceki = new Map(Object.entries(k.ilanlar).map(([id, x]) => [id, x.durum]));
       const notlar = await ilanDurumlariniYenile(undefined, 12);
-      return geri(notlar.length ? { hata: notlar.join(' ') } : { ok: 'Durumlar Trendyol’dan güncellendi.' });
+      const sonra = await envanterAyarlariOku().then((a) => a.kanallar.trendyol.ilanlar).catch(() => k.ilanlar);
+      const AD: Record<string, string> = { taslak: 'Taslak', gonderildi: 'Trendyol kontrol ediyor', 'onay-bekliyor': 'Onay bekliyor', reddedildi: 'Reddedildi', hata: 'Gönderim hatası', onaylandi: 'Satışta' };
+      const sonuclar: TopluSatir[] = Object.entries(sonra)
+        .filter(([id, x]) => onceki.has(id) && x.durum !== 'taslak' && !(onceki.get(id) === 'onaylandi' && x.durum === 'onaylandi'))
+        .map(([id, x]) => ({
+          kod: (urunler.find((u) => u.id === id)?.kisaAd ?? id) + (x.barkod ? ` · ${x.barkod}` : ''),
+          sonuc: x.durum === 'onaylandi' ? 'tamam' : x.durum === 'reddedildi' || x.durum === 'hata' ? 'hata' : 'bekliyor',
+          not: `${AD[x.durum]}${onceki.get(id) !== x.durum ? ` (önce: ${AD[onceki.get(id)!]})` : ''}${x.mesajlar[0] ? ' · ' + x.mesajlar[0] : ''}`,
+        }));
+      return geri({ ...(notlar.length ? { hata: notlar.join(' ') } : { ok: 'Durumlar Trendyol’dan güncellendi.' }), ...(sonuclar.length ? { sn: topluSonucKodla(sonuclar) } : {}) }, sonuclar.length ? '#toplu-sonuc' : '');
     }
     const urunId = metin(f, 'urun');
     const u = urunler.find((x) => x.id === urunId);
@@ -246,7 +259,34 @@ const satirDurumu = (urunId: string): [string, 'yesil' | 'turuncu' | 'kirmizi' |
   return k.urunler[urunId]?.kod ? ['Bağlı (elle)', 'yesil'] : ['Gönderilmedi', 'gri'];
 };
 const para = (n: number) => n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' TL';
+/** 7.4: her ilan için gerekli sonraki işlem (sabit kural) */
+const sonrakiAdim = (urunId: string) => {
+  const t = k.ilanlar[urunId];
+  if (!t) return k.urunler[urunId]?.kod ? 'Bağlı; fiyat ve stok merkezden' : 'İlanı hazırlayın';
+  if (t.durum === 'onaylandi') return 'Satışta; fiyat ve stok otomatik';
+  if (t.durum === 'reddedildi' || t.durum === 'hata') return 'Ret nedenini düzeltip yeniden gönderin';
+  if (t.durum === 'gonderildi' || t.durum === 'onay-bekliyor') return 'Trendyol onayını bekleyin';
+  return !t.kategoriId ? 'Kategori seçin' : !t.markaId ? 'Marka seçin' : 'Özellikleri tamamlayıp gönderin';
+};
 const seciliDeger = (o: TyOzellik) => taslak?.ozellikler.find((x) => x.attributeId === o.id);
+/** 7.6: ilanIstegi'nin eksik listesi alan alan eşlenir; hata alanın yanında, özet sağdaki kalite kontrolünde görünür (kural değişmez) */
+const TY_ALAN: [RegExp, string][] = [[/^barkod/, 'barkod'], [/^stok kodu/, 'stokKodu'], [/^ana ürün kodu/, 'anaKod'], [/^başlık/, 'baslik'], [/^Trendyol kategorisi/, 'kategori'], [/^Trendyol markası/, 'marka'], [/^desi/, 'desi'], [/görsel/, 'gorsel'], [/^satış fiyatı/, 'fiyat']];
+const tyHata = new Map<string, string>();
+if (taslak && taslak.durum !== 'onaylandi') for (const m of hazirlik?.eksikler ?? []) {
+  const oz = ozellikler?.find((o) => m === `“${o.ad}” özelliği`);
+  const alan = oz ? 'oz-' + oz.id : TY_ALAN.find(([r]) => r.test(m))?.[1];
+  if (alan && !tyHata.has(alan)) tyHata.set(alan, m.charAt(0).toLocaleUpperCase('tr') + m.slice(1) + ' gerekli');
+}
+const tyKontrol = taslak ? [
+  { ad: 'Kategori', href: '#kategori', alanlar: ['kategori'], not: taslak.kategoriAdi?.split('>').at(-1)?.trim() },
+  { ad: 'Marka', href: '#marka', alanlar: ['marka'], not: taslak.markaAdi },
+  { ad: 'Barkod, stok ve ana kod', href: '#ozellikler', alanlar: ['barkod', 'stokKodu', 'anaKod'], not: taslak.barkod },
+  { ad: 'Başlık', href: '#ozellikler', alanlar: ['baslik'], not: `${taslak.baslik.length}/100 karakter` },
+  { ad: 'Desi ve fiyat', href: '#ozellikler', alanlar: ['desi', 'fiyat'] },
+  { ad: 'Görseller', href: '#ozellikler', alanlar: ['gorsel'], not: `${gorseller.length} görsel${gorseller.length > 0 && gorseller.length < 3 ? ' · 3+ önerilir' : ''}`, uyari: gorseller.length > 0 && gorseller.length < 3 },
+  { ad: 'Zorunlu özellikler', href: '#ozellikler', alanlar: [...tyHata.keys()].filter((x) => x.startsWith('oz-')), not: !taslak.kategoriId ? 'Önce kategori' : undefined, bekle: !taslak.kategoriId },
+  { ad: 'Gönderilecek stok', href: '#ozellikler', alanlar: [], not: stokHedefi === undefined ? '—' : `${stokHedefi} adet`, uyari: stokHedefi === 0 },
+] : [];
 const zorunluOz = ozellikler?.filter((o) => o.zorunlu) ?? [];
 const istegeOz = ozellikler?.filter((o) => !o.zorunlu) ?? [];
 const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik: true }, { baslik: `İsteğe bağlı özellikler (${istegeOz.length})`, liste: istegeOz, acik: false }];
@@ -257,6 +297,7 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
     {apiHazir && depoHazir && <form method="post"><button class="btn btn--cizgi" name="eylem" value="durum-yenile" type="submit"><PIkon ad="yenile" boyut={18} />Durumları yenile</button></form>}
   </div>
   <IlanSekmeleri kanal="trendyol" gorunum="yeni" />
+  <TopluSonuc baslik="Durum yenileme sonucu · ilan bazında" kapat={yol} />
 
   {!apiHazir && (k.sonApi || k.sonOtomatikApi ? (
     <div class="y-veri-not" role="status" style="margin-bottom:14px">
@@ -313,6 +354,7 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
     <div class="ty-adim" id="kategori">
       <h3>Trendyol kategorisi</h3>
       <p>{taslak.kategoriAdi ? <strong>{taslak.kategoriAdi}</strong> : <span class="muted">Seçilmedi — aşağıdan tek tıkla seçebilirsiniz</span>}</p>
+      {tyHata.has('kategori') && <small class="alan-hata">Gönderim için Trendyol kategorisi gerekli</small>}
       <form method="get" action="#kategori" class="y-toolbar">
         <input type="hidden" name="urun" value={secili.id} />
         <label class="y-alan">Kategori ara<input name="kara" value={kategoriAra || otoKategoriSorgu} placeholder="ör. Düdüklü Tencere" minlength="2" /></label>
@@ -329,6 +371,7 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
     <div class="ty-adim" id="marka">
       <h3>Trendyol markası</h3>
       <p>{taslak.markaAdi ? <><strong>{taslak.markaAdi}</strong>{otoMarkaEslesti && <span class="y-chip y-chip--yesil" style="margin-left:8px">Otomatik eşleştirildi</span>}</> : <span class="muted">Seçilmedi — aşağıdaki listeden seçin veya farklı bir marka arayın</span>}</p>
+      {tyHata.has('marka') && <small class="alan-hata">Gönderim için Trendyol markası gerekli</small>}
       <form method="get" action="#marka" class="y-toolbar">
         <input type="hidden" name="urun" value={secili.id} />
         <label class="y-alan">Marka ara<input name="mara" value={markaAra || secili.marka} /></label>
@@ -347,11 +390,11 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
       <input type="hidden" name="otoMarkaAdi" value={taslak.markaAdi ?? ''} />
       <h3>Fiyat, stok ve özellikler</h3>
       <div class="y-izgara y-izgara--2">
-        <label class="y-alan">Barkod<input name="barkod" value={taslak.barkod} maxlength="40" required autocomplete="off" /><small class="muted">Kutudaki 13 haneli EAN. Sitedeki teknik özelliklerde “Barkod (EAN)” satırı varsa oradan gelir.</small></label>
-        <label class="y-alan">Stok kodu<input name="stokKodu" value={taslak.stokKodu} maxlength="100" required /></label>
-        <label class="y-alan">Ana ürün kodu<input name="anaKod" value={taslak.anaKod} maxlength="40" required /><small class="muted">Aynı ürünün renk/boy seçenekleri bu kodda birleşir.</small></label>
-        <label class="y-alan">Başlık (en fazla 100 karakter)<input name="baslik" value={taslak.baslik} maxlength="100" required /></label>
-        <label class="y-alan">Desi<input name="desi" inputmode="decimal" value={taslak.desi === undefined ? '' : String(taslak.desi).replace('.', ',')} placeholder="ör. 4" required /><small class="muted">En × boy × yükseklik (cm) ÷ 3000. Kargo ücreti buna göre kesilir.</small></label>
+        <label class:list={["y-alan", { "is-hata": tyHata.has("barkod") }]}>Barkod<input name="barkod" value={taslak.barkod} maxlength="40" required autocomplete="off" /><small class="muted">Kutudaki 13 haneli EAN. Sitedeki teknik özelliklerde “Barkod (EAN)” satırı varsa oradan gelir.</small>{tyHata.has("barkod") && <small class="alan-hata">{tyHata.get("barkod")}</small>}</label>
+        <label class:list={["y-alan", { "is-hata": tyHata.has("stokKodu") }]}>Stok kodu<input name="stokKodu" value={taslak.stokKodu} maxlength="100" required />{tyHata.has("stokKodu") && <small class="alan-hata">{tyHata.get("stokKodu")}</small>}</label>
+        <label class:list={["y-alan", { "is-hata": tyHata.has("anaKod") }]}>Ana ürün kodu<input name="anaKod" value={taslak.anaKod} maxlength="40" required /><small class="muted">Aynı ürünün renk/boy seçenekleri bu kodda birleşir.</small>{tyHata.has("anaKod") && <small class="alan-hata">{tyHata.get("anaKod")}</small>}</label>
+        <label class:list={["y-alan", { "is-hata": tyHata.has("baslik") }]}>Başlık (en fazla 100 karakter)<input name="baslik" value={taslak.baslik} maxlength="100" required />{tyHata.has("baslik") && <small class="alan-hata">{tyHata.get("baslik")}</small>}</label>
+        <label class:list={["y-alan", { "is-hata": tyHata.has("desi") }]}>Desi<input name="desi" inputmode="decimal" value={taslak.desi === undefined ? '' : String(taslak.desi).replace('.', ',')} placeholder="ör. 4" required /><small class="muted">En × boy × yükseklik (cm) ÷ 3000. Kargo ücreti buna göre kesilir.</small>{tyHata.has("desi") && <small class="alan-hata">{tyHata.get("desi")}</small>}</label>
         <label class="y-alan">KDV<select name="kdv">{[20, 10, 1, 0].map((o) => <option value={o} selected={o === taslak.kdv}>%{o}</option>)}</select></label>
         {k.urunler[secili.id]?.kod
           ? <div class="y-alan"><span>Trendyol satış fiyatı</span><strong>{para(ilanFiyati(secili, k, taslak))}</strong><a class="y-link" href={'/yonetim/fiyatlar?gorunum=trendyol#f-' + encodeURIComponent(secili.id)}>Fiyatı merkezde aç</a></div>
@@ -368,8 +411,9 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
         <div class="y-izgara y-izgara--2">{grup.liste.map((o) => {
           const g = seciliDeger(o);
           const oto = otomatikOzellikIdleri.has(o.id);
-          return <div class="y-alan">
+          return <div class:list={['y-alan', { 'is-hata': tyHata.has('oz-' + o.id) }]}>
             <span>{o.ad}{o.zorunlu && <b class="ty-zorunlu"> *</b>}{oto && <small class="ty-oto-etiket">Otomatik</small>}</span>
+            {tyHata.has('oz-' + o.id) && <small class="alan-hata">Zorunlu: değer seçin ya da yazın</small>}
             {o.degerler.length > 0 && (o.coklu ? <select name={'oz-' + o.id} multiple size={4}>
               {o.degerler.map((d) => <option value={d.id} selected={g?.attributeValueIds?.includes(d.id)}>{d.ad}</option>)}
             </select> : <select name={'oz-' + o.id}>
@@ -400,7 +444,14 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
           </div>}
     </form>
   </section>
-  <aside class="y-kart ty-vitrin" aria-label="Kayıtlı ilan özeti">
+  <aside class="y-kart ty-vitrin" aria-label="Kanal kalite kontrolü ve ilan özeti">
+    <div class="ty-kontrol-kutu">
+      <h2><PIkon ad="tik-daire" /> Kanal kalite kontrolü</h2>
+      <ul class="ty-kontrol-listesi kk-liste">{tyKontrol.map((x) => { const hata = x.alanlar.map((a) => tyHata.get(a)).find(Boolean); return <li class:list={[hata ? 'is-hata' : x.bekle || x.uyari ? 'is-uyari' : 'is-tamam']}>
+        <a href={x.href}><span class="kk-isaret" aria-hidden="true">{hata ? '!' : x.bekle ? '…' : x.uyari ? '!' : '✓'}</span><span><strong>{x.ad}</strong><small>{hata ?? x.not ?? 'Tamam'}</small></span></a>
+      </li>; })}</ul>
+      <p class="y-help">{taslak.durum === 'onaylandi' ? 'İlan onaylı.' : tyHata.size ? `${tyHata.size} alan eksik; tamamlanmadan Trendyol’a gönderilmez.` : 'Trendyol kurallarına göre gönderime hazır.'}</p>
+    </div>
     <h2><PIkon ad="grafik" /> Trendyol ilan özeti</h2>
     {gorseller[0] && <img src={gorseller[0]} alt="" width="260" height="180" loading="lazy" decoding="async" />}
     <p><strong>{taslak.baslik || [secili.marka, secili.kisaAd].join(' ')}</strong></p>
@@ -410,16 +461,6 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
       <div><dt>İlan durumu</dt><dd><span class:list={['y-chip', 'y-chip--' + DURUM[taslak.durum][1]]}>{DURUM[taslak.durum][0]}</span></dd></div>
       <div><dt>Görseller</dt><dd>{gorseller.length} hazır</dd></div>
     </dl>
-    <div class="ty-kontrol-kutu">
-      <h3>Gönderim kontrolü</h3>
-      <ul class="ty-kontrol-listesi">
-        <li><span>Trendyol kategorisi</span><b class:list={['y-chip', taslak.kategoriId ? 'y-chip--yesil' : 'y-chip--turuncu']}>{taslak.kategoriId ? 'Tamam' : 'Eksik'}</b></li>
-        <li><span>Trendyol markası</span><b class:list={['y-chip', taslak.markaId ? 'y-chip--yesil' : 'y-chip--turuncu']}>{taslak.markaId ? 'Tamam' : 'Eksik'}</b></li>
-        <li><span>Barkod ve desi</span><b class:list={['y-chip', taslak.barkod && taslak.desi ? 'y-chip--yesil' : 'y-chip--turuncu']}>{taslak.barkod && taslak.desi ? 'Tamam' : 'Eksik'}</b></li>
-        <li><span>Zorunlu özellikler</span><b class:list={['y-chip', !hazirlik?.eksikler.some((x) => x.includes('özelliği')) && taslak.kategoriId ? 'y-chip--yesil' : 'y-chip--turuncu']}>{!taslak.kategoriId ? 'Kategori seçin' : !hazirlik?.eksikler.some((x) => x.includes('özelliği')) ? 'Tamam' : 'Eksik var'}</b></li>
-        <li><span>Ürün fotoğrafları</span><b class:list={['y-chip', gorseller.length > 0 ? 'y-chip--yesil' : 'y-chip--kirmizi']}>{gorseller.length > 0 ? 'Hazır' : 'Eksik'}</b></li>
-      </ul>
-    </div>
     <p class="y-help">Bu önizleme taslak verilerine göredir; Trendyol onayı gönderimden sonra kesinleşir.</p>
     <a class="btn btn--cizgi" href={yol + '#liste'}>Ürün kataloğuna dön</a>
   </aside>
@@ -435,7 +476,7 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
     <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo ty-katalog-tablo">
       <thead>
         <tr class="bolge-baslik"><th class="bolge--urun">Site ürünü</th><th colspan="3" class="bolge--ty"><KanalLogo kanal="trendyol" boyut="kucuk" />Trendyol ilan bilgisi</th><th colspan="2" class="bolge--islem">Durum ve işlem</th></tr>
-        <tr><th>Ürün / Barkod</th><th class="bolge--ty">Trendyol kategorisi</th><th class="y-sayi bolge--ty">Satış fiyatı</th><th class="y-sayi bolge--ty">Stok</th><th class="bolge--islem">İlan durumu</th><th class="y-islem bolge--islem">İşlem</th></tr>
+        <tr><th>Ürün / Barkod</th><th class="bolge--ty">Kategori · marka · özellik</th><th class="y-sayi bolge--ty">Satış fiyatı</th><th class="y-sayi bolge--ty">Stok</th><th class="bolge--islem">Onay durumu ve sonraki adım</th><th class="y-islem bolge--islem">İşlem</th></tr>
       </thead>
       <tbody>{urunler.map((u) => {
         const [ad, renk] = satirDurumu(u.id);
@@ -444,10 +485,18 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
         const sonTarih = t?.kontrol ?? t?.gonderim ?? k.urunler[u.id]?.tarih;
         return <tr class:list={{ 'is-secili': u.id === secili?.id }} data-ty-kayit={t?.durum ?? (kod ? 'elle' : 'gonderilmedi')} data-ty-aranan={[u.ad, u.marka, u.kisaAd, u.sku, kod ?? '', t?.kategoriAdi ?? ''].join(' ')}>
           <td data-etiket="Ürün" class="ty-hucre-urun"><UrunHucre urun={u} etiketler={[u.sku, kod && kod !== u.sku && `Barkod: ${kod}`, u.durum !== 'yayinda' && `Sitede ${u.durum === 'taslak' ? 'taslak' : 'gizli'}`]} /></td>
-          <td data-etiket="Kategori" class="ty-hucre-kategori bolge--ty">{t?.kategoriAdi ? <span>{t.kategoriAdi}</span> : <span class="muted">Seçilmedi</span>}</td>
+          <td data-etiket="İlan bilgisi" class="ty-hucre-kategori bolge--ty"><dl class="ty-kisa">
+            <div><dt>Kategori</dt><dd title={t?.kategoriAdi}>{t?.kategoriAdi ? t.kategoriAdi.split('>').at(-1)!.trim() : <span class="muted">Seçilmedi</span>}</dd></div>
+            <div><dt>Marka</dt><dd>{t?.markaAdi ?? <span class="muted">Seçilmedi</span>}</dd></div>
+            <div><dt>Özellik</dt><dd>{t ? `${t.ozellikler.length} girildi` : <span class="muted">—</span>}</dd></div>
+            <div><dt>Barkod</dt><dd>{kod ?? <span class="muted">Yok</span>}</dd></div>
+          </dl></td>
           <td data-etiket="Satış fiyatı" class="y-sayi y-nowrap bolge--ty"><strong>{para(ilanFiyati(u, k, t))}</strong>{(t?.fiyat ?? k.urunler[u.id]?.ozelFiyat) !== undefined ? <small class="y-table-note">Özel fiyat (Site: {para(u.fiyat)})</small> : ilanFiyati(u, k, t) !== u.fiyat && <small class="y-table-note">Site liste: {para(u.fiyat)}</small>}{(() => { const son = k.urunler[u.id]?.fiyat ?? t?.sonFiyat; return son !== undefined && son !== ilanFiyati(u, k, t) && <small class="y-table-note">Son gönderilen {para(son)}</small>; })()}</td>
           <td data-etiket="Stok" class="y-sayi y-nowrap bolge--ty"><strong>{urunHedefStok(u)} adet</strong><small class="y-table-note">Depo: {u.stok}</small></td>
-          <td data-etiket="Durum" class="ty-hucre-durum bolge--islem"><span class:list={['y-chip', 'y-chip--' + renk]}>{ad}</span>{t?.mesajlar.length ? <small class="y-table-note y-yazi-kirmizi">{t.mesajlar[0]}</small> : null}{sonTarih && <small class="y-table-note">Son işlem: {yTarih.format(new Date(sonTarih))}</small>}</td>
+          <td data-etiket="Durum" class="ty-hucre-durum bolge--islem"><span class:list={['y-chip', 'y-chip--' + renk]}>{ad}</span>
+            <small class="ty-sonraki"><b>Sonraki adım:</b> {sonrakiAdim(u.id)}</small>
+            {t?.mesajlar.length ? <details class="ty-ret"><summary class="y-yazi-kirmizi">Ret / hata nedeni{t.mesajlar.length > 1 ? ` (${t.mesajlar.length})` : ''}</summary><ul>{t.mesajlar.map((m) => <li>{m}</li>)}</ul></details> : null}
+            {sonTarih && <small class="y-table-note">Son işlem: {yTarih.format(new Date(sonTarih))}</small>}</td>
           <td data-etiket="İşlem" class="y-islem y-nowrap bolge--islem"><a class="btn btn--cizgi btn--kucuk" href={`${yol}?urun=${encodeURIComponent(u.id)}#ilan`}>{t?.durum === 'onaylandi' ? 'Görüntüle' : t ? 'Düzenle' : 'Hazırla'}</a></td>
         </tr>;
       })}</tbody>
@@ -478,24 +527,24 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
   }
 </script>
 <style>
-  .ty-vitrin img { width: 100%; max-height: 250px; object-fit: contain; background: #f3ecdf; border-radius: 9px; margin-bottom: 10px; }
+  .ty-vitrin img { width: 100%; max-height: 250px; object-fit: contain; background: var(--y-soft); border-radius: var(--y-r2); margin-bottom: 10px; }
   .ty-vitrin .btn { margin-top: 10px; }
   .ty-hazirlik-adimlari { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  .ty-hazirlik-adimlari li a { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--y-border); border-radius: 12px; background: var(--y-surface-2); color: inherit; text-decoration: none; min-width: 0; }
-  .ty-hazirlik-adimlari li a:hover { border-color: #d2b996; }
-  .ty-hazirlik-adimlari li.is-tamam a { background: #f0f8f2; border-color: #cfe7d7; }
-  .ty-hazirlik-no { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #e8dcc8; color: #5b4324; font-weight: 800; font-size: 13px; }
+  .ty-hazirlik-adimlari li a { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--y-border); border-radius: var(--y-r3); background: var(--y-surface-2); color: inherit; text-decoration: none; min-width: 0; }
+  .ty-hazirlik-adimlari li a:hover { border-color: var(--y-border-strong); }
+  .ty-hazirlik-adimlari li.is-tamam a { background: var(--y-surface-2); border-color: var(--y-yesil-cizgi); }
+  .ty-hazirlik-no { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--y-soft); color: var(--y-muted); font-weight: 700; font-size: var(--yb-kucuk); }
   .ty-hazirlik-adimlari li.is-tamam .ty-hazirlik-no { background: var(--y-yesil); color: #fff; }
   .ty-hazirlik-adimlari div { min-width: 0; display: grid; }
-  .ty-hazirlik-adimlari strong { font-size: 13.5px; }
-  .ty-hazirlik-adimlari small { color: var(--y-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ty-hazirlik-adimlari strong { font-size: var(--yb-kucuk); }
+  .ty-hazirlik-adimlari small { color: var(--y-muted); font-size: var(--yb-mini); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ty-eksik-kutu { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin-bottom: 12px; }
-  .ty-ret-kutu { border-color: #f1c4be !important; background: #fdf1ef !important; color: #7b1d14 !important; margin-bottom: 12px; }
+  .ty-ret-kutu { border-color: var(--y-kirmizi-cizgi) !important; background: var(--y-surface-2) !important; color: var(--y-kirmizi) !important; margin-bottom: 12px; }
   .ty-kontrol-kutu { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--y-border); }
-  .ty-kontrol-listesi { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 7px; font-size: 13.5px; }
+  .ty-kontrol-listesi { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 7px; font-size: var(--yb-kucuk); }
   .ty-kontrol-listesi li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .ty-katalog-tablo :is(.ty-hucre-urun, .ty-hucre-kategori, .ty-hucre-durum, small.y-table-note) { white-space: normal; overflow-wrap: anywhere; }
-  .ty-katalog-tablo .ty-hucre-kategori { max-width: 220px; font-size: 13.5px; color: var(--y-ink-2); }
+  .ty-katalog-tablo .ty-hucre-kategori { max-width: 220px; font-size: var(--yb-kucuk); color: var(--y-ink-2); }
   .ty-katalog-tablo .ty-hucre-durum { max-width: 240px; }
   .ty-katalog-tablo .y-islem { width: 1%; }
   @media (max-width: 760px) {
@@ -506,21 +555,46 @@ const ozellikAlanlari = [{ baslik: 'Zorunlu özellikler', liste: zorunluOz, acik
     .ty-katalog-tablo td:first-child[data-etiket] { padding-inline-end: 0; }
     .ty-katalog-tablo .y-nowrap { white-space: normal; overflow-wrap: anywhere; }
   }
-  h3 { font-size: 15px; margin: 0 0 6px; }
+  h3 { font-size: var(--yb-metin); margin: 0 0 6px; }
   .ty-adim { border-top: 1px solid var(--y-border); padding-block: 14px; scroll-margin-top: 5rem; }
   .ty-secenekler { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; max-height: 320px; overflow: auto; }
-  .ty-secenek { width: 100%; text-align: left; padding: 10px 12px; min-height: 44px; border: 1px solid var(--y-border); border-radius: 8px; background: var(--y-bg); cursor: pointer; font: inherit; }
-  .ty-secenek:hover, .ty-secenek:focus-visible { border-color: #f27a1a; }
+  .ty-secenek { width: 100%; text-align: left; padding: 10px 12px; min-height: 44px; border: 1px solid var(--y-border); border-radius: var(--y-r2); background: var(--y-bg); cursor: pointer; font: inherit; }
+  .ty-secenek:hover, .ty-secenek:focus-visible { border-color: var(--y-vurgu-canli); }
   .ty-ozellikler { margin-top: 12px; }
-  .ty-ozellikler > summary { cursor: pointer; font-weight: 700; min-height: 44px; padding-block: 10px; }
-  .ty-zorunlu { color: #8a2d22; }
-  .ty-oto-etiket { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #eef7f0; color: #1a6636; font-size: 11px; font-weight: 600; }
+  .ty-ozellikler > summary { cursor: pointer; font-weight: 600; min-height: 44px; padding-block: 10px; }
+  .ty-zorunlu { color: var(--y-kirmizi); }
+  .ty-oto-etiket { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--y-surface-2); color: var(--y-yesil); font-size: var(--yb-mini); font-weight: 600; }
   .ty-gorseller { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-  .ty-gorseller img { width: 96px; height: 96px; object-fit: contain; border: 1px solid var(--y-border); border-radius: 8px; background: #fff; }
-  .ty-aciklama { max-height: 320px; overflow: auto; padding: 12px; border: 1px solid var(--y-border); border-radius: 8px; font-size: 14px; }
+  .ty-gorseller img { width: 96px; height: 96px; object-fit: contain; border: 1px solid var(--y-border); border-radius: var(--y-r2); background: var(--y-kutu); }
+  .ty-aciklama { max-height: 320px; overflow: auto; padding: 12px; border: 1px solid var(--y-border); border-radius: var(--y-r2); font-size: var(--yb-kucuk); }
   .ty-aciklama :global(table) { border-collapse: collapse; }
   .ty-aciklama :global(td) { border: 1px solid var(--y-border); padding: 4px 8px; }
   .kanal-onay { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; }
   tr.is-secili { background: var(--y-bg); }
-  .y-alan > strong { font-size: 18px; }
+  /* 7.4: kompakt ilan bilgisi ve telefonda durum + sonraki adım önce */
+  .kk-liste { display: grid; gap: 4px; margin: 8px 0; padding: 0; list-style: none; }
+  .kk-liste a { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: start; padding: 7px 8px; border-radius: 8px; color: inherit; text-decoration: none; transition: background-color 120ms var(--y-hareket); }
+  .kk-liste a:hover { background: var(--y-soft); }
+  .kk-liste strong { display: block; font-size: var(--yb-kucuk); }
+  .kk-liste small { display: block; color: var(--y-muted); font-size: var(--yb-mini); overflow-wrap: anywhere; }
+  .kk-isaret { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 800; color: #fff; background: #1fa055; }
+  .is-hata .kk-isaret { background: #e5484d; }
+  .is-hata small { color: #b42318; }
+  .is-uyari .kk-isaret { background: #f59e0b; }
+  .alan-hata { display: block; color: #b42318; font-size: var(--yb-mini); font-weight: 600; }
+  .y-alan.is-hata :is(input, select, textarea) { border-color: #e5484d; box-shadow: 0 0 0 3px #e5484d1a; }
+  .ty-kisa { display: grid; gap: 2px; margin: 0; font-size: var(--yb-mini); }
+  .ty-kisa > div { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 6px; }
+  .ty-kisa dt { color: var(--y-muted); }
+  .ty-kisa dd { margin: 0; overflow-wrap: anywhere; }
+  .ty-sonraki { display: block; margin-top: 4px; font-size: var(--yb-mini); }
+  .ty-ret summary { cursor: pointer; font-size: var(--yb-mini); margin-top: 4px; }
+  .ty-ret ul { margin: 4px 0 0; padding-left: 16px; font-size: var(--yb-mini); }
+  @media (max-width: 760px) {
+    .y-metrics--finans { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px !important; }
+    .ty-katalog-tablo td.ty-hucre-urun { order: -3; }
+    .ty-katalog-tablo td.ty-hucre-durum { order: -2; }
+    .ty-katalog-tablo td.y-islem { order: -1; }
+  }
+  .y-alan > strong { font-size: var(--yb-baslik); }
 </style>

@@ -1,4 +1,5 @@
 ---
+import Basamak from '../../../components/yonetim/Basamak.astro';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
@@ -16,6 +17,17 @@ import { kilitKarari, zararKontrolu, zararMesaji, zararOnayiOku, type FiyatBagla
 import { fiyatOnaylariniKaydet } from '../../../lib/finansDepo';
 import type { TopluDegisiklik } from '../../../lib/topluGuncelleme';
 import type { Urun } from '../../../lib/sema';
+
+/** Uygulanmayan satırın nedeni: kullanıcı yalnız bunları düzeltip yeniden yükler, başarılı satırlar tekrar yazılmaz */
+const ATLAMA_NEDENI = {
+  zarar: ['Zarar kilidi', 'Fiyat zararına veya büyük düşüşlü. Onay ve gerekçe verilmedi.'],
+  degisti: ['Arada değişti', 'Dosya yüklendikten sonra panelde değişmiş; üstüne yazılmadı.'],
+  silindi: ['Ürün yok', 'Ürün panelden silinmiş.'],
+  ty: ['Trendyol fiyatı', 'Özel fiyat arada değişmiş ya da ilan bağı kalkmış.'],
+  hb: ['Hepsiburada fiyatı', 'Özel fiyat arada değişmiş ya da ilan bağı kalkmış.'],
+} as const;
+type Atlanan = { id: string; ad: string; kod: keyof typeof ATLAMA_NEDENI };
+const ATLANAN_SINIRI = 40;
 
 /** Excel satırlarının zarar kilidi (OPT-01): web fiyatı ve kanal özel fiyatları ortak motorla denetlenir */
 function topluRiskleri(liste: TopluDegisiklik[], b: FiyatBaglami, urunler: ReadonlyMap<string, Urun>): (RiskliFiyat & { urunId: string; alan: 'fiyat' | 'trendyol' | 'hepsiburada' })[] {
@@ -71,8 +83,13 @@ if (Astro.request.method === 'POST') {
       const sonuc = z.array(TopluDegisiklikSema).max(5000).safeParse(ham);
       if (!sonuc.success || !sonuc.data.length) throw new DogrulamaHatasi(['Uygulanacak değişiklik yok; dosyayı yeniden yükleyin.']);
       let liste = sonuc.data;
-      const atlanan: string[] = [];
+      if (new Set(liste.map((d) => d.urunId)).size !== liste.length) {
+        throw new DogrulamaHatasi(['Aynı ürün birden fazla satırda değiştirilemez. Dosyayı düzeltip yeniden önizleyin.']);
+      }
+      /* Her adımın atladığı satır ayrı tutulur: kayıt çakışmada baştan çalışınca yalnız kendi listesini sıfırlar */
+      const kilitli: Atlanan[] = []; let degisen: Atlanan[] = []; let kanalAtlanan: Atlanan[] = [];
       let urunSayisi = 0;
+      let stokDegisti = false;
       // Zarar kilidi (OPT-01): onay + gerekçe yoksa riskli satırın ilgili fiyatı uygulanmaz; varsa önce geçmişe yazılır
       const onay = zararOnayiOku(f);
       if (onay.hata) throw new DogrulamaHatasi([onay.hata]);
@@ -87,36 +104,36 @@ if (Astro.request.method === 'POST') {
           ...(engel.has(`${d.urunId}:trendyol`) ? { trendyol: undefined } : {}),
           ...(engel.has(`${d.urunId}:hepsiburada`) ? { hepsiburada: undefined } : {}),
         }));
-        for (const x of riskler) atlanan.push(`${x.ad}: zarar kilidi (${x.k.mesaj}; onay + gerekçe ile uygulanabilir)`);
+        for (const x of riskler) kilitli.push({ id: x.urunId, ad: x.ad, kod: 'zarar' });
       } else await fiyatOnaylariniKaydet(karar.kayitlar);
       // 1) Site fiyatı ve depo stoğu (tek kayıt, stok defterine "Toplu güncelleme" sebebiyle yazılır)
       const magazaDegisimi = liste.filter((d) => d.fiyat || d.stok);
       if (magazaDegisimi.length) {
         await magazaGuncelle((m) => {
-          atlanan.length = 0; urunSayisi = 0; // çakışmada tekrar çalışabilir
+          degisen = []; urunSayisi = 0; stokDegisti = false; // çakışmada tekrar çalışabilir
           for (const d of magazaDegisimi) {
             const u = m.urunler.find((x) => x.id === d.urunId);
-            if (!u) { atlanan.push(`${d.ad}: ürün silinmiş`); continue; }
-            if ((d.fiyat && u.fiyat !== d.fiyat.eski) || (d.stok && u.stok !== d.stok.eski)) { atlanan.push(`${d.ad}: dosya yüklendikten sonra panelde değişti`); continue; }
+            if (!u) { degisen.push({ id: d.urunId, ad: d.ad, kod: 'silindi' }); continue; }
+            if ((d.fiyat && u.fiyat !== d.fiyat.eski) || (d.stok && u.stok !== d.stok.eski)) { degisen.push({ id: d.urunId, ad: d.ad, kod: 'degisti' }); continue; }
             if (d.fiyat) fiyatUygula(u, d.fiyat.yeni);
-            if (d.stok) u.stok = d.stok.yeni;
+            if (d.stok && u.stok !== d.stok.yeni) { u.stok = d.stok.yeni; stokDegisti = true; }
             urunSayisi++;
           }
         }, `Toplu güncelleme (Excel): ${magazaDegisimi.length} ürün`);
         // OPT-02: stok değiştiyse kanallara hemen (arka planda) gönderilir; 5 dk zamanlayıcı yedek olarak kalır
-        if (liste.some((d) => d.stok)) stokDegisimiKuyrugaAl('Toplu güncelleme (Excel) stok değişikliği');
+        if (stokDegisti) stokDegisimiKuyrugaAl('Toplu güncelleme (Excel) stok değişikliği');
       }
       // 2) Kanal özel fiyatları (yalnız ilana bağlı ürünler)
       const kanalDegisimi = liste.filter((d) => d.trendyol || d.hepsiburada);
       let kanalSayisi = 0;
       if (kanalDegisimi.length) {
         await envanterAyarlariGuncelle((a) => {
-          kanalSayisi = 0;
+          kanalSayisi = 0; kanalAtlanan = [];
           for (const d of kanalDegisimi) for (const kanal of ['trendyol', 'hepsiburada'] as const) {
             const c = d[kanal];
             if (!c) continue;
             const e = a.kanallar[kanal].urunler[d.urunId];
-            if (!e?.kod || (e.ozelFiyat ?? null) !== c.eski) { atlanan.push(`${d.ad}: ${kanal === 'trendyol' ? 'Trendyol' : 'Hepsiburada'} özel fiyatı arada değişti ya da ilan bağı kalktı`); continue; }
+            if (!e?.kod || (e.ozelFiyat ?? null) !== c.eski) { kanalAtlanan.push({ id: d.urunId, ad: d.ad, kod: kanal === 'trendyol' ? 'ty' : 'hb' }); continue; }
             e.ozelFiyat = c.yeni ?? undefined;
             const ilan = a.kanallar[kanal].ilanlar[d.urunId];
             if (ilan) ilan.fiyat = c.yeni ?? undefined;
@@ -124,54 +141,100 @@ if (Astro.request.method === 'POST') {
           }
         });
       }
+      const atlanan = [...kilitli, ...degisen, ...kanalAtlanan];
       const parcalar = [
         urunSayisi ? `${urunSayisi} ürünün site fiyatı/stoğu güncellendi (stok değişiklikleri hemen Trendyol/Hepsiburada’ya gönderilir; bağlantı sorununda en geç 5 dakikada tekrar denenir).` : '',
-        kanalSayisi ? `${kanalSayisi} kanal özel fiyatı kaydedildi (kanala göndermek için Satış kanalları › Ürün eşleştirme’de “Fiyatı gönder” ya da otomatik takip).` : '',
-        atlanan.length ? `Atlanan ${atlanan.length}: ${atlanan.slice(0, 5).join(' · ')}${atlanan.length > 5 ? '…' : ''}` : '',
+        kanalSayisi ? `${kanalSayisi} kanal özel fiyatı kaydedildi (kanala göndermek için Satış kanalları › Ürün Eşleştirme’de “Fiyatı gönder” ya da otomatik takip).` : '',
+        atlanan.length ? `${atlanan.length} değişiklik atlandı.` : '',
       ].filter(Boolean);
-      if (!urunSayisi && !kanalSayisi) throw new DogrulamaHatasi(parcalar.length ? parcalar : ['Hiçbir değişiklik uygulanmadı.']);
-      return Astro.redirect('/yonetim/urunler/toplu?ok=' + encodeURIComponent(parcalar.join(' ').slice(0, 1200)), 303);
+      const sonucAdresi = new URLSearchParams({ uygulandi: String(urunSayisi), kanal: String(kanalSayisi) });
+      if (atlanan.length) { sonucAdresi.set('atlandi', String(atlanan.length)); sonucAdresi.set('atlanan', atlanan.slice(0, ATLANAN_SINIRI).map((x) => `${x.id}~${x.kod}`).join(',')); }
+      if (!urunSayisi && !kanalSayisi && !atlanan.length) throw new DogrulamaHatasi(['Hiçbir değişiklik uygulanmadı.']);
+      if (urunSayisi || kanalSayisi) sonucAdresi.set('ok', parcalar.join(' ').slice(0, 1200));
+      return Astro.redirect('/yonetim/urunler/toplu?' + sonucAdresi, 303);
     } else throw new DogrulamaHatasi(['Geçersiz işlem.']);
   } catch (e) {
     hatalar.push(...(e instanceof DogrulamaHatasi ? e.hatalar : [e instanceof Error ? e.message : 'İşlem tamamlanamadı.']));
   }
 }
-const urunBul = new Map(onizleme ? (await magazaOku()).urunler.map((u) => [u.id, u]) : []);
+/* Uygulama sonucu: adresteki sayılar ve atlanan satırların kodları (yenilenince yeniden kaydetmez) */
+const q = Astro.url.searchParams;
+const sonucVar = !onizleme && q.has('uygulandi');
+const atlananlar = sonucVar ? (q.get('atlanan') ?? '').split(',').map((x) => x.split('~')).filter(([id, kod]) => id && kod && Object.hasOwn(ATLAMA_NEDENI, kod)).map(([id, kod]) => ({ id: id!, kod: kod as keyof typeof ATLAMA_NEDENI })) : [];
+const atlananSayisi = Math.max(atlananlar.length, Number(q.get('atlandi')) || 0);
+const sayi = (ad: string) => Math.max(0, Math.trunc(Number(q.get(ad))) || 0);
+const urunBul = new Map(onizleme || atlananlar.length ? (await magazaOku()).urunler.map((u) => [u.id, u]) : []);
+const yenidenIndir = '/yonetim/urunler/toplu-indir?' + new URLSearchParams({ urun: [...new Set(atlananlar.filter((x) => x.kod !== 'silindi').map((x) => x.id))].join(',') });
+/** Önizlemede etkilenen kanallar: hangi kayıt nereye yazılır (stok ortak depoya yazılır ve üç kanala gider) */
+const etkilenen = onizleme ? {
+  web: onizleme.degisiklikler.filter((d) => d.fiyat).length,
+  stok: onizleme.degisiklikler.filter((d) => d.stok).length,
+  ty: onizleme.degisiklikler.filter((d) => d.trendyol).length,
+  hb: onizleme.degisiklikler.filter((d) => d.hepsiburada).length,
+  uyari: onizleme.degisiklikler.filter((d) => d.uyari).length,
+} : undefined;
+const urunSayisiToplam = !onizleme && !sonucVar ? (await magazaOku()).urunler.length : 0;
 ---
 <Yonetim baslik="Toplu Fiyat ve Stok" altBaslik="Tüm ürünleri Excel’e indirin, fiyat ve stokları değiştirip yükleyin; önce ne değişeceğini görür, sonra onaylarsınız." aktif="urunler" {basari} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
     <a class="btn btn--cizgi" href="/yonetim/urunler"><PIkon ad="ok-sol" boyut={18} />Ürünler</a>
   </div>
 
-  {!onizleme && <div class="tg-izgara">
+  <Basamak simdi={sonucVar ? 5 : onizleme ? 3 : 1} adimlar={[{ ad: 'Ürünleri seçin', alt: 'Tümü ya da seçtikleriniz' }, { ad: 'Dosyayı yükleyin', alt: 'Excel veya CSV' }, { ad: 'Önizleme', alt: 'Eski → yeni, etkilenen kanallar' }, { ad: 'Onay', alt: 'Yalnız o zaman kaydedilir' }, { ad: 'Sonuç', alt: 'Uygulanan ve atlanan ayrı' }]} />
+
+  {sonucVar && <section class="y-kart" aria-labelledby="toplu-sonuc">
+    <div class="y-kart__bas"><h2 id="toplu-sonuc"><span class="tg-no">5</span> Sonuç {atlananSayisi ? <span class="y-chip y-chip--turuncu">Kısmen uygulandı</span> : <span class="y-chip y-chip--yesil">Tamamlandı</span>}</h2>{atlananlar.some((x) => x.kod !== 'silindi') && <a class="btn btn--sepet btn--kucuk" href={yenidenIndir} data-astro-prefetch="false"><PIkon ad="indir" boyut={17} />Yalnız atlananları indir</a>}</div>
+    <ul class="tg-sonuc">
+      <li><b class="y-yazi-yesil">{sayi('uygulandi')}</b><span>ürün güncellendi</span></li>
+      <li><b>{sayi('kanal')}</b><span>kanal fiyatı kaydedildi</span></li>
+      <li><b class={atlananSayisi ? 'y-yazi-kirmizi' : undefined}>{atlananSayisi}</b><span>değişiklik atlandı</span></li>
+    </ul>
+    {atlananlar.length > 0 && <>
+      <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo"><thead><tr><th>Ürün</th><th>Neden</th><th class="y-sayi">Şimdiki fiyat</th><th class="y-sayi">Şimdiki stok</th></tr></thead>
+        <tbody>{atlananlar.map((x) => { const u = urunBul.get(x.id); return <tr><td data-etiket="Ürün"><UrunHucre urun={u} ad={u ? undefined : x.id} /></td><td data-etiket="Neden"><strong>{ATLAMA_NEDENI[x.kod][0]}</strong><small class="y-table-note">{ATLAMA_NEDENI[x.kod][1]}</small></td><td data-etiket="Şimdiki fiyat" class="y-sayi">{u ? tl(u.fiyat) : '—'}</td><td data-etiket="Şimdiki stok" class="y-sayi">{u?.stok ?? '—'}</td></tr>; })}</tbody></table></div>
+      <p class="y-help">{atlananSayisi > atlananlar.length ? `İlk ${atlananlar.length} satır listelendi. ` : ''}Güncellenen ürünler yeniden yazılmaz; yalnız bu satırları düzeltip yükleyin.</p>
+    </>}
+  </section>}
+
+  {!onizleme && <div class="yp-iki">
     <section class="y-kart">
-      <h2><PIkon ad="indir" /> 1. Şablonu indirin</h2>
-      <p class="y-help">Tüm ürünler güncel fiyat, stok ve kanal özel fiyatlarıyla gelir. Yalnız değiştirmek istediğiniz hücreleri düzeltin; diğerlerine dokunmayın.</p>
-      <div class="tg-dugmeler">
-        <a class="btn btn--sepet" href="/yonetim/urunler/toplu-indir" data-astro-prefetch="false"><PIkon ad="indir" boyut={18} />Excel (.xlsx) indir</a>
-        <a class="btn btn--cizgi" href="/yonetim/urunler/toplu-indir?bicim=csv" data-astro-prefetch="false">CSV indir</a>
-      </div>
-      <ul class="y-adim tg-kurallar">
+      <h2><span class="tg-no">1</span> Ürünleri seçin ve dosyayı indirin</h2>
+      <p class="y-help">Dosya güncel fiyat, stok ve kanal özel fiyatlarıyla gelir. Yalnız değiştirmek istediğiniz hücreleri düzeltin; diğerlerine dokunmayın.</p>
+      <ul class="tg-secenek">
+        <li><div><strong>Tüm ürünler</strong><small>{urunSayisiToplam} ürün</small></div><span class="tg-dugmeler"><a class="btn btn--sepet btn--kucuk" href="/yonetim/urunler/toplu-indir" data-astro-prefetch="false"><PIkon ad="indir" boyut={17} />Excel</a><a class="btn btn--cizgi btn--kucuk" href="/yonetim/urunler/toplu-indir?bicim=csv" data-astro-prefetch="false">CSV</a></span></li>
+        <li><div><strong>Seçtiğim veya süzdüğüm ürünler</strong><small>Tüm Ürünler’de satırları seçin ya da süzün, ardından “Seçimi Excel’e aktar”</small></div><a class="btn btn--cizgi btn--kucuk" href="/yonetim/urunler">Ürünlerde seç</a></li>
+      </ul>
+    </section>
+    <section class="y-kart">
+      <h2><span class="tg-no">2</span> Değiştirdiğiniz dosyayı yükleyin</h2>
+      <form method="post" enctype="multipart/form-data" class="tg-yukle">
+        <input type="hidden" name="eylem" value="onizle" />
+        <label class="yp-birak" data-birak><PIkon ad="yukle" /><strong>Dosyayı buraya bırakın veya seçin</strong><small>Excel (.xlsx) ya da CSV</small><input type="file" name="dosya" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required /></label>
+        <button class="btn btn--sepet" type="submit"><PIkon ad="goz" boyut={18} />Önizle (henüz kaydetmez)</button>
+      </form>
+    </section>
+  </div>}
+  {!onizleme && <details class="y-kart tg-kural-kutu">
+    <summary><PIkon ad="bilgi" boyut={18} /> Dosyada neye dikkat edilir? <small>5 kural</small></summary>
+    <ul class="y-adim tg-kurallar">
         <li><strong>Satış fiyatı:</strong> tam TL (ör. 12999). Fiyat geçmişi ve indirim kuralları korunur.</li>
         <li><strong>Depo stoğu:</strong> elinizdeki gerçek adet. Trendyol/Hepsiburada stoğu buna göre otomatik güncellenir.</li>
         <li><strong>Trendyol / Hepsiburada özel fiyatı:</strong> boş = değişmez, <code>0</code> = özel fiyatı kaldır. Yalnız o kanala bağlı ürünlerde geçerli; kanala göndermek ayrı düğmedir.</li>
         <li><strong>“Bilgi ·” sütunları:</strong> bugünkü kampanya ve kuponlarla müşteri fiyatı, efektif komisyon ve tahmini net kâr. Yalnız bilgidir, yüklenince okunmaz.</li>
         <li>Ürün “Ürün kodu”, “SKU” ya da “Barkod” sütunundan tanınır. Satır silmek ürünü silmez.</li>
       </ul>
-    </section>
-    <section class="y-kart">
-      <h2><PIkon ad="yukle" /> 2. Değiştirdiğiniz dosyayı yükleyin</h2>
-      <form method="post" enctype="multipart/form-data" class="tg-yukle">
-        <input type="hidden" name="eylem" value="onizle" />
-        <label class="y-alan">Excel (.xlsx) ya da CSV dosyası<input type="file" name="dosya" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required /></label>
-        <button class="btn btn--sepet" type="submit"><PIkon ad="goz" boyut={18} />Önizle (henüz kaydetmez)</button>
-      </form>
-    </section>
-  </div>}
+  </details>}
 
   {onizleme && <section class="y-kart">
-    <div class="y-kart__bas"><h2><PIkon ad="goz" /> Önizleme</h2><a class="btn btn--cizgi btn--kucuk" href="/yonetim/urunler/toplu">Vazgeç / başka dosya</a></div>
+    <div class="y-kart__bas"><h2><span class="tg-no">3</span> Önizleme <small class="muted">henüz hiçbir şey kaydedilmedi</small></h2><a class="btn btn--cizgi btn--kucuk" href="/yonetim/urunler/toplu">Vazgeç / başka dosya</a></div>
     <p class="y-help">{onizleme.okunan} satır okundu · <strong>{onizleme.degisiklikler.length} üründe değişiklik</strong> · {onizleme.ayni} ürün aynı{onizleme.hatalar.length ? ` · ${onizleme.hatalar.length} satırda sorun` : ''}</p>
+    {etkilenen && <dl class="tg-etki" aria-label="Etkilenen kanallar">
+      <div><dt>Web sitesi fiyatı</dt><dd>{etkilenen.web}</dd><small>ürün · sitede hemen değişir</small></div>
+      <div><dt>Ortak depo stoğu</dt><dd>{etkilenen.stok}</dd><small>ürün · web, Trendyol ve Hepsiburada’ya gider</small></div>
+      <div><dt>Trendyol özel fiyatı</dt><dd>{etkilenen.ty}</dd><small>ürün · panele kaydedilir, gönderim ayrı</small></div>
+      <div><dt>Hepsiburada özel fiyatı</dt><dd>{etkilenen.hb}</dd><small>ürün · panele kaydedilir, gönderim ayrı</small></div>
+      <div class:list={{ 'is-uyari': onizlemeRiskleri.size + etkilenen.uyari + onizleme.hatalar.length > 0 }}><dt>Dikkat</dt><dd>{onizlemeRiskleri.size + etkilenen.uyari}</dd><small>zarar / büyük değişim · {onizleme.hatalar.length} satır atlanacak</small></div>
+    </dl>}
     {onizleme.hatalar.length > 0 && <details class="y-uyari" open={!onizleme.degisiklikler.length}><summary>{onizleme.hatalar.length} satır atlanacak (ayrıntı)</summary><ul>{onizleme.hatalar.slice(0, 100).map((h) => <li>{h}</li>)}</ul></details>}
     {onizleme.degisiklikler.length > 0 ? <>
       <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
@@ -187,6 +250,7 @@ const urunBul = new Map(onizleme ? (await magazaOku()).urunler.map((u) => [u.id,
         </tr>)}</tbody>
       </table></div>
       <form method="post" class="tg-onay">
+        <h3 class="tg-onay__baslik"><span class="tg-no">4</span> Onay</h3>
         <input type="hidden" name="eylem" value="uygula" />
         <input type="hidden" name="degisiklikler" value={JSON.stringify(onizleme.degisiklikler)} />
         <label class="y-secim"><input type="checkbox" required /> Değişiklikleri kontrol ettim{onizleme.degisiklikler.some((d) => d.uyari) ? ' (⚠ işaretli büyük fiyat değişiklikleri dahil)' : ''}.</label>
@@ -200,12 +264,32 @@ const urunBul = new Map(onizleme ? (await magazaOku()).urunler.map((u) => [u.id,
   </section>}
 </Yonetim>
 <style>
-  .tg-izgara { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 14px; align-items: start; }
+  .tg-sonuc { display: flex; flex-wrap: wrap; gap: 10px 34px; margin: 0 0 14px; padding: 0; list-style: none; }
+  .tg-sonuc li { display: flex; align-items: baseline; gap: 8px; }
+  .tg-sonuc b { font-size: 24px; font-weight: 750; font-variant-numeric: tabular-nums; }
   .tg-dugmeler { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-  .tg-kurallar { margin-top: 14px; font-size: 14px; }
-  .tg-izgara > .y-kart { margin: 0; }
-  .tg-yukle { padding: 18px; border: 2px dashed var(--alan-cizgi); border-radius: 15px; background: var(--alan-zemin); }
-  .tg-yukle { display: grid; gap: 10px; justify-items: start; }
-  .tg-onay { display: grid; gap: 10px; justify-items: start; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--y-border); }
-  tr.tg-uyari { background: #fdf6f4; }
+  .tg-kurallar { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); font-size: var(--yb-kucuk); }
+  .tg-yukle { display: grid; gap: 12px; }
+  .tg-yukle .btn { justify-content: center; }
+  .tg-onay { display: grid; gap: 10px; justify-items: start; margin-top: 14px; padding: 14px 16px; border: 1px solid #ffd9b8; border-radius: 12px; background: #fffaf5; }
+  .tg-onay__baslik, .y-kart h2:has(.tg-no) { display: flex; align-items: center; gap: 10px; margin: 0; }
+  .tg-onay__baslik { font-size: 15px; }
+  .tg-no { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--y-vurgu-zemin); color: #c2410c; font-size: 13px; font-weight: 750; }
+  .tg-secenek { display: grid; gap: 0; margin: 8px 0 0; padding: 0; list-style: none; }
+  .tg-secenek li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 0; border-top: 1px solid var(--y-border); }
+  .tg-secenek li > div { display: grid; min-width: 0; flex: 1 1 220px; }
+  .tg-secenek small { color: var(--y-muted); font-size: 12.5px; }
+  .tg-secenek .tg-dugmeler { margin: 0; }
+  .tg-etki { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 0 0 14px; border: 1px solid var(--y-border); border-radius: 12px; overflow: hidden; }
+  .tg-etki > div { display: grid; gap: 1px; padding: 10px 14px; border-right: 1px solid var(--y-border); }
+  .tg-etki > div:last-child { border-right: 0; }
+  .tg-etki dt { color: var(--y-muted); font-size: 12px; font-weight: 600; }
+  .tg-etki dd { margin: 0; font-size: 20px; font-weight: 750; font-variant-numeric: tabular-nums; }
+  .tg-etki small { color: var(--y-muted); font-size: 11.5px; }
+  .tg-etki .is-uyari dd { color: #c2410c; }
+  .tg-kural-kutu > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 650; }
+  .tg-kural-kutu > summary small { color: var(--y-muted); font-weight: 500; }
+  .tg-kural-kutu[open] > summary { margin-bottom: 12px; }
+  @media (max-width: 900px) { .tg-etki { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tg-etki > div { border-bottom: 1px solid var(--y-border); } }
+  tr.tg-uyari { background: var(--y-surface-2); }
 </style>

@@ -5,25 +5,32 @@ import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import { formatTL } from '../../../lib/fiyat';
-import { paraOku } from '../../../lib/finans';
+import { finansPara, paraOku, type HbAyar } from '../../../lib/finans';
 import { paytrEksikKesintileriCek } from '../../../lib/kartIadesi';
 import { paytrAyari } from '../../../lib/paytr';
 import { TAKSIT_ACIK } from '../../../lib/taksit';
 import { finansOku, hbAyarKaydet, onMuhasebeAyarKaydet } from '../../../lib/finansDepo';
 import { metin } from '../../../lib/form';
+import { urunKanalHesabi, type FiyatBaglami, type FiyatKanali } from '../../../lib/fiyatMotoru';
 import { tlKurus, yuzdeBp } from '../../../lib/hbPanelHesap';
-import { KARGO_FIRMALARI } from '../../../lib/hepsiburadaTarife';
+import { hbGercekOrtalamalar } from '../../../lib/hepsiburadaFinans';
+import { KARGO_FIRMALARI, KARGO_TABLO_TARIHI, hbKategori, kanalKargoFirmasi, kargoFirmaAdi, kategoriOnerisi } from '../../../lib/hepsiburadaTarife';
+import { TY_HIZMET_BEDELI, TY_TABLO_TARIHI } from '../../../lib/trendyolKargoTablosu';
 import { kanalApiHazir, kanalHatalari, kanalIslemi } from '../../../lib/kanalPanel';
 import { magazaOku } from '../../../lib/depo';
-import { YOL } from '../../../lib/panelNavigasyon';
+import { hedefAltiUrunler } from '../../../lib/ozTanilama';
+import { YOL, hbHesaplayiciYolu } from '../../../lib/panelNavigasyon';
 import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalHedefFiyati } from '../../../lib/pazaryeri';
-import { envanterAyarlariOku, pazaryeriHazirMi } from '../../../lib/pazaryeriDepo';
+import { envanterAyarlariOku, pazaryeriHazirMi, sonKargoFirmalari } from '../../../lib/pazaryeriDepo';
+import type { Urun } from '../../../lib/sema';
 import { fiyatDegisimleriListesi } from '../../../lib/urunIslem';
 import { yTarih } from '../../../lib/yonetimRapor';
 
 /**
- * Fiyat kuralları ve kesintiler: kanalın genel fiyat kuralı, otomatik fiyat takibi, kâr hesabında kullanılan komisyon/kargo
- * ayarları ve fiyat geçmişi. Tek tek fiyat değiştirme Fiyat tablosundadır.
+ * Fiyat kuralları ve kesintiler (5.6, 16.12.2026): kanal fiyat kuralı, komisyon, kargo, hizmet bedeli ve stopaj, ödeme bedeli,
+ * hedef kâr, otomatik takip ve web fiyat geçmişi AYRI bölümlerde. Her bölüm verinin kaynağını, son değişikliği, geçerliliğini
+ * ve etkilediği ürünleri yazar. "Etkisini önizle" hiçbir şey kaydetmez: girilen değerleri GET ile gönderir, sunucu aynı ortak
+ * fiyat motoruyla (urunKanalHesabi / kanalHedefFiyati) eski ve yeni sonucu yan yana hesaplar. Kayıt POST formlarıyla aynıdır.
  */
 const q = Astro.url.searchParams;
 const hatalar: string[] = [];
@@ -32,42 +39,62 @@ const [depoHazir, magaza] = await Promise.all([pazaryeriHazirMi(), magazaOku()])
 let ayar = bosAyarlar();
 try { ayar = await envanterAyarlariOku(); } catch { hatalar.push('Kanal ayarları okunamadı.'); }
 
+/* Form (kayıt) ve önizleme aynı ayrıştırıcıyı kullanır: önizlenen değer, kaydedilecek değerin birebir aynısıdır. */
+function hbAyarCoz(f: FormData, kayitli: HbAyar): HbAyar {
+  const stopaj = yuzdeBp(metin(f, 'stopaj'));
+  if (stopaj === undefined || Number.isNaN(stopaj) || stopaj < 0 || stopaj > 1000) throw new Error('Stopaj oranını % olarak girin (ör. 1).');
+  const firma = metin(f, 'kargoFirmasi');
+  if (firma && !KARGO_FIRMALARI.some((k) => k.kod === firma)) throw new Error('Kargo firmasını listeden seçin.');
+  // HB PaymentServiceCostReflection (STAB-01 Paket 2): alan boş gönderilirse kayıtlı oran korunur (eski formlar oranı sıfırlamasın)
+  const odemeHam = metin(f, 'odemeHizmet');
+  const odemeHizmetBp = odemeHam ? yuzdeBp(odemeHam) : kayitli.odemeHizmetBp;
+  if (odemeHizmetBp === undefined || Number.isNaN(odemeHizmetBp) || odemeHizmetBp < 0 || odemeHizmetBp > 1000) throw new Error('Ödeme hizmet bedelini % olarak girin (ör. 0,8).');
+  return { kargoFirmasi: firma, islemBedeli: tlKurus(metin(f, 'islemBedeli')) ?? 0, hizmetBedeli: tlKurus(metin(f, 'hizmetBedeli')) ?? 0, odemeHizmetBp, stopajBp: stopaj };
+}
+function webAyarCoz(f: FormData) {
+  const oranHam = metin(f, 'posOran').replace(/[%\s]/g, '').replace(',', '.');
+  const oran = oranHam ? Number(oranHam) : undefined;
+  if (oran !== undefined && (!Number.isFinite(oran) || oran < 0 || oran > 20)) throw new Error('POS komisyon oranı %0 ile %20 arasında olmalı.');
+  const hedefHam = metin(f, 'hedefMarj').replace(/[%\s]/g, '').replace(',', '.');
+  const hedef = hedefHam ? Number(hedefHam) : 10;
+  if (!Number.isFinite(hedef) || hedef < 0 || hedef > 90) throw new Error('Hedef marj %0 ile %90 arasında olmalı.');
+  const sabitHam = metin(f, 'posSabit');
+  const posTaksitOranlari: Record<string, number> = {};
+  for (const t of TAKSITLER) {
+    const ham = metin(f, 'taksit_' + t).replace('%', '').replace(',', '.').trim();
+    if (!ham) continue;
+    const o = Number(ham);
+    if (!Number.isFinite(o) || o < 0 || o > 40) throw new Error(`${t} taksit komisyonu %0 ile %40 arasında olmalı.`);
+    posTaksitOranlari[String(t)] = Math.round(o * 100);
+  }
+  const vergiHam = metin(f, 'posVergi');
+  const posVergi = (['dogrulanmadi', 'bsmv-dahil', 'kdv-dahil', 'kdv-haric'] as const).find((x) => x === vergiHam) ?? 'dogrulanmadi';
+  return { posTaksitOranlari, posOranBp: oran === undefined ? undefined : Math.round(oran * 100), posSabit: sabitHam ? paraOku(sabitHam) : 0, hedefMarjBp: Math.round(hedef * 100), posVergi };
+}
+/** Kanal fiyat kuralı önizlemesi: kayıt kanalPanel.kanalIslemi('fiyat-kurali') ile yapılır; okuma ve sınırlar onunla aynıdır. */
+function kuralCoz(f: FormData) {
+  const sayi = (ad: string) => Number(String(f.get(ad) ?? '0').replace(',', '.'));
+  const kural = {
+    trendyol: { yuzde: sayi('ty_yuzde'), ekTL: sayi('ty_ekTL'), yuvarla: f.get('ty_yuvarla') === 'on' },
+    hepsiburada: { yuzde: sayi('hb_yuzde'), ekTL: sayi('hb_ekTL'), yuvarla: f.get('hb_yuvarla') === 'on' },
+  };
+  if (Object.values(kural).some((k) => !Number.isFinite(k.yuzde) || !Number.isFinite(k.ekTL))) throw new Error('Fiyat kuralı oran ve tutarlarını sayı olarak girin.');
+  if (Object.values(kural).some((k) => k.yuzde < -50 || k.yuzde > 300)) throw new Error('Yüzde farkı -%50 ile +%300 arasında olmalı.');
+  if (Object.values(kural).some((k) => k.ekTL < 0 || k.ekTL > 100_000)) throw new Error('Ek TL farkı 0 ile 100.000 TL arasında olmalı.');
+  return { otoFiyat: f.get('otoFiyat') === 'on', kural };
+}
+
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
   const eylem = metin(f, 'eylem');
   try {
     if (eylem === 'hb-ayar') {
-      const stopaj = yuzdeBp(metin(f, 'stopaj'));
-      if (stopaj === undefined || Number.isNaN(stopaj) || stopaj < 0 || stopaj > 1000) throw new Error('Stopaj oranını % olarak girin (ör. 1).');
-      const firma = metin(f, 'kargoFirmasi');
-      if (firma && !KARGO_FIRMALARI.some((k) => k.kod === firma)) throw new Error('Kargo firmasını listeden seçin.');
-      // HB PaymentServiceCostReflection (STAB-01 Paket 2): alan boş gönderilirse kayıtlı oran korunur (eski formlar oranı sıfırlamasın)
-      const odemeHam = metin(f, 'odemeHizmet');
-      const odemeHizmetBp = odemeHam ? yuzdeBp(odemeHam) : (await finansOku()).hbAyar.odemeHizmetBp;
-      if (odemeHizmetBp === undefined || Number.isNaN(odemeHizmetBp) || odemeHizmetBp < 0 || odemeHizmetBp > 1000) throw new Error('Ödeme hizmet bedelini % olarak girin (ör. 0,8).');
-      await hbAyarKaydet({ kargoFirmasi: firma, islemBedeli: tlKurus(metin(f, 'islemBedeli')) ?? 0, hizmetBedeli: tlKurus(metin(f, 'hizmetBedeli')) ?? 0, odemeHizmetBp, stopajBp: stopaj });
-      return Astro.redirect(YOL.fiyatKurallari + '?ok=' + encodeURIComponent('Kargo, hizmet ve stopaj ayarları kaydedildi.') + '#kesintiler', 303);
+      await hbAyarKaydet(hbAyarCoz(f, (await finansOku()).hbAyar));
+      return Astro.redirect(YOL.fiyatKurallari + '?ok=' + encodeURIComponent('Kargo, hizmet bedeli, stopaj ve Hepsiburada ödeme bedeli kaydedildi.') + '#kargo', 303);
     }
     if (eylem === 'web-ayar') {
-      const oranHam = metin(f, 'posOran').replace(/[%\s]/g, '').replace(',', '.');
-      const oran = oranHam ? Number(oranHam) : undefined;
-      if (oran !== undefined && (!Number.isFinite(oran) || oran < 0 || oran > 20)) throw new Error('POS komisyon oranı %0 ile %20 arasında olmalı.');
-      const hedefHam = metin(f, 'hedefMarj').replace(/[%s]/g, '').replace(',', '.');
-      const hedef = hedefHam ? Number(hedefHam) : 10;
-      if (!Number.isFinite(hedef) || hedef < 0 || hedef > 90) throw new Error('Hedef marj %0 ile %90 arasında olmalı.');
-      const sabitHam = metin(f, 'posSabit');
-      const posTaksitOranlari: Record<string, number> = {};
-      for (const t of TAKSITLER) {
-        const ham = metin(f, 'taksit_' + t).replace('%', '').replace(',', '.').trim();
-        if (!ham) continue;
-        const o = Number(ham);
-        if (!Number.isFinite(o) || o < 0 || o > 40) throw new Error(`${t} taksit komisyonu %0 ile %40 arasında olmalı.`);
-        posTaksitOranlari[String(t)] = Math.round(o * 100);
-      }
-      const vergiHam = metin(f, 'posVergi');
-      const posVergi = (['dogrulanmadi', 'bsmv-dahil', 'kdv-dahil', 'kdv-haric'] as const).find((x) => x === vergiHam) ?? 'dogrulanmadi';
-      await onMuhasebeAyarKaydet({ posTaksitOranlari, posOranBp: oran === undefined ? undefined : Math.round(oran * 100), posSabit: sabitHam ? paraOku(sabitHam) : 0, hedefMarjBp: Math.round(hedef * 100), posVergi });
-      return Astro.redirect(YOL.fiyatKurallari + '?ok=' + encodeURIComponent('Kart komisyonu ve hedef kâr kaydedildi.') + '#kesintiler', 303);
+      await onMuhasebeAyarKaydet(webAyarCoz(f));
+      return Astro.redirect(YOL.fiyatKurallari + '?ok=' + encodeURIComponent('PayTR ödeme bedeli ve hedef kâr kaydedildi.') + '#kesintiler', 303);
     }
     if (eylem === 'paytr-kesintiler') {
       const r = await paytrEksikKesintileriCek();
@@ -81,130 +108,601 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const finans = await finansOku();
+const [finans, firmalar] = await Promise.all([finansOku(), sonKargoFirmalari().catch((): Partial<Record<'trendyol' | 'hepsiburada', string>> => ({}))]);
 const hb = finans.hbAyar;
 const on = finans.onMuhasebe;
+const baglam: FiyatBaglami = { finans, ayar, firmalar, webKargo: magaza.site.kargo };
 const tl = (k: number) => (k / 100).toFixed(2).replace('.', ',');
 const yuzde = (bp?: number) => bp === undefined ? '' : (bp / 100).toLocaleString('tr-TR');
+const yuzdeYaz = (bp?: number) => bp === undefined ? '—' : '%' + (bp / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 });
 const tlYaz = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
+const marjYaz = (m?: number) => m === undefined ? '—' : '%' + (m * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 });
+const isaretli = (k: number) => (k > 0 ? '+' : k < 0 ? '−' : '') + finansPara(Math.abs(k));
+const tarihYaz = (t?: string) => t ? yTarih.format(new Date(t)) : 'kayıt yok';
+const gunOnce = (gun: string) => Math.floor((Date.now() - Date.parse(gun + 'T00:00:00+03:00')) / 86_400_000);
+const gunYaz = (gun: string) => gun.split('-').reverse().join('.');
 const bagli = (k: (typeof KANAL_LISTESI)[number]) => magaza.urunler.filter((u) => ayar.kanallar[k].urunler[u.id]?.kod).sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
+const webYayinda = magaza.urunler.filter((u) => u.durum === 'yayinda').sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
+const urunAdresi = (u: Urun) => '/yonetim/urunler/' + encodeURIComponent(u.id);
 const gecmis = fiyatDegisimleriListesi(magaza).slice(0, 40);
 const okunanKesinti = Object.values(finans.paytrIslemleri);
 const ortKesintiBp = okunanKesinti.length ? Math.round(okunanKesinti.reduce((t, x) => t + x.kesinti, 0) * 10_000 / Math.max(1, okunanKesinti.reduce((t, x) => t + x.tahsilat, 0))) : undefined;
 const KURAL = { trendyol: 'ty', hepsiburada: 'hb' } as const;
+const sonOlay = (islem: string) => finans.olaylar.filter((o) => o.islem === islem).at(-1)?.tarih;
+
+/* ---- Bölüm verileri (kaynak, etki) ---- */
+const kuralKapsami = Object.fromEntries(KANAL_LISTESI.map((k) => {
+  const liste = bagli(k);
+  const kurallu = liste.filter((u) => kanalHedefFiyati(u, ayar.kanallar[k]).kaynak !== 'ozel');
+  return [k, { kurallu, ozel: liste.length - kurallu.length }];
+})) as Record<(typeof KANAL_LISTESI)[number], { kurallu: Urun[]; ozel: number }>;
+
+type KomisyonSatiri = { u: Urun; oranBp?: number; kaynak: string; tarih?: string };
+const tyKomisyon: KomisyonSatiri[] = bagli('trendyol').map((u) => {
+  const e = ayar.kanallar.trendyol.urunler[u.id];
+  return { u, oranBp: e?.komisyonBp, kaynak: e?.komisyonBp !== undefined ? 'Trendyol' : 'okunmadı', tarih: e?.komisyonTarih };
+});
+const hbKomisyon: KomisyonSatiri[] = bagli('hepsiburada').map((u) => {
+  const a = finans.hbUrunler[u.id];
+  if (!a) return { u, oranBp: hbKategori(kategoriOnerisi(u.kategoriler))?.oranBp, kaynak: 'kategori önerisi (tahmini)' };
+  // Kâr hesabının (kampanya.kanalGirdisi) okuduğu oranın aynısı: elle değilse kategori tarifesi
+  const oranBp = a.kategori === 'elle' ? a.oranBp : hbKategori(a.kategori)?.oranBp;
+  return { u, oranBp, kaynak: a.oranKaynak === 'hepsiburada' ? 'Hepsiburada' : a.kategori === 'elle' ? 'elle girildi' : 'kategori tarifesi', tarih: a.oranTarih };
+});
+const komisyonOzeti = (liste: KomisyonSatiri[]) => {
+  const oranlar = liste.flatMap((x) => x.oranBp === undefined ? [] : [x.oranBp]);
+  const kaynaklar = new Map<string, number>();
+  for (const x of liste) kaynaklar.set(x.kaynak, (kaynaklar.get(x.kaynak) ?? 0) + 1);
+  return { aralik: oranlar.length ? (Math.min(...oranlar) === Math.max(...oranlar) ? yuzdeYaz(oranlar[0]) : `${yuzdeYaz(Math.min(...oranlar))} – ${yuzdeYaz(Math.max(...oranlar))}`) : '—', eksik: liste.length - oranlar.length, kaynaklar: [...kaynaklar] };
+};
+const tyKomOzet = komisyonOzeti(tyKomisyon);
+const hbKomOzet = komisyonOzeti(hbKomisyon);
+const hbOranTarihi = hbKomisyon.map((x) => x.tarih).filter(Boolean).sort().at(-1);
+
+const firmaAyari = { hbKargoFirmasi: hb.kargoFirmasi, tyKargoFirmasi: on.tyKargoFirmasi, webKargoFirmasi: on.webKargoFirmasi };
+const kargoSatirlari = [
+  { kanal: 'trendyol' as const, firma: kanalKargoFirmasi('trendyol', firmalar, firmaAyari), kaynak: firmalar.trendyol ? 'Son Trendyol gönderisindeki firma' : 'Anlaşmalı firma (gönderi kaydı yok)', tarife: `Trendyol tarifesi ${gunYaz(TY_TABLO_TARIHI)}`, eski: gunOnce(TY_TABLO_TARIHI) > 90, ayardan: false },
+  { kanal: 'hepsiburada' as const, firma: kanalKargoFirmasi('hepsiburada', firmalar, firmaAyari), kaynak: firmalar.hepsiburada ? 'Son Hepsiburada gönderisindeki firma (bu ayar kullanılmıyor)' : hb.kargoFirmasi ? 'Bu bölümdeki ayar (HB gönderi kaydı yok)' : 'Varsayılan: ayar boş, HB gönderi kaydı yok', tarife: `HB desi tablosu ${gunYaz(KARGO_TABLO_TARIHI)}`, eski: gunOnce(KARGO_TABLO_TARIHI) > 90, ayardan: !firmalar.hepsiburada },
+  { kanal: 'web' as const, firma: kanalKargoFirmasi('web', firmalar, firmaAyari), kaynak: on.webKargoFirmasi ? 'Web kargo firması ayarı' : hb.kargoFirmasi ? 'Bu bölümdeki ayar (web kargo firması tanımlı değil)' : 'Varsayılan: bu bölümdeki ayar boş, web kargo firması tanımlı değil', tarife: 'Tahmini tarife (web kargo anlaşması yok)', eski: false, ayardan: !on.webKargoFirmasi },
+];
+const kargoEtkisi = [...(kargoSatirlari[1]!.ayardan ? bagli('hepsiburada') : []), ...(kargoSatirlari[2]!.ayardan ? webYayinda : [])];
+const kargoEtkiAdedi = new Set(kargoEtkisi.map((u) => u.id)).size;
+const gercekHb = hbGercekOrtalamalar(finans.hepsiburada);
+const hedefAlti = hedefAltiUrunler(baglam, magaza.urunler).liste.length;
+const hedefKapsam = webYayinda.length + bagli('trendyol').length + bagli('hepsiburada').length;
+
+/* ---- Önizleme: kaydetmeden etkiyi göster (GET; hiçbir şey yazılmaz) ---- */
+type OnizlemeSatiri = { u: Urun; kanal: FiyatKanali; eskiFiyat?: number; yeniFiyat?: number; eskiKar?: number; yeniKar?: number; yeniMarj?: number; eskiHedef?: number; yeniHedef?: number; gider?: boolean };
+type Onizleme = { tur: 'kural' | 'hb' | 'web'; form: string; bolum: string; baslik: string; satirlar: OnizlemeSatiri[]; ayni: number; notlar: string[] };
+const onizleTur = Astro.request.method === 'GET' ? q.get('onizle') : null;
+let onizleme: Onizleme | undefined;
+if (onizleTur === 'kural' || onizleTur === 'hb' || onizleTur === 'web') {
+  const f = new FormData();
+  for (const [k, v] of q) f.append(k, v);
+  const hedefMarj = (on.hedefMarjBp ?? 1000) / 10_000;
+  const satirlar: OnizlemeSatiri[] = [];
+  const notlar: string[] = [];
+  try {
+    if (onizleTur === 'kural') {
+      const { otoFiyat, kural } = kuralCoz(f);
+      for (const k of KANAL_LISTESI) {
+        const ka = ayar.kanallar[k];
+        for (const u of kuralKapsami[k].kurallu) {
+          const eski = kanalHedefFiyati(u, ka);
+          const yeni = kanalHedefFiyati(u, { ...ka, fiyatKurali: kural[k] });
+          satirlar.push({
+            u, kanal: k, eskiFiyat: Math.round(eski.hedef * 100), yeniFiyat: Math.round(yeni.hedef * 100),
+            eskiKar: urunKanalHesabi(baglam, u, k, { fiyatTL: eski.hedef }).netKar,
+            ...(() => { const h = urunKanalHesabi(baglam, u, k, { fiyatTL: yeni.hedef }); return { yeniKar: h.netKar, yeniMarj: h.marj }; })(),
+            gider: otoFiyat && Boolean(ka.urunler[u.id]?.fiyatTakip),
+          });
+        }
+      }
+      const ozelToplam = KANAL_LISTESI.reduce((t, k) => t + kuralKapsami[k].ozel, 0);
+      if (ozelToplam) notlar.push(`${ozelToplam} ilanda ürüne özel fiyat var; kural onları etkilemez.`);
+      notlar.push(otoFiyat ? '“Kanala gider” işaretli satırlar otomatik takipte: kayıttan sonra 5 dakika içinde bu fiyat kanala gönderilir (zararına düşüş onaya bırakılır). Diğerleri siz göndermedikçe kanalda değişmez.' : 'Otomatik takip kapalı: kayıt yalnız paneldeki hedef fiyatı değiştirir, kanaldaki fiyat siz göndermedikçe değişmez.');
+      onizleme = { tur: 'kural', form: 'fk-kural', bolum: 'kanal-kurallari', baslik: 'Kanal fiyat kuralları', satirlar, ayni: 0, notlar };
+    } else if (onizleTur === 'hb') {
+      const yeniHb = hbAyarCoz(f, hb);
+      const yeni: FiyatBaglami = { ...baglam, finans: { ...finans, hbAyar: yeniHb } };
+      for (const u of bagli('hepsiburada')) {
+        const e = urunKanalHesabi(baglam, u, 'hepsiburada', { hedefMarj });
+        const y = urunKanalHesabi(yeni, u, 'hepsiburada', { hedefMarj });
+        satirlar.push({ u, kanal: 'hepsiburada', eskiFiyat: e.fiyat || undefined, yeniFiyat: y.fiyat || undefined, eskiKar: e.netKar, yeniKar: y.netKar, yeniMarj: y.marj, eskiHedef: e.hedef, yeniHedef: y.hedef });
+      }
+      if (!on.webKargoFirmasi && yeniHb.kargoFirmasi !== hb.kargoFirmasi) {
+        for (const u of webYayinda) {
+          const e = urunKanalHesabi(baglam, u, 'web', { fiyatTL: u.fiyat, sepetteIndirimUygula: false, hedefMarj });
+          const y = urunKanalHesabi(yeni, u, 'web', { fiyatTL: u.fiyat, sepetteIndirimUygula: false, hedefMarj });
+          satirlar.push({ u, kanal: 'web', eskiFiyat: e.fiyat || undefined, yeniFiyat: y.fiyat || undefined, eskiKar: e.netKar, yeniKar: y.netKar, yeniMarj: y.marj, eskiHedef: e.hedef, yeniHedef: y.hedef });
+        }
+        notlar.push('Web kargo firması ayrı tanımlı olmadığı için web siparişlerinin kargo tahmini de bu firmayla yapılır.');
+      }
+      if (firmalar.hepsiburada && yeniHb.kargoFirmasi !== hb.kargoFirmasi) notlar.push(`Hepsiburada kâr hesabı son HB gönderisindeki firmayı (${kargoFirmaAdi(kanalKargoFirmasi('hepsiburada', firmalar, firmaAyari))}) kullanır; kargo firması ayarı HB ürünlerinin kârını değiştirmez.`);
+      notlar.push('Hakedişi henüz okunmamış Hepsiburada siparişlerinin tahmini kârı da yeni değerlerle hesaplanır; Hepsiburada’dan okunan gerçek kesintiler değişmez.');
+      onizleme = { tur: 'hb', form: 'fk-hb', bolum: 'kargo', baslik: 'Kargo, hizmet bedeli, stopaj ve Hepsiburada ödeme bedeli', satirlar, ayni: 0, notlar };
+    } else {
+      const yeniOn = { ...on, ...webAyarCoz(f) };
+      const yeni: FiyatBaglami = { ...baglam, finans: { ...finans, onMuhasebe: yeniOn } };
+      const yeniMarjHedef = yeniOn.hedefMarjBp / 10_000;
+      for (const u of webYayinda) {
+        const e = urunKanalHesabi(baglam, u, 'web', { fiyatTL: u.fiyat, sepetteIndirimUygula: false, hedefMarj });
+        const y = urunKanalHesabi(yeni, u, 'web', { fiyatTL: u.fiyat, sepetteIndirimUygula: false, hedefMarj: yeniMarjHedef });
+        satirlar.push({ u, kanal: 'web', eskiFiyat: e.fiyat || undefined, yeniFiyat: y.fiyat || undefined, eskiKar: e.netKar, yeniKar: y.netKar, yeniMarj: y.marj, eskiHedef: e.hedef, yeniHedef: y.hedef });
+      }
+      if (yeniOn.hedefMarjBp !== (on.hedefMarjBp ?? 1000)) {
+        for (const k of KANAL_LISTESI) for (const u of bagli(k)) {
+          const e = urunKanalHesabi(baglam, u, k, { hedefMarj });
+          const y = urunKanalHesabi(baglam, u, k, { hedefMarj: yeniMarjHedef });
+          satirlar.push({ u, kanal: k, eskiFiyat: e.fiyat || undefined, yeniFiyat: y.fiyat || undefined, eskiKar: e.netKar, yeniKar: y.netKar, yeniMarj: y.marj, eskiHedef: e.hedef, yeniHedef: y.hedef });
+        }
+        notlar.push('Hedef kâr marjı yalnız “hedef kâr fiyatı” önerisini ve düşük marj uyarılarını değiştirir; hiçbir fiyat kendiliğinden değişmez.');
+      }
+      notlar.push('PayTR’den okunan gerçek kesinti, gerçekleşen satışlarda her zaman bu orandan önce gelir.');
+      onizleme = { tur: 'web', form: 'fk-web', bolum: 'kesintiler', baslik: 'PayTR ödeme bedeli ve hedef kâr', satirlar, ayni: 0, notlar };
+    }
+    const degisti = (s: OnizlemeSatiri) => s.eskiFiyat !== s.yeniFiyat || s.eskiKar !== s.yeniKar || s.eskiHedef !== s.yeniHedef;
+    onizleme.ayni = onizleme.satirlar.filter((s) => !degisti(s)).length;
+    onizleme.satirlar = onizleme.satirlar.filter(degisti).sort((a, b) => ((a.yeniKar ?? 0) - (a.eskiKar ?? 0)) - ((b.yeniKar ?? 0) - (b.eskiKar ?? 0)));
+  } catch (e) {
+    hatalar.push('Önizleme yapılamadı: ' + (e instanceof Error ? e.message : 'girilen değerleri kontrol edin.'));
+    onizleme = undefined;
+  }
+}
+const onizlemeOzeti = onizleme && {
+  artan: onizleme.satirlar.filter((s) => s.eskiKar !== undefined && s.yeniKar !== undefined && s.yeniKar > s.eskiKar).length,
+  azalan: onizleme.satirlar.filter((s) => s.eskiKar !== undefined && s.yeniKar !== undefined && s.yeniKar < s.eskiKar).length,
+  zarara: onizleme.satirlar.filter((s) => s.yeniKar !== undefined && s.yeniKar < 0 && (s.eskiKar ?? 0) >= 0).length,
+  gider: onizleme.satirlar.filter((s) => s.gider).length,
+  hedefVar: onizleme.satirlar.some((s) => s.eskiHedef !== s.yeniHedef),
+  fiyatVar: onizleme.satirlar.some((s) => s.eskiFiyat !== s.yeniFiyat),
+};
+/* Önizlemedeyken alanlar önizlenen değerle dolar; data-kayitli her zaman kayıtlı değeri taşır (fark sayımı ona göre) */
+const deger = (tur: string, ad: string, kayitli: string) => onizleTur === tur && q.has(ad) ? q.get(ad)! : kayitli;
+const isaret = (tur: string, ad: string, kayitli: boolean) => onizleTur === tur ? q.get(ad) === 'on' : kayitli;
+const onizleAdresi = YOL.fiyatKurallari + '#onizleme';
+/** Önizlemede önce en çok etkilenen satırlar (kâr farkına göre sıralı); kalanlar düğmeyle açılır, iç içe kaydırma olmaz */
+const ONIZLEME_ILK = 8;
 ---
-<Yonetim baslik="Fiyat Kuralları ve Kesintiler" altBaslik="Kanalın genel fiyat kuralı, otomatik takip ve kâr hesabında kullanılan kesintiler." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
+<Yonetim baslik="Fiyat Kuralları ve Kesintiler" altBaslik="Kâr hesabındaki her kalem ayrı bölümde: kaynağı, geçerliliği ve etkilediği ürünler yazılı. Önizleme hiçbir şey kaydetmez." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
   <FiyatSekmeleri aktif="kurallar" />
 
-  <div class="y-iki-sutun">
-    <section class="y-kart" id="fiyatlar">
-      <div class="y-kart__bas"><div><h2><PIkon ad="etiket" /> Kanal fiyat kuralı</h2><p class="y-kart__alt">Ürüne özel fiyat girilmediyse kanal fiyatı, web fiyatına bu kural uygulanarak bulunur.</p></div></div>
-      <form method="post" class="y-izgara">
-        <input type="hidden" name="eylem" value="fiyat-kurali" />
+  {/* Kayıt formları: alanlar bölümlere dağılır ve form="…" ile bağlanır (gönderilen alanlar ve eylemler değişmedi) */}
+  <form id="fk-kural" method="post"><input type="hidden" name="eylem" value="fiyat-kurali" /></form>
+  <form id="fk-hb" method="post"><input type="hidden" name="eylem" value="hb-ayar" /></form>
+  <form id="fk-web" method="post"><input type="hidden" name="eylem" value="web-ayar" /></form>
+
+  <div class="fk-duzen">
+    <nav class="fk-nav" aria-label="Bölümler">
+      <a href="#kanal-kurallari">Kanal fiyat kuralları</a>
+      <span class="fk-nav__grup">Kâr hesabındaki kesintiler</span>
+      <a href="#komisyon">Komisyon</a>
+      <a href="#kargo">Kargo</a>
+      <a href="#hizmet">Hizmet bedeli ve stopaj</a>
+      <a href="#kesintiler">Ödeme bedeli</a>
+      <a href="#hedef">Hedef kâr</a>
+      <span class="fk-nav__grup">Takip ve geçmiş</span>
+      <a href="#takip">Otomatik takip</a>
+      <a href="#fiyat-gecmisi">Web fiyat geçmişi</a>
+    </nav>
+
+    <div class="fk-icerik">
+      {onizleme && onizlemeOzeti && <section class="y-kart fk-onizleme" id="onizleme" aria-labelledby="fk-onizleme-baslik">
+        <div class="y-kart__bas">
+          <div>
+            <h2 id="fk-onizleme-baslik"><PIkon ad="grafik" /> Önizleme: {onizleme.baslik}</h2>
+            <p class="y-kart__alt">Henüz kaydedilmedi. Önizlediğiniz değerler aşağıdaki alanlarda duruyor; uygun görürseniz kaydedin.</p>
+          </div>
+          <div class="y-ust-aksiyonlar">
+            <button class="btn btn--sepet btn--kucuk" type="submit" form={onizleme.form} disabled={onizleme.tur === 'kural' && !depoHazir}>Bu değerleri kaydet</button>
+            <a class="btn btn--cizgi btn--kucuk" href={YOL.fiyatKurallari + '#' + onizleme.bolum} data-fk-vazgec>Vazgeç</a>
+          </div>
+        </div>
+        <ul class="fk-onizleme__ozet">
+          <li><strong>{onizleme.satirlar.length}</strong> ürün-kanal değişir</li>
+          {onizleme.ayni > 0 && <li><strong>{onizleme.ayni}</strong> değişmez</li>}
+          {onizlemeOzeti.artan > 0 && <li class="is-yesil"><strong>{onizlemeOzeti.artan}</strong> kârı artar</li>}
+          {onizlemeOzeti.azalan > 0 && <li class="is-turuncu"><strong>{onizlemeOzeti.azalan}</strong> kârı azalır</li>}
+          {onizlemeOzeti.zarara > 0 && <li class="is-kirmizi"><strong>{onizlemeOzeti.zarara}</strong> zarara geçer</li>}
+          {onizlemeOzeti.gider > 0 && <li><strong>{onizlemeOzeti.gider}</strong> kanala otomatik gider</li>}
+        </ul>
+        {onizleme.notlar.map((n) => <p class="y-help fk-onizleme__not">{n}</p>)}
+        {onizleme.satirlar.length ? <div class="y-tablo-kap y-tablo-kap--kart fk-onizleme__kap"><table class="y-tablo fk-onizleme__tablo">
+          <thead><tr>
+            <th>Ürün</th><th>Kanal</th>
+            {onizlemeOzeti.fiyatVar ? <th class="y-sayi">Hedef fiyat</th> : <th class="y-sayi">Fiyat</th>}
+            <th class="y-sayi">Ürün kârı</th><th class="y-sayi">Fark</th><th class="y-sayi">Yeni marj</th>
+            {onizlemeOzeti.hedefVar && <th class="y-sayi">Hedef kâr fiyatı</th>}
+            <th>Durum</th>
+          </tr></thead>
+          <tbody>{onizleme.satirlar.map((s, i) => {
+            const fark = s.eskiKar !== undefined && s.yeniKar !== undefined ? s.yeniKar - s.eskiKar : undefined;
+            const zarara = s.yeniKar !== undefined && s.yeniKar < 0;
+            return <tr hidden={i >= ONIZLEME_ILK || undefined} data-fk-fazla={i >= ONIZLEME_ILK || undefined}>
+              <td data-etiket="Ürün"><UrunHucre urun={s.u} boyut="kucuk" href={urunAdresi(s.u) + '?alan=fiyat'} /></td>
+              <td data-etiket="Kanal"><KanalLogo kanal={s.kanal} boyut="kucuk" ad /></td>
+              <td data-etiket={onizlemeOzeti.fiyatVar ? 'Hedef fiyat' : 'Fiyat'} class="y-sayi">{s.eskiFiyat !== s.yeniFiyat ? <span class="fk-once-sonra"><s>{s.eskiFiyat !== undefined ? finansPara(s.eskiFiyat) : '—'}</s><strong>{s.yeniFiyat !== undefined ? finansPara(s.yeniFiyat) : '—'}</strong></span> : (s.yeniFiyat !== undefined ? finansPara(s.yeniFiyat) : '—')}</td>
+              <td data-etiket="Ürün kârı" class="y-sayi">{s.eskiKar !== s.yeniKar ? <span class="fk-once-sonra"><s>{s.eskiKar !== undefined ? finansPara(s.eskiKar) : '—'}</s><strong class:list={{ 'y-negatif': zarara }}>{s.yeniKar !== undefined ? finansPara(s.yeniKar) : 'Hesaplanamaz'}</strong></span> : <span class:list={{ 'y-negatif': zarara }}>{s.yeniKar !== undefined ? finansPara(s.yeniKar) : 'Hesaplanamaz'}</span>}</td>
+              <td data-etiket="Fark" class:list={['y-sayi', { 'y-negatif': fark !== undefined && fark < 0, 'fk-artis': fark !== undefined && fark > 0 }]}>{fark !== undefined ? isaretli(fark) : '—'}</td>
+              <td data-etiket="Yeni marj" class="y-sayi">{marjYaz(s.yeniMarj)}</td>
+              {onizlemeOzeti.hedefVar && <td data-etiket="Hedef kâr fiyatı" class="y-sayi">{s.eskiHedef !== s.yeniHedef ? <span class="fk-once-sonra"><s>{s.eskiHedef !== undefined ? finansPara(s.eskiHedef) : '—'}</s><strong>{s.yeniHedef !== undefined ? finansPara(s.yeniHedef) : '—'}</strong></span> : (s.yeniHedef !== undefined ? finansPara(s.yeniHedef) : '—')}</td>}
+              <td data-etiket="Durum">{zarara ? <span class="y-chip y-chip--kirmizi">Zararda</span> : s.gider ? <span class="y-chip y-chip--turuncu">Kanala gider</span> : s.yeniKar === undefined ? <span class="y-chip y-chip--gri">Maliyet/oran eksik</span> : <span class="y-chip y-chip--gri">Panelde</span>}</td>
+            </tr>;
+          })}</tbody>
+        </table></div> : <p class="y-bos">Bu değerler hiçbir ürünün fiyatını ya da kârını değiştirmiyor.</p>}
+        {onizleme.satirlar.length > ONIZLEME_ILK && <button class="btn btn--cizgi btn--kucuk fk-tumu" type="button" data-fk-tumu>Kalan {onizleme.satirlar.length - ONIZLEME_ILK} satırı göster</button>}
+      </section>}
+
+      {/* 1) Kanal fiyat kuralları */}
+      <section class="y-kart fk-bolum" id="kanal-kurallari">
+        <div class="fk-bolum__bas">
+          <h2><PIkon ad="etiket" /> Kanal fiyat kuralları</h2>
+          <p class="y-kart__alt">Ürüne özel fiyat girilmediyse kanal fiyatı, web fiyatına bu kural uygulanarak bulunur.</p>
+        </div>
+        <dl class="fk-kaynak">
+          <div><dt>Kaynak</dt><dd>Panel ayarı (sizin girdiğiniz oran ve tutar)</dd></div>
+          <div><dt>Geçerlilik</dt><dd>Kayıttan sonra hedef fiyatlar yeniden hesaplanır. Kanala yalnız otomatik takipteki ürünlerde gider; geçmiş siparişler değişmez.</dd></div>
+          <div><dt>Etkilediği ürünler</dt><dd>{KANAL_LISTESI.map((k) => `${KANALLAR[k]} ${kuralKapsami[k].kurallu.length}`).join(' · ')} ilan <small class="muted">(özel fiyatlılar hariç)</small></dd></div>
+        </dl>
         {/* Kilitli alanların nedeni ve çözümü açıkça yazılır (P2-1) */}
         {!depoHazir && <p class="y-uyari">Bu alanlar kilitli: kanal kuralları veritabanında saklanır ve bu sunucunun veritabanı bağlantısı yok. Değiştirmek için canlı panelde (alluluhome.com/yonetim) bu ekranı açın; bağlantıyı Servis Kontrolü’nden sınayabilirsiniz.</p>}
-        {KANAL_LISTESI.map((k) => <fieldset class="fk-kural">
-          <legend><KanalLogo kanal={k} boyut="kucuk" /> {KANALLAR[k]}</legend>
-          <div class="y-izgara y-izgara--2">
-            <label class="y-alan">Yüzde fark (%)<input name={KURAL[k] + '_yuzde'} inputmode="decimal" value={ayar.kanallar[k].fiyatKurali.yuzde} disabled={!depoHazir} /></label>
-            <label class="y-alan">Ek tutar (TL)<input name={KURAL[k] + '_ekTL'} inputmode="decimal" value={ayar.kanallar[k].fiyatKurali.ekTL} disabled={!depoHazir} /></label>
-          </div>
-          <label class="y-secim"><input type="checkbox" name={KURAL[k] + '_yuvarla'} checked={ayar.kanallar[k].fiyatKurali.yuvarla} disabled={!depoHazir} /> Sonucu ,90 TL’ye yuvarla</label>
-        </fieldset>)}
-        <label class="y-secim"><input type="checkbox" name="otoFiyat" checked={ayar.otomasyon.otoFiyat} disabled={!depoHazir} /> Takibi açık ürünlerin fiyatını 5 dakikada bir hedefte tut (zararına düşüş onaya bırakılır)</label>
-        <button class="btn btn--sepet" type="submit" disabled={!depoHazir}>Kuralları kaydet</button>
-      </form>
-    </section>
+        <div class="fk-kurallar">
+          {KANAL_LISTESI.map((k) => {
+            const fk = ayar.kanallar[k].fiyatKurali;
+            const kap = kuralKapsami[k];
+            return <fieldset class="fk-kural">
+              <legend><KanalLogo kanal={k} boyut="kucuk" /> {KANALLAR[k]}</legend>
+              <div class="y-izgara y-izgara--2">
+                <label class="y-alan">Yüzde fark (%)<input form="fk-kural" name={KURAL[k] + '_yuzde'} inputmode="decimal" value={deger('kural', KURAL[k] + '_yuzde', String(fk.yuzde))} data-kayitli={String(fk.yuzde)} data-ad={`${KANALLAR[k]} yüzde farkı`} disabled={!depoHazir} /></label>
+                <label class="y-alan">Ek tutar (TL)<input form="fk-kural" name={KURAL[k] + '_ekTL'} inputmode="decimal" value={deger('kural', KURAL[k] + '_ekTL', String(fk.ekTL))} data-kayitli={String(fk.ekTL)} data-ad={`${KANALLAR[k]} ek tutarı`} disabled={!depoHazir} /></label>
+              </div>
+              <label class="y-secim"><input form="fk-kural" type="checkbox" name={KURAL[k] + '_yuvarla'} checked={isaret('kural', KURAL[k] + '_yuvarla', fk.yuvarla)} data-kayitli={fk.yuvarla ? '1' : '0'} data-ad={`${KANALLAR[k]} yuvarlama`} disabled={!depoHazir} /> Sonucu ,90 TL’ye yuvarla</label>
+              <details class="fk-etki">
+                <summary>Kural <strong>{kap.kurallu.length}</strong> ilanda geçerli{kap.ozel ? ` · ${kap.ozel} ilanın özel fiyatı var` : ''}</summary>
+                {kap.kurallu.length ? <ul class="fk-etki__liste">{kap.kurallu.map((u) => <li><a class="y-link" href={urunAdresi(u)}>{u.marka} {u.kisaAd}</a><span>{tlYaz(kanalHedefFiyati(u, ayar.kanallar[k]).hedef)}</span></li>)}</ul> : <p class="y-help">Kuralı kullanan ilan yok.</p>}
+              </details>
+            </fieldset>;
+          })}
+        </div>
+        <div class="fk-alt">
+          <small class="fk-durum" data-fk-durum="fk-kural" data-bos="Değişiklik yok. Otomatik takip ayarı da bu kayıtla saklanır.">Otomatik takip ayarı da bu kayıtla saklanır.</small>
+          <button class="btn btn--cizgi btn--kucuk" type="submit" form="fk-kural" formmethod="get" formaction={onizleAdresi} formnovalidate name="onizle" value="kural" data-fk-dugme="fk-kural" data-kilitli={!depoHazir || undefined} disabled={!depoHazir}>Etkisini önizle</button>
+          <button class="btn btn--sepet btn--kucuk" type="submit" form="fk-kural" data-fk-dugme="fk-kural" data-kilitli={!depoHazir || undefined} disabled={!depoHazir}>Kuralları kaydet</button>
+        </div>
+      </section>
 
-    <section class="y-kart" id="kesintiler">
-      <div class="y-kart__bas"><div><h2><PIkon ad="yuzde" /> Kâr hesabındaki kesintiler</h2><p class="y-kart__alt">Pazaryeri komisyonları kanaldan okunur; burada yalnız sabit kalemler vardır.</p></div></div>
-      <form method="post" class="y-izgara">
-        <input type="hidden" name="eylem" value="hb-ayar" />
-        <label class="y-alan">Kargo firması (desi tarifesi)<select name="kargoFirmasi" required><option value="">Seçin</option>{KARGO_FIRMALARI.map((k) => <option value={k.kod} selected={k.kod === hb.kargoFirmasi}>{k.ad}</option>)}</select></label>
-        <div class="y-izgara y-izgara--2">
-          <label class="y-alan">Hepsiburada işlem bedeli (TL, KDV hariç)<input name="islemBedeli" inputmode="decimal" value={tl(hb.islemBedeli)} /></label>
-          <label class="y-alan">Hepsiburada hizmet bedeli (TL, KDV hariç)<input name="hizmetBedeli" inputmode="decimal" value={tl(hb.hizmetBedeli)} /></label>
+      {/* 2) Komisyon (salt okunur: kanaldan okunur) */}
+      <section class="y-kart fk-bolum" id="komisyon">
+        <div class="fk-bolum__bas">
+          <h2><PIkon ad="yuzde" /> Komisyon</h2>
+          <p class="y-kart__alt">Pazaryeri komisyonu ürün başına kanaldan okunur; bu ekranda değiştirilmez.</p>
         </div>
-        <div class="y-izgara y-izgara--2">
-          <label class="y-alan">Ödeme hizmet bedeli (%, KDV hariç satıştan)<input name="odemeHizmet" inputmode="decimal" value={yuzde(hb.odemeHizmetBp)} /></label>
-          <label class="y-alan">E-ticaret stopajı (%)<input name="stopaj" inputmode="decimal" value={yuzde(hb.stopajBp)} /></label>
-        </div>
-        <button class="btn btn--cizgi" type="submit">Kargo ve hizmeti kaydet</button>
-      </form>
-      <hr class="fk-ayrac" />
-      <form method="post" class="y-izgara">
-        <input type="hidden" name="eylem" value="web-ayar" />
-        <div class="y-izgara y-izgara--2">
-          <label class="y-alan">PayTR tek çekim komisyonu (%){on.posOranBp === undefined && <strong style="color:var(--y-kirmizi, #b42318)"> · kayıtlı değil</strong>}<input name="posOran" inputmode="decimal" placeholder="Ör. 2,49" value={yuzde(on.posOranBp)} /></label>
-          <label class="y-alan">İşlem başı sabit ücret (TL)<input name="posSabit" inputmode="decimal" placeholder="0,00" value={on.posSabit ? tl(on.posSabit) : ''} /></label>
-        </div>
-        <label class="y-alan">PayTR komisyonunun vergi durumu
-          <select name="posVergi">
-            <option value="dogrulanmadi" selected={(on.posVergi ?? 'dogrulanmadi') === 'dogrulanmadi'}>Doğrulanmadı (kesintinin tamamı gider sayılır)</option>
-            <option value="bsmv-dahil" selected={on.posVergi === 'bsmv-dahil'}>BSMV dahil, KDV yok (dekontta KDV satırı yok)</option>
-            <option value="kdv-dahil" selected={on.posVergi === 'kdv-dahil'}>Oran %20 KDV dahil (KDV indirilir)</option>
-            <option value="kdv-haric" selected={on.posVergi === 'kdv-haric'}>Oranın üstüne %20 KDV eklenir</option>
-          </select>
-          <small class="muted">Sözleşmenizdeki ve PayTR dekontundaki ifadeye göre seçin. Emin değilseniz “Doğrulanmadı” kalsın: kâr temkinli hesaplanır.</small>
-        </label>
-        <details class="y-aciklama" open={TAKSIT_ACIK}>
-          <summary>Taksit başına PayTR komisyonu · {Object.keys(on.posTaksitOranlari).length} oran girili</summary>
-          <p class="y-help">{TAKSIT_ACIK ? 'Sözleşmenizdeki satıcı komisyonlarını girin. Boş taksitte kâr tahmin edilmez.' : 'Sitede taksit kapalı; oranlar taksit açıldığında fiyat ve kâr tahmininde kullanılır.'} Gerçekleşen satışta PayTR’den okunan kesinti her zaman önceliklidir.</p>
-          <div class="fk-taksit">{TAKSITLER.map((t) => <label class="y-alan">{t} taksit (%)<input name={'taksit_' + t} inputmode="decimal" value={yuzde(on.posTaksitOranlari[String(t)])} /></label>)}</div>
+        <dl class="fk-kaynak">
+          <div><dt>Kaynak</dt><dd>Trendyol ilan komisyonu · Hepsiburada komisyon sorgusu, yoksa kategori tarifesi</dd></div>
+          <div><dt>Son okuma</dt><dd>Trendyol {tarihYaz(ayar.kanallar.trendyol.komisyonTarih)} · Hepsiburada {tarihYaz(hbOranTarihi)}</dd></div>
+          <div><dt>Geçerlilik</dt><dd>Satış anındaki oran siparişe sabitlenir; yeni oran yalnız sonraki satışlara ve fiyat hesaplarına uygulanır.</dd></div>
+        </dl>
+        <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo fk-komisyon">
+          <thead><tr><th>Kanal</th><th class="y-sayi">Oran</th><th>Oranın kaynağı</th><th class="y-sayi">Oranı eksik</th><th>Değiştirmek için</th></tr></thead>
+          <tbody>
+            <tr>
+              <td data-etiket="Kanal"><KanalLogo kanal="trendyol" boyut="kucuk" ad /></td>
+              <td data-etiket="Oran" class="y-sayi"><strong>{tyKomOzet.aralik}</strong></td>
+              <td data-etiket="Kaynak">{tyKomOzet.kaynaklar.map(([k, n]) => `${k} ${n}`).join(' · ') || '—'}</td>
+              <td data-etiket="Oranı eksik" class="y-sayi">{tyKomOzet.eksik ? <span class="y-chip y-chip--turuncu">{tyKomOzet.eksik} ilan</span> : '—'}</td>
+              <td data-etiket="Değiştirmek için"><small class="muted">Oranı Trendyol belirler; kanaldan yeniden okunur.</small></td>
+            </tr>
+            <tr>
+              <td data-etiket="Kanal"><KanalLogo kanal="hepsiburada" boyut="kucuk" ad /></td>
+              <td data-etiket="Oran" class="y-sayi"><strong>{hbKomOzet.aralik}</strong> <small class="muted">+ KDV</small></td>
+              <td data-etiket="Kaynak">{hbKomOzet.kaynaklar.map(([k, n]) => `${k} ${n}`).join(' · ') || '—'}</td>
+              <td data-etiket="Oranı eksik" class="y-sayi">{hbKomOzet.eksik ? <span class="y-chip y-chip--turuncu">{hbKomOzet.eksik} ilan</span> : '—'}</td>
+              <td data-etiket="Değiştirmek için"><a class="y-link" href={hbHesaplayiciYolu}>Kâr Hesaplayıcı’da ürünü seçip kaydedin</a></td>
+            </tr>
+            <tr>
+              <td data-etiket="Kanal"><KanalLogo kanal="web" boyut="kucuk" ad /></td>
+              <td data-etiket="Oran" class="y-sayi">Yok</td>
+              <td data-etiket="Kaynak" colspan="3"><small class="muted">Web’de pazaryeri komisyonu yok; kart kesintisi “Ödeme bedeli” bölümündedir.</small></td>
+            </tr>
+          </tbody>
+        </table></div>
+        <details class="fk-etki">
+          <summary>Ürün bazında oranlar ({tyKomisyon.length + hbKomisyon.length} ilan)</summary>
+          <div class="fk-komisyon-liste">
+            {([['trendyol', tyKomisyon], ['hepsiburada', hbKomisyon]] as const).map(([k, liste]) => <div>
+              <h3><KanalLogo kanal={k} boyut="kucuk" /> {KANALLAR[k]}</h3>
+              {liste.length ? <ul class="fk-etki__liste">{liste.map((x) => <li><a class="y-link" href={urunAdresi(x.u)}>{x.u.marka} {x.u.kisaAd}</a><span><strong>{yuzdeYaz(x.oranBp)}</strong> <small class="muted">{x.kaynak}{x.tarih ? ' · ' + tarihYaz(x.tarih) : ''}</small></span></li>)}</ul> : <p class="y-help">Eşleşen ilan yok.</p>}
+            </div>)}
+          </div>
         </details>
-        <label class="y-alan">Hedef kâr marjı (%)<input name="hedefMarj" inputmode="decimal" value={yuzde(on.hedefMarjBp)} /><small class="muted">Fiyat tablosundaki “hedef kâr fiyatı” ve düşük marj uyarısı bununla hesaplanır.</small></label>
-        <button class="btn btn--cizgi" type="submit">Kart komisyonu ve hedefi kaydet</button>
-      </form>
-      <form method="post" class="fk-paytr" data-tek-gonder>
-        <span><strong>Gerçek PayTR kesintisi</strong><small class="y-table-note">{okunanKesinti.length ? `${okunanKesinti.length} siparişte okundu · ortalama %${yuzde(ortKesintiBp)}` : 'Henüz okunmadı. Yeni kartlı satışlarda kendiliğinden okunur.'}</small></span>
-        <button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="paytr-kesintiler" disabled={!paytrAyari()} title={paytrAyari() ? undefined : 'PayTR mağaza bilgileri bu sunucuda tanımlı değil; canlı panelde çalışır'}>Geçmiş siparişler için PayTR’den oku</button>
-        {!paytrAyari() && <small class="y-table-note">Kilitli: PayTR mağaza bilgileri bu sunucuda tanımlı değil (canlı panelde çalışır).</small>}
-      </form>
-    </section>
-  </div>
+      </section>
 
-  <section class="y-kart" id="takip">
-    <div class="y-kart__bas"><div><h2><PIkon ad="yenile" /> Otomatik fiyat takibi</h2><p class="y-kart__alt">Takibi açık ürünün kanal fiyatı hedefle aynı tutulur: ürüne özel fiyat, yoksa kanal kuralı, yoksa web fiyatı.</p></div>
-      <form method="post"><button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="fiyat-esitle" disabled={!depoHazir || !KANAL_LISTESI.some(kanalApiHazir)} title={!depoHazir || !KANAL_LISTESI.some(kanalApiHazir) ? 'Kilitli: bu sunucuda kanal API bağlantısı ya da veritabanı yok; canlı panelde çalışır' : undefined}>Takiptekileri şimdi gönder</button></form></div>
-    {(!depoHazir || !KANAL_LISTESI.some(kanalApiHazir)) && <p class="y-help">Gönderim düğmeleri kilitli: bu sunucuda {!depoHazir ? 'veritabanı bağlantısı' : 'Trendyol/Hepsiburada API bağlantısı'} yok. Fiyatları canlı panelden gönderin; takip ayarları {depoHazir ? 'burada da kaydedilir' : 'canlıda kaydedilir'}.</p>}
-    {KANAL_LISTESI.map((k) => {
-      const liste = bagli(k);
-      return <details class="y-aciklama" open={liste.some((u) => ayar.kanallar[k].urunler[u.id]?.fiyatTakip)}>
-        <summary>{KANALLAR[k]} · {liste.filter((u) => ayar.kanallar[k].urunler[u.id]?.fiyatTakip).length} takipte / {liste.length} eşleşen</summary>
-        {liste.length ? <form method="post">
-          <input type="hidden" name="eylem" value="toplu-fiyat" /><input type="hidden" name="kanal" value={k} />
-          <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
-            <thead>
-              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Ürün</th><th colspan="2" class={k === 'trendyol' ? 'bolge--ty' : 'bolge--hb'}><KanalLogo kanal={k} boyut="kucuk" />{KANALLAR[k]} fiyatı</th><th class="bolge--islem">Takip</th></tr>
-              <tr><th>Seç</th><th>Ürün</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Hedef fiyat</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Kanaldaki fiyat</th><th class="bolge--islem">Otomatik takip</th></tr>
-            </thead>
-            <tbody>{liste.map((u) => { const e = ayar.kanallar[k].urunler[u.id]!; return <tr>
-              <td data-etiket="Seç"><input type="checkbox" name="secili" value={u.id} aria-label={`${u.kisaAd} seç`} /></td>
-              <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk" href={`${YOL.fiyatlar}?gorunum=${k}#f-${encodeURIComponent(u.id)}`} /></td>
-              <td data-etiket="Hedef fiyat" class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}><strong class="y-tutar">{tlYaz(kanalHedefFiyati(u, ayar.kanallar[k]).hedef)}</strong></td>
-              <td data-etiket="Kanaldaki fiyat" class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>{tlYaz(e.kanalFiyat)}</td>
-              <td data-etiket="Takip" class="bolge--islem"><span class:list={['y-chip', e.fiyatTakip ? 'y-chip--yesil' : 'y-chip--gri']}>{e.fiyatTakip ? 'Açık' : 'Kapalı'}</span></td>
-            </tr>; })}</tbody>
-          </table></div>
-          <div class="y-ust-aksiyonlar" style="margin-top:10px">
-            <button class="btn btn--sepet btn--kucuk" type="submit" name="islem" value="gonder" disabled={!depoHazir || !kanalApiHazir(k)} data-onayla={`Seçilen ürünlerin fiyatı ${KANALLAR[k]}’a gönderilsin mi? Fiyat canlıda değişir.`}>Seçilenlerin fiyatını gönder</button>
-            <button class="btn btn--cizgi btn--kucuk" type="submit" name="islem" value="takip-ac" disabled={!depoHazir}>Takibi aç</button>
-            <button class="btn btn--cizgi btn--kucuk" type="submit" name="islem" value="takip-kapat" disabled={!depoHazir}>Takibi kapat</button>
+      <div class="fk-grup-bas" id="kesinti-grubu"><span>Kâr hesabındaki diğer kesintiler</span></div>
+
+      {/* 3) Kargo */}
+      <section class="y-kart fk-bolum" id="kargo">
+        <div class="fk-bolum__bas">
+          <h2><PIkon ad="kargo" /> Kargo</h2>
+          <p class="y-kart__alt">Kâr hesabında hangi kanalda hangi firmanın desi tarifesinin kullanıldığı.</p>
+        </div>
+        <dl class="fk-kaynak">
+          <div><dt>Kaynak</dt><dd>Kanalın son gerçek gönderisi; gönderi yoksa bu ayar. Tutar firmanın desi tarifesinden.</dd></div>
+          <div><dt>Son değişiklik</dt><dd>{tarihYaz(sonOlay('hepsiburada-ayar'))}</dd></div>
+          <div><dt>Geçerlilik</dt><dd>Kayıttan sonraki fiyat hesaplarında ve kargo faturası gelmemiş siparişlerin tahmininde. Faturadaki gerçek tutar her zaman önce gelir.</dd></div>
+          <div><dt>Etkilediği ürünler</dt><dd>{kargoEtkiAdedi ? `${kargoEtkiAdedi} ürün` : 'Şu an yok'} <small class="muted">{kargoEtkiAdedi ? '(ayarı kullanan kanallarda)' : '(her kanal kendi gönderisini kullanıyor)'}</small></dd></div>
+        </dl>
+        <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo fk-kargo">
+          <thead><tr><th>Kanal</th><th>Kullanılan firma</th><th>Neden bu firma</th><th>Tarife</th></tr></thead>
+          <tbody>{kargoSatirlari.map((s) => <tr>
+            <td data-etiket="Kanal"><KanalLogo kanal={s.kanal} boyut="kucuk" ad /></td>
+            <td data-etiket="Firma"><strong>{kargoFirmaAdi(s.firma)}</strong></td>
+            <td data-etiket="Neden">{s.kaynak}</td>
+            <td data-etiket="Tarife">{s.tarife}{s.eski && <span class="y-chip y-chip--turuncu fk-chip">90 günden eski</span>}</td>
+          </tr>)}</tbody>
+        </table></div>
+        {kargoSatirlari.some((s) => s.eski) && <p class="y-help">Eski tarifeyi satıcı panelindeki güncel desi tablosuyla karşılaştırın; kâr tahmini bu tabloyla yapılıyor.</p>}
+        <label class="y-alan fk-alan-dar">Varsayılan kargo firması (desi tarifesi)
+          <select form="fk-hb" name="kargoFirmasi" required data-kayitli={hb.kargoFirmasi} data-ad="Kargo firması"><option value="">Seçin</option>{KARGO_FIRMALARI.map((k) => <option value={k.kod} selected={k.kod === deger('hb', 'kargoFirmasi', hb.kargoFirmasi)}>{k.ad}</option>)}</select>
+          <small class="muted">Hepsiburada’da gönderi kaydı yokken ve web kargo firması tanımlı değilken kullanılır.</small>
+        </label>
+        <div class="fk-alt">
+          <small class="fk-durum" data-fk-durum="fk-hb" data-bos="Değişiklik yok.">Kargo, hizmet bedeli, stopaj ve HB ödeme bedeli birlikte kaydedilir.</small>
+          <button class="btn btn--cizgi btn--kucuk" type="submit" form="fk-hb" formmethod="get" formaction={onizleAdresi} formnovalidate name="onizle" value="hb" data-fk-dugme="fk-hb">Etkisini önizle</button>
+          <button class="btn btn--sepet btn--kucuk" type="submit" form="fk-hb" data-fk-dugme="fk-hb">Kaydet</button>
+        </div>
+      </section>
+
+      {/* 4) Hizmet ve işlem bedelleri, stopaj */}
+      <section class="y-kart fk-bolum" id="hizmet">
+        <div class="fk-bolum__bas">
+          <h2><PIkon ad="fatura" /> Hizmet bedeli ve stopaj</h2>
+          <p class="y-kart__alt">Sipariş ve ürün başına sabit kesintiler ile e-ticaret stopajı.</p>
+        </div>
+        <dl class="fk-kaynak">
+          <div><dt>Kaynak</dt><dd>Hepsiburada: bu ayar · Trendyol: Trendyol tarifesi (sabit)</dd></div>
+          <div><dt>Son değişiklik</dt><dd>{tarihYaz(sonOlay('hepsiburada-ayar'))}</dd></div>
+          <div><dt>Geçerlilik</dt><dd>Kayıttan sonraki fiyat hesaplarında ve hakedişi okunmamış HB siparişlerinin tahmininde. Okunan gerçek kesintiler değişmez.</dd></div>
+          <div><dt>Etkilediği ürünler</dt><dd>{bagli('hepsiburada').length} Hepsiburada ilanı</dd></div>
+        </dl>
+        <h3 class="fk-alt-baslik"><KanalLogo kanal="hepsiburada" boyut="kucuk" /> Hepsiburada</h3>
+        <div class="y-izgara y-izgara--3 fk-izgara">
+          <label class="y-alan">İşlem bedeli (TL, KDV hariç)<input form="fk-hb" name="islemBedeli" inputmode="decimal" value={deger('hb', 'islemBedeli', tl(hb.islemBedeli))} data-kayitli={tl(hb.islemBedeli)} data-ad="İşlem bedeli" /><small class="muted">Sipariş başına</small></label>
+          <label class="y-alan">Hizmet bedeli (TL, KDV hariç)<input form="fk-hb" name="hizmetBedeli" inputmode="decimal" value={deger('hb', 'hizmetBedeli', tl(hb.hizmetBedeli))} data-kayitli={tl(hb.hizmetBedeli)} data-ad="Hizmet bedeli" /><small class="muted">Ürün başına</small></label>
+          <label class="y-alan">E-ticaret stopajı (%)<input form="fk-hb" name="stopaj" inputmode="decimal" value={deger('hb', 'stopaj', yuzde(hb.stopajBp))} data-kayitli={yuzde(hb.stopajBp)} data-ad="Stopaj" /><small class="muted">KDV hariç satıştan; yıllık vergiden mahsup edilir</small></label>
+        </div>
+        {gercekHb && <p class="y-help">Gerçek Hepsiburada kayıtlarınızda (son {gercekHb.siparis} sipariş) ortalama işlem bedeli {finansPara(gercekHb.islem)}, hizmet bedeli {finansPara(gercekHb.hizmet)}.</p>}
+        <h3 class="fk-alt-baslik"><KanalLogo kanal="trendyol" boyut="kucuk" /> Trendyol <small class="muted">salt okunur</small></h3>
+        <ul class="fk-sabit">
+          <li><span>Platform hizmet bedeli <small class="muted">sipariş başına, KDV hariç · {gunYaz(TY_HIZMET_BEDELI.baslangic)}’ten beri</small></span><strong>{finansPara(TY_HIZMET_BEDELI.standart)}</strong></li>
+          <li><span>Aynı gün kargoya verilen siparişte</span><strong>{finansPara(TY_HIZMET_BEDELI.ayniGun)}</strong></li>
+          <li><span>E-ticaret stopajı <small class="muted">KDV hariç satıştan</small></span><strong>%1</strong></li>
+        </ul>
+        <div class="fk-alt">
+          <small class="fk-durum" data-fk-durum="fk-hb" data-bos="Değişiklik yok.">Kargo, hizmet bedeli, stopaj ve HB ödeme bedeli birlikte kaydedilir.</small>
+          <button class="btn btn--cizgi btn--kucuk" type="submit" form="fk-hb" formmethod="get" formaction={onizleAdresi} formnovalidate name="onizle" value="hb" data-fk-dugme="fk-hb">Etkisini önizle</button>
+          <button class="btn btn--sepet btn--kucuk" type="submit" form="fk-hb" data-fk-dugme="fk-hb">Kaydet</button>
+        </div>
+      </section>
+
+      {/* 5) Ödeme bedeli: HB ödeme hizmet bedeli + web PayTR */}
+      <section class="y-kart fk-bolum" id="kesintiler">
+        <div class="fk-bolum__bas">
+          <h2><PIkon ad="cuzdan" /> Ödeme bedeli</h2>
+          <p class="y-kart__alt">Kartlı tahsilatın kesintisi: Hepsiburada ödeme hizmet bedeli ve web’de PayTR.</p>
+        </div>
+        <dl class="fk-kaynak">
+          <div><dt>Kaynak</dt><dd>Hepsiburada: bu ayar (mpfinance kayıtlarıyla doğrulanan oran) · Web: PayTR sözleşmesi, gerçekleşen satışta PayTR’den okunan kesinti</dd></div>
+          <div><dt>Son değişiklik</dt><dd>HB {tarihYaz(sonOlay('hepsiburada-ayar'))} · Web {tarihYaz(sonOlay('on-muhasebe-ayar'))}</dd></div>
+          <div><dt>Geçerlilik</dt><dd>Kayıttan sonraki fiyat ve kâr tahminlerinde. Okunan gerçek kesinti her zaman önce gelir.</dd></div>
+          <div><dt>Etkilediği ürünler</dt><dd>{bagli('hepsiburada').length} Hepsiburada ilanı · {webYayinda.length} web ürünü</dd></div>
+        </dl>
+        <div class="fk-alt-blok">
+          <h3 class="fk-alt-baslik"><KanalLogo kanal="hepsiburada" boyut="kucuk" /> Hepsiburada ödeme hizmet bedeli</h3>
+          <label class="y-alan fk-alan-dar">Oran (%, KDV hariç satıştan)<input form="fk-hb" name="odemeHizmet" inputmode="decimal" value={deger('hb', 'odemeHizmet', yuzde(hb.odemeHizmetBp))} data-kayitli={yuzde(hb.odemeHizmetBp)} data-ad="HB ödeme hizmet bedeli" /><small class="muted">Üzerine %20 KDV eklenir.</small></label>
+          <div class="fk-alt">
+            <small class="fk-durum" data-fk-durum="fk-hb" data-bos="Değişiklik yok.">Kargo, hizmet bedeli, stopaj ve HB ödeme bedeli birlikte kaydedilir.</small>
+            <button class="btn btn--cizgi btn--kucuk" type="submit" form="fk-hb" formmethod="get" formaction={onizleAdresi} formnovalidate name="onizle" value="hb" data-fk-dugme="fk-hb">Etkisini önizle</button>
+            <button class="btn btn--sepet btn--kucuk" type="submit" form="fk-hb" data-fk-dugme="fk-hb">Kaydet</button>
           </div>
-        </form> : <p class="y-help">Eşleşen ürün yok. <a class="y-link" href={YOL.eslestirme + '?kanal=' + k}>Ürün eşleştirme</a></p>}
-      </details>;
-    })}
-  </section>
+        </div>
+        <div class="fk-alt-blok">
+          <h3 class="fk-alt-baslik"><KanalLogo kanal="web" boyut="kucuk" /> Web · PayTR</h3>
+          <div class="y-izgara y-izgara--2">
+            <label class="y-alan">PayTR tek çekim komisyonu (%){on.posOranBp === undefined && <strong style="color:var(--y-kirmizi)"> · kayıtlı değil</strong>}<input form="fk-web" name="posOran" inputmode="decimal" placeholder="Ör. 2,49" value={deger('web', 'posOran', yuzde(on.posOranBp))} data-kayitli={yuzde(on.posOranBp)} data-ad="PayTR oranı" /></label>
+            <label class="y-alan">İşlem başı sabit ücret (TL)<input form="fk-web" name="posSabit" inputmode="decimal" placeholder="0,00" value={deger('web', 'posSabit', on.posSabit ? tl(on.posSabit) : '')} data-kayitli={on.posSabit ? tl(on.posSabit) : ''} data-ad="PayTR sabit ücret" /></label>
+          </div>
+          <label class="y-alan">PayTR komisyonunun vergi durumu
+            <select form="fk-web" name="posVergi" data-kayitli={on.posVergi ?? 'dogrulanmadi'} data-ad="PayTR vergi durumu">
+              {([['dogrulanmadi', 'Doğrulanmadı (kesintinin tamamı gider sayılır)'], ['bsmv-dahil', 'BSMV dahil, KDV yok (dekontta KDV satırı yok)'], ['kdv-dahil', 'Oran %20 KDV dahil (KDV indirilir)'], ['kdv-haric', 'Oranın üstüne %20 KDV eklenir']] as const).map(([v, ad]) => <option value={v} selected={deger('web', 'posVergi', on.posVergi ?? 'dogrulanmadi') === v}>{ad}</option>)}
+            </select>
+            <small class="muted">Sözleşmenizdeki ve PayTR dekontundaki ifadeye göre seçin. Emin değilseniz “Doğrulanmadı” kalsın: kâr temkinli hesaplanır.</small>
+          </label>
+          <details class="y-aciklama" open={TAKSIT_ACIK}>
+            <summary>Taksit başına PayTR komisyonu · {Object.keys(on.posTaksitOranlari).length} oran girili</summary>
+            <p class="y-help">{TAKSIT_ACIK ? 'Sözleşmenizdeki satıcı komisyonlarını girin. Boş taksitte kâr tahmin edilmez.' : 'Sitede taksit kapalı; oranlar taksit açıldığında fiyat ve kâr tahmininde kullanılır.'} Gerçekleşen satışta PayTR’den okunan kesinti her zaman önceliklidir.</p>
+            <div class="fk-taksit">{TAKSITLER.map((t) => <label class="y-alan">{t} taksit (%)<input form="fk-web" name={'taksit_' + t} inputmode="decimal" value={deger('web', 'taksit_' + t, yuzde(on.posTaksitOranlari[String(t)]))} data-kayitli={yuzde(on.posTaksitOranlari[String(t)])} data-ad={`${t} taksit oranı`} /></label>)}</div>
+          </details>
+          <form method="post" class="fk-paytr" data-tek-gonder>
+            <span><strong>Gerçek PayTR kesintisi</strong><small class="y-table-note">{okunanKesinti.length ? `${okunanKesinti.length} siparişte okundu · ortalama %${yuzde(ortKesintiBp)}` : 'Henüz okunmadı. Yeni kartlı satışlarda kendiliğinden okunur.'}</small></span>
+            <button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="paytr-kesintiler" disabled={!paytrAyari()} title={paytrAyari() ? undefined : 'PayTR mağaza bilgileri bu sunucuda tanımlı değil; canlı panelde çalışır'}>Geçmiş siparişler için PayTR’den oku</button>
+            {!paytrAyari() && <small class="y-table-note">Kilitli: PayTR mağaza bilgileri bu sunucuda tanımlı değil (canlı panelde çalışır).</small>}
+          </form>
+          <div class="fk-alt">
+            <small class="fk-durum" data-fk-durum="fk-web" data-bos="Değişiklik yok.">PayTR ve hedef kâr birlikte kaydedilir.</small>
+            <button class="btn btn--cizgi btn--kucuk" type="submit" form="fk-web" formmethod="get" formaction={onizleAdresi} formnovalidate name="onizle" value="web" data-fk-dugme="fk-web">Etkisini önizle</button>
+            <button class="btn btn--sepet btn--kucuk" type="submit" form="fk-web" data-fk-dugme="fk-web">Kaydet</button>
+          </div>
+        </div>
+      </section>
 
-  <details class="y-kart" id="fiyat-gecmisi">
-    <summary>Web fiyat geçmişi ({gecmis.length})</summary>
-    {gecmis.length ? <ul class="y-is-listesi" style="margin-top:10px">{gecmis.map((g) => <li><UrunHucre urun={magaza.urunler.find((u) => u.id === g.urunId)} ad={magaza.urunler.some((u) => u.id === g.urunId) ? undefined : g.urunAd} boyut="kucuk" href={null}><small>{yTarih.format(new Date(g.tarih))}</small></UrunHucre><span>{g.eskiFiyat ? <><s class="muted">{formatTL(g.eskiFiyat)}</s> → </> : ''}<strong>{formatTL(g.yeniFiyat)}</strong></span></li>)}</ul> : <p class="y-bos">Fiyat değişikliği kaydı yok.</p>}
-  </details>
+      {/* 6) Hedef kâr */}
+      <section class="y-kart fk-bolum" id="hedef">
+        <div class="fk-bolum__bas">
+          <h2><PIkon ad="hedef" /> Hedef kâr</h2>
+          <p class="y-kart__alt">“Hedef kâr fiyatı” önerisi, düşük marj uyarısı ve İş Merkezi’ndeki hedef altı görevi bununla hesaplanır.</p>
+        </div>
+        <dl class="fk-kaynak">
+          <div><dt>Kaynak</dt><dd>Panel ayarı (varsayılan %10)</dd></div>
+          <div><dt>Son değişiklik</dt><dd>{tarihYaz(sonOlay('on-muhasebe-ayar'))}</dd></div>
+          <div><dt>Geçerlilik</dt><dd>Yalnız öneri ve uyarıları değiştirir; hiçbir fiyat kendiliğinden değişmez.</dd></div>
+          <div><dt>Etkilediği ürünler</dt><dd>{hedefKapsam} ürün-kanal · şu an <strong>{hedefAlti}</strong> tanesi hedefin altında</dd></div>
+        </dl>
+        <label class="y-alan fk-alan-dar">Hedef kâr marjı (%)<input form="fk-web" name="hedefMarj" inputmode="decimal" value={deger('web', 'hedefMarj', yuzde(on.hedefMarjBp))} data-kayitli={yuzde(on.hedefMarjBp)} data-ad="Hedef kâr marjı" /><small class="muted">Ürün kârının KDV hariç satışa oranı.</small></label>
+        <div class="fk-alt">
+          <small class="fk-durum" data-fk-durum="fk-web" data-bos="Değişiklik yok.">PayTR ve hedef kâr birlikte kaydedilir.</small>
+          <button class="btn btn--cizgi btn--kucuk" type="submit" form="fk-web" formmethod="get" formaction={onizleAdresi} formnovalidate name="onizle" value="web" data-fk-dugme="fk-web">Etkisini önizle</button>
+          <button class="btn btn--sepet btn--kucuk" type="submit" form="fk-web" data-fk-dugme="fk-web">Kaydet</button>
+        </div>
+      </section>
+
+      {/* 7) Otomatik fiyat takibi */}
+      <section class="y-kart fk-bolum" id="takip">
+        <div class="y-kart__bas"><div><h2><PIkon ad="yenile" /> Otomatik fiyat takibi</h2><p class="y-kart__alt">Takibi açık ürünün kanal fiyatı hedefle aynı tutulur: ürüne özel fiyat, yoksa kanal kuralı, yoksa web fiyatı.</p></div>
+          <form method="post"><button class="btn btn--cizgi btn--kucuk" type="submit" name="eylem" value="fiyat-esitle" disabled={!depoHazir || !KANAL_LISTESI.some(kanalApiHazir)} title={!depoHazir || !KANAL_LISTESI.some(kanalApiHazir) ? 'Kilitli: bu sunucuda kanal API bağlantısı ya da veritabanı yok; canlı panelde çalışır' : undefined}>Takiptekileri şimdi gönder</button></form></div>
+        <div class="fk-takip-ayar">
+          <label class="y-secim"><input form="fk-kural" type="checkbox" name="otoFiyat" checked={isaret('kural', 'otoFiyat', ayar.otomasyon.otoFiyat)} data-kayitli={ayar.otomasyon.otoFiyat ? '1' : '0'} data-ad="Otomatik takip" disabled={!depoHazir} /> Takibi açık ürünlerin fiyatını 5 dakikada bir hedefte tut (zararına düşüş onaya bırakılır)</label>
+          <button class="btn btn--cizgi btn--kucuk" type="submit" form="fk-kural" data-fk-dugme="fk-kural" data-kilitli={!depoHazir || undefined} disabled={!depoHazir}>Kaydet</button>
+        </div>
+        {(!depoHazir || !KANAL_LISTESI.some(kanalApiHazir)) && <p class="y-help">Gönderim düğmeleri kilitli: bu sunucuda {!depoHazir ? 'veritabanı bağlantısı' : 'Trendyol/Hepsiburada API bağlantısı'} yok. Fiyatları canlı panelden gönderin; takip ayarları {depoHazir ? 'burada da kaydedilir' : 'canlıda kaydedilir'}.</p>}
+        {KANAL_LISTESI.map((k) => {
+          const liste = bagli(k);
+          return <details class="y-aciklama" open={liste.some((u) => ayar.kanallar[k].urunler[u.id]?.fiyatTakip)}>
+            <summary>{KANALLAR[k]} · {liste.filter((u) => ayar.kanallar[k].urunler[u.id]?.fiyatTakip).length} takipte / {liste.length} eşleşen</summary>
+            {liste.length ? <form method="post">
+              <input type="hidden" name="eylem" value="toplu-fiyat" /><input type="hidden" name="kanal" value={k} />
+              <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+                <thead>
+                  <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Ürün</th><th colspan="2" class={k === 'trendyol' ? 'bolge--ty' : 'bolge--hb'}><KanalLogo kanal={k} boyut="kucuk" />{KANALLAR[k]} fiyatı</th><th class="bolge--islem">Takip</th></tr>
+                  <tr><th>Seç</th><th>Ürün</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Hedef fiyat</th><th class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>Kanaldaki fiyat</th><th class="bolge--islem">Otomatik takip</th></tr>
+                </thead>
+                <tbody>{liste.map((u) => { const e = ayar.kanallar[k].urunler[u.id]!; return <tr>
+                  <td data-etiket="Seç"><input type="checkbox" name="secili" value={u.id} aria-label={`${u.kisaAd} seç`} /></td>
+                  <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk" href={`${YOL.fiyatlar}?gorunum=${k}#f-${encodeURIComponent(u.id)}`} /></td>
+                  <td data-etiket="Hedef fiyat" class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}><strong class="y-tutar">{tlYaz(kanalHedefFiyati(u, ayar.kanallar[k]).hedef)}</strong></td>
+                  <td data-etiket="Kanaldaki fiyat" class:list={['y-sayi', k === 'trendyol' ? 'bolge--ty' : 'bolge--hb']}>{tlYaz(e.kanalFiyat)}</td>
+                  <td data-etiket="Takip" class="bolge--islem"><span class:list={['y-chip', e.fiyatTakip ? 'y-chip--yesil' : 'y-chip--gri']}>{e.fiyatTakip ? 'Açık' : 'Kapalı'}</span></td>
+                </tr>; })}</tbody>
+              </table></div>
+              <div class="y-ust-aksiyonlar" style="margin-top:10px">
+                <button class="btn btn--sepet btn--kucuk" type="submit" name="islem" value="gonder" disabled={!depoHazir || !kanalApiHazir(k)} data-onayla={`Seçilen ürünlerin fiyatı ${KANALLAR[k]}’a gönderilsin mi? Fiyat canlıda değişir.`}>Seçilenlerin fiyatını gönder</button>
+                <button class="btn btn--cizgi btn--kucuk" type="submit" name="islem" value="takip-ac" disabled={!depoHazir}>Takibi aç</button>
+                <button class="btn btn--cizgi btn--kucuk" type="submit" name="islem" value="takip-kapat" disabled={!depoHazir}>Takibi kapat</button>
+              </div>
+            </form> : <p class="y-help">Eşleşen ürün yok. <a class="y-link" href={YOL.eslestirme + '?kanal=' + k}>Ürün eşleştirme</a></p>}
+          </details>;
+        })}
+      </section>
+
+      {/* 8) Web fiyat geçmişi */}
+      <details class="y-kart fk-bolum fk-gecmis" id="fiyat-gecmisi">
+        <summary><PIkon ad="takvim" /> Web fiyat geçmişi <small class="muted">son {gecmis.length} değişiklik · kaynak: ürün kayıtları</small></summary>
+        {gecmis.length ? <ul class="y-is-listesi" style="margin-top:10px">{gecmis.map((g) => <li><UrunHucre urun={magaza.urunler.find((u) => u.id === g.urunId)} ad={magaza.urunler.some((u) => u.id === g.urunId) ? undefined : g.urunAd} boyut="kucuk" href={null}><small>{yTarih.format(new Date(g.tarih))}</small></UrunHucre><span>{g.eskiFiyat ? <><s class="muted">{formatTL(g.eskiFiyat)}</s> → </> : ''}<strong>{formatTL(g.yeniFiyat)}</strong></span></li>)}</ul> : <p class="y-bos">Fiyat değişikliği kaydı yok.</p>}
+      </details>
+    </div>
+  </div>
 </Yonetim>
+<script>
+  /*
+   * Değişiklik izleme (5.6): alanlar bölümlere dağıldığı için form="…" ile bağlı; her alan kayıtlı değerini data-kayitli'de taşır.
+   * Değişiklik yoksa o formun "Önizle/Kaydet" düğmeleri pasif; değişen alanların adları düğmenin yanında yazılır.
+   */
+  type Alan = HTMLInputElement | HTMLSelectElement;
+  const alanlar = [...document.querySelectorAll<Alan>('[data-kayitli][form]')];
+  const formlar = ['fk-kural', 'fk-hb', 'fk-web'];
+  const deger = (a: Alan) => a instanceof HTMLInputElement && a.type === 'checkbox' ? (a.checked ? '1' : '0') : a.value.trim();
+  const degisti = (a: Alan) => !a.disabled && deger(a) !== (a.dataset.kayitli ?? '');
+  let gonderiliyor = false;
+  function guncelle() {
+    for (const id of formlar) {
+      const kirli = alanlar.filter((a) => a.getAttribute('form') === id && degisti(a));
+      document.querySelectorAll<HTMLButtonElement>(`[data-fk-dugme="${id}"]:not([data-kilitli])`).forEach((b) => { b.disabled = !kirli.length; });
+      document.querySelectorAll<HTMLElement>(`[data-fk-durum="${id}"]`).forEach((d) => {
+        d.textContent = kirli.length ? `${kirli.length} değişiklik: ${[...new Set(kirli.map((a) => a.dataset.ad))].join(', ')}` : (d.dataset.bos ?? '');
+        d.classList.toggle('is-kirli', kirli.length > 0);
+      });
+    }
+    document.querySelectorAll<HTMLElement>('.fk-bolum').forEach((s) => s.classList.toggle('is-degisti', alanlar.some((a) => s.contains(a) && degisti(a))));
+  }
+  document.addEventListener('input', guncelle);
+  document.addEventListener('change', guncelle);
+  document.addEventListener('submit', () => { gonderiliyor = true; });
+  document.querySelectorAll('[data-fk-vazgec]').forEach((a) => a.addEventListener('click', () => { gonderiliyor = true; }));
+  window.addEventListener('pageshow', () => { gonderiliyor = false; guncelle(); });
+  document.querySelector<HTMLButtonElement>('[data-fk-tumu]')?.addEventListener('click', (e) => {
+    document.querySelectorAll<HTMLElement>('[data-fk-fazla]').forEach((t) => { t.hidden = false; });
+    (e.currentTarget as HTMLElement).remove();
+  });
+  window.addEventListener('beforeunload', (e) => { if (!gonderiliyor && alanlar.some(degisti)) e.preventDefault(); });
+  guncelle();
+</script>
 <style>
-  .fk-kural { border: 1px solid var(--y-border); border-radius: 12px; padding: 10px 14px; display: grid; gap: 8px; margin: 0; }
-  .fk-kural legend { font-weight: 700; padding: 0 6px; }
+  .fk-duzen { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .fk-nav { position: sticky; top: calc(var(--y-top-height) + 16px); display: grid; gap: 2px; padding: 8px; border: 1px solid var(--y-border); border-radius: var(--y-r3); background: var(--y-surface); }
+  .fk-nav a { padding: 7px 10px; border-radius: var(--y-r2); color: var(--y-ink-2); font-size: var(--yb-kucuk); font-weight: 600; text-decoration: none; transition: background-color 120ms ease, color 120ms ease; }
+  .fk-nav a:hover, .fk-nav a:focus-visible { background: var(--y-surface-2); color: var(--y-ink); }
+  .fk-nav__grup { margin: 8px 10px 2px; color: var(--y-muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+  .fk-icerik { display: grid; gap: 16px; min-width: 0; }
+  .fk-icerik > .y-kart { margin: 0; scroll-margin-top: calc(var(--y-top-height) + 16px); }
+  .fk-bolum { transition: box-shadow 120ms ease; }
+  .fk-bolum.is-degisti { box-shadow: inset 3px 0 0 var(--y-turuncu); }
+  .fk-bolum__bas h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
+  .fk-bolum__bas p { margin: 4px 0 0; }
+  .fk-kaynak { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 18px; margin: 14px 0; padding: 12px 14px; border-radius: var(--y-r2); background: var(--y-surface-2); font-size: var(--yb-kucuk); }
+  .fk-kaynak dt { color: var(--y-muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+  .fk-kaynak dd { margin: 2px 0 0; color: var(--y-ink-2); }
+  .fk-grup-bas { margin: 6px 2px -4px; color: var(--y-muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+  .fk-kurallar { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+  .fk-kural { border: 1px solid var(--y-border); border-radius: var(--y-r3); padding: 10px 14px; display: grid; gap: 8px; margin: 0; min-width: 0; }
+  .fk-kural legend { font-weight: 600; padding: 0 6px; }
+  .fk-etki { margin-top: 4px; font-size: var(--yb-kucuk); }
+  .fk-etki summary { cursor: pointer; color: var(--y-ink-2); }
+  .fk-etki__liste { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; max-height: 260px; overflow: auto; }
+  .fk-etki__liste li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--y-border); }
+  .fk-etki__liste li > span { flex: none; font-variant-numeric: tabular-nums; }
+  .fk-komisyon-liste { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  .fk-komisyon-liste h3 { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: var(--yb-metin); }
+  .fk-chip { margin-left: 6px; }
+  .fk-alan-dar { max-width: 420px; margin-top: 12px; }
+  .fk-izgara { margin-top: 8px; }
+  .fk-alt-baslik { display: flex; align-items: center; gap: 6px; margin: 16px 0 4px; font-size: var(--yb-metin); }
+  .fk-alt-blok + .fk-alt-blok { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--y-border); }
+  .fk-sabit { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; max-width: 560px; }
+  .fk-sabit li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--y-border); font-size: var(--yb-kucuk); }
+  .fk-sabit strong { font-variant-numeric: tabular-nums; }
   .fk-taksit { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
-  .fk-paytr { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--y-border); border-radius: 12px; }
-  .fk-ayrac { border: 0; border-top: 1px solid var(--y-border); margin: 16px 0; }
+  .fk-paytr { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--y-border); border-radius: var(--y-r3); }
+  .fk-alt { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--y-border); }
+  .fk-durum { flex: 1 1 220px; color: var(--y-muted); }
+  .fk-durum.is-kirli { color: var(--y-turuncu); font-weight: 600; }
+  .fk-takip-ayar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 10px; padding: 10px 12px; border: 1px solid var(--y-border); border-radius: var(--y-r3); }
+  .fk-gecmis > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; }
+  .fk-onizleme { border-color: var(--y-turuncu-cizgi); background: linear-gradient(var(--y-turuncu-zemin), var(--y-surface) 120px); }
+  .fk-onizleme__ozet { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 12px 0 6px; padding: 0; }
+  .fk-onizleme__ozet li { padding: 5px 10px; border: 1px solid var(--y-border); border-radius: 999px; background: var(--y-surface); font-size: var(--yb-kucuk); }
+  .fk-onizleme__ozet li.is-yesil { border-color: var(--y-yesil-cizgi); color: var(--y-yesil); }
+  .fk-onizleme__ozet li.is-turuncu { border-color: var(--y-turuncu-cizgi); color: var(--y-turuncu); }
+  .fk-onizleme__ozet li.is-kirmizi { border-color: var(--y-kirmizi-cizgi); color: var(--y-kirmizi); }
+  .fk-onizleme__not { margin: 4px 0; }
+  .fk-onizleme__kap { margin-top: 10px; }
+  .fk-onizleme tr[hidden] { display: none; }
+  .fk-tumu { margin-top: 10px; }
+  .fk-once-sonra { display: inline-grid; justify-items: end; line-height: 1.25; }
+  .fk-once-sonra s { color: var(--y-muted); font-size: var(--yb-kucuk); }
+  .fk-artis { color: var(--y-yesil); }
+  .y-negatif { color: var(--y-kirmizi); }
+  @media (max-width: 1100px) {
+    .fk-duzen { grid-template-columns: minmax(0, 1fr); }
+    .fk-nav { position: static; display: flex; gap: 6px; overflow-x: auto; padding: 6px; scrollbar-width: thin; }
+    .fk-nav a { flex: none; white-space: nowrap; border: 1px solid var(--y-border); }
+    .fk-nav__grup { display: none; }
+  }
+  @media (max-width: 760px) {
+    .fk-kaynak { grid-template-columns: minmax(0, 1fr); }
+    .fk-alt { justify-content: stretch; }
+    .fk-alt .btn { flex: 1 1 140px; }
+    .fk-alan-dar { max-width: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fk-nav a, .fk-bolum { transition: none; }
+  }
 </style>

@@ -76,16 +76,22 @@ export async function yorumKaydet(s: Siparis, girdi: { urunId: string; puan: num
 }
 
 /** Panel: tüm yorumlar (en yeni önce) */
-export async function tumYorumlar(): Promise<Yorum[]> {
+export async function tumYorumlar(secenek: { hataBildir?: boolean } = {}): Promise<Yorum[]> {
   const sb = supabaseIstemci();
-  if (!sb) return [];
-  const { data } = await sb.from('yorumlar').select('*').order('olusturma', { ascending: false }).limit(500);
+  const hata = 'Yorumlar şu anda okunamıyor. Lütfen yeniden deneyin.';
+  if (!sb) {
+    if (secenek.hataBildir) throw new Error(hata);
+    return [];
+  }
+  const { data, error } = await sb.from('yorumlar').select('*').order('olusturma', { ascending: false }).limit(500);
+  if (secenek.hataBildir && (error || !data)) throw new Error(hata);
   return (data ?? []).map(donustur);
 }
 
 export async function yorumGuncelle(id: string, d: { durum?: YorumDurumu; yanit?: string | null }): Promise<void> {
   const sb = supabaseIstemci();
   if (!sb) throw new Error('Supabase bağlı değil.');
-  const { error } = await sb.from('yorumlar').update({ ...d, guncelleme: new Date().toISOString() }).eq('id', id);
-  if (error) throw new Error(error.message);
+  const { data, error } = await sb.from('yorumlar').update({ ...d, guncelleme: new Date().toISOString() }).eq('id', id).select('id');
+  if (error) throw new Error('Yorum güncellenemedi. Tekrar deneyin.');
+  if (!data?.length) throw new Error('Yorum bulunamadı. Listeyi yenileyin.');
 }

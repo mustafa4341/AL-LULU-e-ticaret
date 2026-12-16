@@ -1,0 +1,44 @@
+---
+/**
+ * Form çekmecesi (bölüm 6.4 · 6.8 · 11): sürekli yer kaplayan formlar sayfadan kalkar, "Ekle" düğmesiyle açılır.
+ * Masaüstünde sağdan (220 ms yatay), telefonda alttan (220 ms dikey) açılır; Esc, Kapat ve dış tıklama kapatır.
+ * Açan öğe: `data-cekmece-ac="<id>"` (bağlantı ise href yedek olarak kalır). Sayfa `#<id>` ile ya da `acik` ile gelirse
+ * kendiliğinden açılır (hatalı gönderimde form kaybolmaz). Sunucu doğrulaması ve POST akışı değişmez.
+ */
+import PIkon from './PIkon.astro';
+import type { PanelIkonAdi } from './panelIkon';
+
+interface Props { id: string; baslik: string; alt?: string; ikon?: PanelIkonAdi; acik?: boolean }
+const { id, baslik, alt, ikon, acik = false } = Astro.props;
+---
+<dialog id={id} class="fk-cekmece" aria-labelledby={id + '-baslik'} data-fk-cekmece data-acik={acik ? '' : undefined}>
+  <header>
+    <div>
+      <h2 id={id + '-baslik'} tabindex="-1">{ikon && <PIkon ad={ikon} boyut={20} />}{baslik}</h2>
+      {alt && <small>{alt}</small>}
+    </div>
+    <button type="button" class="y-icon-button" data-fk-kapat aria-label="Kapat"><PIkon ad="kapat" boyut={18} /></button>
+  </header>
+  <div class="fk-cekmece__govde"><slot /></div>
+</dialog>
+<script>
+  const ac = (d: HTMLDialogElement) => {
+    if (d.open) return;
+    d.showModal();
+    (d.querySelector<HTMLElement>('.fk-cekmece__govde :is(input:not([type=hidden]), select, textarea)') ?? d.querySelector<HTMLElement>('h2'))?.focus();
+  };
+  document.addEventListener('click', (e) => {
+    const t = (e.target as Element | null)?.closest<HTMLElement>('[data-cekmece-ac]');
+    if (!t) return;
+    const d = document.getElementById(t.dataset.cekmeceAc ?? '');
+    if (!(d instanceof HTMLDialogElement)) return;
+    e.preventDefault();
+    ac(d);
+  });
+  for (const d of document.querySelectorAll<HTMLDialogElement>('dialog[data-fk-cekmece]')) {
+    d.querySelector('[data-fk-kapat]')?.addEventListener('click', () => d.close());
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+    d.addEventListener('close', () => { if (location.hash === '#' + d.id) history.replaceState(null, '', location.pathname + location.search); });
+    if (d.hasAttribute('data-acik') || location.hash === '#' + d.id) ac(d);
+  }
+</script>

@@ -8,6 +8,7 @@
  *  4. "Otomatik fiyat takibi" açık ürünlerde kanal fiyatı hedeften farklıysa hedef gönderilir (kanalFiyat.ts)
  *  5. Günde bir: ilan onay durumları, aynı barkodlu Trendyol ilanlarını bağlama (stok ortak), Trendyol hakedişi (son 15 gün)
  */
+import { calismaSonucu, otomasyonGunluguYaz } from './otomasyonGunlugu';
 import { trendyolSatirlari } from './setKalem';
 import { siparisleriOku } from './depo';
 import { pazaryeriSiparisBildir } from './bildirim';
@@ -43,6 +44,8 @@ export type OtomasyonSecenek = {
   donenler?: { id: string; eski: string; yeni: string }[];
   /** Eşitlemenin kendi ürettiği günlük satırları (ör. Trendyol panelinde değiştirilip siteye alınan fiyat/stok) */
   ekOzet?: string[];
+  /** 7.8 kalıcı günlük için: çalışmayı ne başlattı (varsayılan zamanlayıcı) */
+  tetikleyici?: 'zamanlayici' | 'webhook' | 'manuel';
 };
 
 /** Otomatik işler çalışamadığında da günlüğe satır ekler ("Bugünkü işler" › son otomatik işler). */
@@ -62,6 +65,7 @@ const IADE_DURUMU: Record<string, string> = {
 };
 
 export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]> {
+  const baslangic = new Date().toISOString();
   const bitis = Date.now() + (o.sureMs ?? 35_000);
   const kaldi = () => bitis - Date.now();
   const ayar = await envanterAyarlariOku();
@@ -179,13 +183,13 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
   if (tyBagli && kaldi() > 6000 && eskiMi(soru.tarih, 30 * 60_000)) {
     try {
       const bekleyen = (await tySorular('WAITING_FOR_ANSWER', 14)).length;
-      if (bekleyen > soru.bekleyen) ozet.push(`Trendyol’da cevap bekleyen ${bekleyen} müşteri sorusu var (Siparişler › Müşteri soruları)`);
+      if (bekleyen > soru.bekleyen) ozet.push(`Trendyol’da cevap bekleyen ${bekleyen} müşteri sorusu var (Siparişler › Müşteri Soruları)`);
       await envanterAyarlariGuncelle((a) => { a.kanallar.trendyol.soru = { bekleyen, tarih: new Date().toISOString() }; });
     } catch (e) { ozet.push(`Müşteri soruları: ${mesaj(e)}`); }
   }
 
   // 4c. Trendyol iade talepleri (claims): 30 dakikada bir çekilir. Her yeni talep/durum siparişin geçmişine ve günlüğe yazılır;
-  // depoya ulaşıp onay bekleyenler İş Merkezi'nde görünür (onay: Siparişler › İade ve iptaller).
+  // depoya ulaşıp onay bekleyenler İş Merkezi'nde görünür (onay: Siparişler › İade ve İptaller).
   const iadeTakip = ayar.kanallar.trendyol.iade;
   if (tyBagli && kaldi() > 8000 && (o.gunlukZorla || eskiMi(iadeTakip.tarih, 30 * 60_000))) {
     try {
@@ -285,12 +289,12 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       const m = `Hepsiburada iadeleri: ${mesaj(e)}`;
       if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
     }
-    // Cevap bekleyen HB müşteri sorusu sayısı (İş Merkezi'nde görünür; cevap Siparişler › Müşteri soruları ekranından)
+    // Cevap bekleyen HB müşteri sorusu sayısı (İş Merkezi'nde görünür; cevap Siparişler › Müşteri Soruları ekranından)
     try {
       const bekleyen = await hbSoruSayisi();
       const onceki = ayar.kanallar.hepsiburada.soru.bekleyen;
       await envanterAyarlariGuncelle((a) => { a.kanallar.hepsiburada.soru = { bekleyen, tarih: new Date().toISOString() }; });
-      if (bekleyen > onceki) ozet.push(`Hepsiburada’da cevap bekleyen ${bekleyen} müşteri sorusu var (Siparişler › Müşteri soruları)`);
+      if (bekleyen > onceki) ozet.push(`Hepsiburada’da cevap bekleyen ${bekleyen} müşteri sorusu var (Siparişler › Müşteri Soruları)`);
     } catch (e) {
       const m = `Hepsiburada soruları: ${mesaj(e)}`;
       if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
@@ -330,7 +334,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
         const satirlar = await hepsiburadaKatalogu();
         const cift = new Set(satirlar.filter((x) => x.durum === 'cift').map((x) => x.urunId)).size;
         if (cift) {
-          const m = `Hepsiburada’da ${cift} ürün birden fazla ilanla satışta (çift ilan): Satış Kanalları › İlan yönetimi › Hepsiburada`;
+          const m = `Hepsiburada’da ${cift} ürün birden fazla ilanla satışta (çift ilan): Satış Kanalları › İlan Yönetimi › Hepsiburada`;
           if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
         }
         if (kaldi() > 10_000) {
@@ -350,7 +354,7 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       const degisen = r.guncellenen.filter((g) => g.eski !== g.yeni);
       if (degisen.length) ozet.push(`Hepsiburada komisyonları güncellendi: ${degisen.slice(0, 4).map((g) => `${g.ad} %${(g.yeni / 100).toLocaleString('tr-TR')}`).join(', ')}${degisen.length > 4 ? '…' : ''}`);
       if (r.eslesmeyenIlanlar.length) {
-        const m = `Hepsiburada’da sitedeki ürüne eşleşmeyen ${r.eslesmeyenIlanlar.length} ilan var: Satış Kanalları › Ürün eşleştirme’de bağlayın`;
+        const m = `Hepsiburada’da sitedeki ürüne eşleşmeyen ${r.eslesmeyenIlanlar.length} ilan var: Satış Kanalları › Ürün Eşleştirme’de bağlayın`;
         if (!(ot.sonOzet ?? []).some((x) => x.endsWith(m))) ozet.push(m);
       }
     } catch (e) { ozet.push(`Hepsiburada komisyonları: ${mesaj(e)}`); }
@@ -406,9 +410,9 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
         const r = await trendyolIlanlariniEsle(true);
         if (r.baglanan) ozet.push(`${r.baglanan} Trendyol ilanı sitedeki ürünüyle bağlandı (stok ortak, fiyat değişmedi)`);
         const bagsiz = r.satirlar.filter((s) => s.durum === 'yok').length;
-        if (bagsiz) ozet.push(`Trendyol’da sitede karşılığı olmayan ${bagsiz} ilan var: Satış Kanalları › İlan yönetimi › Trendyol’dan siteye çekebilir ya da bağlayabilirsiniz`);
+        if (bagsiz) ozet.push(`Trendyol’da sitede karşılığı olmayan ${bagsiz} ilan var: Satış Kanalları › İlan Yönetimi › Trendyol’dan siteye çekebilir ya da bağlayabilirsiniz`);
         const cift = r.satirlar.filter((s) => s.cift).length;
-        if (cift) ozet.push(`Trendyol’da aynı ürün için fazladan ${cift} ilan var (çift ilan): Satış Kanalları › İlan yönetimi › Trendyol › “Çift ilanlar”dan hangisinin kalacağını seçin`);
+        if (cift) ozet.push(`Trendyol’da aynı ürün için fazladan ${cift} ilan var (çift ilan): Satış Kanalları › İlan Yönetimi › Trendyol › “Çift ilanlar”dan hangisinin kalacağını seçin`);
       } catch (e) { ozet.push(`İlan bağlama: ${mesaj(e)}`); }
     }
     // Buybox: bağlı ilanlardan başka mağazanın önde olduğu varsa haber ver (fiyat kendiliğinden değişmez)
@@ -466,5 +470,11 @@ export async function otomatikIsler(o: OtomasyonSecenek = {}): Promise<string[]>
       if (ozet.length) a.otomasyon.sonOzet = [...ozet.map((x) => `${saat} · ${x}`.slice(0, 300)), ...a.otomasyon.sonOzet].slice(0, 20);
     });
   } catch { /* özet kaydedilemedi; işler yine yapıldı */ }
+  // 7.8: kalıcı çalışma günlüğü (tablo yoksa ya da yazılamazsa sessizce atlanır; otomasyonu asla durdurmaz)
+  await otomasyonGunluguYaz({
+    otomasyonId: 'otomatik-isler', tetikleyici: o.tetikleyici ?? 'zamanlayici', baslangic, bitis: simdi,
+    ...calismaSonucu(ozet, (x) => /hata|alınamadı|gönderilemedi|kabul etmedi|okunamadı|başarısız/i.test(x)),
+    kanit: { satir: ozet.length, sureMs: Date.parse(simdi) - Date.parse(baslangic), gunlukIs: gunlukBitti, taslakKontrol: taslakKontrolEdildi, yeniSiparis: o.yeniIdler?.length ?? 0, donen: o.donenler?.length ?? 0 },
+  }).catch(() => false);
   return ozet;
 }

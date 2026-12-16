@@ -249,7 +249,11 @@ try {
     const rapor = oku('src/pages/yonetim/finans/rapor.ts');
     assert.match(rapor, /kanal: kanalSec/);
     assert.match(rapor, /kanalSec \? \[\] : f\.giderler/);
-    for (const p of ['finans/karlilik.astro', 'finans/raporlar.astro']) assert.match(oku('src/pages/yonetim/' + p), /kanal \? \{ kanal \} : \{\}/, p);
+    assert.match(oku('src/pages/yonetim/finans/karlilik.astro'), /kanal \? \{ kanal \} : \{\}/);
+    const merkez = oku('src/pages/yonetim/finans/raporlar.astro');
+    assert.match(merkez, /kanal && d\.kanalli \? \{ kanal \} : \{\}/);
+    assert.match(merkez, /tur: 'zip'.*kanalli: false/);
+    assert.match(merkez, /Tüm kanallar \(kanala ayrılamaz\)/);
     const s = fin.finansRaporSecimi(new URLSearchParams('baslangic=2026-11-01&bitis=2026-11-30&kanal=trendyol'));
     assert.equal(s.kanal, 'trendyol');
     const bozuk = fin.finansRaporSecimi(new URLSearchParams('baslangic=2026-11-01&bitis=2026-11-30&kanal=uydurma'));

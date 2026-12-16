@@ -6,7 +6,7 @@ import { setKoduMu } from './setKalem';
 import { bekleyenBildirimler } from './kanalBildirim';
 import { DogrulamaHatasi, magazaOku, siparisleriOku, webAyrilanAdetleri } from './depo';
 import { fiyatOzeti, hepsiburadaIlanlariniEsle, pazaryeriFiyatlariEsitle, trendyolIlanlariniEsle } from './kanalFiyat';
-import { KANALLAR, KANAL_LISTESI, bosAyarlar, kanalMi, kaldirilanlariAyir, kanalUrunHedefStok, kodNormal, stokOnayiBekliyor, tarihOku, testKaydiMi, type EnvanterAyarlari, type Kanal } from './pazaryeri';
+import { KANALLAR, KANAL_LISTESI, bosAyarlar, eslesmeGecmisiYaz, kanalMi, kaldirilanlariAyir, kanalUrunHedefStok, kodNormal, stokOnayiBekliyor, tarihOku, testKaydiMi, type EnvanterAyarlari, type Kanal } from './pazaryeri';
 import { BILDIRIM_YOLU, PazaryeriApiHatasi, bildirimAnahtari, otomatikStokYazmaAcik, pazaryeriApiDurumu, pazaryeriApiNedeni, pazaryeriOrtam } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi, pazaryeriSiparisleriOku, stokHareketleriOku } from './pazaryeriDepo';
 import { pazaryeriSenkron } from './pazaryeriSenkron';
@@ -48,7 +48,9 @@ export async function kanalIslemi(f: FormData, ctx: { ayar: EnvanterAyarlari; ma
     const kanal: Kanal = eylem === 'oto-bagla' ? (f.get('kanal') === 'hepsiburada' ? 'hepsiburada' : 'trendyol') : eylem === 'ilan-bagla' ? 'trendyol' : 'hepsiburada';
     if (!kanalApiHazir(kanal)) throw new DogrulamaHatasi([`Otomatik eşleştirme için bu sunucuda ${KANALLAR[kanal]} API bağlantısı gerekir.`]);
     if (kanal === 'trendyol') {
-      const r = await trendyolIlanlariniEsle(true);
+      // 7.2: önizlemeden gelindiyse yalnız önizlenen barkodlar bağlanır (arada yeni ilan düşerse sessizce eklenmez)
+      const onizlenen = f.getAll('barkod').map(String).filter(Boolean);
+      const r = await trendyolIlanlariniEsle(true, onizlenen.length ? onizlenen : undefined);
       return adres(YOL.eslestirme, { kanal, ok: r.baglanan ? `${r.baglanan} Trendyol ilanı sitedeki ürünüyle bağlandı. Stok ortak; fiyata dokunulmadı.` : 'Bağlanacak yeni Trendyol ilanı bulunamadı.' });
     }
     const r = await hepsiburadaIlanlariniEsle(true);
@@ -192,9 +194,11 @@ export async function kanalIslemi(f: FormData, ctx: { ayar: EnvanterAyarlari; ma
         // Bağlı ilan: önce satışa kapanır, kanalda adet kalmadığı görülünce bağlantı kalkar
         k.urunler[urunId] = { ...e, satista: false, kaldir: true };
         bekliyor = !kaldirilanlariAyir(k).includes(urunId);
+        // 7.2: eski kod geçmişte kalır; yanlış kaldırma aynı kodla geri bağlanabilir
+        eslesmeGecmisiYaz(a, { kanal, urunId, islem: 'kaldiriliyor', eskiKod: e.kod, not: bekliyor ? 'Satışa kapatıldı; kanal 0 adedi onaylayınca bağlantı kalkar' : 'Bağlantı kaldırıldı' });
       } else if (e?.kod) throw new DogrulamaHatasi(['Bu ürün bir ilana bağlı.']);
-      else if (disarida) k.urunler[urunId] = { satista: false };
-      else delete k.urunler[urunId];
+      else if (disarida) { k.urunler[urunId] = { satista: false }; eslesmeGecmisiYaz(a, { kanal, urunId, islem: 'satilmiyor' }); }
+      else { delete k.urunler[urunId]; eslesmeGecmisiYaz(a, { kanal, urunId, islem: 'geri-alindi', not: 'Yeniden eşleşme bekliyor' }); }
     });
     const u = magaza.urunler.find((x) => x.id === urunId);
     return adres(YOL.eslestirme, { ...eslestirmeSuzgeci(f), ok: `${u?.marka} ${u?.kisaAd}: ${bekliyor ? `${KANALLAR[kanal]} satışına kapatıldı. Kanal 0 adedi onaylayınca bağlantı kendiliğinden kalkar.` : disarida ? `${KANALLAR[kanal]}’da satılmıyor olarak işaretlendi.` : `yeniden ${KANALLAR[kanal]} eşleşmesi bekliyor.`}` }, '#' + encodeURIComponent('u-' + urunId));
@@ -239,6 +243,8 @@ export async function kanalIslemi(f: FormData, ctx: { ayar: EnvanterAyarlari; ma
       const fiyatTakip = takip === 'koru' ? onceki?.fiyatTakip ?? false : takip === 'on';
       const fiyat = fiyatAlaniGonderildi ? ozelFiyat : onceki?.ozelFiyat ?? k.ilanlar[urunId]?.fiyat;
       k.urunler[urunId] = onceki?.kod === kod ? { ...onceki, kod, satista, ozelFiyat: fiyat, fiyatTakip } : { kod, satista, ozelFiyat: fiyat, fiyatTakip };
+      if (onceki?.kod !== kod) eslesmeGecmisiYaz(a, { kanal, urunId, islem: onceki?.kod ? 'kod-degisti' : 'baglandi', eskiKod: onceki?.kod, yeniKod: kod });
+      else if ((onceki?.satista ?? true) !== satista) eslesmeGecmisiYaz(a, { kanal, urunId, islem: 'satis-durumu', yeniKod: kod, not: satista ? 'Satışa açıldı' : 'Satışa kapatıldı' });
       if (satista) delete k.urunler[urunId]!.kaldir;
       if (fiyatAlaniGonderildi && k.ilanlar[urunId]) k.ilanlar[urunId].fiyat = ozelFiyat;
       a.eslesmeler[kodNormal(kod)] = urunId;
@@ -265,9 +271,10 @@ export async function kanalPanelVerisi(hatalar: string[], secenek: { stokKaydi?:
   ]);
   const ayrilan = web && webAyrilanAdetleri(web, Date.now(), magaza.paytrStokIslemleri);
   const urunler = [...magaza.urunler].sort((a, b) => a.kisaAd.localeCompare(b.kisaAd, 'tr'));
+  const urunById = new Map(urunler.map(u => [u.id, u]));
   /** Kanala gönderilmesi gereken adet (satışa kapalıysa 0); web rezervasyonu okunamadıysa undefined */
   const hedefStok = (kanal: Kanal, urunId: string): number | undefined => {
-    const u = magaza.urunler.find((x) => x.id === urunId);
+    const u = urunById.get(urunId);
     const e = ayar.kanallar[kanal].urunler[urunId];
     if (!u || !e?.kod || !ayrilan) return undefined;
     return e.satista ? kanalUrunHedefStok(Math.max(0, u.stok - (ayrilan.get(urunId) ?? 0)), ayar.kanallar[kanal], urunId) : 0;

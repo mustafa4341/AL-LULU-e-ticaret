@@ -1,7 +1,9 @@
 ---
-import AlisBilgisi from '../../../components/yonetim/AlisBilgisi.astro';
+import { alisGosterimi } from '../../../lib/alisGosterimi';
+import { finansPara } from '../../../lib/finans';
 import { finansOku } from '../../../lib/finansDepo';
 import Yonetim from '../../../layouts/Yonetim.astro';
+import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
@@ -29,6 +31,7 @@ if (Astro.request.method === 'POST') {
     if (f.get('islem') === 'tavan') {
       // QA-07 (10.12): depodaki gerçek adet bu ekrandan da düzeltilir (elle sayım). Ekran açıkken başka işlem adedi
       // değiştirdiyse (satış, iade) o satır atlanır; stok defterine sebebiyle yazılır, kanallara hemen gönderilir.
+      const neden = String(f.get('sayimNedeni') ?? '').trim().replace(/\s+/g, ' ').slice(0,120);
       const depoDegisim = [...f.entries()].flatMap(([ad, deger]) => {
         if (!ad.startsWith('depo:')) return [];
         const urunId = ad.slice(5);
@@ -62,7 +65,7 @@ if (Astro.request.method === 'POST') {
             u.stok = d.yeni;
             yazilacakDepo++;
           }
-        }, 'Depo stoğu ekranı: elle sayım');
+        }, neden ? 'Depo sayımı · ' + neden : 'Depo stoğu ekranı: elle sayım');
         depoSayi = yazilacakDepo;
       }
       if (girdiler.length) {
@@ -122,23 +125,31 @@ const limitUrunleri = urunler.filter((u) => limitKanallari.some((k) => envanter.
 const stokUrunleri = urunler.filter((u) => u.durum !== 'gizli');
 const limitliSayi = limitUrunleri.filter((u) => limitKanallari.some((k) => envanter.kanallar[k].urunler[u.id]?.stokTavani)).length;
 const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.get(id) ?? 0));
+/** Kanal farkı: ilana son bildirilen adet hedeften farklı olan satır sayısı (Senkronizasyon'da çözülür) */
+const kanalFarki = stokUrunleri.reduce((t, u) => t + limitKanallari.filter((k) => {
+  const e = envanter.kanallar[k].urunler[u.id];
+  if (!e?.kod || e.bildirilen === undefined) return false;
+  return e.bildirilen !== (e.satista === false ? 0 : kanalUrunHedefStok(satilabilir(u.id, u.stok), envanter.kanallar[k], u.id));
+}).length, 0);
+const alisYazi = (id: string) => { if (!finans) return ''; const a = alisGosterimi(finans, id); return a.net === undefined ? 'Alış maliyeti girilmedi' : `Alış ${finansPara(a.net)} + KDV${a.dahil !== undefined ? ` (${a.tahmini ? '≈ ' : ''}${finansPara(a.dahil)} dahil)` : ''}`; };
 ---
-<Yonetim baslik="Depo Stoğu" altBaslik="Üç kanalın satışları aynı depodan düşer. Buradan gerçek adedi ve ilan limitlerini yönetirsiniz." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
+<Yonetim baslik="Depo Stoğu" altBaslik="Üç kanal aynı depodan satar. Raftaki gerçek adedi ve ilan limitlerini buradan yönetin." aktif="urunler" basari={q.get('ok')} {hatalar} genis>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <a class="btn btn--cizgi" href={YOL.senkron}><PIkon ad="yenile" boyut={18} />Gönderim durumu</a>
+    <button class="btn btn--sepet" type="submit" form="stok-kayit-form"><PIkon ad="tik" boyut={18} />Kaydet</button>
+  </div>
   <div class="operasyon-alani stok-alani">
-  <Olculer etiket="Stok özeti" kutular={[
-    { ad: 'Depodaki adet', deger: String(stokUrunleri.reduce((t, u) => t + u.stok, 0)), not: `${stokUrunleri.length} ürün`, ikon: 'kutu' },
-    { ad: 'Web siparişlerine ayrılan', deger: String(ayrilanToplam), not: 'Ödeme rezervi', ikon: 'katman' },
-    { ad: 'Tükenen (yayında)', deger: String(yayinda.filter((u) => u.stok === 0).length), ikon: 'carpi-daire', ton: yayinda.some((u) => u.stok === 0 && !envanter.bilerekStoktaYok[u.id]) ? 'kirmizi' : undefined, href: '/yonetim/urunler?filtre=kritik' },
-    { ad: 'Stok uyarısı', deger: String(uyari.length), not: `Eşik ${envanter.kritikVarsayilan} adet`, ikon: 'uyari', ton: uyari.length ? 'turuncu' : undefined, href: '/yonetim/urunler?filtre=kritik' },
+  <Olculer ince etiket="Stok özeti" kutular={[
+    { ad: 'Fiziksel depo', deger: String(stokUrunleri.reduce((t, u) => t + u.stok, 0)), not: `${stokUrunleri.length} ürün · sayılan adet`, ikon: 'kutu' },
+    { ad: 'Ayrılan', deger: String(ayrilanToplam), not: 'Web ödeme rezervi', ikon: 'katman' },
+    { ad: 'Satılabilir', deger: String(stokUrunleri.reduce((t, u) => t + satilabilir(u.id, u.stok), 0)), not: 'Fiziksel − ayrılan', ikon: 'tik-daire' },
+    { ad: 'Kanal farkı', deger: String(kanalFarki), not: kanalFarki ? 'İlandaki adet hedeften farklı' : 'Kanallar uyumlu', ikon: 'degistir', ton: kanalFarki ? 'turuncu' : undefined, href: YOL.senkron + '#stok-farklari' },
   ]} />
 
+  <div class="yp-iki yp-iki--yan">
   <section class="y-kart operasyon-kart" id="kanal-limit">
     <div class="y-kart__bas"><div><h2><PIkon ad="katman" /> Ortak depo ve kanal limitleri</h2>
       <p class="y-kart__alt">Eldeki gerçek adedi “Sayılan depo”ya girin. Her satış aynı depodan düşer{limitliSayi ? ` · ${limitliSayi} üründe kanal limiti var` : ''}.</p></div>
-      <div class="stok-ust-islemler">
-        <a class="btn btn--cizgi btn--kucuk" href={YOL.senkron}><PIkon ad="yenile" boyut={16} />Gönderim durumu</a>
-        <button class="btn btn--sepet btn--kucuk" type="submit" form="stok-kayit-form"><PIkon ad="tik" boyut={16} />Kaydet</button>
-      </div>
     </div>
     <details class="y-aciklama stok-kural">
       <summary>Depo adedi ve kanal limitleri nasıl çalışır?</summary>
@@ -152,45 +163,118 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
       <label><span class="visually-hidden">Ürün ara</span><input class="y-girdi" type="search" placeholder="Ürün adı, marka veya SKU" data-stok-ara /></label>
       <span role="status" data-stok-sonuc>{stokUrunleri.length} ürün</span>
     </div>
-    <form method="post" id="stok-kayit-form" data-stok-form>
+    <form method="post" id="stok-kayit-form" data-stok-form data-editor>
       <input type="hidden" name="islem" value="tavan" />
       <div class="y-tablo-kap y-tablo-kap--kart operasyon-tablo-kap"><table class="y-tablo stok-tablo" aria-label="Ortak depo ve ilan limitleri">
-        <thead><tr><th scope="col">Ürün</th><th scope="col" class="y-sayi stok-bas-depo">Sayılan depo</th><th scope="col" class="y-sayi stok-bas-depo">Satılabilir</th>{limitKanallari.map((k) => <th scope="col" data-operasyon-kanal={k}><span aria-hidden="true"><KanalLogo kanal={k} boyut="kucuk" /></span> {KANALLAR[k]}</th>)}</tr></thead>
-        <tbody>{stokUrunleri.map((u) => <tr data-stok-satir={`${u.kisaAd} ${u.marka} ${u.sku ?? ''}`.toLocaleLowerCase('tr-TR')} class:list={{ 'stok-secili': u.id === urunId }}>
-          <td data-etiket="Ürün"><UrunHucre urun={u} boyut="kucuk">
-            {(u.sku || u.durum === 'taslak') && <small>{u.sku}{u.sku && u.durum === 'taslak' && ' · '}{u.durum === 'taslak' && 'Taslak'}</small>}
-            {u.durum !== 'gizli' && <AlisBilgisi {finans} id={u.id} />}
+        <thead><tr><th scope="col">Ürün</th><th scope="col" class="y-sayi stok-bas-depo">Sayılan depo</th><th scope="col" class="y-sayi stok-bas-depo">Ayrılan</th><th scope="col" class="y-sayi stok-bas-depo">Güvenlik<br/>payı</th><th scope="col" class="y-sayi stok-bas-depo">Satılabilir</th>{limitKanallari.map((k) => <th scope="col" data-operasyon-kanal={k}><span aria-hidden="true"><KanalLogo kanal={k} boyut="kucuk" /></span> {KANALLAR[k]}</th>)}</tr></thead>
+        <tbody>{stokUrunleri.map((u) => {
+          const uyusmazlikKanallar = Object.fromEntries(limitKanallari.filter((k) => envanter.kanallar[k].urunler[u.id]?.kod).map((k) => {
+            const e = envanter.kanallar[k].urunler[u.id]!;
+            const hedef = e.satista === false ? 0 : kanalUrunHedefStok(satilabilir(u.id, u.stok), envanter.kanallar[k], u.id);
+            const pay = envanter.kanallar[k].guvenlikPayi;
+            return [k, { hedef, pay, kapali: e.satista === false, okunan: e.bildirilen ?? null }];
+          }));
+          const paylar = limitKanallari.filter(k => !!envanter.kanallar[k].urunler[u.id]?.kod)
+            .map(k => ({ad:KANALLAR[k], adet:envanter.kanallar[k].guvenlikPayi}));
+          return <tr data-stok-satir={`${u.kisaAd} ${u.marka} ${u.sku ?? ''}`.toLocaleLowerCase('tr-TR')} data-urun-id={u.id} data-ad={u.kisaAd} data-alis={alisYazi(u.id)} data-depo={u.stok} data-ayrilan={ayrilan.get(u.id) ?? 0} data-hedefler={JSON.stringify(uyusmazlikKanallar)} class:list={{ 'stok-secili': u.id === urunId }}>
+          <td data-etiket="Ürün" class="stk-urun"><UrunHucre urun={u} boyut="kucuk">
+            <small class="stk-kimlik">{[u.sku, u.durum === 'taslak' ? 'Taslak' : ''].filter(Boolean).join(' · ')}{(u.sku || u.durum === 'taslak') && ' · '}<a class="y-link stk-gecmis" href={'?urun=' + encodeURIComponent(u.id) + '&hareket=1'}>Hareketler</a></small>
           </UrunHucre></td>
-          <td data-etiket="Depoda sayılan" class="y-sayi y-nowrap"><input class="y-girdi stk-depo" name={'depo:' + u.id} type="number" min="0" max="100000" step="1" inputmode="numeric" value={u.stok} aria-label={`${u.marka} ${u.kisaAd} depodaki gerçek adet`} /><input type="hidden" name={'depoEski:' + u.id} value={u.stok} /></td>
-          <td data-etiket="Satılabilir" class="y-sayi y-nowrap"><span class:list={['stok-adet', { 'stok-adet--yok': satilabilir(u.id, u.stok) === 0 }]}>{satilabilir(u.id, u.stok)}</span>{(ayrilan.get(u.id) ?? 0) > 0 && <small class="y-table-note">Web rezervi {ayrilan.get(u.id)}</small>}</td>
+          <td data-etiket="Depo" class="y-sayi y-nowrap"><input class="y-girdi stk-depo" name={'depo:' + u.id} type="number" min="0" max="100000" step="1" inputmode="numeric" value={u.stok} aria-label={`${u.marka} ${u.kisaAd} depodaki gerçek adet`} /><input type="hidden" name={'depoEski:' + u.id} value={u.stok} /><small class="stk-fark" data-stk-fark hidden></small></td>
+          <td data-etiket="Ayrılan" class="y-sayi">{ayrilan.get(u.id) ?? 0}</td>
+          <td data-etiket="Pay" class="y-sayi">
+            {!paylar.length ? '—' : new Set(paylar.map((p) => p.adet)).size === 1 ? <span title={paylar.map((p) => `${p.ad}: ${p.adet}`).join(' · ')}>{paylar[0]!.adet}</span> : paylar.map((p) => <small class="y-table-note">{p.ad.slice(0, 2)} {p.adet}</small>)}
+          </td>
+          <td data-etiket="Satılabilir" class="y-sayi y-nowrap"><span data-stk-satilabilir class:list={['stok-adet', { 'stok-adet--yok': satilabilir(u.id, u.stok) === 0 }]}>{satilabilir(u.id, u.stok)}</span></td>
           {limitKanallari.map((k) => {
             const e = envanter.kanallar[k].urunler[u.id];
             if (!e?.kod) return <td data-etiket={KANALLAR[k]} class="muted">Bağlı değil</td>;
             const giden = e.satista === false ? 0 : kanalUrunHedefStok(satilabilir(u.id, u.stok), envanter.kanallar[k], u.id);
             return <td data-etiket={KANALLAR[k]} data-operasyon-kanal={k}>
               <div class="stok-kanal">
-                <label class="stok-limit">İlan limiti <input name={`tavan:${k}:${u.id}`} type="number" min="1" max="20000" step="1" inputmode="numeric" value={e.stokTavani ?? ''} placeholder="Otomatik" aria-label={`${u.marka} ${u.kisaAd} ${KANALLAR[k]} satış limiti`} /></label>
+                <dl class:list={['stk-durum', e.bildirilen === giden ? 'is-esit' : 'is-fark']} title={e.bildirilen === giden ? 'Kanaldaki adet doğru' : 'Kanaldaki adet farklı: gönderim durumunu açın'}><div><dt>Hedef</dt><dd>{giden}</dd></div><div><dt>Kanalda</dt><dd>{e.bildirilen ?? '—'}</dd></div>{e.bildirilen !== undefined && e.bildirilen !== giden && <span class="stk-fark-chip">{e.bildirilen - giden > 0 ? '+' : ''}{e.bildirilen - giden}</span>}</dl>
+                <label class="stok-limit"><span>Limit</span><input name={`tavan:${k}:${u.id}`} type="number" min="1" max="20000" step="1" inputmode="numeric" value={e.stokTavani ?? ''} placeholder="Otomatik" aria-label={`${u.marka} ${u.kisaAd} ${KANALLAR[k]} satış limiti`} /></label>
                 <input type="hidden" name={`tavanEski:${k}:${u.id}`} value={e.stokTavani ?? ''} />
-                <dl><div><dt>Hedef</dt><dd>{giden}</dd></div><div><dt>Son bildirilen</dt><dd>{e.bildirilen ?? '—'}</dd></div></dl>
                 {e.satista === false && <small class="y-table-note">Satışa kapalı</small>}
                 {ilanBulunamadi(envanter.kanallar[k], e) && <a class="y-table-note y-yazi-turuncu" href={YOL.eslestirme + '?kanal=' + k + '#' + encodeURIComponent('u-' + u.id)}>İlan bulunamadı</a>}
               </div>
             </td>;
           })}
-        </tr>)}</tbody>
+        </tr>;
+        })}</tbody>
       </table></div>
+        <label class="y-alan stk-neden">Sayım nedeni
+          <input name="sayimNedeni" maxlength="120" placeholder="Örn. Raf sayımı veya hasarlı ürün düzeltmesi" />
+        </label>
       <div class="stok-kaydet"><small class="muted" data-stok-degisim>Depo değişiklikleri stok defterine elle sayım olarak yazılır.</small><button class="btn btn--sepet" type="submit">Depo ve limitleri kaydet</button></div>
     </form>
   </section>
-
-
-  <details class="operasyon-arka" open={Boolean(urunId) || undefined}>
-    <summary><PIkon ad="gecmis" boyut={19} /><span>Stok geçmişi ve uyarı ayarları</span><small>{uyari.length} stok uyarısı</small><PIkon ad="asagi" boyut={16} /></summary>
-  <div class="y-iki-sutun">
+  <aside class="yp-yigin" aria-label="Ortak depo ve uyarılar">
+    <section class="y-kart stk-sema" data-stk-sema data-stok-cozum-paneli aria-live="polite">
+      <div class="y-kart__bas">
+        <div>
+          <h2><PIkon ad="kutu" /> Stok farkı ve ortak depo</h2>
+          <p class="stk-sema__ad" data-s-ad>Satır seçin veya üzerine gelin</p>
+        </div>
+      </div>
+      <p class="stk-formul" aria-label="Stok bileşenleri">
+        <span>Fiziksel <b data-s-depo>{stokUrunleri.reduce((t, u) => t + u.stok, 0)}</b></span><i>−</i>
+        <span>Ayrılan <b data-s-ayrilan>{ayrilanToplam}</b></span><i>=</i>
+        <span class="is-satilir">Satılabilir <b data-s-satilir>{stokUrunleri.reduce((t, u) => t + satilabilir(u.id, u.stok), 0)}</b></span>
+      </p>
+      <p class="stk-ek">Kanal güvenlik payı <b data-s-guvenlik>{Math.max(0, ...limitKanallari.map((k) => envanter.kanallar[k].guvenlikPayi))}</b> adet ilana giden adetten düşer · <span data-s-alis></span></p>
+      <table class="stk-karsilastir" aria-label="Kanal hedef ve okunan stok karşılaştırması">
+        <thead><tr><th>Kanal</th><th>Hedef</th><th>Okunan</th><th>Durum</th></tr></thead>
+        <tbody>
+          <tr data-s-satir="web"><td>Web</td><td data-s-hedef="web">ortak</td><td data-s-okunan="web">ortak</td><td data-s-durum="web"><span class="y-chip y-chip--yesil">Uyumlu</span></td></tr>
+          <tr data-s-satir="trendyol"><td>Trendyol</td><td data-s-hedef="trendyol">—</td><td data-s-okunan="trendyol">—</td><td data-s-durum="trendyol"><span class="y-chip y-chip--gri">Satır seçin</span></td></tr>
+          <tr data-s-satir="hepsiburada"><td>Hepsiburada</td><td data-s-hedef="hepsiburada">—</td><td data-s-okunan="hepsiburada">—</td><td data-s-durum="hepsiburada"><span class="y-chip y-chip--gri">Satır seçin</span></td></tr>
+        </tbody>
+      </table>
+      <p class="stk-risk-uyari" data-s-risk hidden></p>
+      <p class="y-help" style="margin:0" data-s-dusen>Fiziksel depo düzeltmesi soldaki tablodan, kanal uyuşmazlığı çözümü Senkronizasyon ekranından yapılır.</p>
+      <div class="stk-sema-eylem">
+        <a class="btn btn--cizgi btn--kucuk" href={YOL.senkron + '#stok-farklari'} data-s-senkron-link>Kanal uyuşmazlığını çöz →</a>
+      </div>
+    </section>
     <section class="y-kart">
-      <form method="get" class="y-toolbar">
-        <label class="y-alan" style="flex:1">Ürün<select name="urun"><option value="">Tüm ürünler</option>{urunler.map((u) => <option value={u.id} selected={u.id === urunId}>{u.marka} {u.kisaAd}</option>)}</select></label>
-        <button class="btn btn--cizgi" type="submit">Göster</button>
+        <div class="y-kart__bas"><h2><PIkon ad="uyari" /> Stok uyarıları ({uyari.length})</h2></div>
+        {uyari.length ? <ul class="y-is-listesi">{uyari.slice(0, 12).map((u) => <li>
+          <a href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)}><UrunHucre urun={u} boyut="kucuk" href={null}><small>Eşik {kritikEsik(envanter, u.id)}</small></UrunHucre>
+          <span class:list={['y-chip', u.stok === 0 ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{u.stok === 0 ? 'Tükendi' : `${u.stok} kaldı`}</span></a>
+        </li>)}</ul> : <p class="y-bos">Uyarı yok.</p>}
+      </section>
+    <section class="y-kart" id="stok-uyari">
+        <div class="y-kart__bas"><h2><PIkon ad="zil" /> Uyarı ayarı</h2></div>
+        <form method="post" class="y-izgara">
+          <input type="hidden" name="islem" value="uyari" />
+          <label class="y-alan">Stok bu adede inince uyar<input name="kritikVarsayilan" type="number" min="0" max="1000" required value={envanter.kritikVarsayilan} inputmode="numeric" /></label>
+          <p class="y-help">E-posta bildirimi {envanter.epostaBildirimi ? 'açık' : 'kapalı'} · <a class="y-link" href={YOL.ayarlar + '?bolum=bildirim'}>Ayarlar › Bildirimler</a></p>
+          <button class="btn btn--cizgi" type="submit">Kaydet</button>
+        </form>
+      </section>
+  </aside>
+  </div>
+
+  {urunId && urunBul.has(urunId) && <dialog class="y-cekmece stk-hareketler" data-hareketler data-ac={q.get('hareket') === '1' ? '1' : '0'} aria-labelledby="stok-baslik">
+    <header><h2 id="stok-baslik">Stok hareketleri</h2><form method="dialog"><button class="btn btn--cizgi">Kapat</button></form></header>
+    <div>
+      <h3>{urunBul.get(urunId)?.kisaAd}</h3>
+      <p class="y-help">Son 200 hareket · Fiziksel stok</p>
+      {hareketler.length ? <ol>{hareketler.map(h => <li>
+        <strong>{h.onceki} → {h.sonraki} adet</strong>
+        <span>{stokSebebi(h.sebep)}</span>
+        <small>{yTarih.format(new Date(h.tarih))}{h.yapan && ' · ' + h.yapan}</small>
+      </li>)}</ol> : <p>{hatalar.length ? 'Hareketler doğrulanamadı.' : 'Stok hareketi bulunmuyor.'}</p>}
+    </div>
+  </dialog>}
+  <details class="operasyon-arka" open={Boolean(urunId) || undefined}>
+    <summary><PIkon ad="gecmis" boyut={19} /><span>Stok geçmişi</span><small>Kim, ne zaman, neden değişti</small><PIkon ad="asagi" boyut={16} /></summary>
+  <div>
+    <section class="y-kart">
+      <form method="get" class="y-toolbar" data-oto-suz>
+        <label class="y-alan" style="flex:1">Ürün<select name="urun" aria-label="Ürün"><option value="">Tüm ürünler</option>{urunler.map((u) => <option value={u.id} selected={u.id === urunId}>{u.marka} {u.kisaAd}</option>)}</select></label>
+        <button class="btn btn--cizgi" type="submit" data-oto-dugme>Göster</button>
       </form>
       {hareketler.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
         <thead>
@@ -205,30 +289,23 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
         </tr>)}</tbody>
       </table></div> : <p class="y-bos">Stok hareketi yok.</p>}
     </section>
-    <div>
-      <section class="y-kart">
-        <div class="y-kart__bas"><h2><PIkon ad="uyari" /> Stok uyarıları ({uyari.length})</h2></div>
-        {uyari.length ? <ul class="y-is-listesi">{uyari.slice(0, 12).map((u) => <li>
-          <a href={'/yonetim/urunler?duzenle=' + encodeURIComponent(u.id) + '#urun-hizli-' + encodeURIComponent(u.id)}><UrunHucre urun={u} boyut="kucuk" href={null}><small>Eşik {kritikEsik(envanter, u.id)}</small></UrunHucre>
-          <span class:list={['y-chip', u.stok === 0 ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{u.stok === 0 ? 'Tükendi' : `${u.stok} kaldı`}</span></a>
-        </li>)}</ul> : <p class="y-bos">Uyarı yok.</p>}
-      </section>
-      <section class="y-kart" id="stok-uyari">
-        <div class="y-kart__bas"><h2><PIkon ad="zil" /> Uyarı ayarı</h2></div>
-        <form method="post" class="y-izgara">
-          <input type="hidden" name="islem" value="uyari" />
-          <label class="y-alan">Stok bu adede inince uyar<input name="kritikVarsayilan" type="number" min="0" max="1000" required value={envanter.kritikVarsayilan} inputmode="numeric" /></label>
-          <p class="y-help">E-posta bildirimi {envanter.epostaBildirimi ? 'açık' : 'kapalı'} · <a class="y-link" href={YOL.ayarlar + '?bolum=bildirim'}>Ayarlar › Bildirimler</a></p>
-          <button class="btn btn--cizgi" type="submit">Kaydet</button>
-        </form>
-      </section>
-    </div>
   </div>
   </details>
   </div>
 
+  <PlanliOzellikler ekran="stok" />
 </Yonetim>
 <script>
+  const hareketler = document.querySelector<HTMLDialogElement>('[data-hareketler]');
+  if (hareketler?.dataset.ac === '1') {
+    hareketler.showModal();
+    hareketler.addEventListener('close', () => {
+      const url = new URL(location.href);
+      url.searchParams.delete('hareket');
+      history.replaceState(null,'',url);
+      document.querySelector<HTMLElement>('.stok-secili .stk-gecmis')?.focus();
+    });
+  }
   const arac = document.querySelector<HTMLElement>('[data-stok-arac]');
   const ara = arac?.querySelector<HTMLInputElement>('[data-stok-ara]');
   const sonuc = arac?.querySelector('[data-stok-sonuc]');
@@ -239,6 +316,79 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
     for (const s of satirlar) s.hidden = !s.dataset.stokSatir?.includes(aranan);
     if (sonuc) sonuc.textContent = `${satirlar.filter(s => !s.hidden).length} ürün`;
   });
+  /* Ortak depo ve stok farkı çözüm paneli (Paket F · PF-01): seçilen veya üstünde durulan satırın canlı 4 metrik + 3 kanal dökümü */
+  const sema = document.querySelector<HTMLElement>('[data-stk-sema]');
+  const koy = (sec: string, v: string) => { const el = sema?.querySelector(sec); if (el && el.textContent !== v) el.textContent = v; };
+  type Hedef = { hedef: number; pay: number; kapali: boolean; okunan: number | null };
+  const hesapla = (tr: HTMLTableRowElement) => {
+    const depo = tr.querySelector<HTMLInputElement>('.stk-depo')!; const adet = Math.max(0, Number(depo.value) || 0); const ayrilan = Number(tr.dataset.ayrilan); const satilir = Math.max(0, adet - ayrilan);
+    const ham = JSON.parse(tr.dataset.hedefler ?? '{}') as Record<string, Hedef>;
+    const kanallar = Object.entries(ham).map(([k, h]) => {
+      const limit = Number(tr.querySelector<HTMLInputElement>(`input[name^="tavan:${k}:"]`)?.value) || Infinity;
+      const hedefSayi = h.kapali ? 0 : Math.min(20_000, limit, Math.max(0, satilir - h.pay));
+      return { k, hedefSayi, yazi: h.kapali ? 'kapalı' : String(hedefSayi), pay: h.pay, kapali: h.kapali, okunan: h.okunan };
+    });
+    return { adet, ayrilan, satilir, kanallar };
+  };
+  const durumChip = (hedef: number, okunan: number | null, kapali: boolean): [string, string, boolean] => {
+    if (kapali) return ['Kapalı', 'gri', false];
+    if (okunan === null) return ['Okunmadı', 'gri', false];
+    const fark = okunan - hedef;
+    if (fark === 0) return ['Uyumlu', 'yesil', false];
+    if (fark > 0) return [`+${fark} fazla`, 'kirmizi', true];
+    return [`${fark} eksik`, 'turuncu', false];
+  };
+  const semaYaz = (tr: HTMLTableRowElement) => {
+    const h = hesapla(tr);
+    const pay = Math.max(0, ...h.kanallar.map((x) => x.pay));
+    koy('[data-s-ad]', tr.dataset.ad ?? '');
+    koy('[data-s-alis]', tr.dataset.alis ?? '');
+    koy('[data-s-depo]', String(h.adet));
+    koy('[data-s-ayrilan]', String(h.ayrilan));
+    koy('[data-s-guvenlik]', String(pay));
+    koy('[data-s-satilir]', String(h.satilir));
+    koy('[data-s-hedef="web"]', String(h.satilir));
+    koy('[data-s-okunan="web"]', String(h.satilir));
+    const riskliKanallar: string[] = [];
+    for (const kanal of ['trendyol', 'hepsiburada'] as const) {
+      const k = h.kanallar.find((x) => x.k === kanal);
+      const durumEl = sema?.querySelector<HTMLElement>(`[data-s-durum="${kanal}"]`);
+      if (!k) {
+        koy(`[data-s-hedef="${kanal}"]`, '—');
+        koy(`[data-s-okunan="${kanal}"]`, '—');
+        if (durumEl) durumEl.innerHTML = '<span class="y-chip y-chip--gri">Bağlı değil</span>';
+        continue;
+      }
+      koy(`[data-s-hedef="${kanal}"]`, k.yazi);
+      koy(`[data-s-okunan="${kanal}"]`, k.okunan === null ? '—' : String(k.okunan));
+      const [etiket, ton, fazla] = durumChip(k.hedefSayi, k.okunan, k.kapali);
+      if (fazla) riskliKanallar.push(kanal === 'trendyol' ? 'Trendyol' : 'Hepsiburada');
+      if (durumEl) {
+        const span = document.createElement('span');
+        span.className = `y-chip y-chip--${ton}`;
+        span.textContent = etiket;
+        durumEl.replaceChildren(span);
+      }
+    }
+    const riskEl = sema?.querySelector<HTMLElement>('[data-s-risk]');
+    if (riskEl) {
+      riskEl.hidden = !riskliKanallar.length;
+      riskEl.textContent = riskliKanallar.length ? `${riskliKanallar.join(' ve ')} tarafında fazla satış riski bulunuyor.` : '';
+    }
+    koy('[data-s-dusen]', [h.ayrilan && `${h.ayrilan} web siparişine ayrıldı`, pay && `pazaryerinde ${pay} güvenlik payı`].filter(Boolean).join(' · ') || 'Fiziksel sayım soldan, kanal farkı Senkronizasyon ekranından çözülür.');
+  };
+  for (const tr of satirlar) {
+    tr.addEventListener('pointerenter', () => semaYaz(tr)); tr.addEventListener('focusin', () => semaYaz(tr)); tr.addEventListener('click', () => semaYaz(tr));
+    tr.addEventListener('input', () => {
+      const h = hesapla(tr); const eski = Number(tr.dataset.depo); const fark = tr.querySelector<HTMLElement>('[data-stk-fark]');
+      if (fark) { fark.hidden = h.adet === eski; fark.textContent = `${eski} → ${h.adet}`; }
+      const s = tr.querySelector<HTMLElement>('[data-stk-satilabilir]'); if (s) { s.textContent = String(h.satilir); s.classList.toggle('stok-adet--yok', h.satilir === 0); }
+      for (const k of h.kanallar) { const dd = tr.querySelector(`td[data-operasyon-kanal="${k.k}"] .stk-durum dd`); if (dd) dd.textContent = k.kapali ? '0' : String(k.hedefSayi); }
+      semaYaz(tr);
+    });
+  }
+  const ilkSecili = satirlar.find((tr) => tr.classList.contains('stok-secili')) ?? satirlar[0];
+  if (ilkSecili) semaYaz(ilkSecili);
   const form = document.querySelector('[data-stok-form]');
   form?.addEventListener('input', () => {
     const degisen = [...form.querySelectorAll<HTMLInputElement>('input[type="number"]')].filter(x => x.value !== x.defaultValue).length;
@@ -246,3 +396,69 @@ const satilabilir = (id: string, stok: number) => Math.max(0, stok - (ayrilan.ge
     if (not) not.textContent = degisen ? `${degisen} alan kaydedilmeyi bekliyor` : 'Depo değişiklikleri stok defterine elle sayım olarak yazılır.';
   });
 </script>
+<style>
+  @media(min-width:900px) {
+    #kanal-limit .stok-tablo th:first-child { width:25%; }
+    #kanal-limit .stok-tablo .stok-bas-depo { width:8.5%; white-space:normal; overflow-wrap:normal; word-break:keep-all; hyphens:none; }
+    #kanal-limit .stok-tablo .stok-bas-depo:nth-child(2) { width:10%; }
+    #kanal-limit .stok-tablo .stok-bas-depo:nth-child(4) { width:11%; }
+    #kanal-limit .stok-tablo :is(th,td) { padding-inline:6px; min-width:0; }
+    #kanal-limit .stok-tablo th { white-space:normal; }
+    #kanal-limit .stok-kanal { min-width:0; gap:4px; }
+    #kanal-limit .stok-kanal dl { white-space:normal; gap:5px; justify-content:space-between; }
+    #kanal-limit .stok-kanal dl > div { min-width:0; overflow-wrap:anywhere; }
+    #kanal-limit .stok-limit { flex-wrap:wrap; gap:4px; }
+    #kanal-limit .stok-limit input { width:100%; min-width:0; }
+  }
+  @media (min-width:900px) and (max-width:1380px) {
+    .yp-iki:has(#kanal-limit) { grid-template-columns:minmax(0,1fr) !important; }
+    .yp-iki:has(#kanal-limit) > aside { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  }
+  .stk-hareketler { padding:0; width:min(470px,100vw); max-width:100vw; }
+  .stk-hareketler header { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:16px; }
+  .stk-hareketler > div { padding:18px; overflow:auto; }
+  .stk-hareketler ol { margin:0; padding:0; list-style:none; }
+  .stk-hareketler li { display:grid; gap:4px; padding:14px 0; border-bottom:1px solid var(--y-border); overflow-wrap:anywhere; }
+  .stk-hareketler small { color:var(--y-muted); }
+  .stk-gecmis { display:inline-flex; align-items:center; min-height:34px; }
+  .stk-neden { padding:12px 16px; }
+  @media(max-width:760px) {
+    .stk-gecmis { min-height:44px; }
+    /* Telefonda ürün kartı: ad ve satılabilir adet üstte, depo girişi ve kanallar altında */
+    /* Dört sayı tek satırda: depo · ayrılan · pay · satılabilir; kanallar ikişer küçük kutu */
+    #kanal-limit .stok-tablo.stok-tablo tbody tr { grid-template-columns:minmax(84px,1.4fr) repeat(3,minmax(0,1fr)) !important; gap:8px 10px !important; padding:12px !important; }
+    #kanal-limit .stok-tablo td:is([data-etiket="Ayrılan"], [data-etiket="Pay"], [data-etiket="Satılabilir"], [data-etiket="Depo"]) { font-size:13px; text-align:left !important; }
+    #kanal-limit .stok-tablo td[data-etiket="Depo"] input { width:100%; min-width:72px; min-height:40px; }
+    #kanal-limit .stok-tablo td[data-operasyon-kanal] { grid-column:span 2 !important; padding:8px !important; }
+    #kanal-limit .stok-tablo td.muted[data-etiket] { grid-column:span 2; font-size:12px; }
+    #kanal-limit .stok-tablo td[data-etiket="Satılabilir"] .stok-adet { font-size:16px; }
+    #kanal-limit .stk-durum { flex-wrap:wrap; }
+  }
+  .stk-sema { position: sticky; top: calc(var(--y-top-height) + 14px); z-index: 2; display: grid; gap: 12px; }
+  .stk-sema__ad { margin: 2px 0 0; overflow: hidden; color: var(--y-ink-2); font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .stk-formul { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--y-border); border-radius: 10px; background: var(--y-surface-2, #f8fafc); font-size: 13px; color: var(--y-ink-2); }
+  .stk-formul b { color: var(--y-ink); font-size: 17px; font-variant-numeric: tabular-nums; }
+  .stk-formul i { color: var(--y-muted); font-style: normal; }
+  .stk-formul .is-satilir b { color: #15803d; }
+  .stk-ek { margin: 0; color: var(--y-muted); font-size: 12px; }
+  .stk-ek b { color: var(--y-ink-2); }
+  .stk-kimlik { display: block; color: var(--y-muted); font-size: 12px; }
+  .stk-kimlik .stk-gecmis { min-height: 0; font-size: 12px; }
+  #kanal-limit .stk-durum { display: flex; align-items: baseline; gap: 10px; margin: 0; }
+  #kanal-limit .stk-durum > div { display: flex; align-items: baseline; gap: 4px; }
+  #kanal-limit .stk-durum dt { color: var(--y-muted); font-size: 11.5px; font-weight: 600; }
+  #kanal-limit .stk-durum dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stk-fark-chip { padding: 0 6px; border-radius: 999px; background: #fff1e6; color: #c2410c; font-size: 11.5px; font-weight: 700; }
+  #kanal-limit .stok-limit { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--y-muted); font-size: 11.5px; }
+  #kanal-limit .stok-limit input { max-width: 92px; min-height: 30px; padding: 3px 8px; font-size: 13px; }
+  .stk-karsilastir { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .stk-karsilastir th { text-align: left; font-size: 11px; font-weight: 650; color: var(--y-muted); padding: 4px 6px 6px; border-bottom: 1px solid var(--y-border); }
+  .stk-karsilastir td { padding: 7px 6px; border-bottom: 1px solid var(--y-border-soft, #f1f5f9); font-variant-numeric: tabular-nums; }
+  .stk-karsilastir tbody tr:last-child td { border-bottom: 0; }
+  .stk-risk-uyari { margin: 0; padding: 8px 10px; border-radius: 9px; border: 1px solid #f7c0b7; background: #fff3f1; color: #b42318; font-size: 12.5px; font-weight: 600; }
+  .stk-sema-eylem { display: flex; flex-wrap: wrap; gap: 8px; }
+  .stk-fark { display: block; margin-top: 3px; color: #c94a00; font-size: 12.5px; font-weight: 700; }
+  .stk-durum.is-fark dd:last-child { color: var(--y-kirmizi) !important; }
+  .stok-tablo tbody tr:has(.stk-fark:not([hidden])) { background: #fff9f3; }
+  @media (max-width: 1240px) { .stk-sema { position: static; } }
+</style>

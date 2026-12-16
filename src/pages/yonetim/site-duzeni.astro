@@ -3,18 +3,23 @@ import Yonetim from '../../layouts/Yonetim.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import Ikon from '../../components/Ikon.astro';
 import Onizleme from '../../components/yonetim/Onizleme.astro';
+import MagazaOnizlemeSeridi from '../../components/yonetim/MagazaOnizlemeSeridi.astro';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku } from '../../lib/depo';
 import { formatTL } from '../../lib/fiyat';
 import { liste, metin } from '../../lib/form';
 import { BOLUMLER, BOLUM_ADLARI, SOSYAL_ADLARI, SOSYAL_AGLAR } from '../../lib/sema';
 import { SITE_SEKMELERI, siteFormu } from '../../lib/yonetimSite';
 
+import { baslikEki, varsayilanAciklama, duyuruDurumu } from '../../lib/vitrinMetni';
 const basari = Astro.url.searchParams.get('ok');
 const sekmeler = new Map(SITE_SEKMELERI);
 let aktifBolum = Astro.url.searchParams.get('bolum') ?? 'anasayfa';
 if (!sekmeler.has(aktifBolum)) aktifBolum = 'anasayfa';
 let hatalar: string[] = [];
 let m = await magazaOku();
+const kayitli = m.site.vitrinDuyurusu;
+const yayinBilgisi = kayitli && !m.urunler.some((u) => u.id === kayitli.urunId && u.durum === 'yayinda' && u.gorseller.length)
+  ? 'Ürün yayında olmadığı için gizli' : duyuruDurumu(kayitli);
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
   if (sekmeler.has(metin(f, 'aktifBolum'))) aktifBolum = metin(f, 'aktifBolum');
@@ -32,8 +37,11 @@ if (Astro.request.method === 'POST') {
   }
 }
 const s = m.site;
+const d = s.vitrinDuyurusu;
+const secenekler = m.urunler.filter((u) => u.durum === 'yayinda' && u.gorseller.length);
 const a = m.anaSayfa;
 const t = s.tadilat;
+const ikon = { hero:'resim', firsatlar:'simsek', guven:'tik-daire', kategoriler:'kategori', oneCikanlar:'yildiz', setler:'set', amiralHikaye:'magaza', nedenBiz:'gulen', sss:'soru' } as const;
 const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.includes(b))];
 ---
 <Yonetim baslik={sekmeler.get(aktifBolum) ?? 'Mağaza Görünümü'} altBaslik="Vitrin, kampanyalar, fiyat sunumu ve müşterinin gördüğü metinler." aktif="site" basari={basari} hatalar={hatalar}>
@@ -41,12 +49,20 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
     <button type="button" class="btn btn--cizgi" data-onizleme-ac aria-controls="site-onizleme" aria-expanded="false"><PIkon ad="goz" boyut={18} />Önizle</button>
     <button type="submit" form="site-ayar-form" class="btn btn--sepet"><PIkon ad="tik" boyut={18} />Kaydet ve yayınla</button>
   </div>
+  <MagazaOnizlemeSeridi
+    aktif={aktifBolum === 'duyuru' ? 'duyuru' : aktifBolum === 'tadilat' ? 'tadilat' : 'anasayfa'}
+    fiyatStili={s.fiyatSunumu === 'sade' ? 'Sade' : s.fiyatSunumu === 'kampanya' ? 'Güçlü kampanya' : 'Dengeli premium'}
+  />
+  <div class="mg-mobil-gecis" role="group" aria-label="Mobil düzenleyici görünümü" data-mg-mobil-gecis>
+    <button type="button" class="is-aktif" data-mg-mod="duzenle" aria-pressed="true"><PIkon ad="kalem" boyut={16} />Düzenle</button>
+    <button type="button" data-mg-mod="onizle" aria-pressed="false"><PIkon ad="goz" boyut={16} />Canlı Önizleme</button>
+  </div>
   <div class="y-editor-duzen mg-duzen" data-editor-duzen>
     <form method="post" id="site-ayar-form" class="y-editor-form" data-editor data-onizleme-form="site"><input type="hidden" name="aktifBolum" value={aktifBolum} />
       <p class="y-not">Önizleme yalnız size görünür. Kaydettiğiniz değişiklikler canlı mağazada yayımlanır.</p>
 
       <!-- 1. TADİLAT MODU AYARLARI -->
-      <section class="y-kart" id="tadilat-bolum" data-bolum="tadilat" hidden={aktifBolum !== "tadilat"} style="border-color:#E8C860">
+      <section class="y-kart" id="tadilat-bolum" data-bolum="tadilat" hidden={aktifBolum !== "tadilat"} style={t.aktif ? "border-color:var(--y-turuncu-cizgi)" : undefined}>
         <div class="y-kart__bas">
           <div>
             <h2><PIkon ad="anahtar" /> Bakım Modu</h2>
@@ -125,11 +141,8 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
           </div>
         </div>
 
-        <div class="mg-alt-grup">
-          <div class="mg-alt-grup__bas">
-            <strong>Karşılama Vitrini (Hero Alanı)</strong>
-            <span>Site açıldığında ilk ekranda görünen ürün, ana başlık ve 3 fayda maddesi.</span>
-          </div>
+        <details class="mg-alt-grup mg-metin" id="karsilama" open={!!hatalar.length}>
+          <summary><PIkon ad="resim" boyut={19}/> Karşılama Vitrini (Hero Alanı)</summary>
           <div class="y-izgara y-izgara--2">
             <div class="y-alan">
               <label for="heroUrun">Vitrinde Gösterilecek Ürün </label>
@@ -186,13 +199,10 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
               data-alan-ipucu="3 Kısa Fayda Maddesi: İlk ekranda fiyat kutusunun hemen üstünde renkli ikonlarla listelenir."
             >{a.hero.maddeler.join('\n')}</textarea>
           </div>
-        </div>
+        </details>
 
-        <div class="mg-alt-grup">
-          <div class="mg-alt-grup__bas">
-            <strong>Koleksiyon Başlıkları</strong>
-            <span>Ana sayfadaki ürün vitrinlerinin görünen bölüm başlıkları.</span>
-          </div>
+        <details class="mg-alt-grup mg-metin" open={!!hatalar.length}>
+          <summary><PIkon ad="kalem" boyut={19}/> Koleksiyon Başlıkları</summary>
           <div class="y-izgara y-izgara--2">
             <div class="y-alan">
               <label for="oneCikanlarBaslik">"Öne Çıkan Ürünler" Bölüm Başlığı</label>
@@ -203,11 +213,11 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
               <input id="setlerBaslik" name="setlerBaslik" value={a.setlerBaslik} data-site-demo-sekme="anasayfa" />
             </div>
           </div>
-        </div>
+        </details>
 
-        <div class="mg-alt-grup">
+        <div class="mg-bloklar">
           <div class="mg-alt-grup__bas">
-            <strong>Ana Sayfa Bölümleri ve Sıralaması</strong>
+            <strong>Ana Sayfa Bölümleri ve Sıralaması <span class="y-chip y-chip--turuncu" data-mg-sayac role="status">{a.bolumler.length} açık</span></strong>
             <span>Gösterilmesini istediğiniz bölümleri işaretleyin, ↑ / ↓ oklarıyla yukarı veya aşağı taşıyın.</span>
           </div>
           <div class="y-bolum-siralama-liste" data-bolum-siralayici>
@@ -220,7 +230,7 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
                   <span class="y-bolum-no" data-bolum-no>{idx + 1}</span>
                   <label class="y-bolum-etiket">
                     <input type="checkbox" name="bolum" value={b} checked={aktifMi} data-bolum-aktif />
-                    <strong>{BOLUM_ADLARI[b]}</strong>
+                    <PIkon ad={ikon[b]} boyut={18}/><strong>{BOLUM_ADLARI[b]}</strong>
                   </label>
                   <div class="y-bolum-oklar">
                     <button type="button" class="y-mini-btn" data-bolum-yukari title="Yukarı taşı" aria-label="Yukarı taşı">↑</button>
@@ -262,6 +272,30 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
 
         <div class="mg-alt-grup">
           <div class="mg-alt-grup__bas">
+            <strong>Ana sayfa kampanyası</strong>
+            <span>Kaydedilmiş durum · {yayinBilgisi}{kayitli && ' · ' + kayitli.baslangic + ' – ' + kayitli.bitis}</span>
+          </div>
+          <div class="y-izgara">
+            <div class="y-alan">
+              <label for="vitrinUrun">Görsel ve bağlantı</label>
+              <select id="vitrinUrun" name="vitrinUrun" data-site-demo-sekme="anasayfa">
+                <option value="">Kampanyayı gösterme</option>
+                {d && !secenekler.some(u => u.id === d.urunId) && <option value={d.urunId} selected>Yayından kalkmış ürün · {d.urunId}</option>}
+                {secenekler.map(u => <option value={u.id} selected={d?.urunId === u.id}>{u.kisaAd} · {u.sku}</option>)}
+              </select>
+              <small class="y-help">Ürünün ilk görseli ve ürün sayfası kullanılır. Fiyat değişmez.</small>
+            </div>
+            <div class="y-alan"><label for="vitrinMetin">Kampanya metni</label>
+              <input id="vitrinMetin" name="vitrinMetin" maxlength="120" value={d?.metin} data-site-demo-sekme="anasayfa" /></div>
+            <div class="y-izgara y-izgara--2">
+              <div class="y-alan"><label for="vitrinBaslangic">Başlangıç</label><input type="date" id="vitrinBaslangic" name="vitrinBaslangic" value={d?.baslangic} data-site-demo-sekme="anasayfa" /></div>
+              <div class="y-alan"><label for="vitrinBitis">Bitiş</label><input type="date" id="vitrinBitis" name="vitrinBitis" value={d?.bitis} data-site-demo-sekme="anasayfa" /></div>
+            </div>
+            <small class="y-help">Türkiye saatiyle iki gün de dahildir. Önizlemede tarih aralığı dışında da görürsünüz. Yayın için kaydedin.</small>
+          </div>
+        </div>
+        <div class="mg-alt-grup">
+          <div class="mg-alt-grup__bas">
             <strong>Fiyat ve İndirim Sunum Stili</strong>
             <span>Ürün kartları ve ürün detay sayfalarında fiyat, eski fiyat ve kazanç rozetinin nasıl görüneceğini seçin.</span>
           </div>
@@ -281,6 +315,7 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
         <div class="mg-alt-grup">
           <div class="mg-alt-grup__bas">
             <strong>Taksit ve Kampanya Rozet Kuralları</strong>
+            <a class="y-link" href="/yonetim/fiyatlar/kampanyalar">Kupon ve kampanya kurallarını yönet →</a>
             <span>Çok satan etiketi, yasal indirim referans günü ve taksit bilgilendirme metinleri.</span>
           </div>
           <div class="y-izgara y-izgara--3">
@@ -377,6 +412,21 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
           </div>
         </div>
 
+        <div class="mg-alt-grup" data-seo-grup>
+          <div class="mg-alt-grup__bas">
+            <strong>Ana sayfa arama görünümü</strong>
+            <span>Boş alanlar varsayılan metni kullanır. Arama motorları farklı metin gösterebilir.</span>
+          </div>
+          <div class="y-izgara">
+            <div class="y-alan"><label for="seoBaslik">SEO başlığı</label>
+              <input id="seoBaslik" name="seoBaslik" maxlength="120" value={s.seoBaslik} placeholder={s.ad + baslikEki} data-site-demo-sekme="anasayfa" /></div>
+            <div class="y-alan"><label for="seoAciklama">Açıklama</label>
+              <textarea id="seoAciklama" name="seoAciklama" rows="3" maxlength="320" placeholder={varsayilanAciklama} data-site-demo-sekme="anasayfa">{s.seoAciklama}</textarea></div>
+            <div class="mg-arama" data-ek={baslikEki}>
+              <small>{s.url}</small><strong>{s.seoBaslik || s.ad + baslikEki}</strong><span>{s.seoAciklama || varsayilanAciklama}</span>
+            </div>
+          </div>
+        </div>
         <div class="mg-alt-grup">
           <div class="mg-alt-grup__bas">
             <strong>Sosyal Medya Bağlantıları</strong>
@@ -402,24 +452,40 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
           </div>
         </div>
         <p class="y-ipucu" style="margin:-4px 0 10px">Kartlı ödeme (PayTR) açılana kadar içinde "taksit" geçen sorular sitede gösterilmez; ödeme açılınca kendiliğinden görünür.</p>
-        <div class="y-tekrar">
+        <div class="y-tekrar" data-sirala>
           {a.sss.map((x) => (
-            <div class="y-tekrar__satir">
-              <div class="y-tekrar__alanlar">
-                <input class="y-girdi" name="sss_soru" value={x.soru} />
-                <textarea class="y-girdi" name="sss_cevap" rows="2">{x.cevap}</textarea>
+            <details class="y-tekrar__satir mg-soru" data-sira-satir>
+              <summary>{x.soru} {x.gizli && <small>Gizli</small>}</summary>
+              <div class="y-izgara">
+                <label class="y-alan">Soru<input class="y-girdi" name="sss_soru" value={x.soru} /></label>
+                <label class="y-alan">Yanıt<textarea class="y-girdi" name="sss_cevap" rows="3">{x.cevap}</textarea></label>
+                <label class="y-alan">Görünürlük<select name="sss_durum">
+                  <option value="goster">Mağazada göster</option><option value="gizli" selected={x.gizli}>Gizle</option>
+                </select></label>
+                <div class="mg-soru-islem">
+                  <button type="button" class="btn btn--cizgi" data-sira="yukari">Yukarı</button>
+                  <button type="button" class="btn btn--cizgi" data-sira="asagi">Aşağı</button>
+                  <button type="button" class="btn btn--cizgi" data-tekrar-sil>Soruyu sil</button>
+                </div>
               </div>
-              <button type="button" class="y-sil-btn" data-tekrar-sil aria-label="Soruyu sil"><Ikon ad="cop" boyut={18} /></button>
-            </div>
+            </details>
           ))}
           <template>
-            <div class="y-tekrar__satir">
-              <div class="y-tekrar__alanlar">
-                <input class="y-girdi" name="sss_soru" placeholder="Soru" />
-                <textarea class="y-girdi" name="sss_cevap" rows="2" placeholder="Cevap"></textarea>
+            <details class="y-tekrar__satir mg-soru" data-sira-satir open>
+              <summary>Yeni soru</summary>
+              <div class="y-izgara">
+                <label class="y-alan">Soru<input class="y-girdi" name="sss_soru"  /></label>
+                <label class="y-alan">Yanıt<textarea class="y-girdi" name="sss_cevap" rows="3"></textarea></label>
+                <label class="y-alan">Görünürlük<select name="sss_durum">
+                  <option value="goster">Mağazada göster</option><option value="gizli">Gizle</option>
+                </select></label>
+                <div class="mg-soru-islem">
+                  <button type="button" class="btn btn--cizgi" data-sira="yukari">Yukarı</button>
+                  <button type="button" class="btn btn--cizgi" data-sira="asagi">Aşağı</button>
+                  <button type="button" class="btn btn--cizgi" data-tekrar-sil>Soruyu sil</button>
+                </div>
               </div>
-              <button type="button" class="y-sil-btn" data-tekrar-sil aria-label="Soruyu sil"><Ikon ad="cop" boyut={18} /></button>
-            </div>
+            </details>
           </template>
           <button type="button" class="y-ekle-btn" data-tekrar-ekle>+ Soru-Cevap Ekle</button>
         </div>
@@ -434,24 +500,120 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
   </div>
 </Yonetim>
 
+<script>
+  const kart = document.querySelector<HTMLElement>('.mg-arama');
+  if (kart) {
+    const form = kart.closest('form')!;
+    const girdi = (ad: string) => form.elements.namedItem(ad) as HTMLInputElement;
+    const yenile = () => {
+      kart.querySelector('small')!.textContent = girdi('url').value.trim();
+      kart.querySelector('strong')!.textContent = girdi('seoBaslik').value.trim() || girdi('ad').value.trim() + kart.dataset.ek;
+      kart.querySelector('span')!.textContent = girdi('seoAciklama').value.trim() || girdi('seoAciklama').placeholder;
+    };
+    form.addEventListener('input', yenile);
+    form.addEventListener('reset', () => setTimeout(yenile));
+    yenile();
+  }
+</script>
+<script>
+  const alan = document.querySelector<HTMLElement>('[data-bolum-siralayici]');
+  const adet = document.querySelector<HTMLElement>('[data-mg-sayac]');
+  if (alan && adet) {
+    alan.addEventListener('change', () => {
+      adet.textContent = alan.querySelectorAll('[data-bolum-aktif]:checked').length + ' açık';
+    });
+  }
+  document.querySelector('#site-ayar-form')?.addEventListener('invalid', e => {
+    if (e.target instanceof Element) {
+      const detay = e.target.closest('details');
+      if (detay) detay.open = true;
+    }
+  }, true);
+  const mobilGecis = document.querySelector<HTMLElement>('[data-mg-mobil-gecis]');
+  const duzenKap = document.querySelector<HTMLElement>('[data-editor-duzen]');
+  const acDugme = document.querySelector<HTMLButtonElement>('[data-onizleme-ac]');
+  const modDugmeleri = [...(mobilGecis?.querySelectorAll<HTMLButtonElement>('[data-mg-mod]') ?? [])];
+  const mobilModUygula = (mod: 'duzenle' | 'onizle') => {
+    const panel = document.getElementById('site-onizleme');
+    for (const b of modDugmeleri) {
+      const aktif = b.dataset.mgMod === mod;
+      b.classList.toggle('is-aktif', aktif);
+      b.setAttribute('aria-pressed', String(aktif));
+    }
+    duzenKap?.classList.toggle('mg-mobil-onizle', mod === 'onizle');
+    if (mod === 'onizle' && panel?.hidden && acDugme) acDugme.click();
+    else if (mod === 'duzenle' && window.innerWidth < 1100 && panel && !panel.hidden && acDugme) acDugme.click();
+  };
+  for (const b of modDugmeleri) {
+    b.addEventListener('click', () => mobilModUygula(b.dataset.mgMod === 'onizle' ? 'onizle' : 'duzenle'));
+  }
+  acDugme?.addEventListener('click', () => {
+    if (window.innerWidth < 1100) requestAnimationFrame(() => {
+      const panel = document.getElementById('site-onizleme');
+      const acik = Boolean(panel && !panel.hidden);
+      duzenKap?.classList.toggle('mg-mobil-onizle', acik);
+      for (const b of modDugmeleri) {
+        const aktif = (b.dataset.mgMod === 'onizle') === acik;
+        b.classList.toggle('is-aktif', aktif);
+        b.setAttribute('aria-pressed', String(aktif));
+      }
+      if (acik) panel?.scrollIntoView({ block: 'start' });
+    });
+  });
+</script>
 <script is:inline>
   window.addEventListener('load', () => {
     if (window.innerWidth >= 1100) {
       const panel = document.getElementById('site-onizleme');
       const acBtn = document.querySelector('[data-onizleme-ac]');
       if (panel && panel.hidden && acBtn instanceof HTMLElement) acBtn.click();
+      document.querySelector('.mg-duzen')?.classList.add('mg-kuruldu');
     }
   });
 </script>
 
 <style>
-  @media (min-width: 1100px) {
+  .mg-mobil-gecis { display: none; }
+  @media (max-width: 1099px) and (scripting: enabled) {
+    .mg-mobil-gecis {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 4px;
+      margin-bottom: 12px;
+      border: 1px solid var(--y-border);
+      border-radius: var(--y-r2);
+      background: var(--y-soft);
+    }
+    .mg-mobil-gecis button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 42px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--y-ink-2);
+      font: 600 var(--yb-kucuk)/1.3 var(--y-yazi);
+      cursor: pointer;
+    }
+    .mg-mobil-gecis button.is-aktif {
+      background: #fff;
+      color: var(--y-vurgu-yazi);
+      box-shadow: var(--y-shadow);
+    }
+    :global(.y-panel) .mg-duzen.mg-mobil-onizle > .y-editor-form { display: none; }
+  }
+  @media (min-width: 1100px) and (scripting: enabled) {
     :global(.y-panel) .mg-duzen {
       display: grid;
-      grid-template-columns: minmax(0, 1.25fr) minmax(380px, 0.92fr) !important;
+      grid-template-columns: minmax(390px, .87fr) minmax(0, 1.13fr) !important;
       gap: 18px;
       align-items: start;
     }
+    :global(.y-panel) .mg-duzen.mg-kuruldu:not(.is-preview) {grid-template-columns:1fr!important}
+    :global(.y-panel) .mg-duzen.is-wide {grid-template-columns:minmax(0,1fr)!important}
     .mg-sag-sutun {
       position: sticky;
       top: calc(var(--y-top-height, 58px) + 14px);
@@ -463,21 +625,23 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
     gap: 14px;
     min-width: 0;
   }
+  .mg-arama { display:grid; gap:5px; background:var(--y-surface-2); padding:16px; border-radius:var(--y-r2); overflow-wrap:anywhere; font-size:14px; }
+  .mg-arama strong { color:#243d89; font-size:18px; font-weight:500; }
   .mg-alt-grup {
     padding: 14px 16px;
-    border: 1px solid #ebe2d5;
-    border-radius: 12px;
-    background: #fcfaf7;
+    border: 1px solid var(--y-border);
+    border-radius: var(--y-r3);
+    background: var(--y-surface-2);
     margin-top: 12px;
   }
   .mg-alt-grup:first-of-type { margin-top: 4px; }
   .mg-alt-grup__bas {
     margin-bottom: 12px;
     padding-bottom: 8px;
-    border-bottom: 1px dashed #e6dccf;
+    border-bottom: 1px dashed var(--y-border);
   }
-  .mg-alt-grup__bas strong { display: block; font-size: 14px; color: #281e15; }
-  .mg-alt-grup__bas span { display: block; font-size: 12px; color: #75685a; margin-top: 2px; }
+  .mg-alt-grup__bas strong { display: block; font-size: var(--yb-kucuk); color: var(--y-ink); }
+  .mg-alt-grup__bas span { display: block; font-size: var(--yb-mini); color: var(--y-muted); margin-top: 2px; }
 
   .mg-fiyat-secici {
     display: flex;
@@ -494,14 +658,14 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
   }
   .mg-gun {
     padding: 8px 6px;
-    border-radius: 9px;
-    border: 1px solid #e6dccf;
-    background: #fff;
+    border-radius: var(--y-r2);
+    border: 1px solid var(--y-border);
+    background: var(--y-kutu);
     text-align: center;
   }
-  .mg-gun strong { display: block; font-size: 12px; color: #2d2218; }
-  .mg-gun small { display: block; font-size: 10.5px; color: #6e6256; margin-top: 2px; }
-  .mg-gun--kapali { background: #f4efe8; opacity: 0.78; }
+  .mg-gun strong { display: block; font-size: var(--yb-mini); color: var(--y-ink); }
+  .mg-gun small { display: block; font-size: var(--yb-mini); color: var(--y-muted); margin-top: 2px; }
+  .mg-gun--kapali { background: var(--y-soft); opacity: 0.78; }
   @media (max-width: 720px) {
     .mg-gunler { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
@@ -517,13 +681,13 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
     justify-content: space-between;
     gap: 12px;
     padding: 10px 12px;
-    border-radius: 10px;
-    border: 1px solid #e5dccf;
-    background: #fff;
+    border-radius: var(--y-r2);
+    border: 1px solid var(--y-border);
+    background: var(--y-kutu);
     cursor: pointer;
   }
-  .mg-anahtar-kart strong { display: block; font-size: 13px; color: #281e15; }
-  .mg-anahtar-kart small { display: block; font-size: 11.5px; color: #75685a; margin-top: 2px; }
+  .mg-anahtar-kart strong { display: block; font-size: var(--yb-kucuk); color: var(--y-ink); }
+  .mg-anahtar-kart small { display: block; font-size: var(--yb-mini); color: var(--y-muted); margin-top: 2px; }
 
   .mg-hizli-izgara {
     display: grid;
@@ -538,15 +702,42 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
     align-items: flex-start;
     gap: 9px;
     padding: 10px 11px;
-    border-radius: 10px;
-    border: 1px solid #e6dccf;
-    background: #faf7f2;
+    border-radius: var(--y-r2);
+    border: 1px solid var(--y-border);
+    background: var(--y-surface-2);
     text-decoration: none;
     color: inherit;
     transition: border-color .15s, background .15s;
   }
   .mg-hizli-kutu:hover {
-    border-color: #b8894a;
-    background: #fff;
+    border-color: var(--y-vurgu-canli);
+    background: var(--y-kutu);
   }
+  .mg-bloklar {margin-top:18px}
+  .mg-bloklar .y-bolum-siralama-liste {display:grid;gap:7px}
+  .mg-bloklar .y-bolum-satir {display:flex;align-items:center;gap:9px;padding:9px;border:1px solid var(--y-border);border-radius:11px;background:#fff}
+  .mg-bloklar .y-bolum-satir:has(:not(:checked)[data-bolum-aktif]){background:#f8f9fb;color:var(--y-muted)}
+  .mg-bloklar .y-bolum-etiket {display:flex;align-items:center;gap:8px;flex:1;min-width:0;font-size:13px}
+  .mg-bloklar .y-bolum-etiket input {order:3;margin-left:auto;flex-shrink:0}
+  .mg-bloklar .y-bolum-etiket :global(svg),.mg-metin summary :global(svg){flex-shrink:0;color:#b94b00}
+  .mg-bloklar .y-bolum-oklar {display:flex;gap:4px}
+  .mg-bloklar .y-mini-btn {min-width:32px;min-height:34px}
+  .mg-duzen .mg-metin {margin-top:9px;padding:12px}
+  .mg-metin summary {display:flex;gap:8px;align-items:center;font-size:14px;font-weight:650;cursor:pointer}
+  .mg-metin summary::after {content:'+';margin-left:auto;font-size:18px}
+  .mg-metin[open] summary {margin-bottom:14px}
+  .mg-metin[open] summary::after {content:'−'}
+  @media(max-width:540px){
+    .mg-bloklar .y-bolum-etiket :global(svg){display:none}
+    .mg-bloklar .y-bolum-satir{gap:5px;padding:7px}
+    .mg-bloklar .y-bolum-no{width:24px;height:24px}
+    .mg-bloklar .y-mini-btn{min-height:42px}
+  }
+</style>
+
+<style>
+  .y-tekrar .mg-soru { display: block; padding: 0 14px; border: 1px solid var(--y-border); border-radius: 10px; }
+  .mg-soru summary { padding: 14px 0; font-weight: 600; cursor: pointer; }
+  .mg-soru-islem { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .mg-soru-islem [data-tekrar-sil] { margin-left: auto; color: var(--y-kirmizi); }
 </style>

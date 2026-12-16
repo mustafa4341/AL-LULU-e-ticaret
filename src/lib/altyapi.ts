@@ -21,9 +21,9 @@ export const epostaBagli = (): boolean => ortam('DIS_SERVISLER_KAPALI') !== '1' 
  * kartlı ödeme (PayTR) kapalıyken "taksit" geçen soru-cevaplar sitede ve Google verisinde gösterilmez.
  * Ödeme açıldığı an panelde yazılı oldukları gibi kendiliğinden geri gelir.
  */
-export function hizmeteUygunSSS<T extends { soru: string; cevap: string }>(maddeler: readonly T[]): T[] {
-  if (ODEME_BAGLI() && TAKSIT_ACIK) return [...maddeler];
-  return maddeler.filter((m) => !/taksit/i.test(m.soru + ' ' + m.cevap));
+export function hizmeteUygunSSS<T extends { soru: string; cevap: string; gizli?: boolean }>(maddeler: readonly T[]): T[] {
+  const taksit = ODEME_BAGLI() && TAKSIT_ACIK;
+  return maddeler.filter(m => !m.gizli && (taksit || !/taksit/i.test(m.soru + ' ' + m.cevap)));
 }
 
 /** Müşteriye bildirim hangi kanaldan gider? ("SMS", "SMS ve e-posta", "e-posta" ya da hiçbiri) */

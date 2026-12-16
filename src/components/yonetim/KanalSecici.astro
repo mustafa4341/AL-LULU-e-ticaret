@@ -1,0 +1,28 @@
+---
+/**
+ * Liste süzgeçlerinde ortak kanal seçimi (V2 · süzgeç düzeni, 15.12.2026).
+ * Bir GET formunun İÇİNDE kullanılır: radyo düğmeleridir, değer adres çubuğuna aynı adla (`ad`) yazılır.
+ * Form `data-oto-suz` taşıyorsa seçim değişince liste kendiliğinden yenilenir (scripts/yonetim.ts).
+ */
+import PIkon from './PIkon.astro';
+
+interface Props {
+  /** Form alanının adı (adres parametresi) */
+  ad?: string;
+  /** Seçili değer; "tümü" seçeneğinin değeri `tumuDegeri` */
+  secili?: string;
+  secenekler: readonly (readonly [string, string])[];
+  tumuDegeri?: string;
+  tumuAd?: string;
+  etiket?: string;
+}
+const { ad = 'kanal', secili = '', secenekler, tumuDegeri = '', tumuAd = 'Tüm kanallar', etiket = 'Satış kanalı' } = Astro.props;
+const bilinen = ['web', 'trendyol', 'hepsiburada'];
+const secim = secenekler.some(([id]) => id === secili) ? secili : tumuDegeri;
+---
+<div class="y-kanal-sec" role="radiogroup" aria-label={etiket}>
+  <label><input type="radio" name={ad} value={tumuDegeri} checked={secim === tumuDegeri} /><span>{tumuAd}</span></label>
+  {secenekler.map(([id, adi]) => (
+    <label><input type="radio" name={ad} value={id} checked={secim === id} /><span>{bilinen.includes(id) && <span class={'y-kanal-logo y-kanal-logo--' + id} aria-hidden="true">{id === 'web' ? <PIkon ad="kure" boyut={15} /> : id === 'hepsiburada' ? 'hb' : 'ty'}</span>}{adi}</span></label>
+  ))}
+</div>

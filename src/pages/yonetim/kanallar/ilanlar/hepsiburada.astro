@@ -1,7 +1,7 @@
 ---
 /**
  * Hepsiburada ilanları: sitedeki karşılığı, çift ilan çözümü, istek üzerine buybox sırası.
- * İade talepleri Siparişler › İade ve iptaller ekranındadır.
+ * İade talepleri Siparişler › İade ve İptaller ekranındadır.
  */
 import Yonetim from '../../../../layouts/Yonetim.astro';
 import IlanSekmeleri from '../../../../components/yonetim/IlanSekmeleri.astro';
@@ -20,6 +20,8 @@ import { hepsiburadaIlanlariniEsle } from '../../../../lib/kanalFiyat';
 import {
   hbAnaIlaniSec, hbBuybox, hbEkIlanBagla, hepsiburadaKatalogu, type HbBuybox, type HbIlanSatiri,
 } from '../../../../lib/hepsiburadaIlanIslem';
+import TopluSonuc from '../../../../components/yonetim/TopluSonuc.astro';
+import { topluSonucKodla, type TopluSonuc as TopluSatir } from '../../../../lib/topluSonuc';
 
 const yol = YOL.hbIlanlar;
 const q = Astro.url.searchParams;
@@ -53,7 +55,13 @@ if (Astro.request.method === 'POST') {
     }
     if (eylem === 'bagla') {
       const r = await hepsiburadaIlanlariniEsle(true);
-      return geri({ ok: r.baglanan ? `${r.baglanan} ilan sitedeki ürünüyle bağlandı (stok ortak, fiyata dokunulmadı).` : 'Otomatik bağlanabilecek yeni ilan yok (aynı ürüne birden çok ilan düşüyorsa önce çift ilanı çözün).' }, '#liste');
+      // 7.5: sonuç ilan bazında (HB'nin kendi kuralı: yalnız tek adaylı ilanlar bağlanır; çok adaylılar ve karşılığı olmayanlar atlanır)
+      const sonuclar: TopluSatir[] = [
+        ...r.onizleme.map((x): TopluSatir => ({ kod: x.kod, sonuc: 'tamam', not: `Bağlandı (HB ${x.hbSku}) · stok ortak, fiyat değişmedi` })),
+        ...r.cokAdayli.map((x): TopluSatir => ({ kod: x.kodlar.join(', '), sonuc: 'atlandi', not: 'Aynı ürüne birden çok ilan düştü; çift ilanı çözün' })),
+        ...r.eslesmeyenIlanlar.map((kod): TopluSatir => ({ kod, sonuc: 'atlandi', not: 'Sitede karşılığı yok; Ürün Eşleştirme ekranından bağlayın' })),
+      ];
+      return geri({ ok: r.baglanan ? `${r.baglanan} ilan sitedeki ürünüyle bağlandı (stok ortak, fiyata dokunulmadı).` : 'Otomatik bağlanabilecek yeni ilan yok (aynı ürüne birden çok ilan düşüyorsa önce çift ilanı çözün).', ...(sonuclar.length ? { sn: topluSonucKodla(sonuclar) } : {}) }, sonuclar.length ? '#toplu-sonuc' : '#liste');
     }
     throw new DogrulamaHatasi(['Geçersiz işlem.']);
   } catch (e) { hatalar.push(...hataMetni(e)); }
@@ -81,6 +89,11 @@ const DURUM: Record<HbIlanSatiri['durum'], [string, 'yesil' | 'turuncu' | 'kirmi
   bagli: ['Bağlı (stok ortak)', 'yesil'], eslesir: ['Bağlanabilir', 'turuncu'], cift: ['Çift ilan', 'kirmizi'], yok: ['Sitede karşılığı yok', 'gri'],
 };
 const para = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' TL';
+/** 7.5: HB'nin kendi ilişkilendirme yapısına göre sonraki adım (Trendyol kuralı uygulanmaz) */
+const SONRAKI: Record<HbIlanSatiri['durum'], string> = {
+  bagli: 'Stok ortak; fiyat Fiyatlandırma ekranında', eslesir: '“Uygun ilanları eşleştir” ile bağlayın', cift: 'Çift ilanlar bölümünde kalacak ilanı seçin', yok: 'Ürün Eşleştirme’den bağlayın ya da sitede ürün açın',
+};
+const taslakSayisi = Object.keys(k.hbIlanlar ?? {}).length;
 ---
 <Yonetim baslik="İlan Yönetimi" altBaslik="Hepsiburada ilanlarını mevcut ürünlerle eşleştirin. Bu ekran yeni ürün oluşturmaz." basari={q.get('ok')} hatalar={[...hatalar, ...(q.get('hata') ? [q.get('hata')!] : [])]} genis>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
@@ -89,8 +102,18 @@ const para = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR',
     <a class="btn btn--cizgi" href={yol} data-astro-prefetch="false"><PIkon ad="yenile" boyut={18} />Yenile</a>
   </div>
   <IlanSekmeleri kanal="hepsiburada" gorunum="ilanlar" />
+  <TopluSonuc baslik="Toplu eşleştirme sonucu · ilan bazında" kapat={yol + '#liste'} />
 
-  {!apiHazir && <div class="y-veri-not" role="status"><PIkon ad="bilgi" boyut={18} /><p><strong>Hepsiburada bağlantısı bu sunucuda kapalı.</strong> Canlı API bilgileri gelince ilanlar ve buybox burada görünür.</p></div>}
+  {!apiHazir && <div class="fk-bos" role="status">
+    <PIkon ad="bilgi" />
+    <strong>Hepsiburada bağlantısı bu sunucuda kapalı</strong>
+    <p>Kanaldaki ilanlar, çift ilanlar ve buybox canlı API bağlantısıyla burada listelenir. Bağlantı olmadan da yeni ilan taslağı hazırlayabilir ve sitedeki ürünleri HB satıcı stok koduyla elle eşleştirebilirsiniz.{taslakSayisi > 0 && ` Panelde ${taslakSayisi} HB ilan taslağı var.`}</p>
+    <div class="y-ust-aksiyonlar">
+      <a class="btn btn--sepet" href={YOL.hbYeniIlan} data-astro-prefetch="false"><PIkon ad="arti" boyut={16} />Yeni ilan hazırla</a>
+      <a class="btn btn--cizgi" href={YOL.eslestirme + '?kanal=hepsiburada&filtre=bekliyor'}><PIkon ad="zincir" boyut={16} />Ürünleri eşleştir</a>
+      <a class="btn btn--cizgi" href={YOL.kanallar + '#hepsiburada'}>Bağlantı ayarları</a>
+    </div>
+  </div>}
   {api === 'test' && <p class="y-uyari-satir" role="status">Hepsiburada TEST ortamına bağlısınız.</p>}
 
   {apiHazir && <div class="y-metrics y-metrics--finans">
@@ -127,7 +150,15 @@ const para = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR',
     <div class="y-kart__bas"><h2><PIkon ad="liste" /> Hepsiburada ilanları</h2>
       <form method="post"><button class="btn btn--cizgi btn--kucuk" name="eylem" value="bagla" type="submit" data-onayla="Eşleşen ilanların stoğu mevcut ürünlerle ortak olacak. Fiyatlar değişmeyecek. Devam edilsin mi?" disabled={!depoHazir}>Uygun ilanları eşleştir</button></form></div>
     {buybox && <p class="y-help">Buybox: 1. sıra = “Sepete ekle” sizde. Başka mağaza öndeyse fiyatı siz karar verip değiştirirsiniz (otomatik düşürme yok).{buybox.size === 0 ? ' Hepsiburada bu ilanlar için buybox bilgisi döndürmedi (tek satıcılı ilanlarda boş gelebilir).' : ''}</p>}
-    {!satirlar.length ? <p class="y-bos">Hepsiburada’da ilan yok.</p> : <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+    {!satirlar.length ? <div class="fk-bos">
+      <PIkon ad="kutu" />
+      <strong>Hepsiburada’da aktif ilan bulunamadı</strong>
+      <p>Hepsiburada kendi kataloğunda ürünü onayladıktan sonra ilan burada görünür. Yeni ürün için taslak hazırlayın; HB’de zaten ilanınız varsa satıcı stok koduyla eşleştirin.</p>
+      <div class="y-ust-aksiyonlar">
+        <a class="btn btn--sepet" href={YOL.hbYeniIlan} data-astro-prefetch="false"><PIkon ad="arti" boyut={16} />Yeni ilan hazırla</a>
+        <a class="btn btn--cizgi" href={YOL.eslestirme + '?kanal=hepsiburada'}><PIkon ad="zincir" boyut={16} />Ürünleri eşleştir</a>
+      </div>
+    </div> : <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo hb-tablo">
       <thead>
         <tr class="bolge-baslik"><th class="bolge--web"><KanalLogo kanal="web" boyut="kucuk" />Sitedeki ürün</th><th colspan="3" class="bolge--hb"><KanalLogo kanal="hepsiburada" boyut="kucuk" />Hepsiburada ilanı</th><th colspan={buybox ? 2 : 1} class="bolge--islem">Durum</th></tr>
         <tr><th>Ürün</th><th class="bolge--hb">Satıcı stok kodu</th><th class="y-sayi bolge--hb">Fiyat</th><th class="y-sayi bolge--hb">Stok</th><th class="bolge--islem">Eşleşme</th>{buybox && <th class="bolge--islem">Buybox</th>}</tr>
@@ -137,7 +168,7 @@ const para = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR',
         <td data-etiket="Kod" class="bolge--hb"><strong>{s.merchantSku}</strong><small class="y-table-note">{s.hbSku}{!s.satista ? ' · satışta değil' : ''}</small></td>
         <td data-etiket="Fiyat" class="y-sayi y-nowrap bolge--hb"><strong class="y-tutar">{para(s.fiyat)}</strong></td>
         <td data-etiket="Stok" class="y-sayi bolge--hb">{s.stok ?? '—'}</td>
-        <td data-etiket="Durum" class="bolge--islem"><span class:list={['y-chip', 'y-chip--' + DURUM[s.durum][1]]}>{DURUM[s.durum][0]}</span></td>
+        <td data-etiket="Durum" class="bolge--islem hb-durum"><span class:list={['y-chip', 'y-chip--' + DURUM[s.durum][1]]}>{DURUM[s.durum][0]}</span><small class="y-table-note">{SONRAKI[s.durum]}</small></td>
         {buybox && <td data-etiket="Buybox" class="bolge--islem">{!b ? <span class="muted">—</span> : b.sira === 1 ? <span class="y-chip y-chip--yesil">1. sıra</span> : <span class="y-chip y-chip--kirmizi">{b.sira ?? '?'}. sıra{b.enIyiFiyat ? ' · en iyi ' + para(b.enIyiFiyat) : ''}</span>}</td>}
       </tr>; })}</tbody>
     </table></div>}
@@ -147,5 +178,6 @@ const para = (n?: number) => n === undefined ? '—' : n.toLocaleString('tr-TR',
   .hb-cift { border-top: 1px solid var(--y-border); padding-block: 10px; }
   .hb-cift ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
   .hb-cift li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-  .hb-not { max-width: 280px; white-space: normal; overflow-wrap: anywhere; font-size: 13px; }
+  .hb-not { max-width: 280px; white-space: normal; overflow-wrap: anywhere; font-size: var(--yb-kucuk); }
+  @media (max-width: 760px) { .hb-tablo td:first-child { order: -2; } .hb-tablo td.hb-durum { order: -1; } }
 </style>

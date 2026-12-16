@@ -1,7 +1,10 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
+
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import OzetSatiri from '../../../components/yonetim/OzetSatiri.astro';
+
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { magazaOku } from '../../../lib/depo';
 import { hbSorular, type HbSoru } from '../../../lib/hepsiburadaTalep';
@@ -20,10 +23,18 @@ const kanal = (['trendyol', 'hepsiburada'] as const).find((k) => k === q.get('ka
 const hatalar: string[] = [];
 let hbKimlikHatasi: string | undefined;
 const acik = (k: 'trendyol' | 'hepsiburada') => ['canli', 'test'].includes(pazaryeriApiDurumu(k));
-
+let cevapTaslagi = '';
+let hataSorusu = '';
+const arama = q.get('q')?.trim().slice(0,100) ?? '';
 if (Astro.request.method === 'POST') {
   try {
-    return Astro.redirect(await iadeSoruIslemi(await Astro.request.formData(), kanal), 303);
+    const f = await Astro.request.formData();
+    hataSorusu = String(f.get('kanal')) + '-' + String(f.get('soru'));
+    cevapTaslagi = String(f.get('cevap') ?? '').slice(0,2000);
+    const sonuc = new URL(await iadeSoruIslemi(f, kanal), Astro.url);
+    if (arama) sonuc.searchParams.set('q', arama);
+    if (sonuc.searchParams.has('ok')) sonuc.searchParams.set('gonderildi', hataSorusu);
+    return Astro.redirect(sonuc.pathname + sonuc.search, 303);
   } catch (e) {
     hatalar.push(iadeSoruHatasi(e));
   }
@@ -52,81 +63,300 @@ if (ty || (hb && pazaryeriApiDurumu('hepsiburada') === 'canli')) {
 }
 type Soru = { kanal: 'trendyol' | 'hepsiburada'; id: number; baslik: string; metin: string; tarih: number; gorsel?: string; alt: string; link?: string; ty?: TySoru; hb?: HbSoru };
 const sorular: Soru[] = [
-  ...(ty ?? []).map((s): Soru => ({ kanal: 'trendyol', id: s.id, baslik: s.urun, metin: s.metin, tarih: s.tarih, gorsel: s.gorsel, alt: s.kullanici ?? '', link: s.webUrl })),
-  ...(hb ?? []).map((s): Soru => ({ kanal: 'hepsiburada', id: s.no, baslik: s.urun ?? s.konu ?? 'Genel soru', metin: s.metin, tarih: s.tarih, gorsel: s.gorsel, alt: [s.urun && s.konu, s.siparisNo && 'Sipariş ' + s.siparisNo, s.sonTarih && kalanSure(s.sonTarih)].filter(Boolean).join(' · ') })),
+  ...(ty ?? []).map((s): Soru => ({ kanal: 'trendyol', id: s.id, baslik: s.urun, metin: s.metin, tarih: s.tarih, gorsel: s.gorsel, alt: s.kullanici ?? '', link: s.webUrl, ty: s })),
+  ...(hb ?? []).map((s): Soru => ({ kanal: 'hepsiburada', id: s.no, baslik: s.urun ?? s.konu ?? 'Genel soru', metin: s.metin, tarih: s.tarih, gorsel: s.gorsel, alt: [s.urun && s.konu, s.siparisNo && 'Sipariş ' + s.siparisNo, s.sonTarih && kalanSure(s.sonTarih)].filter(Boolean).join(' · '), hb: s })),
 ].sort((a, b) => a.tarih - b.tarih);
 const urunBul = urunBulucu((await magazaOku()).urunler, await envanterAyarlariOku().catch(() => undefined));
 const hbKapali = kanalYazmaKapaliNedeni('hepsiburada');
-const adres = (k?: string) => k ? YOL.sorular + '?kanal=' + k : YOL.sorular;
+const adres = (k?: string) => {
+  const p = new URLSearchParams();
+  if (k) p.set('kanal', k);
+  if (arama) p.set('q', arama);
+  return YOL.sorular + (p.size ? '?' + p : '');
+};
 const bekleyenNo = new Set(hb?.map((s) => s.no));
+/* Hepsiburada geçmişinden gerçek cevap süresi: müşterinin mesajı ile sizin ilk cevabınız arası (Trendyol bu bilgiyi vermiyor) */
+const sureler = gecmis.flatMap((s) => { const m = s.gecmis.find((c) => c.kimden === 'musteri')?.tarih; const c = s.gecmis.find((x) => x.kimden === 'satici')?.tarih; return m && c && c >= m ? [c - m] : []; });
+const ortSure = sureler.length ? sureler.reduce((t, x) => t + x, 0) / sureler.length / 60_000 : undefined;
+const sureYaz = (dk: number) => dk >= 60 ? `${Math.floor(dk / 60)} sa ${Math.round(dk % 60)} dk` : `${Math.round(dk)} dk`;
+const say = (k: 'trendyol' | 'hepsiburada') => sorular.filter((x) => x.kanal === k).length;
+const enEski = sorular[0];
+const kimlik = (s: Soru) => `${s.kanal}-${s.id}`;
+const secilen = sorular.find(x => kimlik(x) === (hataSorusu || q.get('soru')));
+const acilacak = secilen ?? sorular[0];
 const son = gecmis.filter((s) => !bekleyenNo.has(s.no)).sort((a, b) => b.tarih - a.tarih).slice(0, 15);
 ---
-<Yonetim baslik="Müşteri Soruları" altBaslik="Trendyol ve Hepsiburada’da cevap bekleyen sorular. En eski soru üstte." aktif="siparisler" basari={q.get('ok')} {hatalar} genis>
-  <div class="y-suzgec"><div class="y-suzgec__govde"><div class="y-suzgec__cipler" role="group" aria-label="Kanal">
-    <a href={adres()} aria-current={!kanal ? 'true' : undefined}>İki kanal</a>
-    {(['trendyol', 'hepsiburada'] as const).map((k) => <a href={adres(k)} aria-current={kanal === k ? 'true' : undefined}><KanalLogo kanal={k} boyut="kucuk" />{KANALLAR[k]}</a>)}
-  </div></div></div>
+<Yonetim baslik="Müşteri Soruları" altBaslik="Trendyol ve Hepsiburada’da müşterilerden gelen soruları tek yerden cevaplayın." aktif="siparisler" basari={q.get('ok')} {hatalar} genis>
+  <div slot="ust-sag" class="y-ust-aksiyonlar">
+    <a class="btn btn--cizgi" href={YOL.iadeler}><PIkon ad="iade" boyut={18} />İade ve iptaller</a>
+    <a class="btn btn--sepet" href={adres(kanal)} data-astro-prefetch="false"><PIkon ad="yenile" boyut={18} />Soruları yenile</a>
+  </div>
+
+  {/* Özet: cevap bekleyen sayısı kanal sekmesinde yazıyor; burada yalnız ölçülen diğer sayılar */}
+  <OzetSatiri etiket="Soru özeti" ogeler={[
+    { ad: 'Cevap bekleyen', deger: sorular.length, not: enEski ? `En eskisi ${saatOnce(enEski.tarih)}` : undefined, ton: sorular.length ? 'turuncu' : undefined, yer: 'telefon' },
+    { ad: 'Cevaplanan', deger: son.length, not: 'Hepsiburada, son kayıtlar' },
+    { ad: 'Ortalama cevap süresi', deger: ortSure === undefined ? '—' : sureYaz(ortSure), not: ortSure === undefined ? 'Henüz ölçülemedi' : 'Hepsiburada geçmişinden' },
+  ]} />
+
+  <div class="ms-ust">
+    <nav class="y-filtreler" aria-label="Kanal">
+      <a href={adres()} aria-current={!kanal ? 'page' : undefined}><span>Tüm kanallar</span>{!kanal && <b>{sorular.length}</b>}</a>
+      {(['trendyol', 'hepsiburada'] as const).map((k) => <a href={adres(k)} aria-current={kanal === k ? 'page' : undefined}><KanalLogo kanal={k} boyut="kucuk" /><span>{KANALLAR[k]}</span>{(!kanal || kanal === k) && <b>{say(k)}</b>}</a>)}
+    </nav>
+  </div>
   {(['trendyol', 'hepsiburada'] as const).filter((k) => (!kanal || kanal === k) && !acik(k)).map((k) => <p class="y-help">{KANALLAR[k]} bağlantısı bu sunucuda kapalı; soruları listelenemiyor.</p>)}
 
   {hbKimlikHatasi && <aside class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>Hepsiburada soruları okunamadı. {hbKimlikHatasi} Bu sırada soruları <a class="y-link" href="https://merchant.hepsiburada.com/">satıcı panelinden</a> yanıtlayabilirsiniz.</span></aside>}
-  {sorular.length ? <div class="ms-liste">{sorular.map((s) => { const u = urunBul({ ad: s.baslik }); return <form method="post" class="y-kart ms-soru" data-tek-gonder>
-    <input type="hidden" name="kanal" value={s.kanal} /><input type="hidden" name="soru" value={s.id} /><input type="hidden" name="gorulen" value={s.metin} /><input type="hidden" name="suzKanal" value={kanal ?? ''} />
-    <aside class="ms-urun">
-      <span class="ms-foto">{s.gorsel ?? u?.gorseller[0]?.src ? <img src={s.gorsel ?? u?.gorseller[0]?.src} alt="" width="150" height="150" loading="lazy" referrerpolicy="no-referrer" /> : <PIkon ad="kutu" boyut={40} />}</span>
-      <KanalLogo kanal={s.kanal} boyut="kucuk" ad />
-      <strong>{u?.kisaAd ?? s.baslik}</strong>
-      {s.alt && <small>{s.alt}</small>}
-      {u && <span class="y-chip y-chip--gri">Depoda {u.stok} adet</span>}
-      {s.link && <a class="y-link" href={s.link} target="_blank" rel="noopener noreferrer">Kanalda gör ↗</a>}
-    </aside>
-    <div class="ms-govde">
-      <div class="ms-balon"><small><PIkon ad="sohbet" boyut={15} />Müşteri sordu · {saatOnce(s.tarih)}</small><p>{s.metin}</p></div>
-      <div class="ms-cevap">
-        <div class="ms-sablon"><span>Hazır cevap:</span>{CEVAP_SABLONLARI.map((t, i) => <button type="button" class="btn btn--cizgi btn--kucuk" data-sablon={t} title={t}>{CEVAP_SABLON_ADLARI[i] ?? i + 1}</button>)}</div>
-        <label class="y-alan">Cevabınız<textarea name="cevap" rows="4" minlength="10" maxlength="2000" required placeholder="Merhaba, …"></textarea></label>
+  {sorular.length ? <div class:list={['ms-duzen', { 'ms-acik': !!secilen }]} data-sorular>
+    <section class="y-kart ms-liste" aria-label="Bekleyen sorular">
+      <label class="ms-ara"><PIkon ad="buyutec" boyut={19} /><input type="search" placeholder="Soru içinde ara…" aria-label="Soru içinde ara" value={arama} maxlength="100" data-soru-ara /></label>
+      <ul>{sorular.map((s) => { const u = urunBul({ ad: s.baslik }); const foto = s.gorsel ?? u?.gorseller[0]?.src; return <li>
+        <a href={'?' + new URLSearchParams({ ...(kanal ? { kanal } : {}), ...(arama ? { q: arama } : {}), soru: kimlik(s) })} data-soru={kimlik(s)} aria-current={s === acilacak ? 'true' : undefined} data-astro-prefetch="false">
+          <KanalLogo kanal={s.kanal} boyut="kucuk" />
+          <span class="ms-oge"><strong>{s.ty?.kullanici ?? (s.hb?.siparisNo ? 'Sipariş ' + s.hb.siparisNo : KANALLAR[s.kanal] + ' müşterisi')}</strong><span>{s.metin}</span><small>{u?.kisaAd ?? s.baslik}</small></span>
+          <span class="ms-oge-foto">{foto ? <img src={foto} data-yedek={u?.gorseller.find(g => g.src !== foto)?.src} alt="" width="52" height="52" loading="lazy" referrerpolicy="no-referrer" /> : <PIkon ad="kutu" boyut={24} />}</span>
+          <span class="ms-oge-son"><small>{saatOnce(s.tarih)}</small>{s.hb?.sonTarih ? <span class="y-chip y-chip--turuncu">{kalanSure(s.hb.sonTarih)}</span> : <span class="y-chip y-chip--turuncu">Cevap bekliyor</span>}</span>
+        </a>
+      </li>; })}</ul>
+      <p class="ms-liste-alt" role="status">Toplam {sorular.length} soru · en eski üstte</p>
+    </section>
+
+    {sorular.map((s) => { const u = urunBul({ ad: s.baslik }); const foto = s.gorsel ?? u?.gorseller[0]?.src; const mesajlar = s.hb?.gecmis.length ? s.hb.gecmis : [{ kimden: 'musteri' as const, metin: s.metin, tarih: s.tarih }]; return <form method="post" class="ms-detay" id={'soru-' + kimlik(s)} data-tek-gonder hidden={s !== acilacak}>
+      <input type="hidden" name="kanal" value={s.kanal} /><input type="hidden" name="soru" value={s.id} /><input type="hidden" name="gorulen" value={s.metin} /><input type="hidden" name="suzKanal" value={kanal ?? ''} />
+      <section class="y-kart ms-orta">
+          <button type="button" class="y-link ms-geri" data-soru-geri>← Sorulara dön</button>
+        <header class="ms-detay-ust"><KanalLogo kanal={s.kanal} boyut="kucuk" ad /><span>Soru {s.id}</span><time>{yTarih.format(new Date(s.tarih))}</time><span>{sureYaz(Math.max(0, (Date.now() - s.tarih) / 60000))} bekliyor</span></header>
+        <div class="ms-kisi">
+          <span class="ms-avatar"><PIkon ad="kullanici" boyut={24} /></span>
+          <span><strong>{s.ty?.kullanici ?? 'Müşteri'}</strong><small>{KANALLAR[s.kanal]} müşterisi{s.hb?.konu ? ' · ' + s.hb.konu : ''}</small></span>
+          {s.hb?.siparisNo && <span class="ms-siparis"><small>Sipariş no</small><a href={'/yonetim/siparisler?durum=tumu&q=' + encodeURIComponent(s.hb.siparisNo)}>{s.hb.siparisNo}<PIkon ad="dis-baglanti" boyut={16} /></a></span>}
+        </div>
+        <div class="ms-urun">
+          <span class="ms-foto">{foto ? <img src={foto} data-yedek={u?.gorseller.find(g => g.src !== foto)?.src} alt="" width="92" height="92" loading="lazy" referrerpolicy="no-referrer" /> : <PIkon ad="kutu" boyut={36} />}</span>
+          <span class="ms-urun-ad"><strong>{u ? `${u.marka} ${u.kisaAd}` : s.baslik}</strong>{s.hb?.stokKodu && <small>Stok kodu: {s.hb.stokKodu}</small>}{u && <span class:list={['y-chip', u.stok > 0 ? 'y-chip--yesil' : 'y-chip--kirmizi']}>{u.stok > 0 ? `Depoda ${u.stok} adet` : 'Stokta yok'}</span>}</span>
+          <span class="ms-urun-dugme">{u && <a class="btn btn--cizgi btn--kucuk" href={'/yonetim/urunler/' + u.id}>Ürünü gör</a>}{s.link && <a class="y-link" href={s.link} target="_blank" rel="noopener noreferrer">Kanalda gör ↗</a>}</span>
+        </div>
+        <h3>Müşteri sorusu</h3>
+        <div class="ms-mesajlar">{mesajlar.map((c) => <p class:list={['ms-balon', { 'ms-balon--biz': c.kimden === 'satici' }]}>{c.metin}{c.tarih && <small>{c.kimden === 'satici' ? 'Siz' : 'Müşteri'} · {yTarih.format(new Date(c.tarih))}</small>}</p>)}</div>
+        <label class="ms-cevap-ad" for={'cevap-' + kimlik(s)}>Cevabınız</label>
+        <textarea id={'cevap-' + kimlik(s)} name="cevap" rows="6" minlength="10" maxlength="2000" required placeholder="Merhaba, …" data-taslak={kimlik(s)}>{hataSorusu === kimlik(s) ? cevapTaslagi : ''}</textarea>
         <div class="ms-alt"><small class="muted">10–2000 karakter; telefon, e-posta ve site adresi yazmayın.</small>
-          <button class="btn btn--sepet" type="submit" name="eylem" value="soru-cevapla" disabled={s.kanal === 'hepsiburada' && !!hbKapali} title={s.kanal === 'hepsiburada' ? hbKapali : undefined}><PIkon ad="gonder" boyut={17} />Cevabı gönder</button></div>
+          <button class="btn btn--cizgi" type="button" data-taslak-kaydet><PIkon ad="kalem" boyut={17} />Taslak kaydet</button>
+          <button class="btn btn--sepet" type="submit" name="eylem" value="soru-cevapla" disabled={s.kanal === 'hepsiburada' && !!hbKapali} title={s.kanal === 'hepsiburada' ? hbKapali : undefined}><PIkon ad="gonder" boyut={18} />Cevabı gönder</button></div>
+      </section>
+      <div class="ms-yan">
+        <section class="y-kart"><h2><PIkon ad="katman" />Hazır cevaplar</h2>
+          <ul class="ms-sablon">{CEVAP_SABLONLARI.map((t, i) => <li><span title={t}>{CEVAP_SABLON_ADLARI[i] ?? i + 1}</span><button type="button" data-sablon={t} title={t}>Kullan</button></li>)}
+        </ul>
+        </section>
+        <section class="y-kart"><h2><PIkon ad="gecmis" />Soru geçmişi</h2>
+          <ol class="ms-zaman">
+            <li class="is-tamam"><strong>Soru alındı</strong><time>{yTarih.format(new Date(s.tarih))}</time><small>{KANALLAR[s.kanal]}’dan geldi</small></li>
+            {s.hb?.sonTarih && <li><strong>Cevap için son süre</strong><time>{yTarih.format(new Date(s.hb.sonTarih))}</time><small>{kalanSure(s.hb.sonTarih)}</small></li>}
+            <li><strong>Cevap bekleniyor</strong><small>Gönderince {KANALLAR[s.kanal]} kontrol edip yayınlar</small></li>
+          </ol>
+        </section>
       </div>
-    </div>
-  </form>; })}</div> : <section class="y-kart"><p class="y-bos">{ty && hb ? 'Cevap bekleyen soru yok.' : ty || hb ? 'Okunabilen kanallarda cevap bekleyen soru yok.' : 'Cevap kuyruğu okunamadı.'}</p></section>}
-  {son.length > 0 && <details class="y-kart"><summary>Hepsiburada soru geçmişi ({son.length})</summary>
+    </form>; })}
+  </div> : <section class="y-kart"><p class="y-bos">{ty && hb ? 'Cevap bekleyen soru yok.' : ty || hb ? 'Okunabilen kanallarda cevap bekleyen soru yok.' : 'Cevap kuyruğu okunamadı.'}</p></section>}
+  {son.length > 0 && <details class="y-kart" id="gecmis"><summary>Hepsiburada soru geçmişi ({son.length})</summary>
     <div class="ms-gecmis">{son.map((s) => <article><UrunHucre urun={urunBul({ ad: s.urun })} ad={s.urun ?? s.konu ?? 'Genel soru'} gorsel={s.gorsel} href={null} kanal="hepsiburada" boyut="kucuk" />{s.gecmis.map((c) => <p class:list={['ms-metin', { 'ms-metin--biz': c.kimden === 'satici' }]}><small>{c.kimden === 'satici' ? 'Siz' : 'Müşteri'}{c.tarih ? ' · ' + yTarih.format(new Date(c.tarih)) : ''}</small>{c.metin}</p>)}</article>)}</div>
   </details>}
+
 </Yonetim>
 <script>
-  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sablon]')) {
-    b.addEventListener('click', () => {
-      const alan = b.closest('form')?.querySelector<HTMLTextAreaElement>('textarea');
-      if (alan) { alan.value = b.dataset.sablon ?? ''; alan.focus(); }
+  if (location.hash === '#gecmis') document.querySelector<HTMLDetailsElement>('#gecmis')?.setAttribute('open','');
+  for (const img of document.querySelectorAll<HTMLImageElement>('[data-sorular] img')) {
+    const yedek = () => {
+      if (img.dataset.yedek) {
+        img.src = img.dataset.yedek;
+        delete img.dataset.yedek;
+      } else {
+        const yok = document.createElement('small');
+        yok.textContent = 'Görsel yok';
+        img.replaceWith(yok);
+      }
+    };
+    img.addEventListener('error', yedek);
+    if (img.complete && !img.naturalWidth) yedek();
+  }
+  const gonderilen = new URLSearchParams(location.search).get('gonderildi');
+  if (gonderilen && /^(trendyol|hepsiburada)-\d+$/.test(gonderilen)) {
+    try { localStorage.removeItem('y-soru-taslak-' + gonderilen); } catch { /* depolama kapalı */ }
+    const url = new URL(location.href);
+    url.searchParams.delete('gonderildi');
+    history.replaceState(null, '', url);
+  }
+  const alan = document.querySelector<HTMLElement>('[data-sorular]');
+  if (alan) {
+    const ogeler = [...alan.querySelectorAll<HTMLAnchorElement>('[data-soru]')];
+    const ara = alan.querySelector<HTMLInputElement>('[data-soru-ara]');
+    const mobil = matchMedia('(max-width: 900px)');
+    const adres = (soru?: string) => {
+      const url = new URL(location.href);
+      for (const ad of ['soru','ok','gonderildi','q']) url.searchParams.delete(ad);
+      if (soru) url.searchParams.set('soru', soru);
+      if (ara?.value.trim()) url.searchParams.set('q', ara.value.trim());
+      return url;
+    };
+    const goster = (soru?: string) => {
+      const aktif = ogeler.find(x => x.dataset.soru === soru) ?? ogeler.find(x => !x.closest('li')!.hidden);
+      for (const x of ogeler) {
+        if (x === aktif) x.setAttribute('aria-current', 'true');
+        else x.removeAttribute('aria-current');
+      }
+      for (const f of alan.querySelectorAll<HTMLElement>('.ms-detay')) f.hidden = f.id !== 'soru-' + aktif?.dataset.soru;
+      alan.classList.toggle('ms-acik', !!soru && aktif?.dataset.soru === soru);
+    };
+    const suz = () => {
+      const q = ara?.value.toLocaleLowerCase('tr').trim() ?? '';
+      for (const a of ogeler) {
+        a.closest('li')!.hidden = !a.textContent!.toLocaleLowerCase('tr').includes(q);
+        a.href = adres(a.dataset.soru).href;
+      }
+      const toplam = ogeler.filter(a => !a.closest('li')!.hidden).length;
+      alan.querySelector('.ms-liste-alt')!.textContent = toplam ? toplam + ' soru · en eski üstte' : 'Aramanızla eşleşen soru yok.';
+    };
+    suz();
+    if (!alan.classList.contains('ms-acik')) goster();
+    ara?.addEventListener('input', () => {
+      suz(); goster();
+      history.replaceState(null, '', adres());
     });
+    for (const a of ogeler) a.addEventListener('click', (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      goster(a.dataset.soru);
+      if (mobil.matches) {
+        history.pushState({soru:true}, '', a.href);
+        alan.querySelector<HTMLButtonElement>('form:not([hidden]) [data-soru-geri]')?.focus();
+        requestAnimationFrame(() => alan.scrollIntoView({block:'start', behavior:'instant'}));
+      } else history.replaceState(null, '', a.href);
+    });
+    for (const b of alan.querySelectorAll('[data-soru-geri]')) b.addEventListener('click', () => {
+      if (history.state?.soru) history.back();
+      else { goster(); history.replaceState(null,'',adres()); ara?.focus(); }
+    });
+    window.addEventListener('popstate', () => {
+      const q = new URLSearchParams(location.search);
+      if (ara) ara.value = q.get('q') ?? '';
+      suz(); goster(q.get('soru') ?? undefined);
+    });
+    for (const b of alan.querySelectorAll<HTMLButtonElement>('[data-sablon]')) b.addEventListener('click', () => {
+      const t = b.closest('form')?.querySelector<HTMLTextAreaElement>('textarea');
+      if (t) {
+        const metin = b.dataset.sablon ?? '';
+        if (t.value.length + metin.length > t.maxLength) { t.focus(); return; }
+        t.setRangeText(metin, t.selectionStart, t.selectionEnd, 'end');
+        t.focus();
+        t.dispatchEvent(new Event('input'));
+      }
+    });
+    /* Taslak yalnız bu tarayıcıda saklanır; gönderince silinir */
+    for (const t of alan.querySelectorAll<HTMLTextAreaElement>('[data-taslak]')) {
+      const ad = 'y-soru-taslak-' + t.dataset.taslak;
+      try { t.value ||= localStorage.getItem(ad) ?? ''; } catch { /* depolama kapalı */ }
+      const kaydet = t.form?.querySelector<HTMLButtonElement>('[data-taslak-kaydet]');
+      const yazi = kaydet?.lastChild;
+      kaydet?.addEventListener('click', () => {
+        try { localStorage.setItem(ad, t.value); if (yazi) { yazi.textContent = 'Taslak kaydedildi'; setTimeout(() => { yazi.textContent = 'Taslak kaydet'; }, 2000); } } catch { /* depolama kapalı */ }
+      });
+
+    }
   }
 </script>
 <style>
-  .ms-liste { display: grid; gap: 18px; }
-  .ms-soru { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 0; margin: 0; padding: 0; overflow: hidden; }
-  .ms-urun { display: grid; justify-items: center; align-content: center; gap: 8px; padding: 20px; border-right: 1px solid var(--alan-cizgi); background: var(--alan-zemin); text-align: center; }
-  .ms-urun strong { font-size: 15px; line-height: 1.3; }
-  .ms-urun small { color: var(--y-muted); }
-  .ms-foto { display: grid; place-items: center; width: 130px; height: 130px; border: 1px solid var(--alan-cizgi); border-radius: 18px; background: #fff; color: #b6a48e; }
-  .ms-foto img { width: 100%; height: 100%; padding: 8px; object-fit: contain; border-radius: 18px; }
-  .ms-govde { display: grid; gap: 16px; padding: 20px 24px; align-content: start; }
-  .ms-balon { position: relative; max-width: 860px; padding: 14px 18px; border: 1px solid #d5e1f2; border-radius: 6px 18px 18px 18px; background: #f2f6fd; }
-  .ms-balon small { display: flex; align-items: center; gap: 6px; color: #24508f; font-weight: 700; }
-  .ms-balon p { margin: 6px 0 0; font-size: 17px; font-weight: 600; line-height: 1.45; }
-  .ms-cevap { display: grid; gap: 10px; }
-  .ms-sablon, .ms-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .ms-sablon span { color: var(--y-muted); font-size: 13.5px; font-weight: 600; }
-  .ms-alt { justify-content: space-between; }
+  .ms-geri { display:none; }
+  .ms-foto small, .ms-oge-foto small { text-align:center; font-size:11px; line-height:1.2; color:var(--y-muted); }
+  .ms-duzen { scroll-margin-top:70px; }
+  .ms-duzen li[hidden] { display:none !important; }
+  .ms-detay .ms-detay-ust { flex-wrap:wrap; gap:6px 14px; }
+  @media (max-width:900px) {
+    .ms-duzen:not(.ms-acik) .ms-detay, .ms-acik .ms-liste, .ms-acik ~ details { display:none; }
+    .ms-duzen.ms-acik { scroll-margin-top:58px; }
+    .ms-geri { display:block; background:none; padding:0; min-height:44px; border:0; }
+    .ms-acik .btn { min-height:44px; }
+  }
+  .ms-kutular { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+  .ms-duzen { display: grid; grid-template-columns: minmax(330px, 38%) minmax(0, 1fr); gap: 16px; align-items: start; margin-bottom: 18px; }
+  .ms-duzen .y-kart { margin: 0; }
+  .ms-liste { padding: 14px 0 0 !important; overflow: hidden; }
+  .ms-ara { position: relative; display: block; margin: 0 16px 12px; }
+  .ms-ara > :global(svg) { position: absolute; right: 14px; top: 13px; color: var(--y-ink-2); pointer-events: none; }
+  .ms-ara input { width: 100%; min-height: 46px; padding: 9px 44px 9px 15px; border: 1px solid var(--y-border-strong); border-radius: var(--y-r2); background: #fff; color: var(--y-ink); font: 500 var(--yb-metin)/1.4 var(--y-yazi); }
+  .ms-ara input:focus { outline: none; border-color: var(--y-vurgu-canli); box-shadow: 0 0 0 3px var(--y-halka); }
+  .ms-liste ul { max-height: 690px; margin: 0; padding: 0; overflow-y: auto; list-style: none; scrollbar-width: thin; }
+  .ms-liste li { border-top: 1px solid var(--y-border); }
+  .ms-liste li > a { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 15px 16px; color: var(--y-ink); text-decoration: none; }
+  .ms-liste li > a:hover { background: var(--y-surface-2); }
+  .ms-liste li > a[aria-current] { background: #fff3e6; }
+  .ms-liste li > a[aria-current]::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--y-vurgu-canli); }
+  .ms-oge { display: grid; gap: 2px; min-width: 0; }
+  .ms-oge strong { font-size: var(--yb-metin); font-weight: 700; }
+  .ms-oge > span { display: -webkit-box; overflow: hidden; font-size: var(--yb-kucuk); line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .ms-oge small, .ms-oge-son small { overflow: hidden; color: var(--y-muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+  .ms-oge-foto { display: grid; place-items: center; width: 54px; height: 54px; color: var(--y-faint); }
+  .ms-oge-foto img { width: 100%; height: 100%; object-fit: contain; mix-blend-mode: multiply; }
+  .ms-oge-son { display: grid; justify-items: end; gap: 6px; }
+  .ms-liste-alt { margin: 0; padding: 13px 18px; border-top: 1px solid var(--y-border); color: var(--y-muted); font-size: var(--yb-mini); }
+
+  .ms-detay { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 14px; align-items: start; margin: 0; }
+  .ms-detay[hidden] { display: none; }
+  .ms-orta { padding: 0 20px 20px !important; }
+  .ms-detay-ust { display: flex; align-items: center; gap: 16px; margin: 0 -20px; padding: 13px 20px; border-bottom: 1px solid var(--y-border); color: var(--y-muted); font-size: var(--yb-kucuk); }
+  .ms-detay-ust :global(.y-kanal__ad) { color: var(--y-ink); font-weight: 700; }
+  .ms-detay-ust time { margin-left: auto; }
+  .ms-kisi { display: flex; align-items: center; gap: 14px; padding: 15px 0; border-bottom: 1px solid var(--y-border); }
+  .ms-kisi > span:nth-child(2) { display: grid; flex: 1; }
+  .ms-kisi small { color: var(--y-muted); font-size: var(--yb-mini); }
+  .ms-avatar { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: var(--y-soft); color: var(--y-ink-2); }
+  .ms-siparis { display: grid; padding-left: 18px; border-left: 1px solid var(--y-border); }
+  .ms-siparis a { display: inline-flex; align-items: center; gap: 8px; color: var(--y-ink); font-weight: 650; text-decoration: none; }
+  .ms-urun { display: flex; align-items: center; gap: 18px; padding: 16px 0; border-bottom: 1px solid var(--y-border); }
+  .ms-foto { display: grid; place-items: center; flex: none; width: 96px; height: 78px; border: 1px solid var(--y-border); border-radius: var(--y-r2); color: var(--y-faint); }
+  .ms-foto img { width: 100%; height: 100%; padding: 6px; object-fit: contain; }
+  .ms-urun-ad { display: grid; flex: 1; justify-items: start; gap: 5px; min-width: 0; }
+  .ms-urun-ad strong { font-size: 16.5px; font-weight: 700; line-height: 1.35; }
+  .ms-urun-ad small { color: var(--y-muted); font-size: var(--yb-mini); }
+  .ms-urun-dugme { display: grid; justify-items: end; gap: 8px; font-size: var(--yb-kucuk); }
+  .ms-orta h3, .ms-cevap-ad { display: block; margin: 17px 0 8px; color: var(--y-ink-2); font-size: var(--yb-metin) !important; font-weight: 600 !important; }
+  .ms-mesajlar { display: grid; gap: 8px; }
+  .ms-balon { margin: 0; padding: 13px 16px; border-radius: 4px 14px 14px; background: var(--y-soft); font-size: 16px; line-height: 1.5; white-space: pre-line; }
+  .ms-balon small { display: block; margin-top: 4px; color: var(--y-muted); font-size: 12.5px; }
+  .ms-balon--biz { margin-left: 40px; border-radius: 14px 4px 14px 14px; background: #ffeedd; }
+  .ms-orta textarea { display: block; width: 100%; padding: 13px 16px; border: 1px solid var(--y-border-strong); border-radius: var(--y-r2); background: #fff; color: var(--y-ink); font: 450 var(--yb-metin)/1.6 var(--y-yazi); resize: vertical; }
+  .ms-orta textarea:focus { outline: none; border-color: var(--y-vurgu-canli); box-shadow: 0 0 0 3px var(--y-halka); }
+  .ms-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 13px; }
+  .ms-alt small { flex: 1 1 200px; font-size: var(--yb-mini); }
+  .ms-yan { display: grid; gap: 14px; }
+  .ms-yan .y-kart { padding: 16px 17px; }
+  .ms-sablon { display: grid; margin: 0; padding: 0; list-style: none; }
+  .ms-sablon li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; font-size: var(--yb-kucuk); font-weight: 500; }
+  .ms-sablon li + li { border-top: 1px solid var(--y-border); }
+  .ms-sablon button { padding: 5px 14px; border: 0; border-radius: 999px; background: var(--y-turuncu-zemin); color: #c94a00; font: 650 var(--yb-mini)/1.5 var(--y-yazi); cursor: pointer; }
+  .ms-sablon button:hover { background: var(--y-accent); color: #fff; }
+  .ms-zaman { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+  .ms-zaman li { position: relative; display: grid; gap: 1px; padding: 0 0 16px 25px; font-size: var(--yb-kucuk); }
+  .ms-zaman li::before { content: ''; position: absolute; left: 0; top: 4px; width: 12px; height: 12px; border: 2px solid var(--y-border-strong); border-radius: 50%; background: #fff; }
+  .ms-zaman li.is-tamam::before { border-color: var(--y-vurgu-canli); background: var(--y-vurgu-canli); }
+  .ms-zaman li:not(:last-child)::after { content: ''; position: absolute; left: 5px; top: 19px; bottom: -3px; width: 2px; background: var(--y-border); }
+  .ms-zaman strong { font-weight: 650; }
+  .ms-zaman :is(time, small) { color: var(--y-muted); font-size: 12.5px; }
   .ms-gecmis { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 14px; }
-  .ms-gecmis article { display: grid; gap: 8px; align-content: start; padding: 14px; border: 1px solid var(--y-border); border-radius: 14px; }
-  .ms-metin { margin: 0; padding: 10px 12px; border-radius: 4px 14px 14px 14px; background: #f2f6fd; font-size: 14.5px; }
+  .ms-gecmis article { display: grid; gap: 8px; align-content: start; padding: 14px; border: 1px solid var(--y-border); border-radius: var(--y-r3); }
+  .ms-metin { margin: 0; padding: 10px 12px; border-radius: 4px var(--y-r3) var(--y-r3) var(--y-r3); background: var(--y-surface-2); font-size: var(--yb-metin); }
   .ms-metin small { display: block; color: var(--y-muted); font-weight: 600; }
-  .ms-metin--biz { border-radius: 14px 14px 4px 14px; background: #eaf6ee; }
-  @media (max-width: 800px) {
-    .ms-soru { grid-template-columns: minmax(0, 1fr); }
-    .ms-urun { grid-template-columns: auto minmax(0, 1fr); justify-items: start; text-align: left; gap: 2px 12px; padding: 14px; border-right: 0; border-bottom: 1px solid var(--alan-cizgi); }
-    .ms-urun > :not(.ms-foto) { grid-column: 2; }
-    .ms-foto { grid-row: 1 / span 5; width: 72px; height: 72px; border-radius: 14px; }
-    .ms-govde { padding: 14px; }
+  .ms-metin--biz { border-radius: var(--y-r3) var(--y-r3) 4px var(--y-r3); background: #ffeedd; }
+  @media (max-width: 1280px) { .ms-detay { grid-template-columns: minmax(0, 1fr); } .ms-yan { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 900px) {
+    .ms-kutular { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+    .ms-duzen { grid-template-columns: minmax(0, 1fr); }
+    .ms-liste ul { max-height: 330px; }
+    .ms-yan { grid-template-columns: minmax(0, 1fr); }
+    .ms-oge-foto { display: none; }
+    .ms-liste li > a { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .ms-urun { flex-wrap: wrap; }
+    .ms-alt .btn { flex: 1 1 auto; justify-content: center; }
   }
 </style>

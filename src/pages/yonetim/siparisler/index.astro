@@ -1,9 +1,18 @@
 ---
+import IslemDurumu from '../../../components/yonetim/IslemDurumu.astro';
+import FilterBar from '../../../components/yonetim/FilterBar.astro';
+import DataTable from '../../../components/yonetim/DataTable.astro';
 import Yonetim from '../../../layouts/Yonetim.astro';
+import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
 import '../../../styles/panel-operasyon.css';
 import Ikon from '../../../components/Ikon.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import Sayfalama from '../../../components/yonetim/Sayfalama.astro';
+import DurumHapi from '../../../components/yonetim/DurumHapi.astro';
+import ListeGorunumu from '../../../components/yonetim/ListeGorunumu.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import KanalSecici from '../../../components/yonetim/KanalSecici.astro';
+import OzetSatiri from '../../../components/yonetim/OzetSatiri.astro';
 import SiparisCalismaPaneli from '../../../components/yonetim/SiparisCalismaPaneli.astro';
 import type { PanelIkonAdi } from '../../../components/yonetim/panelIkon';
 import { magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../../lib/depo';
@@ -19,7 +28,10 @@ import {
   type SiparisSekmesi,
 } from '../../../lib/siparisMerkezi';
 import { yTarih } from '../../../lib/yonetimRapor';
+import { kanalToplamlari } from '../../../lib/kanalOzeti';
+import { degisim, gecenAy } from '../../../lib/genelBakis';
 import { satisDefteri } from '../../../lib/satisDefteri';
+import { siparisHakedisBaglantisi } from '../../../lib/siparisHakedis';
 import type { SiparisMerkeziKaydi } from '../../../lib/siparisMerkezi';
 
 // Filtreler adreste görünür. Menüden yeniden açıldığında üç kanalın güncel kuyruğu gösterilir.
@@ -122,14 +134,14 @@ const kanalVeAramaUygun = tumKayitlar.filter((k) => {
   return rakam.length >= 4 && k.aramaMetni.replace(/\D/g, '').includes(rakam);
 });
 
-const ANA_SEKMELER: { id: SiparisSekmesi; ad: string; ikon: PanelIkonAdi }[] = [
-  { id: 'gercek', ad: 'Tüm Siparişler', ikon: 'liste' },
-  { id: 'islem', ad: 'İşlem Bekleyen', ikon: 'simsek' },
-  { id: 'hazirlanacak', ad: 'Hazırlanacak', ikon: 'kutu' },
-  { id: 'hazirlaniyor', ad: 'Hazırlanıyor', ikon: 'saat' },
-  { id: 'kargoya-hazir', ad: 'Kargoya Hazır', ikon: 'yazici' },
-  { id: 'kargoda', ad: 'Kargoda', ikon: 'kargo' },
-  { id: 'tamamlandi', ad: 'Tamamlandı', ikon: 'tik-daire' },
+const ANA_SEKMELER: { id: SiparisSekmesi; ad: string }[] = [
+  { id: 'gercek', ad: 'Tümü' },
+  { id: 'islem', ad: 'İşlem Bekleyen' },
+  { id: 'hazirlanacak', ad: 'Hazırlanacak' },
+  { id: 'hazirlaniyor', ad: 'Hazırlanıyor' },
+  { id: 'kargoya-hazir', ad: 'Kargoya Hazır' },
+  { id: 'kargoda', ad: 'Kargoda' },
+  { id: 'tamamlandi', ad: 'Tamamlandı' },
 ];
 
 const DIGER_SEKMELER: { id: SiparisSekmesi; ad: string }[] = [
@@ -148,14 +160,13 @@ const sayilar = Object.fromEntries(
 const seciliDigerSekme = DIGER_SEKMELER.find((d) => d.id === sekme);
 
 const filtrelenmis = kanalVeAramaUygun.filter((s) => siparisSekmeyeUyar(s, sekme));
+const sonucSayisi = filtrelenmis.length;
 if (secParam && !filtrelenmis.some((x) => x.anahtar === secParam)) {
   const seciliKayit = tumKayitlar.find((x) => x.anahtar === secParam);
   if (seciliKayit) filtrelenmis.unshift(seciliKayit);
 }
 
 filtrelenmis.sort((a, b) => {
-  if (secParam && a.anahtar === secParam) return -1;
-  if (secParam && b.anahtar === secParam) return 1;
   if (sira === 'tutar') return b.tutarKurus - a.tutarKurus || b.zamanMs - a.zamanMs;
   if (sira === 'eski') return a.zamanMs - b.zamanMs;
   if (sira === 'son-kargo') {
@@ -170,9 +181,12 @@ filtrelenmis.sort((a, b) => {
   return b.zamanMs - a.zamanMs;
 });
 
-const SAYFA_BOYUTU = 30;
+const SAYFA_BOYUTLARI = [15, 30, 50, 100] as const;
+const SAYFA_BOYUTU = SAYFA_BOYUTLARI.find((n) => String(n) === p.get('adet')) ?? 30;
 const sonSayfa = Math.max(1, Math.ceil(filtrelenmis.length / SAYFA_BOYUTU));
-const istenenSayfa = Number(p.get('sayfa'));
+// Seçim sıralamayı değiştirmez. Barkod veya bağlantıyla gelen kaydın gerçek sayfasını aç.
+const secimSirasi = secParam ? filtrelenmis.findIndex(k => k.anahtar === secParam) : -1;
+const istenenSayfa = secimSirasi >= 0 ? Math.floor(secimSirasi / SAYFA_BOYUTU) + 1 : Number(p.get('sayfa'));
 const sayfa = Number.isSafeInteger(istenenSayfa) ? Math.max(1, Math.min(sonSayfa, istenenSayfa)) : 1;
 const ilkSatir = (sayfa - 1) * SAYFA_BOYUTU;
 const gorunen = filtrelenmis.slice(ilkSatir, ilkSatir + SAYFA_BOYUTU);
@@ -186,10 +200,43 @@ const filtreAdresi = (hedefSekme: string, tarihler = true) =>
     ...(tarihler && bas ? { baslangic: bas } : {}),
     ...(tarihler && son ? { bitis: son } : {}),
     ...(sira !== 'oncelik' ? { sira } : {}),
+    ...(SAYFA_BOYUTU !== 30 ? { adet: String(SAYFA_BOYUTU) } : {}),
   }).toString();
 
+/** Sütun başlığından sıralama: süzgeçler korunur */
+const siraAdresi = (yeni: string) => { const u = new URLSearchParams(filtreAdresi(sekme).split('?')[1]); u.delete('sira'); if (yeni !== 'oncelik') u.set('sira', yeni); return '/yonetim/siparisler?' + u; };
 const sayfaBazAdresi = filtreAdresi(sekme) + (sayfa > 1 ? `&sayfa=${sayfa}` : '');
+const komsuAdresi = (indeks: number) => {
+  const kayit = filtrelenmis[indeks];
+  if (!kayit) return undefined;
+  const sayfaNo = Math.floor(indeks / SAYFA_BOYUTU) + 1;
+  return filtreAdresi(sekme) + '&sayfa=' + sayfaNo + '&sec=' + encodeURIComponent(kayit.anahtar);
+};
+const boyutAdresi = (n: number) => { const u = new URLSearchParams(filtreAdresi(sekme).split('?')[1]); u.delete('adet'); if (n !== 30) u.set('adet', String(n)); return '/yonetim/siparisler?' + u; };
 const tarihAcik = Boolean(bas || son);
+
+/* Üst kutular: bu ayın siparişi geçen ayın aynı günleriyle karşılaştırılır (İş Merkezi ile aynı sayım) */
+const ozetBugun = finansGunu(new Date(simdi));
+const ozetOnceki = gecenAy(ozetBugun);
+const ayToplami = kanalToplamlari(webSiparisleri, pazaryeri ?? [], ozetBugun.slice(0, 8) + '01', ozetBugun).toplam;
+const gecenToplam = kanalToplamlari(webSiparisleri, pazaryeri ?? [], ozetOnceki.bas, ozetOnceki.ayniGun).toplam;
+
+/** Satırda kısa tarih (bugün/dün ya da gün-ay), tam tarih üstüne gelince */
+const gunAy = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', timeZone: 'Europe/Istanbul' });
+const saat = new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
+const [bugunGun, dunGun] = [finansGunu(new Date(simdi)), finansGunu(new Date(simdi - 86_400_000))];
+const gunYaz = (iso: string) => { const t = new Date(iso); const g = finansGunu(t); return g === bugunGun ? 'Bugün' : g === dunGun ? 'Dün' : gunAy.format(t); };
+const saatYaz = (iso: string) => saat.format(new Date(iso));
+/* Aşama hapı: renk tek yerde. Hazırlanıyor mavi, kargoya hazır turuncu, yolda mor, tamam yeşil, iade/iptal kırmızı */
+const HAP: Record<string, { ton: 'turuncu' | 'mavi' | 'yesil' | 'mor' | 'kirmizi' | 'gri' }> = {
+  yeni: { ton: 'gri' }, hazirlanacak: { ton: 'turuncu' }, hazirlaniyor: { ton: 'mavi' },
+  'kargoya-hazir': { ton: 'turuncu' }, kargoda: { ton: 'mor' }, tamamlandi: { ton: 'yesil' }, 'iptal-iade': { ton: 'kirmizi' },
+};
+/* Ödeme sütunu: web'de ödeme yöntemi, pazaryerinde tahsilatı kanal yapar */
+const odemeSatiri = (k: SiparisMerkeziKaydi): { ikon: PanelIkonAdi; ad: string; alt: string } => k.kanal === 'web'
+  ? k.web?.paytr ? { ikon: 'kart', ad: 'Kredi kartı', alt: k.odeme.etiket } : { ikon: 'cuzdan', ad: 'Havale / EFT', alt: k.odeme.etiket }
+  : { ikon: 'magaza', ad: k.odeme.durum === 'onayli' ? 'Kanal tahsil etti' : k.odeme.etiket, alt: k.kazanc.kesinlesenHakedis !== undefined ? 'Hakediş kesinleşti' : 'Hakediş bekleniyor' };
+const eksiTL = (k?: number) => k === undefined ? '—' : k === 0 ? '0 TL' : '−' + kurusTL(k);
 
 const acikIndeks = secParam
   ? gorunen.findIndex((x) => x.anahtar === secParam)
@@ -199,16 +246,16 @@ const acikIndeks = secParam
 ---
 
 <Yonetim
-  baslik="Sipariş Kuyruğu"
-  altBaslik="Web, Trendyol ve Hepsiburada siparişleri."
+  baslik="Tüm Siparişler"
   aktif="siparisler"
   basari={Astro.url.searchParams.get('ok')}
   hatalar={Astro.url.searchParams.get('hata') ? [Astro.url.searchParams.get('hata')!] : []}
   genis
 >
   <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <a href="/yonetim/siparisler/hazirlik" class="btn btn--cizgi"><PIkon ad="barkod" boyut={17} />Paketleme ve kargo</a>
-    <button type="button" class="btn btn--sepet" data-y-dialog="barkod-oku"><PIkon ad="buyutec" boyut={17} />Barkod / No ile Aç</button>
+    <ListeGorunumu liste="siparisler" />
+    <a href="/yonetim/siparisler/hazirlik" class="btn btn--cizgi"><PIkon ad="yazici" boyut={18} /><span>Paketleme<span class="liste-uzun"> ve kargo</span></span></a>
+    <button type="button" class="btn btn--sepet" data-y-dialog="barkod-oku"><PIkon ad="barkod" boyut={18} /><span>Barkod<span class="liste-uzun"> / No ile aç</span></span></button>
   </div>
 
   <dialog class="y-modal" id="barkod-oku" data-hata-ac={tarama ? '1' : undefined} aria-labelledby="barkod-baslik">
@@ -227,34 +274,17 @@ const acikIndeks = secParam
     </form>
   </dialog>
 
-  <details class="sm-ozet operasyon-ozet" open>
-    <summary>Sipariş özeti <span>{sayilar.islem} işlem bekliyor</span></summary>
-    <div class="y-metrics y-metrics--finans">
-    <a class:list={['y-metric', sayilar.islem > 0 ? 'y-metric--turuncu' : 'y-metric--yesil']} href={filtreAdresi('islem')}>
-      <PIkon ad="simsek" />
-      <span>İşlem Bekleyen Sipariş</span>
-      <strong>{sayilar.islem}</strong>
-      <small>{sayilar.hazirlanacak} hazırlanacak · {sayilar.kontrol > 0 ? `${sayilar.kontrol} kontrol bekliyor` : 'sorunlu kayıt yok'}</small>
-    </a>
-    <a class:list={['y-metric', sayilar['kargoya-hazir'] > 0 ? 'y-metric--altin' : '']} href={filtreAdresi('kargoya-hazir')}>
-      <PIkon ad="yazici" />
-      <span>Etiket &amp; Kargoya Hazır</span>
-      <strong>{sayilar['kargoya-hazir']}</strong>
-      <small>Barkodlu kargo fişi basılıp şubeye verilecek</small>
-    </a>
-    <a class:list={['y-metric', sayilar.faturasiz > 0 ? 'y-metric--kirmizi' : 'y-metric--yesil']} href={filtreAdresi('faturasiz')}>
-      <PIkon ad="fatura" />
-      <span>Faturası Bekleyen</span>
-      <strong>{sayilar.faturasiz}</strong>
-      <small>GİB e-Arşiv kesilecek veya kanala iletilecek</small>
-    </a>
-    <a class="y-metric y-metric--mavi" href={filtreAdresi('kargoda')}>
-      <PIkon ad="kargo" />
-      <span>Kargoda / Yolda</span>
-      <strong>{sayilar.kargoda}</strong>
-      <small>Teslim tamamlanan: {sayilar.tamamlandi} sipariş</small>
-    </a>
-    </div>
+  {/* Özet: yalnız sekmelerde olmayan sayılar (Hazırlanacak, Kargoya hazır ve Kargoda sekmelerde yazıyor). Telefonda sekmeler açılır
+      listeye döndüğü için orada Hazırlanacak ve Kargoda da özet olarak görünür. */}
+  <details class="operasyon-ozet sm-ozet-satiri" data-liste-ozet open>
+    <summary>Sipariş özeti</summary>
+    <OzetSatiri etiket="Sipariş özeti" ogeler={[
+      { ad: 'Bu ay sipariş · tüm kanallar', deger: ayToplami.adet, not: (() => { const o = degisim(ayToplami.adet, gecenToplam.adet); return o === undefined ? undefined : `Geçen aya göre ${o >= 0 ? '↑' : '↓'} %${Math.abs(o * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`; })(), href: '?baslangic=' + ozetBugun.slice(0, 8) + '01&bitis=' + ozetBugun, yer: 'masaustu' },
+      { ad: 'Hazırlanacak', deger: sayilar.hazirlanacak, href: filtreAdresi('hazirlanacak'), yer: 'telefon' },
+      { ad: 'Kargoda', deger: sayilar.kargoda, href: filtreAdresi('kargoda'), yer: 'telefon' },
+      { ad: 'Fatura bekleyen', deger: sayilar.faturasiz, ton: sayilar.faturasiz > 0 ? 'turuncu' : undefined, href: filtreAdresi('faturasiz') },
+      { ad: 'İade / İptal', deger: sayilar.iptal, not: sayilar.kontrol > 0 ? `${sayilar.kontrol} kayıt kontrol bekliyor` : undefined, href: filtreAdresi('iptal'), yer: 'masaustu' },
+    ]} />
   </details>
 
   {!pazaryeri && (
@@ -275,12 +305,14 @@ const acikIndeks = secParam
 
   {/* Durum filtreleri ve test kayıtları */}
   <div class="sm-sekme-cubugu">
-    <nav class="y-filtreler sm-ana-sekmeler" aria-label="Sipariş aşamaları">
+    <label class="y-sekme-sec"><span class="visually-hidden">Sipariş görünümü</span><select class="y-girdi" data-y-git aria-label="Sipariş görünümü">
+      {[...ANA_SEKMELER, ...DIGER_SEKMELER].map((t) => <option value={filtreAdresi(t.id)} selected={sekme === t.id}>{t.ad}{sekme === t.id && (kanal !== 'tumu' || q || tarihAcik) ? '' : ' (' + (sayilar[t.id] ?? 0) + ')'}</option>)}
+    </select></label>
+    <nav class="y-filtreler y-filtreler--cizgi sm-ana-sekmeler" aria-label="Sipariş aşamaları">
       {ANA_SEKMELER.map((t) => (
         <a href={filtreAdresi(t.id)} aria-current={sekme === t.id ? 'page' : undefined} class={'y-filtre--' + t.id}>
-          <PIkon ad={t.ikon} boyut={17} />
           <span>{t.ad}</span>
-          {sayilar[t.id] > 0 && <b>{sayilar[t.id]}</b>}
+          {sayilar[t.id] > 0 && !(sekme === t.id && (kanal !== 'tumu' || q || tarihAcik)) && <b>{sayilar[t.id]}</b>}
         </a>
       ))}
     </nav>
@@ -303,22 +335,15 @@ const acikIndeks = secParam
     </details>
   </div>
 
-  {(kanal !== 'tumu' || q || tarihAcik) && (
-    <div class="y-uyari-satir" role="status">
-      <span>Filtreli görünüm · {filtrelenmis.length} / {tumKayitlar.filter((s) => siparisSekmeyeUyar(s, sekme)).length} kayıt</span>
-      <a class="y-link" href="/yonetim/siparisler">Filtreleri temizle</a>
-    </div>
-  )}
 
   {/* ARAMA VE KANAL FİLTRESİ */}
-  <form class="y-toolbar sm-toolbar" method="get">
-    <input type="hidden" name="durum" value={sekme} />
-    <input class="y-girdi" name="q" type="search" value={q} placeholder="Sipariş no, müşteri, telefon, ürün, barkod veya takip no…" aria-label="Sipariş ara" />
-    <select class="y-girdi" name="kanal" aria-label="Satış kanalı">
-      <option value="tumu" selected={kanal === 'tumu'}>Tüm Kanallar</option>
-      <option value="web" selected={kanal === 'web'}>Web Sitesi</option>
-      {Object.entries(KANALLAR).map(([id, ad]) => <option value={id} selected={kanal === id}>{ad}</option>)}
-    </select>
+  <FilterBar sorgu={q} yerTutucu="Sipariş veya müşteri ara" ipucu="Sipariş no, müşteri, telefon, ürün, barkod veya takip numarasıyla arayın" etiket="Sipariş ara" sinif="sm-toolbar" dugme="Filtrele">
+    <Fragment slot="durum">
+      <input type="hidden" name="durum" value={sekme} />
+      {SAYFA_BOYUTU !== 30 && <input type="hidden" name="adet" value={SAYFA_BOYUTU} />}
+      {(kanal !== 'tumu' || q || tarihAcik) && <span class="y-suz-sonuc" data-suz-sonuc role="status">{sonucSayisi} / {tumKayitlar.filter((s) => siparisSekmeyeUyar(s, sekme)).length} kayıt · {tumSekmeTanimlari.find(t => t.id === sekme)?.ad}</span>}
+    </Fragment>
+    <KanalSecici secili={kanal} tumuDegeri="tumu" tumuAd="Tümü" secenekler={[['web', 'Web'], ...Object.entries(KANALLAR)]} />
     <select class="y-girdi" name="sira" aria-label="Sıralama">
       <option value="oncelik" selected={sira === 'oncelik'}>Önceliğe Göre (Önerilen)</option>
       <option value="yeni" selected={sira === 'yeni'}>En Yeni Sipariş</option>
@@ -331,33 +356,55 @@ const acikIndeks = secParam
       <div>
         <label class="y-alan">Başlangıç<input name="baslangic" type="date" value={bas} /></label>
         <label class="y-alan">Bitiş<input name="bitis" type="date" value={son} /></label>
+        <button class="btn btn--cizgi btn--kucuk" type="submit">Bu aralığı göster</button>
         {tarihAcik && <a class="y-link" href={filtreAdresi(sekme, false)}>Temizle</a>}
       </div>
     </details>
-    <button class="btn btn--cizgi" type="submit">Uygula</button>
-  </form>
+  </FilterBar>
 
+  {sonucSayisi !== filtrelenmis.length && <p role="status" class="y-help">Seçtiğiniz sipariş süzgeçlerin dışında. Sonuç sayısına dahil edilmedi.</p>}
   {/* 3. FERAH SİPARİŞ TABLOSU + SAĞ ÇALIŞMA PANELİ */}
   {gorunen.length > 0 ? (
     <>
       <div class="y-liste-detay sm-calisma-duzeni" data-panel-secim>
         <div class="y-liste-ana">
-          <div class="y-tablo-kap y-tablo-kap--kart sm-tablo-kap">
-            <table class="y-tablo y-siparis-tablo sm-tablo">
+          {/* Toplu işlem: etiket ve toplama listesi her kanal için; belge indirme yalnız web siparişlerinde */}
+          <div class="sm-secim" data-sm-cubuk hidden>
+            <span class="sm-secim__sayi"><b data-sm-sayi>0</b> sipariş seçildi</span>
+            <form method="get" target="_blank" data-sm-form action="/yonetim/siparisler/hazirlik/etiketler">
+              <button class="btn btn--sepet btn--kucuk" type="submit" disabled data-sm-eylem formaction="/yonetim/siparisler/hazirlik/etiketler"><PIkon ad="yazici" boyut={17} />Kargo etiketi yazdır</button>
+              <button class="btn btn--cizgi btn--kucuk" type="submit" disabled data-sm-eylem formaction="/yonetim/siparisler/hazirlik/liste"><PIkon ad="liste" boyut={17} />Toplama listesi</button>
+            </form>
+            <button class="btn btn--tehlike btn--kucuk sm-secim__temizle" type="button" hidden data-sm-temizle><Ikon ad="kapat" boyut={15} />Seçimi temizle</button>
+          </div>
+          {webSecilebilir && (
+            <div class="y-toplu" data-y-toplu hidden role="region" aria-label="Toplu web siparişi işlemleri">
+              <strong>Web: <span data-y-secim>0 seçili</span></strong>
+              <details class="y-toplu-onizleme"><summary>Seçilen siparişler</summary><p data-y-secim-onizleme></p></details>
+              <label class="y-toplu__tur">Belge
+                <select data-y-toplu-tur aria-label="Toplu belge türü">
+                  {Object.entries(BELGE_TURLERI).map(([id, ad]) => <option value={id}>{ad}</option>)}
+                </select>
+              </label>
+              <button class="btn btn--sepet" type="button" data-y-toplu-eylem="belge"><PIkon ad="indir" boyut={17} />PDF / ZIP indir</button>
+              <button class="btn btn--cizgi" type="button" data-y-toplu-eylem="etiket" data-bicim="a4"><PIkon ad="yazici" boyut={17} />Etiket A4</button>
+              <button class="btn btn--cizgi" type="button" data-y-toplu-eylem="etiket" data-bicim="etiket"><PIkon ad="yazici" boyut={17} />Etiket 10×15</button>
+              <button class="btn btn--cizgi" type="button" data-y-toplu-eylem="toplama"><PIkon ad="liste" boyut={17} />Toplama listesi</button>
+              <button class="y-icon-button" type="button" data-y-toplu-temizle aria-label="Seçimi temizle"><Ikon ad="kapat" boyut={16} /></button>
+            </div>
+          )}
+          <DataTable etiket="Siparişler" kap="sm-tablo-kap" tablo="y-siparis-tablo sm-tablo">
               <thead>
                 <tr>
-                  <th class="y-sec">
-                    {webSecilebilir && (
-                      <label class="y-siparis-sec-kutusu">
-                        <input type="checkbox" data-y-tumu aria-label="Görünen web siparişlerinin tümünü seç" />
-                      </label>
-                    )}
-                  </th>
-                  <th>Sipariş No &amp; Tarih</th>
-                  <th class="sm-bolge-urun">Sipariş İçeriği &amp; Müşteri</th>
-                  <th class="y-sayi sm-bolge-kar">Satış ve net kâr</th>
-                  <th class="sm-bolge-asama sm-gizle-acikken">Durum &amp; Eksikler</th>
-                  <th class="y-sayi sm-bolge-islem sm-gizle-acikken">İşlem</th>
+                  <th class="y-sec"><label class="y-siparis-sec-kutusu"><input type="checkbox" data-sm-tumu aria-label="Görünen siparişlerin tümünü seç" /></label></th>
+                  <th>Sipariş No</th>
+                  <th data-sutun="tarih" class="sm-tarih sm-gizle-acikken"><a class="sm-sirala" href={siraAdresi(sira === 'yeni' ? 'eski' : 'yeni')} title="Tarihe göre sırala">Tarih <i data-yon={sira === 'yeni' ? 'asagi' : sira === 'eski' ? 'yukari' : undefined}></i></a></th>
+                  <th data-sutun="musteri" class="sm-musteri sm-gizle-acikken">Müşteri</th>
+                  <th class="sm-bolge-urun">Ürünler</th>
+                  <th data-sutun="tutar" class="y-sayi sm-bolge-kar"><a class="sm-sirala" href={siraAdresi(sira === 'tutar' ? 'oncelik' : 'tutar')} title="Tutara göre sırala">Tutar ve kâr <i data-yon={sira === 'tutar' ? 'asagi' : undefined}></i></a></th>
+                  <th data-sutun="kargo" class="sm-kargo sm-gizle-acikken">Kargo</th>
+                  <th data-sutun="durum" class="sm-bolge-asama sm-gizle-acikken">Durum</th>
+                  <th class="sm-bolge-islem sm-gizle-acikken">İşlemler</th>
                 </tr>
               </thead>
               <tbody>
@@ -369,7 +416,7 @@ const acikIndeks = secParam
                   const maliyetKontrolu = s.kazanc.eksikNeden === 'Güncel maliyet kayıtlı; satış tarihi için doğrulama gerekiyor'
                     || s.kazanc.eksikNeden === 'Satış tarihindeki alış maliyeti eksik';
                   const secAdresi = `${sayfaBazAdresi}&sec=${encodeURIComponent(s.anahtar)}`;
-                  const asamaDisiIsler = s.eksikIsler.filter(ek => ek.etiket !== s.asamaEtiketi);
+                  const asamaDisiIsler = s.eksikIsler.filter((ek) => ek.etiket !== s.asamaEtiketi && ek.etiket.toLocaleLowerCase('tr') !== s.birincilIslem.etiket.toLocaleLowerCase('tr'));
                   const tyEtiketHazir = Boolean(
                     s.py && (s.py.kanal === 'trendyol' || s.py.kanal === 'hepsiburada') && s.py.kargoTakip
                     && !s.entegrasyon.testSiparisi
@@ -378,9 +425,11 @@ const acikIndeks = secParam
                   return (
                     <tr data-satir={s.kanal === 'web' ? s.no : undefined} class:list={{ 'is-inceleme': seciliMi, 'sm-satir--test': s.entegrasyon.testSiparisi }}>
                       <td class="y-sec">
-                        {s.kanal === 'web' && !s.entegrasyon.testSiparisi && (
+                        {!s.entegrasyon.testSiparisi && (
                           <label class="y-siparis-sec-kutusu">
-                            <input type="checkbox" name="no" value={s.no} data-y-secim-kutusu aria-label={s.no + ' seç'} />
+                            {s.kanal === 'web'
+                              ? <input type="checkbox" name="no" value={s.no} data-y-secim-kutusu data-sm-sec={'web:' + s.no} aria-label={s.no + ' seç'} />
+                              : <input type="checkbox" data-sm-sec={s.anahtar} aria-label={s.no + ' seç'} />}
                           </label>
                         )}
                       </td>
@@ -388,53 +437,59 @@ const acikIndeks = secParam
                       <td data-etiket="Sipariş" class="y-siparis-no">
                         <div class="sm-no-ust">
                           <KanalLogo kanal={s.kanal} boyut="kucuk" />
-                          <a class="sm-no-link" href={secAdresi} data-astro-prefetch="false" data-panel-sec={panelId}>
-                            {s.no}
-                          </a>
-                          <button type="button" class="y-kopya" data-kopyala={s.no} title="Sipariş numarasını kopyala" aria-label={s.no + ' kopyala'}>
-                            <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v10H9zM5 15V5h10" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-                          </button>
+                          <div>
+                            <span class="sm-no-satir">
+                              <a class="sm-no-link" href={secAdresi} data-astro-prefetch="false" data-panel-sec={panelId} title={`${s.kanalAdi} · ${yTarih.format(new Date(s.tarih))}`}>{s.no}</a>
+                              <button type="button" class="y-kopya" data-kopyala={s.no} title="Sipariş numarasını kopyala" aria-label={s.no + ' kopyala'}><PIkon ad="kopya" boyut={15} /></button>
+                            </span>
+                            <small class={'sm-kanal-ad is-' + s.kanal}>{s.kanal === 'web' ? 'Web sitesi' : KANALLAR[s.kanal]}</small>
+                          </div>
                         </div>
-                        <div class="sm-no-alt">
-                          <span>{s.kanalAdi} · {yTarih.format(new Date(s.tarih))}</span>
-                          {s.paketNo && s.paketNo !== s.no && <span class="sm-paket-etiket">Pkt {s.paketNo}</span>}
-                        </div>
-                        {/* Panel açıkken aşama özeti burada kompakt rozet olarak görünür */}
+                        {s.paketNo && s.paketNo !== s.no && <small class="sm-paket-etiket" title="Paket numarası">Pkt {s.paketNo}</small>}
+                        {/* Panel açıkken aşama burada kısa hap olarak görünür */}
                         <div class="sm-acikken-durum">
-                          <span class:list={['y-chip', 'y-chip--' + s.asamaRenk]}>{s.asamaEtiketi}</span>
+                          <span class={'y-chip y-chip--nokta y-chip--' + HAP[s.asama]!.ton}>{s.asamaEtiketi}</span>
                           {asamaDisiIsler[0] && <span class:list={['y-chip', 'y-chip--' + asamaDisiIsler[0].renk]}>{asamaDisiIsler[0].etiket}</span>}
                         </div>
                       </td>
 
-                      <td data-etiket="Ürün & Müşteri" class="y-urunler sm-bolge-urun">
+                      <td data-sutun="tarih" data-etiket="Tarih" class="sm-tarih sm-gizle-acikken" title={yTarih.format(new Date(s.tarih))}><span>{gunYaz(s.tarih)}</span><small>{saatYaz(s.tarih)}</small></td>
+
+                      <td data-sutun="musteri" data-etiket="Müşteri" class="sm-musteri sm-gizle-acikken">
+                        <strong>{s.musteriAdi}</strong>
+                        {s.konum && <small><PIkon ad="konum" boyut={14} />{s.konum}</small>}
+                      </td>
+
+                      <td data-etiket="Ürün" class="y-urunler sm-bolge-urun">
                         <a class="sm-urun-kart" href={secAdresi} data-astro-prefetch="false" data-panel-sec={panelId}>
                           <span class="sm-urun-foto">
-                            {s.ilkGorsel ? (
-                              <img src={s.ilkGorsel} alt="" width="56" height="56" loading="lazy" decoding="async" />
-                            ) : (
-                              <Ikon ad="kutu" boyut={20} />
-                            )}
+                            {s.ilkGorsel ? <img src={s.ilkGorsel} alt="" width="64" height="64" loading="lazy" decoding="async" /> : <Ikon ad="kutu" boyut={24} />}
                           </span>
                           <span class="sm-urun-bilgi">
-                            <strong class="sm-urun-ad">{s.kalemOzeti}</strong>
-                            <span class="sm-musteri-satir">
-                              <PIkon ad="kullanici" boyut={13} />
-                              <span>{s.musteriAdi}{s.konum ? ` · ${s.konum}` : ''}</span>
-                            </span>
+                            <strong class="sm-urun-ad" title={s.kalemOzeti}>{s.kalemler.length === 1 ? s.kalemOzeti.replace(/^\d+×\s*/, '') : s.kalemOzeti}</strong>
+                            <small>{s.toplamAdet} adet{s.kalemler.length > 1 ? ` · ${s.kalemler.length} ürün` : ''}<span class="sm-acikken-musteri"> · {s.musteriAdi}</span></small>
                           </span>
                         </a>
                       </td>
 
-                      <td data-etiket="Tutar & Net Kâr" class:list={['y-sayi', 'sm-bolge-kar', s.kazanc.tahminiNetKar !== undefined ? (s.kazanc.tahminiNetKar < 0 ? 'is-zarar' : 'is-kar') : '']}>
-                        <strong class="sm-tutar">{kurusTL(s.tutarKurus)}</strong>
-                        {s.kazanc.tahminiNetKar !== undefined ? (
-                          <span class:list={['sm-kar-etiket', s.kazanc.tahminiNetKar < 0 ? 'is-zarar' : 'is-kar']}>
-                            {s.kazanc.tahminiNetKar < 0 ? '−' : '+'}{kurusTL(Math.abs(s.kazanc.tahminiNetKar))}
-                          </span>
-                        ) : null}
-                        {s.kazanc.tahminiNetKar !== undefined ? (
-                          <small class="sm-not">{siparisKariKesinMi(s.kazanc) ? 'Kesinleşen' : 'Tahmini'} · KDV hariç</small>
-                        ) : (
+                      <td data-sutun="tutar" data-etiket="Tutar ve kâr" class:list={['y-sayi', 'sm-bolge-kar']}>
+                        <strong class="sm-tutar" title={`${odemeSatiri(s).ad} · ${odemeSatiri(s).alt}`}><PIkon ad={odemeSatiri(s).ikon} boyut={17} />{kurusTL(s.tutarKurus)}</strong>
+                        {s.kazanc.tahminiNetKar !== undefined ? <>
+                          <button type="button" aria-label={s.no + ' kâr dökümü'} class:list={['sm-kar-etiket', s.kazanc.tahminiNetKar < 0 ? 'is-zarar' : 'is-kar']} data-kutucuk>
+                            {!siparisKariKesinMi(s.kazanc) && '≈ '}{s.kazanc.tahminiNetKar < 0 ? '−' : '+'}{kurusTL(Math.abs(s.kazanc.tahminiNetKar))}<span aria-hidden="true">⌄</span>
+                          </button>
+                          <template data-kutucuk-icerik>
+                            <strong>{siparisKariKesinMi(s.kazanc) ? 'Kesinleşen kâr' : 'Tahmini kâr'}</strong>
+                            <dl>
+                              <div><dt>Müşterinin ödediği</dt><dd>{kurusTL(s.kazanc.musteriOdedigi)}</dd></div>
+                              {s.kazanc.kdvHaricGelir !== undefined && <div><dt>KDV hariç gelir</dt><dd>{kurusTL(s.kazanc.kdvHaricGelir)}</dd></div>}
+                              <div><dt>Ürün maliyeti</dt><dd>{eksiTL(s.kazanc.urunMaliyeti)}</dd></div>
+                              <div><dt>Komisyon, kargo, hizmet</dt><dd>{eksiTL(s.kazanc.kesintiKdvHaric)}</dd></div>
+                              <div class="toplam"><dt>Net kâr</dt><dd>{s.kazanc.tahminiNetKar < 0 ? '−' : ''}{kurusTL(Math.abs(s.kazanc.tahminiNetKar))}{s.kazanc.netMarj !== undefined && ` · %${(s.kazanc.netMarj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`}</dd></div>
+                            </dl>
+                            <p>KDV hariç. Ayrıntısı satırı açınca.</p>
+                          </template>
+                        </> : (
                           <small class="sm-not">{
                             s.kazanc.kaynak === 'test' ? 'Test kaydı' :
                               s.kazanc.kaynak === 'iptal-iade' ? 'Satış tamamlanmadı' :
@@ -443,72 +498,54 @@ const acikIndeks = secParam
                         )}
                       </td>
 
-                      <td data-etiket="Durum & Eksikler" class="sm-bolge-asama sm-gizle-acikken">
+                      <td data-sutun="kargo" data-etiket="Kargo" class="sm-kargo sm-gizle-acikken">
+                        {s.kargo.takipNo || s.kargo.firma ? <>
+                          <span>{(s.kargo.firma ?? (s.kanal === 'web' ? 'Web kargosu' : s.kanalAdi)).replace(/\s*Marketplace\s*/i, '')}</span>
+                          {s.kargo.takipNo ? s.kargo.takipUrl ? <a href={s.kargo.takipUrl} target="_blank" rel="noopener noreferrer" title="Kargoyu takip et">{s.kargo.takipNo}</a> : <small>{s.kargo.takipNo}</small> : null}
+                        </> : <small>Henüz yok</small>}
+                      </td>
+
+                      <td data-sutun="durum" data-etiket="Durum" class="sm-bolge-asama sm-gizle-acikken">
                         <div class="sm-durum-yigin">
-                          <span class:list={['y-chip', 'y-chip--' + s.asamaRenk]}>{s.asamaEtiketi}</span>
-                          {asamaDisiIsler.length > 0 ? (
-                            <div class="durum-ozeti">
-                              {asamaDisiIsler.map((ek) => (
-                                <span class:list={['y-chip', 'y-chip--' + ek.renk]}>{ek.etiket}</span>
-                              ))}
-                            </div>
-                          ) : s.entegrasyon.testSiparisi ? (
-                            <span class="muted">Test kaydı</span>
-                          ) : s.eksikIsler.length === 0 ? (
-                            <span class="muted">Bekleyen işlem yok</span>
-                          ) : null}
+                          <DurumHapi {...HAP[s.asama]!}>{s.asamaEtiketi}</DurumHapi>
+                          {s.entegrasyon.testSiparisi ? <small class="muted">Test kaydı</small>
+                            : asamaDisiIsler.length > 0 ? <div class="durum-ozeti">{asamaDisiIsler.map((ek) => <span class={'is-' + ek.renk}>{ek.etiket}</span>)}</div>
+                            : <small class="muted">Bekleyen işlem yok</small>}
                         </div>
                       </td>
 
-                      <td class="y-sayi y-islem sm-bolge-islem sm-gizle-acikken">
-                        <div class="sm-islem-butonlar">
-                          {tyEtiketHazir && (
-                            <a
-                              class="btn btn--cizgi btn--kucuk sm-etiket-kisa"
-                              href={`/yonetim/siparisler/pazaryeri/${encodeURIComponent(s.py!.id)}/etiket?kagit=a4`}
-                              target="_blank"
-                              rel="noopener"
-                              title="Barkodlu kargo etiketini aç ve yazdır"
-                            >
-                              <PIkon ad="yazici" boyut={15} /> Etiket
-                            </a>
-                          )}
-                          <a
-                            class:list={[
-                              'btn',
-                              'btn--kucuk',
-                              'y-secim-ac',
-                              s.birincilIslem.tur === 'birincil' || s.birincilIslem.tur === 'uyari' ? 'btn--sepet' : 'btn--cizgi',
-                            ]}
-                            href={secAdresi}
-                            data-astro-prefetch="false"
-                            data-panel-sec={panelId}
-                            aria-controls={panelId}
-                            aria-expanded={seciliMi ? 'true' : 'false'}
-                          >
-                            {s.birincilIslem.etiket}
-                          </a>
+                      <td class="y-islem sm-bolge-islem sm-gizle-acikken">
+                        <a
+                          class:list={['btn', 'btn--kucuk', 'y-secim-ac', 'sm-siradaki', s.birincilIslem.tur === 'birincil' || s.birincilIslem.tur === 'uyari' ? 'is-asil' : '']}
+                          href={secAdresi}
+                          data-astro-prefetch="false"
+                          data-panel-sec={panelId}
+                          aria-controls={panelId}
+                          aria-expanded={seciliMi ? 'true' : 'false'}
+                          title={s.birincilIslem.aciklama || s.birincilIslem.etiket}
+                        >{s.birincilIslem.etiket}</a>
+                        <div class="y-ikon-dugmeler">
+                          <details class="y-row-menu y-row-menu--sag"><summary aria-label={`${s.no} diğer işlemler`}><PIkon ad="uc-nokta" boyut={18} /></summary><div>
+                          {tyEtiketHazir ? <a href={`/yonetim/siparisler/pazaryeri/${encodeURIComponent(s.py!.id)}/etiket?kagit=a4`} target="_blank" rel="noopener" title="Barkodlu kargo etiketini aç ve yazdır" aria-label={`${s.no} kargo etiketini yazdır`}>Etiketi yazdır</a>
+                            : s.kanal === 'web' && !s.entegrasyon.testSiparisi ? <a href={`/yonetim/finans/etiket?no=${encodeURIComponent(s.no)}&bicim=a4`} target="_blank" rel="noopener" title="Paket dışı adres etiketini aç ve yazdır" aria-label={`${s.no} adres etiketini yazdır`}>Etiketi yazdır</a>
+                            : <span aria-disabled="true" title="Etiket hazır değil: kanal henüz kargo barkodu vermedi">Etiketi yazdır</span>}
+                          <a href={s.detayHref + '?geri=' + encodeURIComponent(secAdresi)} title="Sipariş sayfasını aç" aria-label={`${s.no} sipariş sayfasını aç`}>Tam siparişi aç</a>
+                            {s.paketleHref && <a href={s.paketleHref}>Barkodla paketle</a>}
+                            <a href={`/yonetim/finans/faturalar?sec=${encodeURIComponent(s.kanal === 'web' ? s.anahtar : `${s.kanal}:${s.anahtar}`)}`}>Faturasını aç</a>
+                            <a href={siparisHakedisBaglantisi({ kanal: s.kanal, tarih: s.tarih, siparisNo: s.no, paketNo: s.paketNo, iptalVeyaIade: s.asama === 'iptal-iade', finans }).bankaHref}>Hakediş ve banka</a>
+                            {s.kargo.takipUrl && <a href={s.kargo.takipUrl} target="_blank" rel="noopener noreferrer">Kargoyu takip et ↗</a>}
+                            <button type="button" data-kopyala={s.no}>Numarayı kopyala</button>
+                          </div></details>
                         </div>
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
-            </table>
-          </div>
+            </DataTable>
 
-          <div class="sayfa-alt">
-            <p class="y-help">
-              {sonSayfa > 1 ? `${ilkSatir + 1}–${ilkSatir + gorunen.length} / ` : ''}{filtrelenmis.length} sipariş
-              {webSecilebilir ? ' · Web kutularını işaretleyerek toplu etiket/belge indirebilirsiniz.' : ''}
-            </p>
-            {sonSayfa > 1 && (
-              <nav class="y-ust-aksiyonlar" aria-label="Sipariş liste sayfaları">
-                {sayfa > 1 && <a href={filtreAdresi(sekme) + '&sayfa=' + (sayfa - 1)} rel="prev" class="btn btn--cizgi">Önceki</a>}
-                {sayfa < sonSayfa && <a href={filtreAdresi(sekme) + '&sayfa=' + (sayfa + 1)} rel="next" class="btn btn--cizgi">Sonraki</a>}
-              </nav>
-            )}
-          </div>
+          <Sayfalama toplam={filtrelenmis.length} sayfa={sayfa} boyut={SAYFA_BOYUTU} gorunen={gorunen.length} birim="sipariş" etiket="Sipariş liste sayfaları"
+            adres={(n) => filtreAdresi(sekme) + '&sayfa=' + n} boyutlar={SAYFA_BOYUTLARI} {boyutAdresi} />
         </div>
 
         <aside class="y-kart y-liste-secim y-siparis-secim sm-calisma-paneli" aria-label="Sipariş çalışma paneli">
@@ -527,36 +564,40 @@ const acikIndeks = secParam
               acik={i === acikIndeks}
               geriBazAdresi={sayfaBazAdresi}
               kapatAdresi={sayfaBazAdresi}
-              oncekiPanelId={i > 0 ? 'siparis-hizli-' + (i - 1) : undefined}
-              sonrakiPanelId={i < gorunen.length - 1 ? 'siparis-hizli-' + (i + 1) : undefined}
+              oncekiAdres={komsuAdresi(ilkSatir + i - 1)}
+              sonrakiAdres={komsuAdresi(ilkSatir + i + 1)}
               siraBilgisi={`${ilkSatir + i + 1}/${filtrelenmis.length}`}
               kargoAyar={magaza.site.kargo}
               urunSecenekleri={urunSecenekleri}
               kullanilabilirStok={kullanilabilirStok}
               origin={Astro.url.origin}
               iadeOzeti={iadeOzeti(s)}
+              hakedisOzeti={siparisHakedisBaglantisi({
+                kanal: s.kanal,
+                tarih: s.tarih,
+                siparisNo: s.no,
+                paketNo: s.paketNo,
+                iptalVeyaIade: s.asama === 'iptal-iade',
+                odemeOnayli: s.web ? s.web.durum !== 'odeme-bekliyor' : true,
+                finans,
+              })}
             />
           ))}
         </aside>
       </div>
 
       {webSecilebilir && (
-        <div class="y-toplu" data-y-toplu hidden role="region" aria-label="Toplu web siparişi işlemleri">
-          <strong data-y-secim>0 seçili</strong>
-          <details class="y-toplu-onizleme"><summary>Seçilen siparişler</summary><p data-y-secim-onizleme></p></details>
-          <label class="y-toplu__tur">Belge
-            <select data-y-toplu-tur aria-label="Toplu belge türü">
-              {Object.entries(BELGE_TURLERI).map(([id, ad]) => <option value={id}>{ad}</option>)}
-            </select>
-          </label>
-          <button class="btn btn--sepet" type="button" data-y-toplu-eylem="belge"><PIkon ad="indir" boyut={17} />PDF / ZIP indir</button>
-          <button class="btn btn--cizgi" type="button" data-y-toplu-eylem="etiket" data-bicim="a4"><PIkon ad="yazici" boyut={17} />Etiket A4</button>
-          <button class="btn btn--cizgi" type="button" data-y-toplu-eylem="etiket" data-bicim="etiket"><PIkon ad="yazici" boyut={17} />Etiket 10×15</button>
-          <button class="btn btn--cizgi" type="button" data-y-toplu-eylem="toplama"><PIkon ad="liste" boyut={17} />Toplama listesi</button>
-          <button class="y-icon-button" type="button" data-y-toplu-temizle aria-label="Seçimi temizle"><Ikon ad="kapat" boyut={16} /></button>
-        </div>
-      )}
-      {webSecilebilir && (
+        <>
+        <dialog class="y-modal" data-cikti-sonucu aria-labelledby="cikti-baslik">
+          <div class="y-modal__bas"><strong id="cikti-baslik">Sipariş bazında sonuç</strong></div>
+          <p role="status"></p>
+          <ul class="y-toplu-onay-listesi"></ul>
+          <form method="dialog" class="y-modal__alt">
+            <a class="y-link" download hidden>Son dosyayı tekrar indir</a>
+            <button class="btn btn--cizgi" type="button" data-tekrar hidden>Yeniden dene</button>
+            <button class="btn btn--sepet" value="kapat">Kapat</button>
+          </form>
+        </dialog>
         <dialog class="y-modal" data-y-toplu-onay aria-labelledby="toplu-onay-baslik">
           <div class="y-modal__bas"><strong id="toplu-onay-baslik">Toplu işlem özeti</strong></div>
           <p data-y-toplu-ozet></p>
@@ -567,10 +608,11 @@ const acikIndeks = secParam
             <button class="btn btn--sepet" value="indir">İndir</button>
           </form>
         </dialog>
+        </>
       )}
     </>
   ) : (
-    <div class="y-kart y-bos">
+    <IslemDurumu>
       <p>
         <strong>
           {!pazaryeri && kanal !== 'web'
@@ -586,199 +628,200 @@ const acikIndeks = secParam
         <p class="muted">Yolda olan {sayilar.kargoda} siparişi görmek için <a class="y-link" href={filtreAdresi('kargoda')}>Kargoda</a> sekmesine geçebilirsiniz.</p>
       )}
       {q && sekme !== 'tumu' && <a class="y-link" href={filtreAdresi('tumu')}>Tüm siparişlerde ara</a>}
-      {(sekme !== 'gercek' || kanal !== 'tumu' || q || tarihAcik) && <a class="y-link" href="/yonetim/siparisler">Filtreleri temizle ve tüm siparişleri göster</a>}
-    </div>
+      {sekme !== 'gercek' && <a class="y-link" href={filtreAdresi('gercek')}>Tüm aşamalara dön</a>}
+    </IslemDurumu>
   )}
+  <PlanliOzellikler ekran="siparisler" />
 </Yonetim>
 
+<script>
+  /* Toplu seçim (üç kanal): seçilen siparişlerin anahtarları etiket / toplama listesi adresine eklenir. Hiçbir sipariş durumu değişmez. */
+  const cubuk = document.querySelector<HTMLElement>('[data-sm-cubuk]');
+  if (cubuk) {
+    const kutular = [...document.querySelectorAll<HTMLInputElement>('[data-sm-sec]')];
+    const tumu = document.querySelector<HTMLInputElement>('[data-sm-tumu]');
+    const form = cubuk.querySelector<HTMLFormElement>('[data-sm-form]')!;
+    const temizle = cubuk.querySelector<HTMLButtonElement>('[data-sm-temizle]')!;
+    const guncelle = () => {
+      const secili = kutular.filter((k) => k.checked);
+      cubuk.querySelector('[data-sm-sayi]')!.textContent = String(secili.length);
+      cubuk.querySelectorAll<HTMLButtonElement>('[data-sm-eylem]').forEach((b) => { b.disabled = !secili.length; });
+      cubuk.hidden = !secili.length;
+      cubuk.classList.toggle('is-secili', secili.length > 0);
+      temizle.hidden = !secili.length;
+      if (tumu) { tumu.checked = secili.length > 0 && secili.length === kutular.length; tumu.indeterminate = secili.length > 0 && secili.length < kutular.length; }
+      for (const k of kutular) k.closest('tr')?.classList.toggle('is-secili', k.checked);
+      form.querySelectorAll('input').forEach((x) => x.remove());
+      for (const k of secili) form.append(Object.assign(document.createElement('input'), { type: 'hidden', name: 'id', value: k.dataset.smSec }));
+    };
+    /* Web kutularının kendi dinleyicisi de (belge çubuğu) çalışsın diye gerçek "change" olayı gönderilir */
+    const hepsi = (deger: boolean) => kutular.forEach((k) => { if (k.checked !== deger) { k.checked = deger; k.dispatchEvent(new Event('change', { bubbles: true })); } });
+    for (const k of kutular) k.addEventListener('change', guncelle);
+    tumu?.addEventListener('change', () => { hepsi(tumu.checked); guncelle(); });
+    temizle.addEventListener('click', () => { hepsi(false); guncelle(); });
+    document.querySelector('[data-y-toplu-temizle]')?.addEventListener('click', () => setTimeout(guncelle));
+    guncelle();
+  }
+</script>
+
 <style>
-  .sm-sekme-cubugu { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-  .sm-ana-sekmeler { flex: 1 1 auto; margin-bottom: 0 !important; }
-  .sm-diger-menu { position: relative; }
-  .sm-diger-menu > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; }
+  [data-cikti-sonucu] [hidden] { display:none !important; }
+  [data-cikti-sonucu] ul { display:grid; list-style:none; gap:8px; max-height:45dvh; overflow:auto; padding:0; }
+  @media (max-width: 760px) {
+    .sm-secim { border: 1px solid var(--y-border); border-radius: var(--y-r3); margin-bottom: 10px; }
+    .sm-secim form { order: 2; }
+    .sm-secim form { width: 100%; } .sm-secim form .btn { flex: 1; justify-content: center; }
+    .y-liste-ana > :global(.y-sayfalama) { border-radius: var(--y-r3); }
+  }
+
+  .sm-sekme-cubugu { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .sm-ana-sekmeler { flex: 1 1 auto; min-width: 0; margin: 0 !important; gap: 8px !important; }
+  .sm-ana-sekmeler a { padding-inline: 15px !important; }
+  .sm-diger-menu { position: relative; flex: none; }
+  .sm-diger-menu > summary { min-height: 44px !important; border-radius: 12px !important; }
+  .sm-diger-menu > summary { list-style: none; }
   .sm-diger-menu > summary::-webkit-details-marker { display: none; }
-  .sm-diger-menu.is-secili > summary { border-color: #c69749; background: #fffaf0; color: var(--y-ink); }
-  .sm-diger-uyari { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px; background: var(--y-kirmizi); color: #fff; font-size: 11px; }
-  .sm-diger-liste { position: absolute; right: 0; top: calc(100% + 6px); min-width: 245px; padding: 6px; border-radius: 12px; background: #fff; border: 1px solid var(--y-border); box-shadow: 0 12px 28px rgba(28, 21, 15, 0.14); z-index: 45; display: grid; gap: 2px; }
-  .sm-diger-liste a { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; text-decoration: none; color: var(--y-ink); font-size: 13.5px; font-weight: 550; }
-  .sm-diger-liste a:hover, .sm-diger-liste a[aria-current="page"] { background: var(--y-surface-2); font-weight: 700; }
-  .sm-diger-liste b { font-size: 12.5px; color: var(--y-muted); font-variant-numeric: tabular-nums; }
-  .sm-toolbar { margin-bottom: 16px; }
+  .sm-diger-menu.is-secili > summary { border-color: var(--y-vurgu-canli); color: var(--y-vurgu-yazi); }
+  .sm-diger-uyari { display: inline-grid; place-items: center; min-width: 20px; height: 19px; padding: 0 5px; border-radius: 5px; background: #d92d20; color: #fff; font-size: 12px; font-weight: 700; }
+  .sm-diger-liste { min-width: 260px; }
+  .sm-diger-liste a { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; padding: 8px 10px; border-radius: 8px; color: var(--y-ink); font-size: var(--yb-kucuk); font-weight: 550; text-decoration: none; }
+  .sm-diger-liste a:is(:hover, [aria-current="page"]) { background: var(--y-surface-2); }
+  .sm-diger-liste b { color: var(--y-muted); font-weight: 600; }
 
-  /* Kârlılık tablosu estetiğinde ferah Sipariş Kuyruğu */
-  .sm-tablo-kap { border-radius: 15px; border: 1px solid #e4d9ca; overflow-x: auto; }
-  .sm-tablo { width: 100%; border-collapse: separate; border-spacing: 0; }
-  .sm-tablo th, .sm-tablo td { padding: 15px 14px; vertical-align: middle; }
-  .sm-grup-baslik th {
-    padding: 8px 14px;
-    font-size: 11.5px;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: #6b5d4f;
-    background: #f6f1e9;
-    border-bottom: 1px solid #e6dccf;
-    text-align: left;
+  .sm-tablo { width: 100%; }
+  .sm-tablo td { vertical-align: middle; }
+  .sm-tablo .y-sec { width: 46px; padding-right: 0 !important; }
+  @media (min-width: 1025px) {
+    .sm-calisma-duzeni:not(.has-secim) .sm-tablo {
+      table-layout: fixed;
+      & th:nth-child(2) { width: 15%; }
+      & th[data-sutun="tarih"] { width: 7%; }
+      & th[data-sutun="musteri"] { width: 11%; }
+      & th[data-sutun="tutar"] { width: 132px; }
+      & th[data-sutun="kargo"] { width: 11%; }
+      & th[data-sutun="durum"] { width: 13%; }
+      & th:last-child { width: 176px; }
+    }
+    .sm-tablo .sm-urun-kart { gap:8px }
+    .sm-tablo .sm-urun-foto { width:48px; height:48px; flex-basis:48px }
   }
-  .sm-grup-baslik .sm-bolge-kar { background: #eaf6ee; color: #155e34; text-align: right; }
-  .sm-grup-baslik .sm-bolge-islem { background: #f7f0e2; color: #6e5226; text-align: right; }
-  .sm-bolge-urun { border-left: 1.5px solid #eee5d9; }
-  .sm-bolge-kar { border-left: 2px solid #dce8df; white-space: nowrap; }
-  .sm-bolge-kar.is-kar { background: #f4fbf6; }
-  .sm-bolge-kar.is-zarar { background: #fef4f3; }
-  .sm-bolge-asama { border-left: 1.5px solid #eee5d9; }
-  .sm-bolge-islem { border-left: 2px solid #ebe2d5; background: #fcfaf5; }
+  .sm-secim { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--y-border); border-bottom: 0; border-radius: var(--y-r3) var(--y-r3) 0 0; background: #fff; }
+  .sm-secim.is-secili { background: #fff9f3; }
+  .sm-secim form { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; }
+  .sm-secim__sayi { min-width: 142px; padding-left: 4px; font-size: var(--yb-metin); font-weight: 500; }
+  .sm-secim__sayi b { font-weight: 750; }
+  .sm-secim__temizle { margin-left: auto; }
 
-  .sm-tablo tr.is-inceleme td { background: #fdf4e4 !important; }
-  .sm-tablo tr.is-inceleme td:first-child { box-shadow: inset 4px 0 0 #b0844c; }
+  .y-liste-ana .y-toplu { position: static !important; flex-wrap: wrap; width: auto; max-width: none; margin: 0; padding: 10px 14px; transform: none; border: 1px solid var(--y-border); border-bottom: 0; border-radius: 0; background: #fff9f3; color: var(--y-ink); box-shadow: none; }
+  .y-liste-ana .y-toplu .btn--cizgi { border-color: var(--y-border-strong); background: #fff; color: var(--y-ink); }
+  .sm-tablo-kap { border-radius: 0 !important; border-bottom: 0 !important; }
+  .y-liste-ana > :global(.y-sayfalama) { border: 1px solid var(--y-border); border-radius: 0 0 var(--y-r3) var(--y-r3); background: #fff; }
+  .sm-sirala { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; }
+  .sm-sirala:hover { color: #d9480f; }
+  .sm-sirala i { display: grid; gap: 3px; }
+  .sm-sirala i::before, .sm-sirala i::after { content: ''; border-inline: 4px solid transparent; }
+  .sm-sirala i::before { border-bottom: 5px solid #b5b0aa; }
+  .sm-sirala i::after { border-top: 5px solid #b5b0aa; }
+  .sm-sirala i[data-yon="asagi"]::after { border-top-color: var(--y-vurgu-canli); }
+  .sm-sirala i[data-yon="yukari"]::before { border-bottom-color: var(--y-vurgu-canli); }
 
-  /* Sipariş No Hücresi */
-  .sm-no-ust { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-  .sm-no-link {
-    font-size: 15.5px;
-    font-weight: 800;
-    color: #23190f;
-    text-decoration: none;
-    font-variant-numeric: tabular-nums;
-  }
-  .sm-no-link:hover { color: #8c5820; text-decoration: underline; }
-  .sm-no-alt {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin-top: 4px;
-    font-size: 12.5px;
-    color: #6e6050;
-  }
-  .sm-paket-etiket {
-    background: #f3ede4;
-    border-radius: 6px;
-    padding: 1px 6px;
-    font-size: 11.5px;
-    font-weight: 600;
-    color: #5b4d3f;
-  }
-  .sm-acikken-durum { display: none; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .sm-no-ust { display: flex; align-items: center; gap: 11px; }
+  .sm-no-ust > div { display: grid; min-width: 0; }
+  .sm-no-satir { display: inline-flex; align-items: center; gap: 2px; }
+  .sm-no-link { color: var(--y-ink); font-size: var(--yb-metin); font-weight: 700; text-decoration: none; }
+  .sm-no-link:hover { color: #d9480f; }
+  .sm-no-satir .y-kopya { color: var(--y-faint); }
+  .sm-kanal-ad { font-size: var(--yb-mini); font-weight: 600; }
+  .sm-kanal-ad.is-trendyol { color: var(--k-trendyol-yazi); }
+  .sm-kanal-ad.is-hepsiburada { color: var(--k-hepsiburada-yazi); }
+  .sm-kanal-ad.is-web { color: var(--k-web-yazi); }
+  .sm-paket-etiket { display: none; margin-top: 4px; color: var(--y-muted); font-size: 12px; }
+  .sm-acikken-durum { display: none; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  .sm-acikken-musteri { display: none; }
 
-  /* Ürün & Müşteri Hücresi */
-  .sm-urun-kart {
-    display: flex;
-    align-items: center;
-    gap: 13px;
-    text-decoration: none;
-    color: inherit;
-    min-width: 210px;
-  }
-  .sm-urun-foto {
-    width: 56px;
-    height: 56px;
-    border-radius: 12px;
-    border: 1px solid #e5dacb;
-    background: #fff;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    flex: none;
-    color: #8c7d6e;
-  }
-  .sm-urun-foto img { width: 100%; height: 100%; object-fit: contain; padding: 3px; }
-  .sm-urun-bilgi { display: grid; gap: 4px; min-width: 0; }
-  .sm-urun-ad {
-    font-size: 15px;
-    font-weight: 750;
-    color: #241a11;
-    line-height: 1.32;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .sm-urun-kart:hover .sm-urun-ad { color: #8c5820; text-decoration: underline; }
-  .sm-musteri-satir {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 13px;
-    font-weight: 550;
-    color: #6b5d4e;
-  }
+  .sm-urun-kart { display: flex; align-items: center; gap: 14px; min-width: 0; color: inherit; text-decoration: none; }
+  .sm-urun-foto { position: relative; display: grid; place-items: center; flex: none; width: 56px; height: 56px; color: var(--y-faint); }
+  .sm-urun-foto img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; mix-blend-mode: multiply; }
+  .sm-urun-bilgi { display: grid; gap: 2px; min-width: 0; }
+  .sm-urun-bilgi small { color: var(--y-muted); font-size: var(--yb-mini); }
+  .sm-urun-ad { display: -webkit-box; overflow: hidden; color: var(--y-ink); font-size: var(--yb-metin); font-weight: 600; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .sm-urun-kart:hover .sm-urun-ad { color: #d9480f; }
 
-  /* Tutar & Net Kâr Hücresi */
-  .sm-tutar {
-    display: block;
-    font-size: 16.5px;
-    font-weight: 800;
-    color: #21180f;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .sm-kar-etiket {
-    display: inline-block;
-    margin-top: 5px;
-    padding: 3px 9px;
-    border-radius: 999px;
-    font-size: 12.5px;
-    font-weight: 750;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-  .sm-kar-etiket.is-kar { background: #d9f4e2; color: #0b5e2e; }
-  .sm-kar-etiket.is-zarar { background: #fde2e0; color: #9e1c13; }
-  .sm-ozet { margin-bottom: 14px; border: 1px solid var(--y-border); border-radius: 12px; background: var(--y-surface); }
-  .sm-ozet > summary { padding: 10px 12px; min-height: 44px; cursor: pointer; font-weight: 700; }
-  .sm-ozet > summary > span { margin-inline-start: 6px; color: var(--y-muted); font-weight: 500; }
-  .sm-ozet[open] > .y-metrics { padding: 0 12px 12px; margin-bottom: 0; }
-  .sm-not { display: block; font-size: 12px; color: var(--y-muted); margin-top: 3px; white-space: normal; overflow-wrap: anywhere; }
+  .sm-musteri strong { display: block; font-size: var(--yb-metin); font-weight: 600; }
+  .sm-musteri small { display: flex; align-items: center; gap: 4px; margin-top: 3px; color: var(--y-muted); font-size: var(--yb-mini); }
+  .sm-musteri small :global(svg) { flex: none; }
+  .sm-tarih :is(span, small) { display: block; font-size: var(--yb-metin); }
+  .sm-tarih small { margin-top: 2px; color: var(--y-muted); font-size: var(--yb-kucuk); }
+  .sm-tablo td { padding-inline: 10px !important; }
+  .sm-tablo th { padding-inline: 10px !important; }
+  .sm-kargo > :is(span, a, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sm-kargo span { font-size: 13.5px; font-weight: 600; }
+  .sm-kargo :is(a, small) { margin-top: 2px; color: var(--y-muted); font-size: var(--yb-mini); }
+  .sm-kargo a:hover { color: var(--y-vurgu-yazi); }
 
-  /* Durum ve İşlem Hücreleri */
-  .sm-durum-yigin { display: grid; gap: 6px; justify-items: start; }
-  .durum-ozeti { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
-  .sm-islem-butonlar { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
-  .sm-etiket-kisa { white-space: nowrap !important; }
-  .sm-satir--test { opacity: 0.76; }
-  .sayfa-alt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0; }
-  .sayfa-alt .y-help { margin: 0; }
-  .siparis-kanal-uyari { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 14px; background: var(--y-turuncu-zemin); color: var(--y-turuncu); border-color: #efd5a4; }
+  .sm-tutar { display: flex; justify-content:flex-end; align-items: center; gap: 6px; color: var(--y-ink); font-size: 16px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
+  .sm-tutar :global(svg) { color: var(--y-faint); }
+  .sm-kar-etiket { cursor:pointer; border:0; font-family:inherit; display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 2px 9px; border-radius: 999px; font-size: var(--yb-mini); font-weight: 700; white-space: nowrap; }
+  .sm-kar-etiket small { display: none; }
+  .sm-kar-etiket.is-kar { background: var(--y-yesil-zemin); color: var(--y-yesil); }
+  .sm-kar-etiket.is-zarar { background: var(--y-kirmizi-zemin); color: var(--y-kirmizi); }
+  .sm-not { display: block; color: var(--y-muted); font-size: 12.5px; line-height: 1.35; }
+
+  .sm-durum-yigin { display: grid; gap: 5px; justify-items: start; }
+  .durum-ozeti { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2;  color: var(--y-muted); font-size: 12.5px; line-height: 1.4; }
+  .durum-ozeti span + span::before { content: '·'; margin-inline: 5px; color: var(--y-faint); }
+  .durum-ozeti .is-kirmizi { color: var(--y-kirmizi); font-weight: 600; }
+  .durum-ozeti .is-turuncu { color: var(--y-turuncu); }
+
+  .sm-bolge-islem > :global(*) { vertical-align: middle; }
+  .sm-siradaki { display: inline-block !important; width: 134px; min-height: 38px !important; padding: 0 4px !important; line-height: 36px !important; overflow: hidden; text-overflow: ellipsis; margin: 0 7px 0 0; border-color: var(--y-border-strong) !important; background: #fff !important; color: var(--y-ink) !important; font-size: var(--yb-mini) !important; text-align: center; white-space: nowrap !important; }
+  .sm-siradaki.is-asil { border-color: #ffc795 !important; background: var(--y-vurgu-zemin) !important; color: #c94a00 !important; font-weight: 700 !important; }
+  .sm-tablo tr:hover .sm-siradaki.is-asil, .sm-siradaki.is-asil:focus-visible { border-color: var(--y-accent) !important; background: var(--y-accent) !important; color: #fff !important; }
+  .sm-bolge-islem .y-ikon-dugmeler { gap: 5px; }
+  .sm-bolge-islem .y-ikon-dugmeler :global(.y-ikon-dugme), .sm-bolge-islem .y-ikon-dugmeler :global(summary) { width: 34px !important; min-width: 34px !important; height: 38px !important; border-color: transparent !important; background: none !important; }
+  .sm-bolge-islem .y-ikon-dugmeler :global(.y-ikon-dugme:hover), .sm-bolge-islem .y-ikon-dugmeler :global(summary:hover) { background: var(--y-vurgu-zemin) !important; }
+  .sm-satir--test { opacity: .7; }
+  .sm-gorunum > div { width: min(340px, calc(100vw - 40px)) !important; }
+  @media (max-width: 760px) { .sm-toolbar { position: relative; } .sm-toolbar .y-tarih { position: static; } .sm-toolbar .y-tarih > div { left: 0 !important; right: 0 !important; width: auto !important; } }
+  .sm-planli-satir { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 8px 2px; }
+  .sm-planli-satir + .sm-planli-satir { border-top: 1px solid var(--y-border); }
+  .sm-planli-satir span:first-child { display: grid; }
+  .sm-planli-satir strong { font-size: var(--yb-kucuk); font-weight: 600; }
+  .sm-planli-satir small { color: var(--y-muted); font-size: var(--yb-mini); }
+
+  .siparis-kanal-uyari { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 14px; border-color: var(--y-turuncu-cizgi); background: #fff8f0; color: #6b3200; }
   .siparis-kanal-uyari > span { flex: 1 1 280px; }
 
-  /* Sağ çalışma paneli açıkken sol listeyi ferah tutan Master-Detail düzeni */
+  /* Sağ çalışma paneli: geniş ekranda sayfanın sağına sabit çekmece; kutular ve tablo kalan alana sığar */
   @media (min-width: 1120px) {
+    .sm-calisma-paneli { padding: 18px 20px !important; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+    :global(body.y-panel:has(.sm-calisma-paneli [data-panel-kayit]:not([hidden])) .y-workspace) { padding-right: calc(var(--sm-panel) + clamp(16px, 1.4vw, 22px)) !important; }
+    :global(body.y-panel) { --sm-panel: clamp(530px, 38vw, 640px); }
     .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) {
-      grid-template-columns: minmax(420px, 46%) minmax(500px, 54%) !important;
-      gap: 20px;
+      display: block !important;
+      & .sm-calisma-paneli { position: fixed !important; z-index: 20; top: var(--y-top-height) !important; right: 0; bottom: 0; width: var(--sm-panel); max-height: none !important; margin: 0 !important; border-width: 0 0 0 1px !important; border-radius: 0 !important; box-shadow: -16px 0 40px -30px #1c191755; }
+      & .sm-gizle-acikken { display: none; }
+      & .sm-musteri { display: none; }
+      & .sm-tablo-kap { container-type: normal !important; }
+      & .sm-tablo { table-layout: fixed; }
+      & .sm-tablo th:nth-child(2) { width: 182px; }
+      & .sm-tablo th:nth-child(6) { width: 128px; }
+      & .sm-tablo th.sm-bolge-asama, & .sm-tablo td.sm-bolge-asama { display: table-cell; width: 168px; }
+      & .sm-acikken-musteri { display: inline; }
+      & .sm-urun-foto { width: 48px; height: 48px; }
+
     }
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-gizle-acikken {
-      display: none;
-    }
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-acikken-durum {
-      display: flex;
-    }
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-urun-kart {
-      min-width: 0;
-    }
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-urun-foto {
-      width: 46px;
-      height: 46px;
-    }
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-tablo th,
-    .sm-calisma-duzeni:has([data-panel-kayit]:not([hidden])) .sm-tablo td {
-      padding: 13px 11px;
-    }
-    .sm-calisma-paneli {
-      padding: 22px 24px !important;
-      max-height: calc(100dvh - var(--y-top-height) - 28px);
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      border-color: #decbb2 !important;
-      box-shadow: 0 12px 34px rgba(42, 28, 19, 0.1) !important;
+    :global(body.y-panel:has(.sm-calisma-paneli [data-panel-kayit]:not([hidden]))) {
+      & .sm-ana-sekmeler { gap: 7px; }
+      & .sm-ana-sekmeler a { min-height: 38px; padding: 7px 12px; font-size: var(--yb-kucuk); }
+      & .sm-ana-sekmeler { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+      & .sm-ana-sekmeler a { flex: none; }
+      & .sm-toolbar { flex-wrap: wrap; }
+      & .sm-toolbar > input[type="search"] { flex: 1 1 100%; }
     }
   }
-
   @media (max-width: 1024px) {
-    .sm-grup-baslik { display: none; }
-    .sm-bolge-urun, .sm-bolge-kar, .sm-bolge-asama, .sm-bolge-islem { border-left: 0; background: transparent; }
-    .sm-islem-butonlar { flex-wrap: wrap; justify-content: flex-start; }
+    .sm-tarih, .sm-kargo { display: none; }
+    .sm-sekme-cubugu { flex-wrap: wrap; gap: 0 10px; }
   }
 </style>

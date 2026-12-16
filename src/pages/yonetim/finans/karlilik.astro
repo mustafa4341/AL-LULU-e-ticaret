@@ -1,9 +1,13 @@
 ---
 import { alisGosterimi } from '../../../lib/alisGosterimi';
 import Yonetim from '../../../layouts/Yonetim.astro';
+import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
 import '../../../styles/panel-operasyon.css';
 import Filtre from '../../../components/yonetim/Filtre.astro';
-import Olculer from '../../../components/yonetim/Olculer.astro';
+import FinansGrup from '../../../components/yonetim/FinansGrup.astro';
+import Kesinlik from '../../../components/yonetim/Kesinlik.astro';
+import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
+import { kanalPerformansi, kesinlik, marjYaz } from '../../../lib/finansGorunum';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { YOL } from '../../../lib/panelNavigasyon';
@@ -23,7 +27,10 @@ import {
 const q = Astro.url.searchParams;
 const { bas, son, kanal, tarihHatasi, hatalar } = finansRaporSecimi(q);
 const aralikGecerli = hatalar.length === 0;
-const gorunum = q.get('gorunum') === 'defter' ? 'defter' : 'urun';
+const gorunum = q.get('gorunum') === 'defter' ? 'defter' : q.get('gorunum') === 'marka' ? 'marka' : 'urun';
+/** Ürün görünümünün sırası (bölüm 6.2): en kârlı · en çok satan · zarar eden · kârı hesaplanamayan */
+const SIRALAMA = { kar: 'En kârlı', adet: 'En çok satan', zarar: 'Zarar eden', eksik: 'Kârı hesaplanamayan' } as const;
+const siralama = (Object.hasOwn(SIRALAMA, q.get('siralama') ?? '') ? q.get('siralama') : 'kar') as keyof typeof SIRALAMA;
 
 const [magaza, finans, web, py, envanter] = await Promise.all([
   magazaOku(),
@@ -38,10 +45,24 @@ const ozet = faaliyetOzeti(defter, kanal || !aralikGecerli ? [] : finans?.giderl
   kanal || !aralikGecerli || !finans ? 0 : tySiparisDisiKesinti(finans, bas, son, tyBilinenSiparisler(py)));
 const urunler = urunKarliligi(defter);
 const karHesaplanabilir = !!finans && karGosterilebilir(ozet);
+/* Marka görünümü ve kanal karşılaştırması: aynı defter satırları gruplanır (yeni hesap yok) */
+const marka = new Map(magaza.urunler.map((u) => [u.id, u.marka]));
+const markalar = [...Map.groupBy(urunler, (u) => (u.urunId && marka.get(u.urunId)) || 'Diğer')].map(([ad, l]) => ({
+  ad, urun: l.length, adet: l.reduce((t, u) => t + u.adet, 0), satis: l.reduce((t, u) => t + u.musteriOdedigi, 0),
+  kar: l.reduce((t, u) => t + u.netKar, 0), gelir: l.reduce((t, u) => t + u.karliGelir, 0), eksik: l.reduce((t, u) => t + u.eksikSatir, 0),
+})).sort((a, b) => b.kar - a.kar);
+const kanalTablosu = kanalPerformansi(defter);
+const karKesinligi = kesinlik(defter);
+const sayilar = { kar: urunler.filter((u) => !u.tumSatirlarEksik).length, adet: urunler.length, zarar: urunler.filter((u) => !u.tumSatirlarEksik && u.netKar < 0).length, eksik: urunler.filter((u) => u.eksikSatir > 0).length };
+const gosterilenUrunler = siralama === 'adet' ? [...urunler].sort((a, b) => b.adet - a.adet || b.musteriOdedigi - a.musteriOdedigi)
+  : siralama === 'zarar' ? urunler.filter((u) => !u.tumSatirlarEksik && u.netKar < 0).sort((a, b) => a.netKar - b.netKar)
+  : siralama === 'eksik' ? urunler.filter((u) => u.eksikSatir > 0).sort((a, b) => b.eksikSatir - a.eksikSatir)
+  : [...urunler].sort((a, b) => Number(a.tumSatirlarEksik) - Number(b.tumSatirlarEksik) || b.netKar - a.netKar);
 const maliyetiEksikSatir = defter.filter((r) => r.tur === 'satis' && r.maliyetKaynagi === 'eksik').length;
 const raporAdresi = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({
   tur, baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}),
 });
+const kaynak = (tur: string) => YOL.kaynak + '?' + new URLSearchParams({ tur, baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}) });
 const urunBul = new Map(magaza.urunler.map((u) => [u.id, u]));
 const yuzde = (x?: number) => x === undefined ? '—' : (x < 0 ? '−' : '') + '%' + (Math.abs(Math.round(x * 1000)) / 10).toLocaleString('tr-TR');
 const isaretli = (k?: number) => k === undefined ? '—' : (k < 0 ? '−' : '') + finansPara(Math.abs(k));
@@ -49,10 +70,10 @@ const isaretli = (k?: number) => k === undefined ? '—' : (k < 0 ? '−' : '') 
 const eksi = (k: number) => (k > 0 ? '−' : '') + finansPara(k);
 // Giderler kanala ayrılmaz: kanal süzülse de dönemin bütün giderleri düşülür; bunu kartta açıkça yaz
 // Ambalaj alımı burada yok: kullanılan ambalaj sipariş başına "paketleme" olarak ürün kârından düşülür (03.12.2026)
-const giderNotu = 'Reklam, hasar ve diğer giderler (' + eksi(ozet.faaliyetGideri) + ') sonrası';
+const giderNotu = 'Giderler düşüldü (' + eksi(ozet.faaliyetGideri) + ')';
 const tarih = (g: string) => g.split('-').reverse().join('.');
 const link = (ek: Record<string, string | undefined>) => {
-  const p = new URLSearchParams({ baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}), ...(gorunum === 'defter' ? { gorunum } : {}) });
+  const p = new URLSearchParams({ baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}), ...(gorunum !== 'urun' ? { gorunum } : {}), ...(gorunum === 'urun' && siralama !== 'kar' ? { siralama } : {}) });
   for (const [a, d] of Object.entries(ek)) d === undefined ? p.delete(a) : p.set(a, d);
   return '?' + p.toString();
 };
@@ -71,7 +92,7 @@ const tyReklam = aralikGecerli && (!kanal || kanal === 'trendyol') && finans ? t
 const tySatisKdvHaric = defter.filter((r) => r.kanal === 'trendyol' && r.tur === 'satis').reduce((t, r) => t + r.kdvHaricGelir, 0);
 const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) / tySatisKdvHaric : undefined;
 ---
-<Yonetim operasyon baslik="Satış ve Kârlılık" altBaslik="Satılan her ürünün adedi, maliyeti, kesintisi ve net kârı. Üç kanal tek ekranda." aktif="finans" genis {hatalar}>
+<Yonetim operasyon baslik="Satış ve Kârlılık" altBaslik="Hangi ürün, marka ve kanal ne kadar kazandırdı? Her rakam satış defterinden gelir." aktif="finans" genis {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
     {aralikGecerli && (
       <details class="y-tarih">
@@ -93,37 +114,90 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
   <Filtre yol={YOL.karlilik} {bas} {son} kanal={kanal ?? ''} kanallar={Object.entries(DEFTER_KANAL_ADLARI)} koru={{ gorunum: gorunum === 'defter' ? gorunum : undefined }} tumZaman="2020-01-01" hata={tarihHatasi} hataId="karlilik-tarih-hata" />
   {aralikGecerli && <p class="finans-secili-donem"><PIkon ad="takvim" boyut={16} /><strong>{tarih(bas)} – {tarih(son)}</strong><span>{kanal ? DEFTER_KANAL_ADLARI[kanal] : 'Tüm kanallar'}</span></p>}
 
-  {aralikGecerli && <Olculer etiket="Dönem özeti" kutular={[
-    { ad: 'Satış (müşterinin ödediği)', deger: finansPara(ozet.musteriOdedigi), not: `${ozet.siparis} sipariş · ${ozet.adet} adet`, ikon: 'sepet' },
-    { ad: 'KDV hariç gelir', deger: finansPara(ozet.kdvHaricGelir), not: ozet.eksikSatir > 0 ? `${finansPara(ozet.eksikGelir)} bilgisi eksik satış` : 'Pazaryeri kuponu dahil', ikon: 'yuzde' },
-    { ad: 'Maliyet ve kesinti', deger: eksi(ozet.karliMaliyet + ozet.karliKesinti), not: `Ürün ${finansPara(ozet.karliMaliyet)} · komisyon ${finansPara(ozet.karliKomisyon)} · kargo ${finansPara(ozet.karliKargo)}${ozet.karliHizmet ? ` · hizmet ${finansPara(ozet.karliHizmet)}` : ''}${ozet.karliPaketleme ? ` · paketleme ${finansPara(ozet.karliPaketleme)}` : ''}`, ikon: 'cuzdan', ton: 'kirmizi' },
-    { ad: 'Ürün satış kârı', deger: karHesaplanabilir ? isaretli(ozet.netKar) : '—', not: karHesaplanabilir ? `Marj ${yuzde(ozet.marj)} · kesin ${isaretli(ozet.kesinKar)} · tahmini ${isaretli(ozet.tahminiKar)}` : 'Satış bilgileri tamamlanınca görünür', ikon: 'trend', ton: ozet.netKar < 0 ? 'kirmizi' : 'yesil' },
-    kanal
-      ? { ad: 'Faaliyet kârı', deger: '—', not: 'Genel giderler kanala dağıtılmaz; Tüm kanallarda görünür', ikon: 'para' }
-      : { ad: 'Faaliyet kârı', deger: karHesaplanabilir ? isaretli(ozet.faaliyetKari) : '—', not: giderNotu, ikon: 'para', ton: ozet.faaliyetKari < 0 ? 'kirmizi' : undefined },
+  {aralikGecerli && <FinansGrup etiket="Dönem özeti" gruplar={[
+    { baslik: 'Satış', ikon: 'sepet', tur: 'nakit', alt: 'müşterinin ödediği', ogeler: [
+      { ad: 'Satış (KDV dahil)', deger: finansPara(ozet.musteriOdedigi), not: `${ozet.siparis} sipariş · ${ozet.adet} adet`, href: kaynak('satis'), ana: true },
+      { ad: 'KDV hariç gelir', deger: finansPara(ozet.kdvHaricGelir), not: ozet.eksikSatir > 0 ? `${finansPara(ozet.eksikGelir)} bilgisi eksik satış` : 'Pazaryeri kuponu dahil', href: kaynak('gelir') },
+    ] },
+    { baslik: 'Kâr', ikon: 'yukselis', tur: 'kar', alt: 'KDV hariç', rozet: { tur: karKesinligi.tur, metin: karKesinligi.metin, href: kaynak('urunkari') }, ogeler: [
+      { ad: 'Maliyet ve kesinti', deger: eksi(ozet.karliMaliyet + ozet.karliKesinti), not: `Ürün ${finansPara(ozet.karliMaliyet)} · kesinti ${finansPara(ozet.karliKesinti)}`, href: kaynak('maliyetkesinti') },
+      { ad: 'Ürün satış kârı', deger: karHesaplanabilir ? isaretli(ozet.netKar) : 'Hesaplanamadı', not: karHesaplanabilir ? `Marj ${yuzde(ozet.marj)} · kesin ${isaretli(ozet.kesinKar)}` : 'Satış bilgileri tamamlanınca görünür', href: kaynak('urunkari'), ton: !karHesaplanabilir ? 'turuncu' : ozet.netKar < 0 ? 'kirmizi' : 'yesil', ana: true },
+      kanal
+        ? { ad: 'Faaliyet kârı', deger: '—', not: 'Yalnız “Tüm kanallar”da: giderler kanala dağıtılmaz' }
+        : { ad: 'Faaliyet kârı', deger: karHesaplanabilir ? isaretli(ozet.faaliyetKari) : '—', not: giderNotu, href: kaynak('netkar'), ton: ozet.faaliyetKari < 0 ? 'kirmizi' : undefined },
+    ] },
   ]} />}
 
-  {ozet.eksikSatir > 0 && (
-    <p class="y-uyari">
-      {ozet.eksikSatir} satır kâr hesabı için bilgi bekliyor.
-      {maliyetiEksikSatir > 0 && <> {maliyetiEksikSatir} satırda satış günü maliyetini <a class="y-link" href="/yonetim/finans/maliyet-gecmisi">Maliyet Geçmişi</a>’nden kontrol edebilirsiniz.</>}
-      {ozet.eksikSatir > maliyetiEksikSatir && <> Diğer satırlarda komisyon veya kargo kaydını satış defterinden inceleyin.</>}
-    </p>
-  )}
-  {tySiparisDisi > 0 && <p class="y-help">Bu dönemde siparişe dağıtılamayan Trendyol kesintileri (reklam, ceza, sistemde satışı olmayan gönderilerin kargosu): {finansPara(tySiparisDisi)} (KDV dahil). {kanal ? 'Kanal seçiliyken faaliyet kârı hesaplanmaz; tüm kanallar görünümünde' : 'KDV hariç tutarı'} “Giderler” satırında faaliyet kârından düşülür (Günlük çetele ile aynı). Trendyol reklam bedelini ayrıca “Giderler”e elle girmeyin.</p>}
-  {tyReklam > 0 && <p class="y-help">Bu dönemin Trendyol reklam kesintisi: {finansPara(tyReklam)} (KDV dahil; KDV hariç {finansPara(Math.round(tyReklam / 1.2))}){tacos !== undefined && <> · Trendyol satışlarının (KDV hariç) {yuzde(tacos)}’i (TACoS)</>}. Yukarıdaki sipariş dışı kesintinin parçasıdır; ürün bazında reklam verisi olmadığı için ürünlere dağıtılmaz.</p>}
-  {aralikGecerli && finans && (!kanal || kanal === 'trendyol') && tyReklam === 0 && <p class="y-help">Bu dönemde Trendyol ekstresinde içeri alınmış reklam faturası yok. TACoS, reklam faturası geldiğinde hesaplanır. Satıcı panelindeki reklam cirosu müşterilerin reklam kaynaklı satışlarını gösterir.</p>}
-  {ozet.stopaj > 0 && <p class="y-help">Bu dönemde pazaryerlerinin kestiği %1 stopaj: {finansPara(ozet.stopaj)}. Stopaj gider değildir, gelir vergisinden mahsup edilir; kâra değil yalnız bankaya geçen paraya etki eder.</p>}
+  {ozet.eksikSatir > 0 && <div class="yp-uyari"><PIkon ad="uyari" /><div><strong>{ozet.eksikSatir} satış kâr hesabına katılmadı</strong><p>{maliyetiEksikSatir > 0 && `${maliyetiEksikSatir} satırda satış günündeki maliyet eksik. `}{ozet.eksikSatir > maliyetiEksikSatir && 'Diğerlerinde komisyon veya kargo kaydı bekleniyor; satış defterinden inceleyin.'} Bu satışların kârı sıfır sayılmaz, “Hesaplanamadı” yazılır.</p></div>{maliyetiEksikSatir > 0 && <a class="btn btn--cizgi" href="/yonetim/finans/maliyet-gecmisi">Maliyeti tamamla</a>}</div>}
+
+  {aralikGecerli && kanalTablosu.length > 0 && <section class="y-kart" id="kanal-karsilastirma">
+    <div class="y-kart__bas"><div><h2><PIkon ad="zincir" /> Kanal karşılaştırması</h2><p class="y-kart__alt">Aynı satış defteri, kanala göre. Kâr ve kesinti KDV hariç. Genel giderler kanala dağıtılmaz.</p></div></div>
+    <div class="y-tablo-kap fk-masaustu">
+      <table class="y-tablo sk-tablo sk-kanal">
+        <thead>
+          <tr class="bolge-baslik"><th class="bolge--urun">Kanal</th><th colspan="3" class="bolge--satis">Satış</th><th colspan="2" class="bolge--gider">Maliyet ve kesinti</th><th colspan="3" class="bolge--kar">Kâr</th></tr>
+          <tr><th>Kanal</th><th class="y-sayi bolge--satis">Sipariş · adet</th><th class="y-sayi bolge--satis">Satış (KDV dahil)</th><th class="y-sayi bolge--satis">KDV hariç gelir</th><th class="y-sayi bolge--gider">Ürün maliyeti</th><th class="y-sayi bolge--gider">Komisyon, kargo, hizmet, paketleme</th><th class="y-sayi bolge--kar">Ürün kârı</th><th class="y-sayi bolge--kar">Marj</th><th class="bolge--kar">Kesinlik</th></tr>
+        </thead>
+        <tbody>{kanalTablosu.map((k) => (
+          <tr>
+            <td><a class="y-ikonlu y-link" href={link({ kanal: k.kanal })}><KanalLogo kanal={k.kanal} boyut="kucuk" /><strong>{DEFTER_KANAL_ADLARI[k.kanal]}</strong></a></td>
+            <td class="y-sayi bolge--satis">{k.siparis} · {k.adet}</td>
+            <td class="y-sayi bolge--satis"><strong>{finansPara(k.musteriOdedigi)}</strong></td>
+            <td class="y-sayi bolge--satis">{finansPara(k.kdvHaricGelir)}</td>
+            <td class="y-sayi bolge--gider">{k.karliGelir > 0 ? eksi(k.karliMaliyet) : '—'}</td>
+            <td class="y-sayi bolge--gider">{k.karliGelir > 0 ? eksi(k.karliKesinti) : '—'}</td>
+            <td class="y-sayi bolge--kar">{k.karliGelir > 0 ? <span class:list={['y-kar-rozet', k.netKar < 0 && 'y-kar-rozet--zarar']}>{isaretli(k.netKar)}</span> : <Kesinlik tur="eksik" metin="Hesaplanamadı" />}</td>
+            <td class="y-sayi bolge--kar">{marjYaz(k.netKar, k.karliGelir)}</td>
+            <td class="bolge--kar"><span class="sk-kesinlikler">{k.kesinSatir > 0 && <Kesinlik tur="kesin" metin={`${k.kesinSatir} kesin`} />}{k.tahminiSatirSayisi > 0 && <Kesinlik tur="tahmini" metin={`${k.tahminiSatirSayisi} tahmini`} />}{k.eksikSatirSayisi > 0 && <Kesinlik tur="eksik" metin={`${k.eksikSatirSayisi} eksik`} />}</span></td>
+          </tr>
+        ))}</tbody>
+        {kanalTablosu.length > 1 && <tfoot><tr>
+          <th>Toplam</th><th class="y-sayi">{ozet.siparis} · {ozet.adet}</th><th class="y-sayi">{finansPara(ozet.musteriOdedigi)}</th><th class="y-sayi">{finansPara(ozet.kdvHaricGelir)}</th>
+          <th class="y-sayi">{eksi(ozet.karliMaliyet)}</th><th class="y-sayi">{eksi(ozet.karliKesinti)}</th><th class="y-sayi">{karHesaplanabilir ? isaretli(ozet.netKar) : '—'}</th><th class="y-sayi">{marjYaz(ozet.netKar, ozet.karliGelir)}</th><th></th>
+        </tr></tfoot>}
+      </table>
+    </div>
+    <ul class="fk-kartlar fk-telefon">{kanalTablosu.map((k) => <li>
+      <a class="fk-kart__ust" href={link({ kanal: k.kanal })} style="color:inherit;text-decoration:none"><span><span class="y-ikonlu"><KanalLogo kanal={k.kanal} boyut="kucuk" /><strong>{DEFTER_KANAL_ADLARI[k.kanal]}</strong></span><small>{k.siparis} sipariş · {k.adet} adet</small></span><b class:list={[k.netKar < 0 && 'y-yazi-kirmizi']}>{k.karliGelir > 0 ? isaretli(k.netKar) : '—'}</b></a>
+      <div class="fk-kart__alt"><span>Satış <b>{finansPara(k.musteriOdedigi)}</b></span><span>Maliyet <b>{k.karliGelir > 0 ? finansPara(k.karliMaliyet) : '—'}</b></span><span>Kesinti <b>{k.karliGelir > 0 ? finansPara(k.karliKesinti) : '—'}</b></span><span>Marj <b>{marjYaz(k.netKar, k.karliGelir)}</b></span></div>
+      <span class="sk-kesinlikler">{k.tahminiSatirSayisi > 0 ? <Kesinlik tur="tahmini" metin={`${k.tahminiSatirSayisi} tahmini`} /> : <Kesinlik tur="kesin" />}{k.eksikSatirSayisi > 0 && <Kesinlik tur="eksik" metin={`${k.eksikSatirSayisi} eksik`} />}</span>
+    </li>)}</ul>
+  </section>}
+
+  {((tySiparisDisi > 0) || (tyReklam > 0) || (aralikGecerli && finans && (!kanal || kanal === 'trendyol') && tyReklam === 0) || (ozet.stopaj > 0)) && <details class="y-kart yp-notlar">
+    <summary><PIkon ad="bilgi" boyut={20} />Bu dönemin reklam, stopaj ve kesinti notları</summary>
+    <ul>
+      {tySiparisDisi > 0 && <li>Bu dönemde siparişe dağıtılamayan Trendyol kesintileri (reklam, ceza, sistemde satışı olmayan gönderilerin kargosu): {finansPara(tySiparisDisi)} (KDV dahil). {kanal ? 'Kanal seçiliyken faaliyet kârı hesaplanmaz; tüm kanallar görünümünde' : 'KDV hariç tutarı'} “Giderler” satırında faaliyet kârından düşülür (Günlük çetele ile aynı). Trendyol reklam bedelini ayrıca “Giderler”e elle girmeyin.</li>}
+      {tyReklam > 0 && <li>Bu dönemin Trendyol reklam kesintisi: {finansPara(tyReklam)} (KDV dahil; KDV hariç {finansPara(Math.round(tyReklam / 1.2))}){tacos !== undefined && <> · Trendyol satışlarının (KDV hariç) {yuzde(tacos)}’i (TACoS)</>}. Yukarıdaki sipariş dışı kesintinin parçasıdır; ürün bazında reklam verisi olmadığı için ürünlere dağıtılmaz.</li>}
+      {aralikGecerli && finans && (!kanal || kanal === 'trendyol') && tyReklam === 0 && <li>Bu dönemde Trendyol ekstresinde içeri alınmış reklam faturası yok. TACoS, reklam faturası geldiğinde hesaplanır. Satıcı panelindeki reklam cirosu müşterilerin reklam kaynaklı satışlarını gösterir.</li>}
+      {ozet.stopaj > 0 && <li>Bu dönemde pazaryerlerinin kestiği %1 stopaj: {finansPara(ozet.stopaj)}. Stopaj gider değildir, gelir vergisinden mahsup edilir; kâra değil yalnız bankaya geçen paraya etki eder.</li>}
+    </ul>
+  </details>}
 
   <nav class="y-sekmeler" aria-label="Görünüm" style="margin:6px 0 12px">
-    <a href={link({ gorunum: undefined })} aria-current={gorunum === 'urun' ? 'page' : undefined}>Ürün bazlı kâr ({urunler.length})</a>
-    <a href={link({ gorunum: 'defter' })} aria-current={gorunum === 'defter' ? 'page' : undefined}>Satış defteri ({defter.length} satır)</a>
+    <a href={link({ gorunum: undefined, siralama: undefined })} aria-current={gorunum === 'urun' ? 'page' : undefined}>Ürün bazlı kâr ({urunler.length})</a>
+    <a href={link({ gorunum: 'marka', siralama: undefined })} aria-current={gorunum === 'marka' ? 'page' : undefined}>Marka bazlı ({markalar.length})</a>
+    <a href={link({ gorunum: 'defter', siralama: undefined })} aria-current={gorunum === 'defter' ? 'page' : undefined}>Satış defteri ({defter.length} satır)</a>
   </nav>
+  {gorunum === 'urun' && urunler.length > 0 && <div class="y-suzgec__cipler sk-siralama" role="group" aria-label="Ürün sıralaması">
+    {(Object.keys(SIRALAMA) as (keyof typeof SIRALAMA)[]).map((x) => <a href={link({ siralama: x === 'kar' ? undefined : x })} aria-current={siralama === x ? 'true' : undefined}>{SIRALAMA[x]} ({sayilar[x]})</a>)}
+  </div>}
 
-  {gorunum === 'urun' ? (
-    urunler.length ? (
+  {gorunum === 'marka' ? (
+    markalar.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo sk-tablo">
+      <thead><tr><th>Marka</th><th class="y-sayi">Ürün · adet</th><th class="y-sayi">Satış (KDV dahil)</th><th class="y-sayi">Ürün kârı</th><th class="y-sayi">Marj</th></tr></thead>
+      <tbody>{markalar.map((m) => <tr>
+        <td data-etiket="Marka"><strong>{m.ad}</strong>{m.eksik > 0 && <small class="sk-alt sk-eksik">{m.eksik} satış hesaplanamadı</small>}</td>
+        <td data-etiket="Ürün · adet" class="y-sayi">{m.urun} · {m.adet}</td>
+        <td data-etiket="Satış" class="y-sayi"><strong>{finansPara(m.satis)}</strong></td>
+        <td data-etiket="Ürün kârı" class="y-sayi">{m.gelir > 0 ? <span class:list={['y-kar-rozet', m.kar < 0 && 'y-kar-rozet--zarar']}>{isaretli(m.kar)}</span> : <Kesinlik tur="eksik" metin="Hesaplanamadı" />}</td>
+        <td data-etiket="Marj" class="y-sayi">{marjYaz(m.kar, m.gelir)}</td>
+      </tr>)}</tbody>
+    </table></div> : <p class="y-bos">Bu aralıkta satış yok.</p>
+  ) : gorunum === 'urun' ? (
+    gosterilenUrunler.length ? (
       <div class="y-tablo-kap y-tablo-kap--kart">
-        <table class="y-tablo sk-tablo">
+        <table class="y-tablo sk-tablo" data-siralanabilir>
           <thead>
             <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th colspan="3" class="bolge--satis">Satış</th><th colspan="2" class="bolge--gider">Maliyet ve kesinti</th><th colspan="2" class="bolge--kar">Net kazanç</th></tr>
             <tr>
@@ -138,8 +212,8 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
             </tr>
           </thead>
           <tbody>
-            {urunler.map((u) => (
-              <tr class:list={{ 'sk-zarar': u.netKar < 0 }}>
+            {gosterilenUrunler.map((u) => (
+              <tr class:list={{ 'sk-zarar': !u.tumSatirlarEksik && u.netKar < 0 }}>
                 <td data-etiket="Ürün">
                   <UrunHucre urun={u.urunId ? urunBul.get(u.urunId) : undefined} ad={u.urunId && urunBul.has(u.urunId) ? undefined : u.urunAdi}>
                   <small>
@@ -156,8 +230,10 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
                 <td data-etiket="Toplam satış" class="y-sayi bolge--satis"><strong class="y-tutar">{finansPara(u.musteriOdedigi)}</strong></td>
                 <td data-etiket="Maliyet" class="y-sayi bolge--gider">{u.eksikSatir && !u.maliyet ? '—' : finansPara(u.maliyet)}</td>
                 <td data-etiket="Komisyon + kargo" class="y-sayi bolge--gider">{finansPara(u.kesintiKdvHaric)}</td>
-                <td data-etiket="Net kâr" class="y-sayi bolge--kar"><span class:list={['y-kar-rozet', u.netKar < 0 ? 'y-kar-rozet--zarar' : !(u.karliGelir || u.netKar) && 'y-kar-rozet--gri']}>{u.karliGelir || u.netKar ? isaretli(u.netKar) : '—'}</span><small class="y-table-note">{yuzde(u.marj)} marj</small></td>
-                <td data-etiket="Adet başı kâr" class="y-sayi bolge--kar">{isaretli(u.adetBasiKar)}</td>
+                <td data-etiket="Net kâr" class="y-sayi bolge--kar">{u.tumSatirlarEksik
+                  ? <Kesinlik tur="eksik" metin="Hesaplanamadı" title="Maliyet veya komisyon eksik; kâr sıfır sayılmaz." />
+                  : <><span class:list={['y-kar-rozet', u.netKar < 0 && 'y-kar-rozet--zarar']}>{isaretli(u.netKar)}</span><small class="y-table-note">{yuzde(u.marj)} marj{u.eksikSatir > 0 && ` · ${u.eksikSatir} satış hariç`}</small></>}</td>
+                <td data-etiket="Adet başı kâr" class="y-sayi bolge--kar">{u.tumSatirlarEksik ? '—' : isaretli(u.adetBasiKar)}</td>
               </tr>
             ))}
           </tbody>
@@ -175,7 +251,7 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
           </tfoot>
         </table>
       </div>
-    ) : <p class="y-bos">Bu aralıkta satış yok.</p>
+    ) : <p class="y-bos">{urunler.length ? 'Bu görünümde ürün yok.' : 'Bu aralıkta satış yok.'}</p>
   ) : (
     defter.length ? (
       <>
@@ -232,6 +308,7 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
       <li>Web siparişlerinde PayTR komisyonu, oranı <a class="y-link" href={YOL.fiyatKurallari + '#kesintiler'}>Fiyatlandırma › Kurallar ve kesintiler</a>’de girildiyse düşülür; girilmediyse ekranda belirtilir.</li>
     </ul>
   </details>
+  <PlanliOzellikler ekran="karlilik" />
 </Yonetim>
 
 <style>
@@ -239,12 +316,15 @@ const tacos = tyReklam > 0 && tySatisKdvHaric > 0 ? Math.round(tyReklam / 1.2) /
   .sk-tablo :is(td, th) { padding-inline: 10px !important; }
   .sk-tablo:not(.sk-tablo--defter) td:first-child { white-space: normal; min-width: 190px; }
   .sk-tablo:not(.sk-tablo--defter) th:not(:first-child) { white-space: normal; }
-  .sk-alt { display: block; font-size: 11.5px; color: var(--y-soluk, #6b665e); }
-  .sk-eksik { color: #b3261e; }
-  .sk-tablo tfoot th { border-top: 2px solid var(--y-cizgi, #e6e1d8); }
+  .sk-alt { display: block; font-size: var(--yb-mini); color: var(--y-soluk); }
+  .sk-eksik { color: var(--y-kirmizi); }
+  .sk-tablo tfoot th { border-top: 2px solid var(--y-cizgi); }
   .sk-nasil { margin-top: 18px; padding: 14px 16px; }
+  .sk-siralama { margin: -4px 0 12px; }
+  .sk-kesinlikler { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  .sk-kanal td:first-child a { color: var(--y-ink); text-decoration: none; }
   .sk-nasil summary { cursor: pointer; font-weight: 600; }
-  .sk-nasil ul { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; }
+  .sk-nasil ul { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: var(--yb-kucuk); }
   @media (max-width: 720px) {
     .sk-tablo td, .sk-tablo th { white-space: normal; }
   }

@@ -9,6 +9,17 @@ const { urunler, aktif } = Astro.props;
 const k = Astro.locals.katalog;
 const kategoriler = k.gorunurKategoriler({ menu: true });
 const setVar = k.vitrinSetleri().length > 0;
+// Yalnız üründe tanımlı teknik özelliklerden seçenek oluşturulur.
+const ozellik = (u: Urun, alan: RegExp) => u.teknik.find(([ad]) => alan.test(ad))?.[1]?.trim() ?? '';
+const filtreVerisi = urunler.map(u => ({
+  marka: u.marka, tur: k.kategoriBul(u.kategoriler[0]!)?.ad ?? '',
+  hacim: ozellik(u, /^(hacim|kapasite|hacmi)$/i),
+  malzeme: ozellik(u, /^malzeme$/i),
+}));
+const gruplar = (['marka', 'tur', 'hacim', 'malzeme'] as const).map(alan => ({
+  alan, ad: { marka: 'Marka', tur: 'Ürün türü', hacim: 'Kapasite', malzeme: 'Malzeme' }[alan],
+  degerler: [...new Set(filtreVerisi.map(x => x[alan]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'tr', { numeric: true })),
+})).filter(g => g.degerler.length > 1);
 const amiral = k.urunBul(k.anaSayfa.hero.urunId);
 ---
 <div class="filtre-serit" aria-label="Kategoriler">
@@ -32,7 +43,8 @@ const amiral = k.urunBul(k.anaSayfa.hero.urunId);
     {urunler.length > 0 ? (
       <>
         <div class="liste-arac">
-          <span>{urunler.length} ürün</span>
+          <span role="status" data-katalog-adet>{urunler.length} ürün</span>
+          <button type="button" class="katalog-ac" aria-haspopup="dialog" data-katalog-ac hidden><Ikon ad="ayar" boyut={16} /><span>Filtrele</span></button>
           <label><span class="visually-hidden">Sırala</span>
             <select data-siralama>
               <option value="onerilen">Önerilen</option>
@@ -41,6 +53,22 @@ const amiral = k.urunBul(k.anaSayfa.hero.urunId);
             </select>
           </label>
         </div>
+        <dialog class="katalog-filtre" aria-labelledby="filtre-baslik" data-katalog-filtre data-kayitlar={JSON.stringify(filtreVerisi)}>
+          <form method="dialog">
+            <header><h2 id="filtre-baslik">Filtrele</h2><button type="button" aria-label="Kapat" data-katalog-kapat>×</button></header>
+            <div class="filtre-alan">
+              {gruplar.map(g => <label>{g.ad}
+                <select name={g.alan}><option value="">Tümü</option>{g.degerler.map(d => <option value={d}>{d}</option>)}</select>
+              </label>)}
+              <fieldset><legend>Fiyat aralığı (TL)</legend>
+                <label>En az<input name="alt" type="number" min="0" step="0.01" inputmode="decimal" /></label>
+                <label>En çok<input name="ust" type="number" min="0" step="0.01" inputmode="decimal" /></label>
+              </fieldset>
+            </div>
+            <footer><button type="reset">Temizle</button><button class="btn btn--sepet" type="submit" value="uygula">Uygula</button></footer>
+          </form>
+        </dialog>
+        <p class="bos-durum" data-filtre-bos hidden>Bu filtrelere uygun ürün yok. <button type="button" class="katalog-ac">Filtreleri temizle</button></p>
         <div class="urun-grid" data-urun-liste>
           {urunler.map((u, i) => <UrunKarti urun={u} oncelikliYukle={i < 4} />)}
         </div>
@@ -61,6 +89,44 @@ const amiral = k.urunBul(k.anaSayfa.hero.urunId);
   if (sec && liste) {
     const kartlar = Array.from(liste.querySelectorAll<HTMLElement>('[data-urun-kart]'));
     const ilk = new Map(kartlar.map((k, i) => [k, i]));
+    const dialog = document.querySelector<HTMLDialogElement>('[data-katalog-filtre]')!;
+    const veriler: Record<string,string>[] = JSON.parse(dialog.dataset.kayitlar!);
+    const ac = document.querySelector<HTMLButtonElement>('[data-katalog-ac]')!;
+    const form = dialog.querySelector('form')!;
+    const alt = form.querySelector<HTMLInputElement>('[name=alt]')!;
+    const ust = form.querySelector<HTMLInputElement>('[name=ust]')!;
+    const bos = document.querySelector<HTMLElement>('[data-filtre-bos]')!;
+    const filtreler = [...form.querySelectorAll('select')];
+    const uygula = () => {
+      const n = filtreler.filter(s => s.value).length + Number(!!(alt.value || ust.value));
+      let adet = 0;
+      kartlar.forEach((kart, i) => {
+        const fiyat = Number(kart.dataset.fiyat);
+        kart.hidden = !filtreler.every(s => !s.value || s.value === veriler[i]?.[s.name])
+          || fiyat < Math.round(alt.valueAsNumber * 100) || fiyat > Math.round(ust.valueAsNumber * 100);
+        if (!kart.hidden) adet++;
+      });
+      ac.querySelector('span')!.textContent = n ? 'Filtrele (' + n + ')' : 'Filtrele';
+      document.querySelector('[data-katalog-adet]')!.textContent = adet + ' ürün';
+      bos.hidden = adet !== 0;
+    };
+    ac.hidden = false;
+    let onceki: string[] = [];
+    const alanlar = [...filtreler, alt, ust];
+    ac.addEventListener('click', () => {
+      onceki = alanlar.map(a => a.value);
+      dialog.returnValue = '';
+      dialog.showModal();
+    });
+    dialog.querySelector('[data-katalog-kapat]')!.addEventListener('click', () => dialog.close());
+    form.addEventListener('input', () => ust.setCustomValidity(alt.valueAsNumber > ust.valueAsNumber ? 'Üst sınır daha düşük olamaz.' : ''));
+    form.addEventListener('reset', () => ust.setCustomValidity(''));
+    form.addEventListener('submit', () => { uygula(); dialog.returnValue = 'uygula'; });
+    dialog.addEventListener('close', () => {
+      if (dialog.returnValue !== 'uygula') alanlar.forEach((a,i) => { a.value = onceki[i] ?? ''; });
+      ust.setCustomValidity('');
+    });
+    bos.querySelector('button')!.addEventListener('click', () => { form.reset(); uygula(); ac.focus(); });
     sec.addEventListener('change', () => {
       const f = (k: HTMLElement) => Number(k.dataset.fiyat);
       [...kartlar]
@@ -69,3 +135,33 @@ const amiral = k.urunBul(k.anaSayfa.hero.urunId);
     });
   }
 </script>
+
+<style>
+  .liste-arac { flex-wrap: wrap; gap: 8px; }
+  .katalog-ac { padding: 8px 12px; border: 1px solid #d6d3ce; border-radius: 8px; color: inherit; font: inherit; background: white; cursor: pointer; }
+  .katalog-ac:not([hidden]) { display: inline-flex; align-items: center; gap: 6px; }
+  .katalog-filtre { width: min(428px, 100%); max-width: 100%; max-height: 92dvh; padding: 0; margin: auto; border: 0; border-radius: 16px; color: #262728; }
+  .katalog-filtre::backdrop { background: rgb(21 22 22 / 38%); }
+  form { display: grid; grid-template-rows: auto minmax(0,1fr) auto; max-height: 92dvh; }
+  header, footer { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; gap: 16px; }
+  header { border-bottom: 1px solid #ebe8e2; }
+  h2 { font-size: 22px; }
+  header button, [type=reset] { border: 0; background: none; cursor: pointer; font: inherit; min-height: 44px; }
+  header button { font-size: 28px; width: 44px; }
+  footer { border-top: 1px solid #ebe8e2; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+  .filtre-alan { display: grid; gap: 18px; padding: 20px; overflow: auto; overscroll-behavior: contain; }
+  fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; border: 0; padding: 0; margin: 0; min-width: 0; }
+  legend { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+  .filtre-alan label { display: grid; gap: 6px; font-size: 14px; min-width: 0; }
+  .filtre-alan :is(input,select) { width: 100%; min-width: 0; height: 46px; padding: 8px; background: white; color: inherit; border-radius: 8px; border: 1px solid #c5c5c3; font: inherit; font-size: 16px; }
+  [data-filtre-bos][hidden], [data-urun-liste] :global([data-urun-kart][hidden]) { display: none !important; }
+  @media (max-width: 700px) {
+    .katalog-filtre { margin: auto 0 0; border-radius: 16px 16px 0 0; }
+    .katalog-ac { font-size: 13px; padding: 8px; min-height: 44px; }
+    .liste-arac select { max-width: 136px; }
+  }
+  @media (max-width: 700px) and (prefers-reduced-motion: no-preference) {
+    .katalog-filtre[open] { animation: filtre-ac 220ms ease-out; }
+  }
+  @keyframes filtre-ac { from { translate: 0 30px; opacity: 0; } }
+</style>

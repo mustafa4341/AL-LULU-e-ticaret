@@ -68,11 +68,21 @@ const PAKETLER = [
   { ad: 'qa07-duzeltmeler-1312', dosya: 'tests/qa07/duzeltmeler-1312.mjs', gruplar: ['unit', 'invoice', 'stock', 'regression'], qa: 'QA-07 denetim 13.12' },
   { ad: 'qa07-urun-cekme', dosya: 'tests/qa07/urun-cekme.mjs', gruplar: ['integration', 'stock', 'marketplace'], vt: true, qa: 'QA-07 ürün çekme 13.12' },
   { ad: 'stab01-stok-tavani', dosya: 'tests/opt/stok-tavani.mjs', gruplar: ['integration', 'stock', 'marketplace'], vt: true, qa: 'STAB-01 Paket 5' },
+  { ad: 'panel-ux-kabul', dosya: 'tests/opt/panel-ux-kabul.mjs', gruplar: ['unit', 'finance', 'marketplace', 'regression'], qa: 'UX 14.12' },
   { ad: 'stab01-buybox', dosya: 'tests/opt/buybox.mjs', gruplar: ['unit', 'marketplace', 'finance'], qa: 'STAB-01 Paket 6' },
   { ad: 'stab01-paytr-huni', dosya: 'tests/opt/paytr-huni.mjs', gruplar: ['unit', 'finance', 'regression'], qa: 'STAB-01 Paket 7' },
   { ad: 'qa06-eklenti-etiket', dosya: 'tests/qa06/eklenti-etiket.mjs', gruplar: ['unit', 'marketplace'], qa: 'QA-06 eklenti etiketi' },
   { ad: 'qa06-canli-duzeltmeler', dosya: 'tests/qa06/canli-duzeltmeler.mjs', gruplar: ['unit', 'finance'], qa: 'QA-06 canlı inceleme' },
   { ad: 'stab01-sermaye-sadelestirme', dosya: 'tests/opt/sermaye-sadelestirme.mjs', gruplar: ['unit', 'finance', 'regression'], qa: 'STAB-01 Paket 8-9' },
+  { ad: 'paket-a-kabul', dosya: 'tests/opt/paket-a-kabul.mjs', gruplar: ['unit', 'finance', 'marketplace', 'regression'], qa: 'Paket A 15.12' },
+  { ad: 'paket-b-kabul', dosya: 'tests/opt/paket-b-kabul.mjs', gruplar: ['unit', 'finance', 'invoice', 'stock', 'regression'], qa: 'Paket B 15.12' },
+  { ad: 'paket-c-kabul', dosya: 'tests/opt/paket-c-kabul.mjs', gruplar: ['unit', 'marketplace', 'regression'], qa: 'Paket C 15.12' },
+  { ad: 'paket-d-kabul', dosya: 'tests/opt/paket-d-kabul.mjs', gruplar: ['unit', 'marketplace', 'stock', 'invoice', 'regression'], qa: 'Paket D 15.12' },
+  { ad: 'yerel43-kabul', dosya: 'tests/opt/yerel43-kabul.mjs', gruplar: ['unit', 'marketplace', 'regression'], qa: '7.6 İlan zorunlulukları ve stok teyidi' },
+  { ad: 'hakedis-kabul', dosya: 'tests/opt/hakedis-kabul.mjs', gruplar: ['unit', 'finance', 'regression'], qa: '6.5 Hakediş' },
+  { ad: 'paket-e-kabul', dosya: 'tests/opt/paket-e-kabul.mjs', gruplar: ['unit', 'finance', 'regression'], qa: 'Paket E 15.12' },
+  { ad: 'paket-f-kabul', dosya: 'tests/opt/paket-f-kabul.mjs', gruplar: ['unit', 'regression'], qa: 'Paket F 15.12' },
+  { ad: 'paket-g-kabul', dosya: 'tests/opt/paket-g-kabul.mjs', gruplar: ['unit', 'regression'], qa: 'Paket G 15.12' },
 ];
 const GRUPLAR = new Set(['unit', 'finance', 'invoice', 'marketplace', 'stock', 'security', 'integration', 'regression', 'qa04']);
 for (const g of gruplarIstenen) if (!GRUPLAR.has(g)) { console.error(`Bilinmeyen grup: ${g}. Gruplar: ${[...GRUPLAR].join(', ')}`); process.exit(2); }

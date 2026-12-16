@@ -795,7 +795,7 @@ export async function servisKontrolCalistir(secenek: { canliTest?: boolean; site
           baslik: `${bulunamayan.length} eşleşmiş ürünün satıcı stok kodu Hepsiburada${hbDurum === 'test' ? ' test hesabında' : ''} bulunamadı`,
           detay: bulunamayan.slice(0, 6).map(([id, e]) => { const u = urunHaritasi.get(id); return `${u ? `${u.marka} ${u.kisaAd}` : id} (${e.kod})`; }).join(' · ')
             + '. Hepsiburada stoğu yalnız satıcı stok koduyla (merchantSku) eşleşen ilana yazılır.',
-          cozum: 'Hepsiburada satıcı panelinde ilanın “Satıcı stok kodu” alanını sitedeki eşleştirme koduyla aynı yapın ya da Satış kanalları › Ürün eşleştirme’de kodu Hepsiburada’daki stok koduyla değiştirin.',
+          cozum: 'Hepsiburada satıcı panelinde ilanın “Satıcı stok kodu” alanını sitedeki eşleştirme koduyla aynı yapın ya da Satış kanalları › Ürün Eşleştirme’de kodu Hepsiburada’daki stok koduyla değiştirin.',
           aksiyon: { ad: 'Eşleştirmeyi Aç', url: '/yonetim/kanallar/eslestirme?kanal=hepsiburada#eslestirme-hepsiburada' },
         });
       }

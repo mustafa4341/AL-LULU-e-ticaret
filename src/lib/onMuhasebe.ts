@@ -163,6 +163,8 @@ export function tedarikciEslesmesi(f: Pick<Finans, 'alisFaturalari'>, tedarikciI
 export type CariSatiri = {
   tedarikciId: string; ad: string; alis: number; odenen: number; kalan: number;
   vadesiGecen: number; yaklasan?: { tarih: string; tutar: number }; faturaSayisi: number;
+  /** Açık kalan en eski geçmiş vade (İş Merkezi son tarihi) */
+  ilkGecikme?: string;
 };
 
 /** Onaylı faturalar borç, ödemeler alacak. Vadesi geçen borç: ödemeler önce eski faturaları kapatır (FIFO). */
@@ -173,6 +175,7 @@ export function cariHesaplar(f: Pick<Finans, 'tedarikciler' | 'alisFaturalari' |
     const alis = faturalar.reduce((s, x) => s + x.toplam, 0);
     let kalanOdeme = odenen;
     let vadesiGecen = 0;
+    let ilkGecikme: string | undefined;
     let yaklasan: CariSatiri['yaklasan'];
     for (const x of faturalar) {
       const kapanan = Math.min(kalanOdeme, x.toplam);
@@ -180,11 +183,11 @@ export function cariHesaplar(f: Pick<Finans, 'tedarikciler' | 'alisFaturalari' |
       const acik = x.toplam - kapanan;
       if (!acik) continue;
       const vade = x.vade ?? x.tarih;
-      if (vade < bugun) vadesiGecen += acik;
+      if (vade < bugun) { vadesiGecen += acik; if (!ilkGecikme || vade < ilkGecikme) ilkGecikme = vade; }
       else if (!yaklasan || vade < yaklasan.tarih) yaklasan = { tarih: vade, tutar: acik };
       else if (vade === yaklasan.tarih) yaklasan.tutar += acik;
     }
-    return { tedarikciId: t.id, ad: t.ad, alis, odenen, kalan: alis - odenen, vadesiGecen, yaklasan, faturaSayisi: faturalar.length };
+    return { tedarikciId: t.id, ad: t.ad, alis, odenen, kalan: alis - odenen, vadesiGecen, yaklasan, faturaSayisi: faturalar.length, ilkGecikme };
   }).sort((a, b) => b.kalan - a.kalan);
 }
 
@@ -207,18 +210,18 @@ export type HakedisOzeti = {
 };
 
 export function kanalOdemeBildirimleri(f: Pick<Finans, 'hepsiburada' | 'trendyolBekleyen'>, bas: string, son: string) {
-  const bildirimler = new Map<string, { kanal: 'trendyol' | 'hepsiburada'; tarih: string; tutar: number }>();
+  const bildirimler = new Map<string, { kanal: 'trendyol' | 'hepsiburada'; tarih: string; tutar: number; kimlik: string }>();
   for (const p of Object.values(f.trendyolBekleyen)) {
     const k = p.kaynak;
     if (p.tur !== 'PaymentOrder' || k?.servis !== 'otherfinancials' || k.durum !== 'mutabakat') continue;
     const tarih = finansGunu(p.tarih);
     const id = 'trendyol:' + (k.odemeEmriId ?? k.id);
     const onceki = bildirimler.get(id);
-    if (!onceki || tarih >= onceki.tarih) bildirimler.set(id, { kanal: 'trendyol', tarih, tutar: Math.abs(k.borc - k.alacak) });
+    if (!onceki || tarih >= onceki.tarih) bildirimler.set(id, { kanal: 'trendyol', tarih, tutar: Math.abs(k.borc - k.alacak), kimlik: k.odemeEmriId ?? k.id });
   }
   for (const x of f.hepsiburada) {
     if (hbGrubu(x.tur) !== 'aktarim' || !odendi(x) || !x.odeme || !Number.isFinite(Date.parse(x.odeme))) continue;
-    bildirimler.set('hepsiburada:' + x.id, { kanal: 'hepsiburada', tarih: finansGunu(Date.parse(x.odeme)), tutar: x.tutar });
+    bildirimler.set('hepsiburada:' + x.id, { kanal: 'hepsiburada', tarih: finansGunu(Date.parse(x.odeme)), tutar: x.tutar, kimlik: x.fatura ?? x.id });
   }
   return [...bildirimler.values()].filter(o => o.tarih >= bas && o.tarih <= son)
     .sort((a,b) => b.tarih.localeCompare(a.tarih));
@@ -709,7 +712,7 @@ export function kdvBelgelerTamamsa(f: Finans, defter: DefterSatiri[], aylar: str
 
 /* ─────────────────────────── Yapılacak işler ─────────────────────────── */
 
-export type Gorev = { kod: string; seviye: 'kirmizi' | 'turuncu' | 'bilgi'; metin: string; href: string; /** Sayılabilir işte kayıt sayısı (İş Merkezi rozeti) */ sayi?: number };
+export type Gorev = { kod: string; seviye: 'kirmizi' | 'turuncu' | 'bilgi'; metin: string; href: string; /** Sayılabilir işte kayıt sayısı (İş Merkezi rozeti) */ sayi?: number; /** Son gün (YYYY-AA-GG; vade) */ sonTarih?: string };
 
 /** Son Trendyol finans (ekstre) aktarımının zamanı; hiç ekstre yoksa undefined (görevde "veri eski" uyarısı için) */
 export const sonTrendyolEkstresi = (f: Finans) =>
@@ -751,8 +754,8 @@ export function gorevler(f: Finans, defter: DefterSatiri[], m: Pick<Magaza, 'uru
   if (taslak.length) g.push({ kod: 'alis-taslak', seviye: 'turuncu', metin: `${taslak.length} alış faturası onay bekliyor (stok maliyetine işlenmedi)`, href: '/yonetim/finans/alis', sayi: taslak.length });
   const yedi = finansGunu(Date.now() + 7 * GUN_MS);
   for (const c of cariHesaplar(f, bugun)) {
-    if (c.vadesiGecen > 0) g.push({ kod: 'vade-gecti:' + c.tedarikciId, seviye: 'kirmizi', metin: `${c.ad}: vadesi geçmiş borç`, href: '/yonetim/finans/alis?sekme=cari' });
-    else if (c.yaklasan && c.yaklasan.tarih <= yedi) g.push({ kod: 'vade:' + c.tedarikciId, seviye: 'turuncu', metin: `${c.ad}: ${c.yaklasan.tarih.split('-').reverse().join('.')} vadeli ödeme`, href: '/yonetim/finans/alis?sekme=cari' });
+    if (c.vadesiGecen > 0) g.push({ kod: 'vade-gecti:' + c.tedarikciId, seviye: 'kirmizi', metin: `${c.ad}: vadesi geçmiş borç`, href: '/yonetim/finans/alis?sekme=cari', sonTarih: c.ilkGecikme });
+    else if (c.yaklasan && c.yaklasan.tarih <= yedi) g.push({ kod: 'vade:' + c.tedarikciId, seviye: 'turuncu', metin: `${c.ad}: ${c.yaklasan.tarih.split('-').reverse().join('.')} vadeli ödeme`, href: '/yonetim/finans/alis?sekme=cari', sonTarih: c.yaklasan.tarih });
   }
   const belirsizIade = f.kartIadeleri.filter((x) => x.durum === 'bekliyor' || x.durum === 'belirsiz');
   if (belirsizIade.length) g.push({ kod: 'kart-iade', seviye: 'kirmizi', metin: `${belirsizIade.length} karta para iadesinin sonucu belirsiz; PayTR’den sorgulayın`, href: '/yonetim/siparisler/' + encodeURIComponent(belirsizIade[0]!.siparisNo) + '#kart-iadesi', sayi: belirsizIade.length });

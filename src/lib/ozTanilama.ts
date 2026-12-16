@@ -316,7 +316,7 @@ export function ozTanilama(g: TanilamaGirdisi): Tanilama[] {
     kod: 'eski-tarife', grup: 'diger', kesinlik: 'inceleme', ton: 'gri', eylem: 'Kesinti Ayarlarını Aç',
     ad: 'Kargo tarifesi 90 günden eski',
     aciklama: `${eski.map(([a, t]) => `${a} (${t.split('-').reverse().join('.')})`).join(' · ')}. Satıcı panelindeki güncel tabloyla karşılaştırın; kâr tahmini eski tarifeyle yapılıyor.`,
-    sayi: eski.length, url: '/yonetim/fiyatlar/kurallar#kesintiler',
+    sayi: eski.length, url: '/yonetim/fiyatlar/kurallar#kargo',
   });
 
   // 9) Komisyon değişimi, zararına satış ve hedef kâr altı (birbirinden ayrı; fiyat asla kendiliğinden değişmez)

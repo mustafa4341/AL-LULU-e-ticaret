@@ -18,11 +18,13 @@ import { hizmeteUygunSSS } from '../lib/altyapi';
 const bilesenler = { firsatlar: Firsatlar, guven: Guven, kategoriler: Kategoriler, oneCikanlar: OneCikanlar, setler: Setler, amiralHikaye: AmiralHikaye, nedenBiz: NedenBiz, sss: SSSBolumu } as const;
 const k = Astro.locals.katalog;
 const sss = hizmeteUygunSSS(k.anaSayfa.sss);
-const aciklama = 'Fissler düdüklü tencere ve buhar aparatları, Tefal tava ve tencere setleri, doğrayıcılar ve sofra gereçleri Al Lulu Home’da.';
+import { anaSayfaMetni, duyuruDurumu } from '../lib/vitrinMetni';
+const duyuru = k.site.vitrinDuyurusu;
+const hedef = duyuru && (Astro.locals.vitrinOnizleme || duyuruDurumu(duyuru) === 'Yayında') && k.urunBul(duyuru.urunId);
+const resim = hedef && k.anaGorsel(hedef);
 ---
 <Base
-  baslik={`${k.site.ad} | Düdüklü Tencere, Tava ve Mutfak Gereçleri`}
-  {aciklama}
+  {...anaSayfaMetni(k.site)}
   gorsel="/img/vitrin/secim.webp"
   aktif="ana"
   yapisalVeri={[
@@ -34,6 +36,14 @@ const aciklama = 'Fissler düdüklü tencere ve buhar aparatları, Tefal tava ve
     }] : []),
   ]}
 >
+  {duyuru && hedef && resim && duyuru.metin && <div class="container">
+    <a class="vitrin-duyuru" href={'/urun/' + hedef.id}>
+      <img src={resim.src} alt="" width="64" height="64" />
+      <div>{Astro.locals.vitrinOnizleme && <small>Deneme önizlemesi · {duyuru.baslangic} – {duyuru.bitis}</small>}
+        <strong>{duyuru.metin}</strong><span>{hedef.kisaAd}</span></div>
+      <span aria-hidden="true">→</span>
+    </a>
+  </div>}
   {!k.anaSayfa.bolumler.includes('hero') && <h1 class="visually-hidden">Tencere, tava ve mutfak gereçleri</h1>}
   {k.anaSayfa.bolumler.map((ad) => {
     if (ad === 'hero') return <><VitrinBanner /><UrunBannerlari />{k.anaSayfa.bolumler.includes('kategoriler') && <KategoriKisayollari />}</>;
@@ -41,3 +51,10 @@ const aciklama = 'Fissler düdüklü tencere ve buhar aparatları, Tefal tava ve
     return <Bolum />;
   })}
 </Base>
+<style>
+  .vitrin-duyuru { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:16px; padding:12px 18px; margin:14px auto; background:#f6f0e6; color:#352d26; border-radius:12px; text-decoration:none; overflow-wrap:anywhere; }
+  .vitrin-duyuru img { object-fit:contain; border-radius:8px; background:white; }
+  .vitrin-duyuru :is(small,strong) { display:block; }
+  .vitrin-duyuru div span { font-size:14px; }
+  .vitrin-duyuru:hover strong { text-decoration:underline; }
+</style>

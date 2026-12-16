@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import UrunListesi from '../components/UrunListesi.astro';
+import UrunKarti from '../components/UrunKarti.astro';
 import Ikon from '../components/Ikon.astro';
 import { formatTL } from '../lib/fiyat';
 import { BUTCE_ESIGI } from '../lib/katalog';
@@ -25,6 +26,7 @@ const url = new URL('/urunler', Astro.site ?? k.site.url).href;
 const yapisalVeri = !secim && !sorgu && urunler.length ? katalogSayfasiVerisi(url, baslik, aciklama, urunler) : undefined;
 const filtreler = sorgu ? [] : secimler.filter((s) => s === secim || (s.urunler.length > 0 && (s.id !== 'firsat' || firsatlar.length > indirimliler.length)));
 const kategoriler = k.gorunurKategoriler({ menu: true });
+const stokOnerileri = sorgu && !urunler.length ? k.tumUrunler().filter((u) => k.stoktaMi(u)).slice(0, 4) : [];
 ---
 <Base baslik={`${baslik} | ${k.site.ad}`} {aciklama} {yapisalVeri} aktif="urunler" indekslenmesin={Boolean(secim || sorgu)} kirinti={[['Tüm ürünler', '/urunler']]}>
   <div class="container">
@@ -38,13 +40,21 @@ const kategoriler = k.gorunurKategoriler({ menu: true });
     </form>
     {sorgu && !urunler.length && (
       <div class="bos-durum arama-bos">
-        <p><strong>“{sorgu}”</strong> ile eşleşen ürün bulunamadı. Farklı bir kelime ya da marka deneyin.</p>
+        <p><strong>“{sorgu}”</strong> ile eşleşen ürün bulunamadı. Farklı bir kelime, kategori ya da marka deneyin.</p>
         <div class="arama-bos__kategoriler">
           {kategoriler.map((kat) => <a class="cat-pill" href={`/kategori/${kat.id}`}>{kat.ad}</a>)}
         </div>
         <p><a class="btn btn--sepet" href="/urunler">Tüm ürünleri gör</a></p>
         <p><a href={k.whatsapp(`Merhaba, sitede şu ürünü bulamadım: ${sorgu}`)} target="_blank" rel="noopener">Aradığınızı WhatsApp'tan sorun</a></p>
       </div>
+    )}
+    {stokOnerileri.length > 0 && (
+      <section class="arama-bos-oneriler" aria-labelledby="arama-oneri-baslik">
+        <h2 id="arama-oneri-baslik" class="arama-bos-oneriler__baslik">Stokta öne çıkan ürünler</h2>
+        <div class="urun-grid">
+          {stokOnerileri.map((u, i) => <UrunKarti urun={u} oncelikliYukle={i < 2} />)}
+        </div>
+      </section>
     )}
     {filtreler.length > 0 && (
       <nav class="secim-filtreleri" aria-label="Alışveriş seçimleri">
@@ -68,4 +78,6 @@ const kategoriler = k.gorunurKategoriler({ menu: true });
   .liste-ara .btn { flex: none; min-height: 40px; }
   .arama-bos { display: grid; gap: 12px; justify-items: start; text-align: left; }
   .arama-bos__kategoriler { display: flex; flex-wrap: wrap; gap: 8px; }
+  .arama-bos-oneriler { margin-top: 24px; }
+  .arama-bos-oneriler__baslik { margin-bottom: 14px; font-size: 22px; }
 </style>

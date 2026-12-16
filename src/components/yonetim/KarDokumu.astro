@@ -6,10 +6,15 @@
  */
 import { finansPara, GIDER_KATEGORILERI } from '../../lib/finans';
 import type { KarDokumuVerisi } from '../../lib/finansPanel';
+import type { KaynakTuru } from '../../lib/karKaynagi';
+import { YOL } from '../../lib/panelNavigasyon';
 import { DEFTER_KANAL_ADLARI, karGosterilebilir, type DefterKanali } from '../../lib/satisDefteri';
 
-interface Props { veri: KarDokumuVerisi; karlilikHref: string }
-const { veri: v, karlilikHref } = Astro.props;
+/** `kaynakQ`: dönem sorgusu (baslangic=…&bitis=…). Verilirse her tutar, onu oluşturan kayıtları açar. */
+interface Props { veri: KarDokumuVerisi; karlilikHref: string; kaynakQ?: string }
+const { veri: v, karlilikHref, kaynakQ } = Astro.props;
+const kaynak = (tur: KaynakTuru) => kaynakQ ? YOL.kaynak + '?tur=' + tur + '&' + kaynakQ : undefined;
+const ALT_TUR = { Komisyon: 'komisyon', Kargo: 'kargo', 'Hizmet ve işlem bedeli': 'hizmet', Paketleme: 'paketleme' } as const;
 const karVar = karGosterilebilir(v);
 const isaretli = (n: number) => (n < 0 ? '−' : '') + finansPara(Math.abs(n));
 const eksi = (n: number) => (n > 0 ? '−' : n < 0 ? '+' : '') + finansPara(Math.abs(n));
@@ -19,21 +24,21 @@ const kesintiNotu = 'KDV hariç' + (v.tahminiSatir > 0 ? ' · ' + v.tahminiSatir
 <dl class="y-hesap">
   <div>
     <dt>Satışlar (müşterinin ödediği, KDV dahil) <small>{v.siparis} sipariş · {v.adet} ürün · iade/iptal edilenler hariç</small></dt>
-    <dd>{finansPara(v.musteriOdedigi)}</dd>
+    <dd><a href={kaynak('satis')}>{finansPara(v.musteriOdedigi)}</a></dd>
   </div>
   {kanalSirasi.filter((k) => (v.kanallar[k] ?? 0) !== 0).map((k) => (
     <div class="alt"><dt>{DEFTER_KANAL_ADLARI[k]}</dt><dd>{finansPara(v.kanallar[k] ?? 0)}</dd></div>
   ))}
-  <div class="ara"><dt>KDV hariç satış geliri <small>pazaryerinin karşıladığı indirimler dahil</small></dt><dd>{finansPara(v.kdvHaricGelir)}</dd></div>
-  {v.eksikSatir > 0 && <div class="eksi"><dt>Maliyeti veya komisyonu eksik satışlar <small>{v.eksikSatir} satır · bilgisi tamamlanınca kâra katılır</small></dt><dd>{eksi(v.eksikGelir)}</dd></div>}
-  <div class="eksi"><dt>Satılan ürünlerin alış maliyeti <small>satış anındaki maliyetle</small></dt><dd>{eksi(v.karliMaliyet)}</dd></div>
-  <div class="eksi"><dt>Komisyon, kargo ve hizmet kesintileri <small>{kesintiNotu}</small></dt><dd>{eksi(v.karliKesinti)}</dd></div>
-  {([['Komisyon', v.karliKomisyon], ['Kargo', v.karliKargo], ['Hizmet ve işlem bedeli', v.karliHizmet]] as const).filter(([, n]) => n !== 0).map(([ad, n]) => <div class="alt"><dt>{ad}</dt><dd>{eksi(n)}</dd></div>)}
-  <div class="ara"><dt>Ürün kârı</dt><dd>{karVar ? isaretli(v.netKar) : '—'}</dd></div>
-  <div class="eksi"><dt>Giderler <small>reklam, koli, iade kargosu, Trendyol sipariş dışı kesintileri, diğer · KDV hariç</small></dt><dd>{eksi(v.faaliyetGideri)}</dd></div>
+  <div class="ara"><dt>KDV hariç satış geliri <small>pazaryerinin karşıladığı indirimler dahil</small></dt><dd><a href={kaynak('gelir')}>{finansPara(v.kdvHaricGelir)}</a></dd></div>
+  {v.eksikSatir > 0 && <div class="eksi"><dt>Maliyeti veya komisyonu eksik satışlar <small>{v.eksikSatir} satır · bilgisi tamamlanınca kâra katılır</small></dt><dd><a href={kaynak('eksik')}>{eksi(v.eksikGelir)}</a></dd></div>}
+  <div class="eksi"><dt>Satılan ürünlerin alış maliyeti <small>satış anındaki maliyetle</small></dt><dd><a href={kaynak('maliyet')}>{eksi(v.karliMaliyet)}</a></dd></div>
+  <div class="eksi"><dt>Komisyon, kargo ve hizmet kesintileri <small>{kesintiNotu}</small></dt><dd><a href={kaynak('kesinti')}>{eksi(v.karliKesinti)}</a></dd></div>
+  {([['Komisyon', v.karliKomisyon], ['Kargo', v.karliKargo], ['Hizmet ve işlem bedeli', v.karliHizmet], ['Paketleme', v.karliPaketleme]] as const).filter(([, n]) => n !== 0).map(([ad, n]) => <div class="alt"><dt>{ad}</dt><dd><a href={kaynak(ALT_TUR[ad])}>{eksi(n)}</a></dd></div>)}
+  <div class="ara"><dt>Ürün kârı</dt><dd><a href={kaynak('urunkari')}>{karVar ? isaretli(v.netKar) : '—'}</a></dd></div>
+  <div class="eksi"><dt>Giderler <small>reklam, koli, iade kargosu, Trendyol sipariş dışı kesintileri, diğer · KDV hariç</small></dt><dd><a href={kaynak('gider')}>{eksi(v.faaliyetGideri)}</a></dd></div>
   {v.giderKategori.map(([k, n]) => <div class="alt"><dt>{GIDER_KATEGORILERI[k]}</dt><dd>−{finansPara(n)}</dd></div>)}
   {(v.siparisDisiKesinti ?? 0) > 0 && <div class="alt"><dt>Trendyol sipariş dışı kesintileri</dt><dd>−{finansPara(v.siparisDisiKesinti ?? 0)}</dd></div>}
-  <div class="sonuc"><dt>Net kâr <small>KDV hariç · stopaj ve KDV vergi tarafında ayrıca</small></dt><dd>{karVar ? isaretli(v.faaliyetKari) : '—'}</dd></div>
+  <div class="sonuc"><dt>Net kâr <small>KDV hariç · stopaj ve KDV vergi tarafında ayrıca</small></dt><dd><a href={kaynak('netkar')}>{karVar ? isaretli(v.faaliyetKari) : '—'}</a></dd></div>
 </dl>
 {v.eksikSatir > 0
   ? <p class="y-uyari">{v.eksikSatir} satışta alış maliyeti veya komisyon eksik olduğu için bu satışlar kâra katılmadı. <a class="y-link" href={karlilikHref}>Eksik satışları gör</a> · maliyeti <a class="y-link" href="/yonetim/fiyatlar">Fiyat tablosu</a>ndan girin.</p>
