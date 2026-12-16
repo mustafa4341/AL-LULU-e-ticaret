@@ -53,12 +53,16 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
     aktif={aktifBolum === 'duyuru' ? 'duyuru' : aktifBolum === 'tadilat' ? 'tadilat' : 'anasayfa'}
     fiyatStili={s.fiyatSunumu === 'sade' ? 'Sade' : s.fiyatSunumu === 'kampanya' ? 'Güçlü kampanya' : 'Dengeli premium'}
   />
+  <div class="mg-mobil-gecis" role="group" aria-label="Mobil düzenleyici görünümü" data-mg-mobil-gecis>
+    <button type="button" class="is-aktif" data-mg-mod="duzenle" aria-pressed="true"><PIkon ad="kalem" boyut={16} />Düzenle</button>
+    <button type="button" data-mg-mod="onizle" aria-pressed="false"><PIkon ad="goz" boyut={16} />Canlı Önizleme</button>
+  </div>
   <div class="y-editor-duzen mg-duzen" data-editor-duzen>
     <form method="post" id="site-ayar-form" class="y-editor-form" data-editor data-onizleme-form="site"><input type="hidden" name="aktifBolum" value={aktifBolum} />
       <p class="y-not">Önizleme yalnız size görünür. Kaydettiğiniz değişiklikler canlı mağazada yayımlanır.</p>
 
       <!-- 1. TADİLAT MODU AYARLARI -->
-      <section class="y-kart" id="tadilat-bolum" data-bolum="tadilat" hidden={aktifBolum !== "tadilat"} style="border-color:var(--y-turuncu-cizgi)">
+      <section class="y-kart" id="tadilat-bolum" data-bolum="tadilat" hidden={aktifBolum !== "tadilat"} style={t.aktif ? "border-color:var(--y-turuncu-cizgi)" : undefined}>
         <div class="y-kart__bas">
           <div>
             <h2><PIkon ad="anahtar" /> Bakım Modu</h2>
@@ -525,10 +529,35 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
       if (detay) detay.open = true;
     }
   }, true);
-  document.querySelector('[data-onizleme-ac]')?.addEventListener('click', () => {
+  const mobilGecis = document.querySelector<HTMLElement>('[data-mg-mobil-gecis]');
+  const duzenKap = document.querySelector<HTMLElement>('[data-editor-duzen]');
+  const acDugme = document.querySelector<HTMLButtonElement>('[data-onizleme-ac]');
+  const modDugmeleri = [...(mobilGecis?.querySelectorAll<HTMLButtonElement>('[data-mg-mod]') ?? [])];
+  const mobilModUygula = (mod: 'duzenle' | 'onizle') => {
+    const panel = document.getElementById('site-onizleme');
+    for (const b of modDugmeleri) {
+      const aktif = b.dataset.mgMod === mod;
+      b.classList.toggle('is-aktif', aktif);
+      b.setAttribute('aria-pressed', String(aktif));
+    }
+    duzenKap?.classList.toggle('mg-mobil-onizle', mod === 'onizle');
+    if (mod === 'onizle' && panel?.hidden && acDugme) acDugme.click();
+    else if (mod === 'duzenle' && window.innerWidth < 1100 && panel && !panel.hidden && acDugme) acDugme.click();
+  };
+  for (const b of modDugmeleri) {
+    b.addEventListener('click', () => mobilModUygula(b.dataset.mgMod === 'onizle' ? 'onizle' : 'duzenle'));
+  }
+  acDugme?.addEventListener('click', () => {
     if (window.innerWidth < 1100) requestAnimationFrame(() => {
       const panel = document.getElementById('site-onizleme');
-      if (panel && !panel.hidden) panel.scrollIntoView({block:'start'});
+      const acik = Boolean(panel && !panel.hidden);
+      duzenKap?.classList.toggle('mg-mobil-onizle', acik);
+      for (const b of modDugmeleri) {
+        const aktif = (b.dataset.mgMod === 'onizle') === acik;
+        b.classList.toggle('is-aktif', aktif);
+        b.setAttribute('aria-pressed', String(aktif));
+      }
+      if (acik) panel?.scrollIntoView({ block: 'start' });
     });
   });
 </script>
@@ -544,6 +573,38 @@ const siraliBolumler = [...a.bolumler, ...BOLUMLER.filter((b) => !a.bolumler.inc
 </script>
 
 <style>
+  .mg-mobil-gecis { display: none; }
+  @media (max-width: 1099px) and (scripting: enabled) {
+    .mg-mobil-gecis {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 4px;
+      margin-bottom: 12px;
+      border: 1px solid var(--y-border);
+      border-radius: var(--y-r2);
+      background: var(--y-soft);
+    }
+    .mg-mobil-gecis button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 42px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--y-ink-2);
+      font: 600 var(--yb-kucuk)/1.3 var(--y-yazi);
+      cursor: pointer;
+    }
+    .mg-mobil-gecis button.is-aktif {
+      background: #fff;
+      color: var(--y-vurgu-yazi);
+      box-shadow: var(--y-shadow);
+    }
+    :global(.y-panel) .mg-duzen.mg-mobil-onizle > .y-editor-form { display: none; }
+  }
   @media (min-width: 1100px) and (scripting: enabled) {
     :global(.y-panel) .mg-duzen {
       display: grid;

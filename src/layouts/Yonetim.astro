@@ -1,4 +1,5 @@
 ---
+import IslemDurumu from '../components/yonetim/IslemDurumu.astro';
 // Yazı tipleri siteden sunulur (Google Fonts yerine): ziyaretçi IP'si Google'a gitmez — denetim/KVKK
 import '../styles/fontlar-panel.css'; // yalnız latin + latin-ext, woff2 (OPT-05; Türkçe karakterler korunur)
 import '../styles/global.css';
@@ -16,13 +17,25 @@ interface Props {
   altBaslik?: string;
   aktif?: 'ozet' | 'urunler' | 'kategoriler' | 'setler' | 'yorumlar' | 'siparisler' | 'site' | 'ayarlar' | 'finans';
   basari?: string | null;
+  bekliyor?: string | null;
+  belirsiz?: string | null;
   hatalar?: string[];
   genis?: boolean;
   operasyon?: boolean;
   /** Sayfa başındaki turuncu karenin simgesi; verilmezse menüdeki simge kullanılır */
   ikon?: PanelIkonAdi;
 }
-const { baslik, altBaslik, aktif, basari, hatalar = [], operasyon, ikon } = Astro.props;
+const {
+  baslik,
+  altBaslik,
+  aktif,
+  basari = Astro.request.method === 'GET' ? Astro.url.searchParams.get('ok') : null,
+  bekliyor = Astro.request.method === 'GET' ? Astro.url.searchParams.get('bekliyor') : null,
+  belirsiz = Astro.request.method === 'GET' ? Astro.url.searchParams.get('belirsiz') : null,
+  hatalar = [],
+  operasyon,
+  ikon,
+} = Astro.props;
 const tadilat = Astro.locals.katalog?.site.tadilat.aktif;
 const baglanti = supabaseDurumu();
 const testPaneli = Boolean(process.env.TASARIM_KANAL_ORNEK);
@@ -169,13 +182,23 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
         </div>
         <slot name="ust-sag" />
       </div>
-      {basari && <div class="y-toastlar"><div class="y-toast" role="status" data-y-toast><PIkon ad="tik-daire" boyut={20} /><span>{basari}</span><button type="button" data-toast-kapat aria-label="Bildirimi kapat"><PIkon ad="kapat" boyut={15} /></button></div></div>}
-      {hatalar.length > 0 && <div class="y-bildirim y-bildirim--hata" role="alert"><PIkon ad="uyari" boyut={20} /><div><strong>İşlem tamamlanamadı</strong><ul>{hatalar.map((h) => <li>{h}</li>)}</ul></div></div>}
+      {(basari || bekliyor || belirsiz) && <div class="y-toastlar">
+        {basari && <div class="y-toast" role="status" data-y-toast="basarili"><PIkon ad="tik-daire" boyut={20} /><span>{basari}</span><button type="button" data-toast-kapat aria-label="Bildirimi kapat"><PIkon ad="kapat" boyut={15} /></button></div>}
+        {bekliyor && <div class="y-toast y-toast--bekliyor" role="status" data-y-toast="bekliyor"><PIkon ad="saat" boyut={20} /><span>{bekliyor}</span><button type="button" data-toast-kapat aria-label="Bildirimi kapat"><PIkon ad="kapat" boyut={15} /></button></div>}
+        {belirsiz && <div class="y-toast y-toast--belirsiz" role="alert" data-y-toast="belirsiz"><PIkon ad="bilgi" boyut={20} /><span>{belirsiz}</span><button type="button" data-toast-kapat aria-label="Bildirimi kapat"><PIkon ad="kapat" boyut={15} /></button></div>}
+      </div>}
+      <IslemDurumu {hatalar} />
       <slot />
     </main>
+    {/* İlk çizimde uzun finans gruplarının sayfayı kaydırmasını önle. */}
+    <script is:inline>
+      if (matchMedia('(max-width: 759px)').matches) {
+        for (const grup of document.querySelectorAll('details[data-telefonda-kapali]')) grup.open = false;
+      }
+    </script>
     {/* Arama ve komut penceresi (Ctrl K): son ekranlar, hızlı işlemler, bütün sayfalar ve canlı sipariş/ürün/müşteri araması */}
     <dialog class="y-search" data-panel-arama data-baslik={baslik} data-ikon={sayfaIkonu} aria-label="Panelde ara">
-      <form method="dialog" class="y-ara-ust"><PIkon ad="buyutec" boyut={22} /><input type="search" role="combobox" aria-expanded="true" aria-controls="y-ara-liste" aria-label="Sipariş, ürün, müşteri veya sayfa ara" placeholder="Sipariş, ürün, müşteri veya sayfa ara…" autocomplete="off" spellcheck="false" /><i class="y-ara-donen" aria-hidden="true"></i><button type="button" class="y-icon-button" aria-label="Kapat" data-ara-kapat><PIkon ad="kapat" boyut={18} /></button></form>
+      <form method="dialog" class="y-ara-ust"><button type="button" class="y-icon-button y-ara-geri" aria-label="Aramadan geri dön" data-ara-geri><PIkon ad="sol" boyut={20} /></button><PIkon ad="buyutec" boyut={22} /><input type="search" role="combobox" aria-expanded="true" aria-controls="y-ara-liste" aria-label="Sipariş, ürün, müşteri veya sayfa ara" placeholder="Sipariş, ürün, müşteri veya sayfa ara…" autocomplete="off" spellcheck="false" /><button type="button" class="y-icon-button y-ara-temizle" aria-label="Arama metnini temizle" data-ara-temizle hidden><PIkon ad="carpi-daire" boyut={18} /></button><i class="y-ara-donen" aria-hidden="true"></i><button type="button" class="y-icon-button" aria-label="Kapat" data-ara-kapat><PIkon ad="kapat" boyut={18} /></button></form>
       <div class="y-ara-govde" id="y-ara-liste" role="listbox" aria-label="Sonuçlar">
         <div data-ara-son hidden></div>
         <div data-ara-canli hidden></div>
@@ -199,7 +222,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
     <script>
       import '../scripts/etkilesim';
       import '../scripts/yonetim';
-      import '../scripts/kutucuk';
+      if (document.querySelector('[data-kutucuk]')) void import('../scripts/kutucuk');
     </script>
   </body>
 </html>

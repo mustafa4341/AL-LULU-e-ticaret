@@ -348,9 +348,15 @@ export function ilanIstegi(
   if (!gorseller.length) eksikler.push('en az bir ürün görseli');
   if (!ozellikler) eksikler.push('kategori özellikleri (kategori seçip sayfayı yenileyin)');
   for (const o of ozellikler ?? []) {
-    if (!o.zorunlu) continue;
     const g = t.ozellikler.find((x) => x.attributeId === o.id);
-    if (!g || (!g.attributeValueIds?.length && !g.attributeValue)) eksikler.push(`“${o.ad}” özelliği`);
+    const secimler = g?.attributeValueIds ?? [];
+    const metin = g?.attributeValue?.trim();
+    if (!secimler.length && !metin) {
+      if (o.zorunlu) eksikler.push('“' + o.ad + '” özelliği');
+      continue;
+    }
+    if (!o.coklu && secimler.length > 1) eksikler.push(o.ad + ' için tek seçenek seçin.');
+    if (!secimler.length && !o.ozelDeger && o.degerler.length) eksikler.push(o.ad + ' için listedeki seçeneklerden birini seçin.');
   }
   const fiyat = ilanFiyati(u, _k, t);
   if (!(fiyat > 0)) eksikler.push('satış fiyatı');

@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 export async function denetle({p,ctx,origin,git,yol,yaz,cek,mobil,dizin,mod,secim}) {
+  if (mod.startsWith('yerel43')) {
+    const { calistir } = await import('./yerel43.mjs');
+    return calistir({p,ctx,origin,git,yol,yaz,cek,mobil,mod,secim});
+  }
   const sonuclar=[];
   const dene=async (ad,is)=>{
     try {const veri=await is(); sonuclar.push({ad,gec: true,veri});console.log('PASS',ad)}
@@ -120,6 +124,203 @@ export async function denetle({p,ctx,origin,git,yol,yaz,cek,mobil,dizin,mod,seci
     });
   }
 
+  if(mod==='alan'){
+    await dene('Kayıtlı üründe ve yeni üründe aynı SKU denetimi',async()=>{
+      await git('urunler');const link=await p.locator('.ur-ad').first().getAttribute('href');
+      await git(link);
+      const sku=await p.locator('#urun-form [name=sku]').inputValue();
+      assert.ok(sku);
+      const id=link.split('?')[0].split('/').pop();
+      const kontrol=async q=>(await ctx.request.get(yol('urunler/kod-kontrol?'+new URLSearchParams(q)))).json();
+      assert.equal((await kontrol({sku})).cakisma.id,id);
+      assert.equal((await kontrol({sku,haric:id})).cakisma,null);
+      await git('urunler/yeni');
+      assert.ok(await p.locator('#urun-form [name=ad]').evaluate(x=>x.required));
+      return {id};
+    });
+    await dene('Görünür kontrol boyutları ve güvenli menü boşluğu',async()=>{
+      const sonuc={};
+      for(const w of [1440,390]){
+        await mobil(w);
+        for(const sayfa of ['finans','urunler']){
+          await git(sayfa);
+          sonuc[sayfa+w]=await p.evaluate(()=>{
+            const veri={olcek:getComputedStyle(document.documentElement).zoom};
+            for(const s of ['main','main h1','main h2','main p','.y-kart','.y-tablo tbody td','.y-help','.y-metric strong','main .btn','main .y-sayi']){
+              const e=[...document.querySelectorAll(s)].find(x=>x.getClientRects().length);
+              if(!e)continue;
+              const css=getComputedStyle(e);
+              veri[s]=[css.fontSize,css.borderRadius,Math.round(e.getBoundingClientRect().height),css.paddingInlineStart,css.animationDuration,css.transitionProperty];
+            }
+            return veri;
+          });
+        }
+      }
+      for (const k of ['finans390','urunler390'])assert.ok(sonuc[k]['main .btn'][2]>=44,k+' düğme boyu '+sonuc[k]['main .btn'][2]);
+      return sonuc;
+    });
+    await dene('Takip formunda hatalı numara ve telefon',async()=>{
+      await ctx.clearCookies();await git('/siparis-takip');
+      for(const [no,tel,hata] of [['TEST','05000000000','10 rakamdan'],['AL261215-0000','1','cep telefonunu']]){
+        await p.fill('#no',no);await p.fill('#tel',tel);
+        await Promise.all([p.waitForNavigation(),p.locator('#tel').press('Enter')]);
+        assert.ok((await p.locator('body').innerText()).includes(hata));
+        assert.equal(await p.inputValue('#no'),no);
+      }
+      await cek('takip-hata-390');
+    });
+  }
+  if(mod==='ek'){
+    await dene('Kategori sıralamasını kaydet ve eski sırasına döndür',async()=>{
+      await git('kategoriler');
+      const sira=()=>p.locator('[name=siraId]').evaluateAll(l=>l.map(e=>e.value));
+      const ilk=await sira();
+      assert.ok(ilk.length>1);
+      const kaydet=async ids=>{
+        const q=new URLSearchParams({eylem:'sirala'});
+        for(const id of ids)q.append('siraId',id);
+        return ctx.request.post(yol('kategoriler'),{data:q.toString(),headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},maxRedirects:0});
+      };
+      try {
+        await p.locator('.kt-agac [data-sira=asagi]').first().click({timeout:4000});
+        const yeni=await sira();
+        assert.deepEqual(yeni,[ilk[1],ilk[0],...ilk.slice(2)]);
+        assert.equal((await kaydet(yeni)).status(),303);await p.reload();
+        assert.deepEqual(await sira(),yeni);
+        await cek('kategori-sira-1440');
+      }finally{assert.equal((await kaydet(ilk)).status(),303)}
+      await p.reload();assert.deepEqual(await sira(),ilk);return ilk.length;
+    });
+    await dene('Renk, satır, menü ve tutar geçişleri',async()=>{
+      await git('urunler');
+      const durum=await p.evaluate(()=>{
+        const sure=s=>getComputedStyle(document.querySelector(s)).transitionDuration;
+        const tr=document.querySelector('.y-tablo tbody tr');
+        const btn=document.querySelector('.btn');
+        const menu=document.querySelector('.y-row-menu');
+        if(menu)menu.open=true;
+        const oku=(s)=>document.querySelector(s)?getComputedStyle(document.querySelector(s)).animationDuration:null;
+        return {btn:sure('.btn'),satir:getComputedStyle(tr).transitionDuration,menu:oku('.y-row-menu[open] > div'),tutar:oku('.y-sayi'),satirOzellik:getComputedStyle(tr).transitionProperty,renk:getComputedStyle(btn).transitionProperty};
+      });
+      yaz('sureler',durum);
+      assert.ok(durum.btn.includes('0.12s')&&durum.satir.includes('0.12s'));
+      return durum;
+    });
+    await dene('Bakım onayından vazgeçme, kapatma ve yeniden açma',async()=>{
+      const adres='ayarlar?bolum=sistem';await git(adres);
+      const form=p.locator('#bakim form');
+      assert.equal(await form.locator('[name=islem]').inputValue(),'ac');
+      const ac=async()=>{await form.locator('button[type=submit]').click({timeout:4000});await p.waitForSelector('.y-onay[open]',{timeout:4000})};
+      await ac();
+      const sure=await p.locator('.y-onay[open]').evaluate(el=>getComputedStyle(el).animationDuration);
+      await cek('bakim-onay-1440');
+      await p.click('.y-onay [value=hayir]');
+      assert.equal(await form.locator('[name=islem]').inputValue(),'ac');
+      const ziyaret=async()=>fetch(origin+'/',{redirect:'manual'}).then(r=>r.status);
+      const ilk=await ziyaret();assert.equal(ilk,200);
+      let kapali;
+      try{
+        await ac();
+        await Promise.all([p.waitForNavigation({timeout:7000}),p.click('.y-onay [value=evet]')]);
+        assert.equal(await form.locator('[name=islem]').inputValue(),'kapat');
+        kapali=await ziyaret();assert.notEqual(kapali,200);
+      }finally{assert.equal((await posta('tadilat',{islem:'kapat',geri:yol(adres)})).status(),303)}
+      assert.equal(await ziyaret(),200);
+      await git(adres);
+      const toast=await p.evaluate(()=>{const e=document.createElement('div');e.className='y-toast';document.body.append(e);const s=getComputedStyle(e).animationDuration;e.remove();return s});
+      return {ilk,kapali,son:200,sure,toast};
+    });
+  }
+  if(mod==='kuyruk'){
+    await dene('Kuyruk kaydı reddedilince satır görünür kalır',async()=>{
+      await git('/yonetim?gorunum=isler');
+      const detay=p.locator('[data-ertele-detay]');
+      if(!(await detay.evaluate(e=>e.open)))await detay.locator('summary').click();
+      const dugme=p.locator('[data-ertele-uygula]');
+      const say=()=>p.locator('[data-is-satir]:visible').count();
+      const once=await say();
+      await p.route('**/yonetim/is-ertele',r=>r.fulfill({status:503,json:{tamam:false}}),{times:1});
+      await dugme.click();
+      await p.waitForFunction(()=>document.querySelector('[data-ertele-sonuc]')?.textContent.includes('doğrulanamadı'),undefined,{timeout:4000});
+      assert.equal(await say(),once);
+      await cek('ertele-hata-1440');
+      await dugme.click();
+      await p.waitForFunction(()=>document.querySelector('[data-ertele-sonuc]')?.textContent.includes('güncellendi'),undefined,{timeout:4000});
+      await p.reload();
+      const liste=p.locator('[data-ertele-liste-kutu]');
+      await liste.locator('summary').click({timeout:4000});
+      await cek('ertele-kayit-1440');
+      await liste.locator('button').first().click();
+      await p.waitForSelector('[data-ertele-liste-kutu]',{state:'hidden',timeout:4000});
+      assert.equal(await say(),once);
+    });
+    await dene('Bölüm değişikliklerini birlikte geri alma',async()=>{
+      await git('site-duzeni?bolum=iletisim');
+      const alan=p.locator('#slogan'), ad=p.locator('#ad');
+      const eski=[await alan.inputValue(),await ad.inputValue()];
+      await alan.fill('Yeni slogan');await ad.fill('Yerel deneme');
+      await p.locator('[data-bolum-geri]:visible').first().click({timeout:4000});
+      assert.deepEqual([await alan.inputValue(),await ad.inputValue()],eski);
+    });
+  }
+  if(mod==='filtre'){
+    for(const [rota,secim] of [['urunler','filtre=taslak&boyut=25'],['siparisler','durum=tumu&adet=15']]){
+      for(const w of [390,1440]) await dene(rota+' · '+w+' arama ve filtre',async()=>{
+        await mobil(w);
+        await git(rota+'?'+secim);
+        const form=p.locator('form[data-oto-suz]').first();
+        const giris=form.locator('input[type=search]').first();
+        const ac=form.locator('.y-suz-ac');
+        if(await ac.isVisible()){
+          await ac.click();await p.waitForSelector('.y-suz-cekmece[open]');
+          await cek('filtre-'+rota+'-'+w);
+          await p.keyboard.press('Escape');
+          await p.waitForSelector('.y-suz-cekmece[open]',{state:'hidden'});
+        }
+        await giris.fill('denemeparca');
+        await Promise.all([p.waitForNavigation(),giris.press('Enter')]);
+        const q=new URL(p.url()).searchParams;
+        assert.equal(q.get('q'),'denemeparca');
+        for(const [k,v] of new URLSearchParams(secim))assert.equal(q.get(k),v);
+        return q.toString();
+      });
+    }
+  }
+  if(mod==='devir'){
+    await dene('İş erteleme · kayıt, yeniden okuma, geri alma, süre sınırı',async()=>{
+      await git('/yonetim?gorunum=isler');
+      const api='is-ertele', key='yerel-test-ortak';
+      const gonder=(eylem,bitis)=>ctx.request.post(yol(api),{data:{eylem,bitis,gorevAnahtari:key,ad:'Test',neden:'deneme@example.com'},headers:{Origin:origin},maxRedirects:0});
+      const oku=async()=> (await (await ctx.request.get(yol(api))).json()).aktif.find(x=>x.gorevAnahtari===key);
+      assert.equal((await gonder('ertele',1)).status(),400);
+      const r=await gonder('ertele',Date.now()+60000);
+      assert.equal(r.status(),200,(await r.text()).slice(0,120));
+      try{
+        const veri=await oku();assert.ok(veri&&!veri.neden.includes('@'));
+        await p.reload(); assert.ok((await p.locator('[data-is-cozum]').getAttribute('data-sunucu-ertele')).includes(key));
+      }finally{await gonder('geri-al')}
+      assert.equal(await oku(),undefined);
+    });
+    await dene('Düzenleyicide alanı geri al',async()=>{
+      await git('site-duzeni?bolum=iletisim');
+      const e=p.locator('#slogan'), deger=await e.inputValue();
+      await e.fill('Geçici düzenleme');
+      await p.locator('[data-alan-geri]:visible').first().click({timeout:3200});
+      assert.equal(await e.inputValue(),deger);
+    });
+    await dene('Mobil arama ve kapatma',async()=>{
+      await ctx.clearCookies();await mobil(390);await git('/');
+      await p.locator('.header-ara').click();
+      await p.fill('#arama-girdi','fissler');
+      await p.waitForSelector('#arama-sonuclar a',{timeout:4000});
+      await p.waitForTimeout(380);
+      await cek('arama-panel-390');
+      const alan=await p.locator('#arama-paneli').boundingBox();
+      assert.ok(alan.width>360);
+      await p.keyboard.press('Escape');await p.waitForSelector('#arama-paneli',{state:'hidden',timeout:3000});
+      return alan;
+    });
+  }
   if(mod==='klavye'){
     for(const x of (secim.length?secim:['normal','satir','kisa','varsayilan'])){
       await git(x==='kisa'?'siparisler?adet=15':'siparisler');

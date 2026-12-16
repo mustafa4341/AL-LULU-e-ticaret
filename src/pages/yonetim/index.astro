@@ -1,4 +1,5 @@
 ---
+import { supabaseDurumu } from '../../lib/depo';
 import Yonetim from '../../layouts/Yonetim.astro';
 import KanalLogo from '../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
@@ -161,6 +162,13 @@ const isSekmeleri = [
   { id: 'bilgi', ad: 'Bilgi', sayi: bilgiIsleri.length, kayit: kayitAdedi(bilgiIsleri) },
 ];
 const ilkSeciliIs = acilIsler[0] ?? rutinIsler[0] ?? bilgiIsleri[0];
+const sunucuErtelemeleri = JSON.stringify(
+  Object.fromEntries(
+    (envanter.isErtelemeleri ?? [])
+      .filter((x) => x.durum === 'aktif' && Date.parse(x.geriDonusZamani) > simdiAn)
+      .map((x) => [x.gorevAnahtari, { neden: x.neden, bitis: Date.parse(x.geriDonusZamani), ad: x.ad }]),
+  ),
+);
 const isVerisi = (x: (typeof isler)[number]) => JSON.stringify({
   kimlik: x.kimlik,
   ad: x.ad,
@@ -248,6 +256,7 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
         <p><b>Son açılıştan beri kuyruktan kalkanlar</b> <span data-cozulen-liste></span><small>Kaynak kayıtlarda sorun artık görünmüyor.</small></p>
         <button type="button" class="y-icon-button" data-cozulen-kapat aria-label="Kapat">×</button>
       </div>
+      <p class="y-help" role="status" data-ertele-sonuc hidden></p>
       <details class="gb-ertelenen-kutu" data-ertele-liste-kutu hidden>
         <summary><PIkon ad="saat" boyut={16} /><span><b data-ertele-sayi>0</b> iş ertelendi<span data-ertele-ilk></span></span><span class="gb-ertelenen-ac">Göster</span></summary>
         <ul class="gb-ertelenen-liste" data-ertele-liste></ul>
@@ -306,7 +315,7 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
     <aside aria-label="Çözüm çalışma alanı ve günlük işler">
       {/* Sağ Çözüm Çalışma Alanı (Linear yaklaşımı · PB-04) */}
       <div class="gb-cozum-perde" data-cozum-perde hidden></div>
-      <section class="y-kart gb-cozum" data-is-cozum aria-labelledby="gb-cozum-baslik">
+      <section class="y-kart gb-cozum" data-is-cozum data-yerel={String(supabaseDurumu() === "yerel")} data-sunucu-ertele={sunucuErtelemeleri} aria-labelledby="gb-cozum-baslik">
         <button type="button" class="y-icon-button gb-cozum__kapat" data-cozum-kapat aria-label="Ayrıntıyı kapat">×</button>
         <div class="gb-cozum__ust">
           <span class:list={['y-chip', ilkSeciliIs?.ton === 'kirmizi' ? 'y-chip--kirmizi' : ilkSeciliIs?.ton === 'turuncu' ? 'y-chip--turuncu' : 'y-chip--gri']} data-cozum-oncelik>
@@ -351,7 +360,7 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
                 </label>
                 <p class="gb-ertele-uyari" data-ertele-uyari role="status" hidden></p>
                 <button type="button" class="btn btn--cizgi btn--kucuk" data-ertele-uygula>Kuyruktan geçici ertele</button>
-                <small class="muted">Erteleme yalnız bu cihazda saklanır. Dönüş zamanı gelince iş kuyruğa kendiliğinden döner; istediğiniz an geri alabilirsiniz.</small>
+                <small class="muted">{supabaseDurumu() === 'yerel' ? 'Erteleme yalnız bu tarayıcıda saklanır.' : 'Kaydedilen erteleme mağazanın ortak kuyruğuna uygulanır.'} Süre dolunca iş kuyruğa döner.</small>
               </div>
             </details>
             <p class="gb-cozum__kural"><PIkon ad="tik" boyut={15} />İş elle kapatılmaz: ilgili kayıtlar düzelince bir sonraki açılışta kuyruktan kendiliğinden kalkar.</p>
@@ -654,15 +663,44 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
     }
     const ertelemeOku = (): Record<string, Erteleme> => {
       try {
-        const ham = JSON.parse(localStorage.getItem(DEPO_ANAHTAR) ?? '{}') as Record<string, Erteleme>;
+        const sunucu = JSON.parse(cozumPanel.dataset.sunucuErtele ?? '{}') as Record<string, Erteleme>;
+        const yerel = JSON.parse(cozumPanel.dataset.yerel === 'true' ? localStorage.getItem(DEPO_ANAHTAR) ?? '{}' : '{}') as Record<string, Erteleme>;
+        const ham = cozumPanel.dataset.yerel === 'true' ? yerel : sunucu;
         const simdi = Date.now();
         const aktif: Record<string, Erteleme> = {};
         for (const [k, v] of Object.entries(ham)) if (v && typeof v.bitis === 'number' && v.bitis > simdi) aktif[k] = v;
         return aktif;
       } catch { return {}; }
     };
-    const ertelemeYaz = (veri: Record<string, Erteleme>) => {
-      try { localStorage.setItem(DEPO_ANAHTAR, JSON.stringify(veri)); } catch { /* depolama kapalı */ }
+    const sonuc = document.querySelector<HTMLElement>('[data-ertele-sonuc]');
+    let bekliyor = false;
+    let zamanlayici = 0;
+    const kaydetErteleme = async (govde: Record<string, unknown>, veri: Record<string, Erteleme>) => {
+      if (bekliyor) return false;
+      bekliyor = true;
+      if (sonuc) { sonuc.hidden = false; sonuc.textContent = 'Kaydediliyor…'; }
+      try {
+        const yanit = await fetch('/yonetim/is-ertele', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(govde),
+        });
+        const cevap = await yanit.json();
+        if (!yanit.ok || !cevap.tamam) throw new Error();
+        if (cevap.yerel && cozumPanel.dataset.yerel === 'true') {
+          localStorage.setItem(DEPO_ANAHTAR, JSON.stringify(veri));
+        } else {
+          if (cevap.yerel || !Array.isArray(cevap.aktif)) throw new Error();
+          cozumPanel.dataset.yerel = 'false';
+          cozumPanel.dataset.sunucuErtele = JSON.stringify(Object.fromEntries(cevap.aktif.map(
+            (x: {gorevAnahtari:string; ad:string; neden:string; geriDonusZamani:string}) =>
+              [x.gorevAnahtari, { ad:x.ad, neden:x.neden, bitis:Date.parse(x.geriDonusZamani) }]
+          )));
+        }
+        if (sonuc) sonuc.textContent = cevap.yerel ? 'Bu tarayıcıya kaydedildi.' : 'Ortak iş kuyruğu güncellendi.';
+        return true;
+      } catch {
+        if (sonuc) { sonuc.textContent = 'Kayıt doğrulanamadı. Kuyruğu yenileyip tekrar deneyin.'; sonuc.scrollIntoView({block:'nearest'}); }
+        return false;
+      } finally { bekliyor = false; }
     };
     const oncelikEl = cozumPanel.querySelector<HTMLElement>('[data-cozum-oncelik]');
     const kanalEl = cozumPanel.querySelector<HTMLElement>('[data-cozum-kanal]');
@@ -705,6 +743,9 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
 
     const ertelemeleriCiz = () => {
       const ertelenen = ertelemeOku();
+      clearTimeout(zamanlayici);
+      const ilk = Math.min(...Object.values(ertelenen).map(x => x.bitis));
+      if (Number.isFinite(ilk)) zamanlayici = window.setTimeout(ertelemeleriCiz, Math.min(2_000_000_000, Math.max(10, ilk - Date.now() + 5)));
       for (const s of satirlar) {
         const k = s.dataset.isKimlik ?? '';
         s.hidden = Boolean(ertelenen[k]);
@@ -726,10 +767,10 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
           btn.type = 'button';
           btn.className = 'btn btn--cizgi btn--kucuk';
           btn.textContent = 'Kuyruğa geri al';
-          btn.addEventListener('click', () => {
+          btn.addEventListener('click', async () => {
             const guncel = ertelemeOku();
             delete guncel[k];
-            ertelemeYaz(guncel);
+            if (!await kaydetErteleme({ eylem: 'geri-al', gorevAnahtari: k }, guncel)) return;
             ertelemeleriCiz();
             sec(k);
           });
@@ -752,7 +793,7 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
     cozumPanel.querySelectorAll<HTMLButtonElement>('[data-ertele-hazir]').forEach((b) => {
       b.addEventListener('click', () => { if (nedenGirdi) { nedenGirdi.value = b.dataset.erteleHazir ?? ''; nedenGirdi.focus(); } });
     });
-    cozumPanel.querySelector<HTMLButtonElement>('[data-ertele-uygula]')?.addEventListener('click', () => {
+    cozumPanel.querySelector<HTMLButtonElement>('[data-ertele-uygula]')?.addEventListener('click', async () => {
       const v = veriHaritasi.get(aktifKimlik);
       if (!v) return;
       const neden = (nedenGirdi?.value ?? '').trim() || 'Daha sonra incelenecek';
@@ -769,7 +810,7 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
       }
       const guncel = ertelemeOku();
       guncel[aktifKimlik] = { neden, bitis, ad: v.ad };
-      ertelemeYaz(guncel);
+      if (!await kaydetErteleme({ eylem: 'ertele', gorevAnahtari: aktifKimlik, ad: v.ad, neden, bitis }, guncel)) return;
       if (erteleDetay) erteleDetay.open = false;
       ertelemeleriCiz();
     });

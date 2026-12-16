@@ -125,7 +125,7 @@ const adayBul = (k: Kanal, u: (typeof urunler)[number]) => {
   return kod ? { kaynak: k === 'trendyol' ? 'Ürünün GTIN’inden öneri' : 'Ürünün SKU’sundan öneri', barkod: k === 'trendyol' ? kod : undefined, stokKodu: k === 'hepsiburada' ? kod : undefined, baslik: undefined, gorsel: undefined, kod } : undefined;
 };
 /** 7.2 İşlem geçmişi: yanlış eşleştirme kaldırılınca eski kod burada; aynı koda geri bağlanabilir */
-const ISLEM_ADI = { baglandi: 'Elle bağlandı', 'kod-degisti': 'Kod değişti', 'satis-durumu': 'Satış durumu', kaldiriliyor: 'Kaldırıldı', satilmiyor: 'Bu kanalda satılmıyor', 'geri-alindi': 'Satılmıyor işareti kaldırıldı', otomatik: 'Otomatik bağlandı' } as const;
+const ISLEM_ADI = { baglandi: 'Elle bağlandı', 'kod-degisti': 'Kod değişti', 'satis-durumu': 'Satış durumu', kaldiriliyor: 'Kaldırma talebi', satilmiyor: 'Bu kanalda satılmıyor', 'geri-alindi': 'Satılmıyor işareti kaldırıldı', otomatik: 'Otomatik bağlandı' } as const;
 const gecmis = [...(ayar.eslesmeGecmisi ?? [])].filter((x) => !kanal || x.kanal === kanal).reverse().slice(0, 150);
 const koduKullanan = (k: Kanal, kod: string) => Object.entries(ayar.kanallar[k].urunler).find(([, e]) => e.kod && kodNormal(e.kod) === kodNormal(kod))?.[0];
 const KOD_YARDIM = {
@@ -307,11 +307,13 @@ const KOD_YARDIM = {
     {gecmis.length === 0 ? <p class="y-bos y-bos--satir">Henüz kayıt yok. Bundan sonraki bağlama, kod değişikliği, kaldırma ve otomatik eşleştirmeler burada görünür.</p> : (
       <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
         <thead><tr><th>Zaman</th><th>Ürün</th><th>Kanal</th><th>İşlem</th><th>Kod</th><th></th></tr></thead>
-        <tbody>{gecmis.map((x) => { const u = urunBul.get(x.urunId); const geriBaglanabilir = x.islem === 'kaldiriliyor' && x.eskiKod && !ayar.kanallar[x.kanal].urunler[x.urunId]?.kod && !koduKullanan(x.kanal, x.eskiKod) && u; return <tr>
+        <tbody>{gecmis.map((x) => { const u = urunBul.get(x.urunId); const eslesme = ayar.kanallar[x.kanal].urunler[x.urunId];
+          const bekleyen = x.islem === 'kaldiriliyor' && eslesme?.kaldir && eslesme.kod === x.eskiKod;
+          const geriBaglanabilir = x.islem === 'kaldiriliyor' && x.eskiKod && !ayar.kanallar[x.kanal].urunler[x.urunId]?.kod && !koduKullanan(x.kanal, x.eskiKod) && u; return <tr>
           <td data-etiket="Zaman" class="y-nowrap">{yTarih.format(new Date(x.tarih))}</td>
           <td data-etiket="Ürün">{u ? `${u.marka} ${u.kisaAd}` : x.urunId}</td>
           <td data-etiket="Kanal"><KanalLogo kanal={x.kanal} boyut="kucuk" ad /></td>
-          <td data-etiket="İşlem"><strong>{ISLEM_ADI[x.islem]}</strong>{x.not && <small class="y-table-note">{x.not}</small>}</td>
+          <td data-etiket="İşlem"><strong>{bekleyen ? 'Kaldırılıyor · stok teyidi bekliyor' : geriBaglanabilir ? 'Kaldırıldı' : ISLEM_ADI[x.islem]}</strong>{x.not && <small class="y-table-note">{x.not}</small>}</td>
           <td data-etiket="Kod">{x.eskiKod && <s>{x.eskiKod}</s>}{x.eskiKod && x.yeniKod && ' → '}{x.yeniKod}</td>
           <td data-etiket="Geri al">{geriBaglanabilir && <form method="post"><input type="hidden" name="kanal" value={x.kanal} /><input type="hidden" name="urunId" value={x.urunId} />
             <input type="hidden" name="eylem" value="urun-ayari" /><input type="hidden" name="kod" value={x.eskiKod} /><input type="hidden" name="satista" value="on" /><input type="hidden" name="fiyatTakip" value="koru" />

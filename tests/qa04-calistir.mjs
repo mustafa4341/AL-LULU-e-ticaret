@@ -78,6 +78,7 @@ const PAKETLER = [
   { ad: 'paket-b-kabul', dosya: 'tests/opt/paket-b-kabul.mjs', gruplar: ['unit', 'finance', 'invoice', 'stock', 'regression'], qa: 'Paket B 15.12' },
   { ad: 'paket-c-kabul', dosya: 'tests/opt/paket-c-kabul.mjs', gruplar: ['unit', 'marketplace', 'regression'], qa: 'Paket C 15.12' },
   { ad: 'paket-d-kabul', dosya: 'tests/opt/paket-d-kabul.mjs', gruplar: ['unit', 'marketplace', 'stock', 'invoice', 'regression'], qa: 'Paket D 15.12' },
+  { ad: 'yerel43-kabul', dosya: 'tests/opt/yerel43-kabul.mjs', gruplar: ['unit', 'marketplace', 'regression'], qa: '7.6 İlan zorunlulukları ve stok teyidi' },
   { ad: 'hakedis-kabul', dosya: 'tests/opt/hakedis-kabul.mjs', gruplar: ['unit', 'finance', 'regression'], qa: '6.5 Hakediş' },
   { ad: 'paket-e-kabul', dosya: 'tests/opt/paket-e-kabul.mjs', gruplar: ['unit', 'finance', 'regression'], qa: 'Paket E 15.12' },
   { ad: 'paket-f-kabul', dosya: 'tests/opt/paket-f-kabul.mjs', gruplar: ['unit', 'regression'], qa: 'Paket F 15.12' },

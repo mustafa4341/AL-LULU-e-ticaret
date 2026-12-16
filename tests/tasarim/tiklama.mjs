@@ -95,7 +95,11 @@ await dene('Paketleme: yanlış ve fazla ürün uyarısı kalır, düğme yalnı
 await dene('Otomasyon Merkezi ve Buybox süzgeçleri adreste kalır', async () => {
   await s.goto(K + '/yonetim/kanallar/otomasyon');
   await s.click('.fk-gorunum a[href*="gorunum=gecmis"]');
-  await s.selectOption('select[name=kanal]', 'trendyol'); await Promise.all([s.waitForNavigation(), s.click('.ot-sec button')]); assert.match(s.url(), /kanal=trendyol/);
+  await s.click('.ot-sec .y-suz-ac');
+  await s.selectOption('.ot-sec dialog[open] select[name=kanal]', 'trendyol');
+  await Promise.all([s.waitForNavigation(), s.click('.ot-sec dialog[open] footer button[type=submit]')]);
+  assert.match(s.url(), /kanal=trendyol/);
+  assert.equal(new URL(s.url()).searchParams.get('gorunum'), 'gecmis');
   await s.goto(K + '/yonetim/fiyatlar/buybox?durum=eski'); for (const x of await s.locator('td[data-etiket="Karar"] .y-chip').allTextContents()) assert.equal(x.trim(), 'Veri eski'); assert.ok(!/Değerlendirilecek fiyat/.test(await s.locator('.bb-tablo').innerHTML()));
 });
 await dene('İş Merkezi: kuyruk görünümü ve odak, ay seçimini koruyarak Genel Bakış’a döner', async () => {

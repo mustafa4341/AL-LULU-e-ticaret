@@ -212,7 +212,13 @@ const faturalar = [...finans.alisFaturalari].sort((a, b) => b.tarih.localeCompar
 const kdvBekliyor = (x: AlisFaturasi) => x.durum === 'onayli' && x.kdv > 0 && !x.kdvKayitTarihi;
 const kdvEksikleri = faturalar.filter(kdvBekliyor);
 const yalnizKdvBekleyen = q.get('kdv') === 'bekleyen';
-const listelenen = (yalnizKdvBekleyen ? kdvEksikleri : faturalar).filter((x) => !q.get('firma') || x.tedarikciId === q.get('firma'));
+const arama = (q.get('q') ?? '').trim().slice(0, 100);
+const aramaKucuk = arama.toLocaleLowerCase('tr');
+const faturaDurum = (['taslak', 'onayli', 'iptal'] as const).find((x) => x === q.get('faturaDurum'));
+const listelenen = (yalnizKdvBekleyen ? kdvEksikleri : faturalar).filter((x) =>
+  (!q.get('firma') || x.tedarikciId === q.get('firma'))
+  && (!faturaDurum || x.durum === faturaDurum)
+  && (!aramaKucuk || `${x.no} ${tedarikciAdi.get(x.tedarikciId) ?? ''} ${x.ettn ?? ''} ${x.kalemler.map((k) => k.ad).join(' ')}`.toLocaleLowerCase('tr').includes(aramaKucuk)));
 const toplamBorc = cari.reduce((t, c) => t + c.kalan, 0);
 const vadesiGecen = cari.reduce((t, c) => t + c.vadesiGecen, 0);
 const stokDegeri = magaza.urunler.reduce((t, u) => t + Math.max(0, u.stok) * (finans.hbUrunler[u.id]?.maliyet ?? 0), 0);
@@ -226,7 +232,13 @@ const anYaz = (t: string) => new Date(t).toLocaleString('tr-TR', { timeZone: 'Eu
 /* Bölüm 6.6: tedarikçi süzgeci (?firma=), borç şeridi, seçili fatura ve tedarikçi ayrıntısı */
 const firmaSuz = finans.tedarikciler.some((t) => t.id === q.get('firma')) ? q.get('firma')! : undefined;
 const listeAdresi = (ek: Record<string, string | undefined>) => {
-  const p = new URLSearchParams({ ...(firmaSuz ? { firma: firmaSuz } : {}), ...(secili ? { fatura: secili.id } : {}), ...(q.get('kdv') ? { kdv: q.get('kdv')! } : {}) });
+  const p = new URLSearchParams({
+    ...(firmaSuz ? { firma: firmaSuz } : {}),
+    ...(secili ? { fatura: secili.id } : {}),
+    ...(q.get('kdv') ? { kdv: q.get('kdv')! } : {}),
+    ...(faturaDurum ? { faturaDurum } : {}),
+    ...(arama ? { q: arama } : {}),
+  });
   for (const [a, d] of Object.entries(ek)) d === undefined ? p.delete(a) : p.set(a, d);
   return '/yonetim/finans/alis' + (p.size ? '?' + p : '');
 };
@@ -357,7 +369,20 @@ const onizleme = secili?.durum === 'taslak' ? (() => {
       <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> Alış faturaları{yalnizKdvBekleyen && ' · KDV kaydı bekleyen'}</h2>
         {kdvEksikleri.length > 0 && <p class="y-kart__alt">{kdvEksikleri.length} faturanın {finansPara(kdvEksikleri.reduce((t, x) => t + x.kdv, 0))} KDV’si düşülmeyi bekliyor. Deftere kayıt gününü girince düşülür; dosya yüklemek zorunlu değil.</p>}
       </div>{(kdvEksikleri.length > 0 || yalnizKdvBekleyen) && <a class="y-link" href={yalnizKdvBekleyen ? '/yonetim/finans/alis' : '/yonetim/finans/alis?kdv=bekleyen'}>{yalnizKdvBekleyen ? 'Tümünü göster' : 'Yalnız bekleyenler'}</a>}</div>
-      {firmaSuz && <p class="al-suz"><span class="y-chip y-chip--gri">Tedarikçi: {tedarikciAdi.get(firmaSuz)}</span> <a class="y-link" href={listeAdresi({ firma: undefined })}>Süzgeci kaldır ✕</a></p>}
+      <form method="get" class="y-toolbar" data-oto-suz>
+        <input type="search" class="y-girdi" name="q" value={arama} maxlength="100" placeholder="Fatura no, tedarikçi veya kalem ara…" aria-label="Alış faturası ara" />
+        <select class="y-girdi" name="firma" aria-label="Tedarikçi">
+          <option value="">Tüm tedarikçiler</option>
+          {finans.tedarikciler.map((t) => <option value={t.id} selected={firmaSuz === t.id}>{t.ad}</option>)}
+        </select>
+        <select class="y-girdi" name="faturaDurum" aria-label="Fatura durumu">
+          <option value="">Tüm durumlar</option>
+          {(Object.entries(DURUM) as [keyof typeof DURUM, string][]).map(([id, ad]) => <option value={id} selected={faturaDurum === id}>{ad}</option>)}
+        </select>
+        <label class="y-secim"><input type="checkbox" name="kdv" value="bekleyen" checked={yalnizKdvBekleyen} />KDV kaydı bekleyen</label>
+        <button class="btn btn--cizgi" type="submit" data-oto-dugme>Filtrele</button>
+        <span class="y-suz-sonuc" data-suz-sonuc>{listelenen.length} / {faturalar.length} fatura</span>
+      </form>
       {yalnizKdvBekleyen && kdvEksikleri.length > 0 && (
         <form method="post" id="kdv-toplu" class="y-izgara y-izgara--2" style="margin-bottom:14px">
           <input type="hidden" name="eylem" value="kdv-kayit-toplu" />

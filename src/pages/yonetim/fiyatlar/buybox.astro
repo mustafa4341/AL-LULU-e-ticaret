@@ -103,23 +103,38 @@ type Satir = (typeof satirlar)[number];
 const SUZGEC = { tumu: ['Tümü', () => true], geride: ['Gerideyiz', (s: Satir) => s.geride], sizde: ['Sizde', (s: Satir) => s.sizde], eski: ['Eski veri', (s: Satir) => s.eski], eksik: ['Eksik veri', (s: Satir) => !s.g || s.eski || !s.maliyetVar], okunmadi: ['Okunmadı', (s: Satir) => !s.g] } as const;
 const durum = Object.hasOwn(SUZGEC, q.get('durum') ?? '') ? q.get('durum') as keyof typeof SUZGEC : 'tumu';
 const kanal = KANAL.find((k) => k === q.get('kanal'));
+const arama = (q.get('q') ?? '').trim().slice(0, 100);
+const aramaKucuk = arama.toLocaleLowerCase('tr');
+const sira = (['fark', 'kar', 'ad'] as const).find((x) => x === q.get('sira'));
 const alt = satirlar.filter((s) => !kanal || s.kanal === kanal);
 const grupla = q.get('grup') === 'urun';
-const gorunen = alt.filter(SUZGEC[durum][1]).sort((a, b) => Number(b.geride) - Number(a.geride) || Number(!!b.g) - Number(!!a.g) || (b.fark ?? 0) - (a.fark ?? 0) || a.u.kisaAd.localeCompare(b.u.kisaAd, 'tr'));
-if (grupla) {
+const gorunen = alt
+  .filter(SUZGEC[durum][1])
+  .filter((s) => !aramaKucuk || `${s.u.marka} ${s.u.kisaAd} ${s.u.ad} ${s.u.sku ?? ''} ${s.kod}`.toLocaleLowerCase('tr').includes(aramaKucuk))
+  .sort((a, b) => {
+    if (sira === 'fark') return (b.fark ?? -Infinity) - (a.fark ?? -Infinity);
+    if (sira === 'kar') return (b.kar ?? -Infinity) - (a.kar ?? -Infinity);
+    if (sira === 'ad') return `${a.u.marka} ${a.u.kisaAd}`.localeCompare(`${b.u.marka} ${b.u.kisaAd}`, 'tr');
+    return Number(b.geride) - Number(a.geride) || Number(!!b.g) - Number(!!a.g) || (b.fark ?? 0) - (a.fark ?? 0) || a.u.kisaAd.localeCompare(b.u.kisaAd, 'tr');
+  });
+if (grupla && !sira) {
   // İlk riskli kaydın sırasını koruyarak aynı ürünün kanallarını art arda getir.
   const oncelik = new Map<string, number>();
   for (const s of gorunen) if (!oncelik.has(s.u.id)) oncelik.set(s.u.id, oncelik.size);
   gorunen.sort((a,b) => oncelik.get(a.u.id)! - oncelik.get(b.u.id)!);
 }
-const adres = (ek: { durum?: string; kanal?: string; minMarj?: string; grup?: boolean }) => {
+const adres = (ek: { durum?: string; kanal?: string; minMarj?: string; grup?: boolean; q?: string; sira?: string }) => {
   const p = new URLSearchParams();
   const d = ek.durum ?? durum;
   const k = 'kanal' in ek ? ek.kanal : kanal;
   const m = ek.minMarj ?? (q.get('minMarj') ?? '');
+  const ar = 'q' in ek ? ek.q : arama;
+  const sr = 'sira' in ek ? ek.sira : sira;
   if (d !== 'tumu') p.set('durum', d);
   if (k) p.set('kanal', k);
   if (m) p.set('minMarj', m);
+  if (ar) p.set('q', ar);
+  if (sr) p.set('sira', sr);
   if (ek.grup ?? grupla) p.set('grup','urun');
   return Astro.url.pathname + (p.size ? '?' + p : '');
 };
@@ -183,6 +198,25 @@ const secenekBul = (s: Satir, kod: BuyboxSecenegi['kod']) => s.secenekler.find((
         </form>
       </div>
     </div>
+
+    <form method="get" class="y-toolbar" data-oto-suz>
+      {durum !== 'tumu' && <input type="hidden" name="durum" value={durum} />}
+      {grupla && <input type="hidden" name="grup" value="urun" />}
+      {q.get('minMarj') && <input type="hidden" name="minMarj" value={q.get('minMarj')!} />}
+      <input type="search" class="y-girdi" name="q" value={arama} maxlength="100" placeholder="Ürün adı, marka, SKU veya ilan kodu ara…" aria-label="Buybox listesinde ara" />
+      <select class="y-girdi" name="kanal" aria-label="Satış kanalı">
+        <option value="">Tüm kanallar</option>
+        {KANAL.map((k) => <option value={k} selected={kanal === k}>{KANALLAR[k]}</option>)}
+      </select>
+      <select class="y-girdi" name="sira" aria-label="Sıralama">
+        <option value="" selected={!sira}>Öncelik sırası</option>
+        <option value="fark" selected={sira === 'fark'}>Fark (yüksekten düşüğe)</option>
+        <option value="kar" selected={sira === 'kar'}>Kâr (yüksekten düşüğe)</option>
+        <option value="ad" selected={sira === 'ad'}>Ürün adı (A–Z)</option>
+      </select>
+      <button class="btn btn--cizgi" type="submit" data-oto-dugme>Filtrele</button>
+      <span class="y-suz-sonuc" data-suz-sonuc>{gorunen.length} / {satirlar.length} ilan</span>
+    </form>
 
     {gorunen.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo bb-tablo">
       <thead><tr><th>Ürün ve ilan</th><th>Sıra</th><th class="y-sayi">Bizim fiyat</th><th class="y-sayi">Lider fiyat</th><th class="y-sayi">Fark</th><th class="y-sayi">Lidere inersem kalan</th><th>Karar ve seçenekler</th></tr></thead>

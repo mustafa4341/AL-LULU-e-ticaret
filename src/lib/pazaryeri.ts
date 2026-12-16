@@ -642,6 +642,17 @@ export const EnvanterAyarSema = z.object({
     yeniKod: z.string().max(120).optional(),
     not: z.string().max(200).optional(),
   })).max(500).default([]),
+  /** Çok cihazlı İş Merkezi görev erteleme kayıtları (PE-02 · KVKK temiz; süresi dolanlar otomatik düşer) */
+  isErtelemeleri: z.array(z.object({
+    id: z.string().max(80),
+    gorevAnahtari: z.string().max(200),
+    ad: z.string().max(200),
+    erteleyen: z.string().max(40),
+    neden: z.string().max(160),
+    ertelemeTarihi: z.string(),
+    geriDonusZamani: z.string(),
+    durum: z.enum(['aktif', 'suresi-doldu', 'iptal']).default('aktif'),
+  })).max(200).default([]),
   epostaBildirimi: z.boolean().default(true),
   /** Zamanlayıcının (5 dk) kendiliğinden yaptığı işler. Panel › Bugünkü işler'den açılıp kapanır. */
   otomasyon: bosIseVarsayilan(z.object({

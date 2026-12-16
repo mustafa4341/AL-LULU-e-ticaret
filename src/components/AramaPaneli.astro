@@ -5,23 +5,34 @@
 import Ikon from './Ikon.astro';
 const k = Astro.locals.katalog;
 const kategoriler = k.gorunurKategoriler({ menu: true });
+const kategoriVerisi = JSON.stringify(kategoriler.map((kat) => ({
+  id: kat.id,
+  ad: kat.ad,
+  ikon: kat.ikon,
+  sayi: k.kategoriUrunleri(kat.id).length,
+})));
 ---
-<aside class="cekmece cekmece--arama" id="arama-paneli" role="dialog" aria-modal="true" aria-label="Ürün ara" data-cekmece tabindex="-1" hidden>
+<aside class="cekmece cekmece--arama" id="arama-paneli" role="dialog" aria-modal="true" aria-label="Ürün ara" data-cekmece data-kategoriler={kategoriVerisi} tabindex="-1" hidden>
   <form class="arama-form" action="/urunler" method="get" role="search" data-arama-form>
+    <button type="button" class="arama-form__geri" aria-label="Aramadan geri dön" data-cekmece-kapat><Ikon ad="sol" boyut={22} /></button>
     <label class="visually-hidden" for="arama-girdi">Ürün, marka veya model kodu</label>
     <span class="arama-form__kutu">
       <Ikon ad="ara" boyut={20} />
       <input id="arama-girdi" name="q" type="search" placeholder="Ürün, marka veya model ara" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" maxlength="80" aria-controls="arama-sonuclar" aria-describedby="arama-durum" data-arama-girdi data-cekmece-odak />
+      <button type="button" class="arama-form__temizle" aria-label="Aramayı temizle" data-arama-temizle hidden><Ikon ad="kapat" boyut={16} /></button>
     </span>
     <button type="button" class="arama-form__vazgec" data-cekmece-kapat>Vazgeç</button>
   </form>
   <div class="cekmece__govde arama-govde">
     <p id="arama-durum" class="arama-durum" role="status" aria-live="polite" data-arama-durum></p>
+    <div class="arama-gruplar" data-arama-gruplar hidden></div>
+    <p class="arama-oneri__baslik arama-urun-baslik" data-arama-urun-baslik hidden>Ürünler</p>
     <ul id="arama-sonuclar" class="arama-sonuclar" data-arama-sonuclar></ul>
     <a class="arama-tumu" href="/urunler" data-arama-tumu hidden></a>
     <a class="arama-wa" href={k.whatsapp('Merhaba, aradığım ürünü sitede bulamadım:')} target="_blank" rel="noopener" data-arama-wa hidden>
       <Ikon ad="whatsapp" boyut={20} /><span>Bulamadınız mı? <strong>WhatsApp'tan sorun</strong></span>
     </a>
+    <div class="arama-stok-oneri" data-arama-stok-oneri hidden></div>
     <div class="arama-oneri" data-arama-oneri>
       <p class="arama-oneri__baslik">Kategoriler</p>
       <div class="arama-oneri__liste">
@@ -34,25 +45,34 @@ const kategoriler = k.gorunurKategoriler({ menu: true });
 
 <style>
   .cekmece--arama {
-    top: 0;
-    bottom: auto;
-    max-height: min(100dvh, 720px);
-    border-radius: 0 0 18px 18px;
+    inset: 0;
+    width: 100%;
+    height: var(--arama-boy, 100dvh);
+    max-height: var(--arama-boy, 100dvh);
+    border-radius: 0;
     transform: translateY(-100%);
     padding-top: env(safe-area-inset-top);
-    padding-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom);
   }
   .cekmece--arama.is-open { transform: translateY(0); }
   @media (min-width: 700px) {
-    .cekmece--arama { width: min(680px, calc(100% - 32px)); margin-inline: auto; top: 12px; border-radius: 16px; max-height: calc(100dvh - 24px); transform: translateY(calc(-100% - 24px)); }
+    .cekmece--arama { inset: 12px 0 auto; width: min(680px, calc(100% - 32px)); height: auto; margin-inline: auto; border-radius: 16px; max-height: calc(100dvh - 24px); padding-bottom: 0; transform: translateY(calc(-100% - 24px)); }
+    .arama-form__geri { display: none; }
   }
-  .arama-form { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--line); flex: none; }
-  .arama-form__kutu { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 12px; border: 1.5px solid #D9C48E; border-radius: 12px; background: #FFFCF4; color: var(--ink-2); }
+  .arama-form { display: flex; align-items: center; gap: 6px; padding: 10px 12px 10px 10px; border-bottom: 1px solid var(--line); flex: none; }
+  .arama-form__geri { flex: none; display: inline-grid; place-items: center; width: 42px; height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); }
+  .arama-form__kutu { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 8px 0 12px; border: 1.5px solid #D9C48E; border-radius: 12px; background: #FFFCF4; color: var(--ink-2); }
   .arama-form__kutu:focus-within { border-color: var(--gold-ink); box-shadow: 0 0 0 3px rgba(156, 118, 30, .16); }
   .arama-form__kutu input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 16px; }
-  .arama-form__kutu input::-webkit-search-cancel-button { cursor: pointer; }
+  .arama-form__kutu input::-webkit-search-cancel-button { display: none; }
+  .arama-form__temizle { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: var(--surface-2); color: var(--ink-2); }
+  .arama-form__temizle[hidden] { display: none; }
   .arama-form__vazgec { flex: none; min-height: 44px; padding: 0 6px; border: 0; background: transparent; color: var(--ink-2); font-weight: 700; font-size: 14px; }
-  .arama-govde { padding: 10px 14px 16px; }
+  .arama-govde { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 14px 20px; }
+  .arama-gruplar { display: grid; gap: 10px; margin-bottom: 10px; }
+  .arama-gruplar :global(.arama-grup-etiketler) { display: flex; flex-wrap: wrap; gap: 6px; }
+  .arama-urun-baslik { margin-top: 4px; }
+  .arama-stok-oneri { margin-top: 14px; }
   .arama-durum { margin: 0 0 6px; color: var(--ink-2); font-size: 13px; }
   .arama-durum:empty { display: none; }
   .arama-sonuclar { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }

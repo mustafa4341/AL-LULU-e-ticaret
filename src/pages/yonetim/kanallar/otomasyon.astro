@@ -36,7 +36,12 @@ const sec = <T extends string>(ad: string, liste: object) => Object.hasOwn(liste
 const durum = sec<IsDurumu>('durum', IS_DURUMU);
 const kanal = sec<keyof typeof KANAL_AD>('kanal', KANAL_AD);
 const surec = sec<IsSureci>('surec', IS_SURECI);
-const alt = isler.filter((x) => (!kanal || x.kanal === kanal) && (!surec || x.surec === surec));
+const arama = (q.get('q') ?? '').trim().slice(0, 100);
+const aramaKucuk = arama.toLocaleLowerCase('tr');
+const alt = isler.filter((x) =>
+  (!kanal || x.kanal === kanal)
+  && (!surec || x.surec === surec)
+  && (!aramaKucuk || `${x.ad} ${x.neden} ${IS_SURECI[x.surec]} ${KANAL_AD[x.kanal]}`.toLocaleLowerCase('tr').includes(aramaKucuk)));
 const liste = alt.filter((x) => !durum || x.durum === durum);
 const BOYUT = 20;
 const sayfa = Math.min(Math.max(1, Math.ceil(liste.length / BOYUT)), Math.max(1, Math.trunc(Number(q.get('sayfa'))) || 1));
@@ -44,7 +49,7 @@ const sayfa = Math.min(Math.max(1, Math.ceil(liste.length / BOYUT)), Math.max(1,
 const gorunum = q.get('gorunum') === 'gecmis' ? 'gecmis' : 'kurallar';
 const adres = (ek: Record<string, string | undefined>) => {
   const p = new URLSearchParams();
-  for (const [k, x] of Object.entries({ gorunum: 'gecmis', durum, kanal, surec, ...ek })) if (x) p.set(k, x);
+  for (const [k, x] of Object.entries({ gorunum: 'gecmis', durum, kanal, surec, q: arama || undefined, ...ek })) if (x) p.set(k, x);
   return Astro.url.pathname + (p.size ? '?' + p : '') + '#isler';
 };
 const sonuclar = (Object.keys(IS_DURUMU) as IsDurumu[]).map((x) => [x, alt.filter((y) => y.durum === x).length] as const).filter(([x, n]) => n > 0 || x === durum);
@@ -149,12 +154,14 @@ const kaliciKayitlar = gunlukOkuma.kayitlar.filter((x) => !gSonuc || x.sonuc ===
           <a href={adres({ durum: undefined })} aria-current={!durum ? 'true' : undefined}>Tümü ({alt.length})</a>
           {sonuclar.map(([x, n]) => <a href={adres({ durum: x })} aria-current={durum === x ? 'true' : undefined}>{IS_DURUMU[x][0]} ({n})</a>)}
         </div>
-        <form method="get" class="ot-sec">
+        <form method="get" class="y-toolbar ot-sec" action="#isler" data-oto-suz>
           <input type="hidden" name="gorunum" value="gecmis" />
           {durum && <input type="hidden" name="durum" value={durum} />}
+          <input type="search" class="y-girdi" name="q" value={arama} maxlength="100" placeholder="İş adı, hata nedeni veya kanal ara…" aria-label="İş kayıtlarında ara" />
           <select class="y-girdi" name="kanal" aria-label="Kanal"><option value="">Tüm kanallar</option>{Object.entries(KANAL_AD).map(([id, ad]) => <option value={id} selected={kanal === id}>{ad}</option>)}</select>
           <select class="y-girdi" name="surec" aria-label="İş türü"><option value="">Tüm işler</option>{Object.entries(IS_SURECI).map(([id, ad]) => <option value={id} selected={surec === id}>{ad}</option>)}</select>
-          <button class="btn btn--cizgi" type="submit">Süz</button>
+          <button class="btn btn--cizgi" type="submit" data-oto-dugme>Süz</button>
+          <span class="y-suz-sonuc" data-suz-sonuc>{liste.length} / {isler.length} iş</span>
         </form>
       </div>
       {liste.length ? <><div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">

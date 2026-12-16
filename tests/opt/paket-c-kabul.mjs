@@ -200,4 +200,4 @@ await test('PC-03C', 'Performans ölçümü: 15, 500, 1.000 ve 5.000 üründe su
   }
 });
 
-await bitir();
+await bitir('paket-c-kabul');

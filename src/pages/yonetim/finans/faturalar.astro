@@ -458,10 +458,25 @@ const filtreyeUyar = (a: FaturaAdayi, d: DurumFiltresi) => {
   return FILTRE_DURUMLARI[d].includes(a.taslak.durum);
 };
 const say = (d: DurumFiltresi) => kanaldaki.filter((a) => filtreyeUyar(a, d)).length;
+const arama = (q.get('q') ?? '').trim().slice(0, 100);
+const aramaKucuk = arama.toLocaleLowerCase('tr');
+const sira = (['yeni', 'tutar-azalan', 'tutar-artan'] as const).find((x) => x === q.get('sira'));
 // İptal edilen fatura kayıtları silinmez; sipariş yeniden "kesilecek" olur, eski kayıt burada kalır
-const iptaller = finans.faturalar.filter((x) => x.iptal && (!kanal || x.kanal === kanal)).sort((a, b) => b.tarih.localeCompare(a.tarih));
+const iptaller = finans.faturalar.filter((x) =>
+  x.iptal
+  && (!kanal || x.kanal === kanal)
+  && (!aramaKucuk || `${x.no} ${x.siparisNo} ${x.alici}`.toLocaleLowerCase('tr').includes(aramaKucuk))).sort((a, b) => b.tarih.localeCompare(a.tarih));
 const iletilecek = kanaldaki.filter((a) => filtreyeUyar(a, 'iletilecek'));
-const tumListe = kanaldaki.filter((a) => filtreyeUyar(a, durum)).slice(0, 300);
+let tumListe = kanaldaki.filter((a) =>
+  filtreyeUyar(a, durum)
+  && (!aramaKucuk || `${a.siparisNo} ${a.paketNo ?? ''} ${a.fatura?.no ?? ''} ${a.alici.ad} ${a.alici.firma ?? ''} ${a.teslimat.ad} ${a.satirlar.map((s) => s.ad).join(' ')}`.toLocaleLowerCase('tr').includes(aramaKucuk)));
+if (sira) {
+  tumListe = [...tumListe].sort((a, b) =>
+    sira === 'yeni' ? b.tarih.localeCompare(a.tarih)
+      : sira === 'tutar-azalan' ? b.toplam.genel - a.toplam.genel
+        : a.toplam.genel - b.toplam.genel);
+}
+tumListe = tumListe.slice(0, 300);
 // Sayfalama (V2 · telefonda 49 ekran): 25'erli. Açık fatura (?sec=) başka sayfadaysa o sayfa açılır; işlem dönüşleri bozulmaz.
 const SAYFA_BOYUTLARI = [25, 50, 100] as const;
 const sayfaSorgusu = new URLSearchParams(q);
@@ -558,7 +573,7 @@ const seciliGecmis = secili?.taslak.kayit ? [
   ...secili.taslak.kayit.onayGecmisi.map((x) => ({ tarih: x.tarih, metin: x.islem === 'onaylandi' ? `${x.kaydeden === 'otomatik' ? 'Taslak içeriği hazırlandı' : 'Onaylandı'} (sürüm ${x.surum})` : `Onay geri alındı (sürüm ${x.surum})${x.neden ? ' · ' + x.neden : ''}`, kim: x.kaydeden })),
 ].sort((a, b) => b.tarih.localeCompare(a.tarih)) : [];
 const tarih = (t: string) => yTarih.format(new Date(t));
-const filtre = (ek: Record<string, string | undefined>) => yol + '?' + new URLSearchParams(Object.entries({ durum, kanal, ...ek }).filter(([, v]) => v) as [string, string][]);
+const filtre = (ek: Record<string, string | undefined>) => yol + '?' + new URLSearchParams(Object.entries({ durum, kanal, q: arama || undefined, sira, ...ek }).filter(([, v]) => v) as [string, string][]);
 const satirUrunu = (s: { urunId?: string; kodlar?: (string | undefined)[]; ad: string }) => (s.urunId || s.kodlar?.some(Boolean) ? urunBul({ urunId: s.urunId, kodlar: s.kodlar ?? [], ad: s.ad }) : undefined);
 
 const iletimAciklamasi = (k: FaturaKanali) => k === 'trendyol' ? (tyBagli ? 'Kaydedince Trendyol’a otomatik yükle' : 'Trendyol bağlantısı yok; canlı siteden veya satıcı panelinden yükleyin')
@@ -1252,6 +1267,22 @@ const seciliZaman = secili ? faturaZamanCizelgesi(secili) : [];
       </tr>; })}</tbody>
     </table></div> : <p class="y-bos">İptal edilen fatura yok.</p>}
   </section> : <section class="y-kart ft-tablo-kart">
+    <form method="get" class="y-toolbar" data-oto-suz>
+      <input type="hidden" name="durum" value={durum} />
+      <input type="search" class="y-girdi" name="q" value={arama} maxlength="100" placeholder="Sipariş no, fatura no, alıcı veya ürün ara…" aria-label="Faturalarda ara" />
+      <select class="y-girdi" name="kanal" aria-label="Satış kanalı">
+        <option value="">Tüm kanallar</option>
+        {(['web', 'trendyol', 'hepsiburada'] as const).map((k) => <option value={k} selected={kanal === k}>{FATURA_KANAL_ADLARI[k]}</option>)}
+      </select>
+      <select class="y-girdi" name="sira" aria-label="Sıralama">
+        <option value="" selected={!sira}>Öncelik sırası</option>
+        <option value="yeni" selected={sira === 'yeni'}>En yeni sipariş</option>
+        <option value="tutar-azalan" selected={sira === 'tutar-azalan'}>Tutar (yüksekten düşüğe)</option>
+        <option value="tutar-artan" selected={sira === 'tutar-artan'}>Tutar (düşükten yükseğe)</option>
+      </select>
+      <button class="btn btn--cizgi" type="submit" data-oto-dugme>Filtrele</button>
+      <span class="y-suz-sonuc" data-suz-sonuc>{tumListe.length} kayıt</span>
+    </form>
     <div class="ft-cubuk"><strong>{tumListe.length} sipariş</strong>
     {etiketYetkisi && liste.length > 0 && (
       <form id="kargo-etiket-secim" method="get" action="/yonetim/siparisler/hazirlik/etiketler" target="_blank" class="ft-toplu">

@@ -8,6 +8,8 @@
  *  - Ctrl K her yerde arama penceresini, / sayfanın kendi aramasını açar; Ctrl S düzenlenen formu kaydeder.
  */
 
+import { olcek } from './olcek';
+
 const yazarken = (el: Element | null) => !!el?.closest('input, textarea, select, [contenteditable="true"]');
 const ikon = (ad: string, boy = 18) => `<svg width="${boy}" height="${boy}" aria-hidden="true"><use href="#i-${ad}"/></svg>`;
 const kacis = (v: string) => v.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -16,8 +18,9 @@ const depo = {
   yaz: (ad: string, v: string) => { try { localStorage.setItem(ad, v); } catch { /* depolama kapalı */ } },
 };
 
-/* ───────────── 1. Bildirim ───────────── */
+/* ───────────── 1. Bildirim (4 durum: basarili, bekliyor, hata, belirsiz · 1 · 14, 12 · 07) ───────────── */
 
+export type BildirimTuru = 'basarili' | 'bekliyor' | 'hata' | 'belirsiz';
 let kutu: HTMLElement | undefined;
 function kapanir(el: HTMLElement, sure: number) {
   let kalan = sure, bas = 0, zaman = 0;
@@ -30,26 +33,39 @@ function kapanir(el: HTMLElement, sure: number) {
   el.addEventListener('focusin', dur); el.addEventListener('focusout', basla);
   basla();
 }
-/** Sağ altta bildirim. Hata kendiliğinden kapanmaz. */
-export function bildirim(mesaj: string, hata = false) {
+const BILDIRIM_AYAR: Record<BildirimTuru, { sinif: string; ikon: string; rol: 'status' | 'alert'; sure: number }> = {
+  basarili: { sinif: '', ikon: 'tik-daire', rol: 'status', sure: 6000 },
+  bekliyor: { sinif: ' y-toast--bekliyor', ikon: 'saat', rol: 'status', sure: 8000 },
+  hata: { sinif: ' y-toast--hata', ikon: 'uyari', rol: 'alert', sure: 0 },
+  belirsiz: { sinif: ' y-toast--belirsiz', ikon: 'bilgi', rol: 'alert', sure: 0 },
+};
+/** Sağ altta bildirim. Hata ve doğrulanmamış (belirsiz) bildirimler kendiliğinden kapanmaz. */
+export function bildirim(mesaj: string, tur: boolean | BildirimTuru = false) {
+  const mod: BildirimTuru = typeof tur === 'boolean' ? (tur ? 'hata' : 'basarili') : tur;
+  const ayar = BILDIRIM_AYAR[mod];
+  if (!kutu) { kutu = document.querySelector<HTMLElement>('.y-toastlar') ?? undefined; }
   if (!kutu) { kutu = document.createElement('div'); kutu.className = 'y-toastlar'; document.body.append(kutu); }
   const el = document.createElement('div');
-  el.className = 'y-toast' + (hata ? ' y-toast--hata' : '');
-  el.setAttribute('role', hata ? 'alert' : 'status');
-  el.innerHTML = `${ikon(hata ? 'uyari' : 'tik-daire', 20)}<span>${kacis(mesaj)}</span><button type="button" data-toast-kapat aria-label="Bildirimi kapat">${ikon('kapat', 15)}</button>`;
-  // Aynı mesaj üst üste yığılmaz
-  [...kutu.children].find((x) => x.querySelector('span')?.textContent === mesaj)?.remove();
+  el.className = 'y-toast' + ayar.sinif;
+  el.dataset.yToast = mod;
+  el.setAttribute('role', ayar.rol);
+  el.innerHTML = `${ikon(ayar.ikon, 20)}<span>${kacis(mesaj)}</span><button type="button" data-toast-kapat aria-label="Bildirimi kapat">${ikon('kapat', 15)}</button>`;
+  // Aynı mesaj veya önceki "bekliyor" bildirimi üst üste yığılmaz
+  [...kutu.children].find((x) => x.querySelector('span')?.textContent === mesaj || (mod !== 'bekliyor' && (x as HTMLElement).dataset.yToast === 'bekliyor'))?.remove();
   kutu.append(el);
-  kapanir(el, hata ? 0 : 6000);
+  kapanir(el, ayar.sure);
 }
-/* Sunucudan gelen ?ok= iletisi: adresten silinir, yenilenince tekrar çıkmaz */
+/* Sunucudan gelen ?ok=, ?bekliyor=, ?belirsiz= iletisi: adresten silinir, yenilenince tekrar çıkmaz */
 for (const el of document.querySelectorAll<HTMLElement>('[data-y-toast]')) {
-  kapanir(el, 6000);
-  try {
-    const u = new URL(location.href);
-    if (u.searchParams.has('ok')) { u.searchParams.delete('ok'); history.replaceState(null, '', u.pathname + u.search + u.hash); }
-  } catch { /* önemli değil */ }
+  const tur = (el.dataset.yToast as BildirimTuru | undefined) ?? 'basarili';
+  kapanir(el, BILDIRIM_AYAR[tur]?.sure ?? 6000);
 }
+try {
+  const u = new URL(location.href);
+  let silindi = false;
+  for (const k of ['ok', 'bekliyor', 'belirsiz']) { if (u.searchParams.has(k)) { u.searchParams.delete(k); silindi = true; } }
+  if (silindi) history.replaceState(null, '', u.pathname + u.search + u.hash);
+} catch { /* önemli değil */ }
 addEventListener('offline', () => bildirim('İnternet bağlantısı yok. Bağlantı gelene kadar kaydetmeyin.', true));
 addEventListener('online', () => bildirim('İnternet bağlantısı geri geldi.'));
 
@@ -76,8 +92,15 @@ const kaydet = () => {
 };
 cubuk?.querySelector('[data-kaydet-evet]')?.addEventListener('click', kaydet);
 cubuk?.querySelector('[data-kaydet-hayir]')?.addEventListener('click', async () => {
-  if (!cubukFormu || !(await onayla('Kaydedilmemiş değişiklikler silinsin mi?', { evet: 'Vazgeç ve sil', hayir: 'Düzenlemeye dön', tehlike: true }))) return;
-  cubukFormu.dispatchEvent(new CustomEvent('y-vazgec', { bubbles: true }));
+  if (!cubukFormu || !(await onayla('Kaydedilmemiş değişiklikler silinsin mi?', { evet: 'Vazgeç ve geri al', hayir: 'Düzenlemeye dön', tehlike: true }))) return;
+  const hedefForm = cubukFormu;
+  delete hedefForm.dataset.geriAlindi;
+  hedefForm.dispatchEvent(new CustomEvent('y-vazgec', { bubbles: true }));
+  if (hedefForm.dataset.geriAlindi === '1') {
+    delete hedefForm.dataset.geriAlindi;
+    bildirim('Değişiklikler geri alındı.');
+    return;
+  }
   location.reload();
 });
 
@@ -179,7 +202,7 @@ document.addEventListener('submit', (e) => {
   const yeniSekme = (b?.getAttribute('formtarget') ?? form.target) === '_blank';
   if (yeniSekme) return;
   ilerle();
-  if (form.method !== 'post') {
+  if ((b?.getAttribute('formmethod') ?? form.method).toLowerCase() !== 'post') {
     if (form.matches('[data-oto-suz], [data-filtre-form], .y-suzgec__tarih, .y-toolbar') && !form.hasAttribute('download')) {
       queueMicrotask(() => { if (!e.defaultPrevented) sonucuBekle(form); });
     }
@@ -220,6 +243,7 @@ type Sonuc = { tur: string; baslik: string; alt: string; href: string; ikon: str
 const pencere = document.querySelector<HTMLDialogElement>('[data-panel-arama]');
 if (pencere) {
   const girdi = pencere.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const temizleBtn = pencere.querySelector<HTMLButtonElement>('[data-ara-temizle]');
   const canli = pencere.querySelector<HTMLElement>('[data-ara-canli]')!;
   const sonKul = pencere.querySelector<HTMLElement>('[data-ara-son]')!;
   const bosYazi = pencere.querySelector<HTMLElement>('[data-ara-yok]')!;
@@ -244,14 +268,16 @@ if (pencere) {
   if (bu.b) depo.yaz('y-son', JSON.stringify([bu, ...oku().filter((x) => x.h !== bu.h)].slice(0, 7)));
 
   const suz = () => {
-    const q = girdi.value.trim().toLocaleLowerCase('tr');
+    const ham = girdi.value.trim();
+    const q = ham.toLocaleLowerCase('tr');
+    if (temizleBtn) temizleBtn.hidden = !girdi.value.length;
     for (const g of pencere.querySelectorAll<HTMLElement>('[data-ara-grup]')) {
       let n = 0;
       for (const a of g.querySelectorAll<HTMLElement>('.y-ara-satir')) { const uyar = !q ? !a.hasAttribute('data-yalniz-ara') : (a.dataset.ara ?? a.textContent ?? '').toLocaleLowerCase('tr').includes(q); a.hidden = !uyar; if (uyar) n++; }
       g.hidden = n === 0;
     }
     sonKul.hidden = !!q || !sonKul.querySelector('a');
-    for (const a of pencere.querySelectorAll<HTMLAnchorElement>('[data-ara-git]')) { a.hidden = !q; a.href = a.dataset.araGit! + encodeURIComponent(girdi.value.trim()); a.querySelector('strong')!.textContent = `“${girdi.value.trim()}” ${a.dataset.araNe}`; }
+    for (const a of pencere.querySelectorAll<HTMLAnchorElement>('[data-ara-git]')) { a.hidden = !q; a.href = a.dataset.araGit! + encodeURIComponent(ham); a.querySelector('strong')!.textContent = `“${ham}” ${a.dataset.araNe}`; }
     pencere.querySelector<HTMLElement>('[data-ara-gitler]')!.hidden = !q;
     sec(0);
   };
@@ -279,6 +305,35 @@ if (pencere) {
       } finally { if (no === istek) { pencere.classList.remove('is-ariyor'); sec(0); } }
     }, 220);
   };
+  let gecmisEklendi = false;
+  const mobilBoyutla = () => {
+    if (!pencere.open || innerWidth > 760 || !window.visualViewport) {
+      pencere.style.removeProperty('--y-ara-boy');
+      return;
+    }
+    const z = olcek();
+    pencere.style.setProperty('--y-ara-boy', `${Math.round(window.visualViewport.height / z)}px`);
+  };
+  window.visualViewport?.addEventListener('resize', mobilBoyutla, { passive: true });
+  window.addEventListener('popstate', () => {
+    if (pencere.open && gecmisEklendi) {
+      gecmisEklendi = false;
+      pencere.close();
+    }
+  });
+  pencere.addEventListener('close', () => {
+    pencere.style.removeProperty('--y-ara-boy');
+    if (gecmisEklendi) {
+      gecmisEklendi = false;
+      if (history.state?.yAra) history.back();
+    }
+  });
+  temizleBtn?.addEventListener('click', () => {
+    girdi.value = '';
+    suz();
+    ara();
+    girdi.focus({ preventScroll: true });
+  });
   girdi.addEventListener('input', () => { suz(); ara(); });
   pencere.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); sec(secili + 1); }
@@ -287,7 +342,7 @@ if (pencere) {
     else if (e.key === 'Escape') { e.preventDefault(); pencere.close(); }
     else if (e.key === 'Enter' && e.target === girdi) { e.preventDefault(); const a = gorunen()[Math.max(0, secili)]; if (a) { a.click(); } }
   });
-  pencere.addEventListener('click', (e) => { if (e.target === pencere || (e.target as Element).closest('[data-ara-kapat]')) pencere.close(); });
+  pencere.addEventListener('click', (e) => { if (e.target === pencere || (e.target as Element).closest('[data-ara-kapat], [data-ara-geri]')) pencere.close(); });
   pencere.querySelector('form')?.addEventListener('submit', (e) => e.preventDefault());
   const ac = () => {
     const l = oku().filter((x) => x.h !== bu.h).slice(0, 5);
@@ -296,7 +351,13 @@ if (pencere) {
     girdi.value = '';
     ara();
     suz();
-    if (!pencere.open) pencere.showModal();
+    if (!pencere.open) {
+      if (innerWidth <= 760 && !history.state?.yAra) {
+        try { history.pushState({ ...(history.state ?? {}), yAra: 1 }, ''); gecmisEklendi = true; } catch { /* yoksay */ }
+      }
+      pencere.showModal();
+      if (innerWidth <= 760) mobilBoyutla();
+    }
     pencere.querySelector('.y-ara-govde')?.scrollTo(0, 0);
     if (document.activeElement !== girdi) girdi.focus({ preventScroll: true });
   };

@@ -204,6 +204,7 @@ export function hbOzellikleriOner(t: HbIlanTaslagi, oz: HbOzellik[], kaynak: { a
 export function hbEksikler(t: HbIlanTaslagi, oz: HbOzellik[] | undefined): string[] {
   const e: string[] = [];
   if (!t.kategoriId) e.push('Kategori seçilmedi.');
+  else if (!oz) e.push('Kategori özellikleri okunamadı. Göndermeden önce özellikleri yeniden yükleyin.');
   if (t.baslik.length < 5) e.push('Ürün adı çok kısa.');
   if (!t.marka) e.push('Marka boş (Hepsiburada’da kayıtlı marka adını yazın).');
   else if (!sade(t.baslik).startsWith(sade(t.marka))) e.push(`Ürün adı markayla başlamalı (“${t.marka} …”).`);
@@ -216,7 +217,7 @@ export function hbEksikler(t: HbIlanTaslagi, oz: HbOzellik[] | undefined): strin
   if (!t.fiyat) e.push('Satış fiyatı girilmedi.');
   if (t.stok === undefined) e.push('Stok girilmedi.');
   for (const o of oz ?? []) {
-    const d = t.ozellikler[o.id];
+    const d = t.ozellikler[o.id]?.trim();
     if (o.zorunlu && !d) e.push(`Zorunlu özellik boş: ${o.ad}.`);
     if (d && o.tur === 'enum' && o.degerler?.length && !o.degerler.includes(d)) e.push(`${o.ad}: “${d}” Hepsiburada seçeneklerinde yok.`);
   }

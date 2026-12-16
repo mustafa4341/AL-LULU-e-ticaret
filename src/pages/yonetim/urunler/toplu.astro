@@ -83,9 +83,13 @@ if (Astro.request.method === 'POST') {
       const sonuc = z.array(TopluDegisiklikSema).max(5000).safeParse(ham);
       if (!sonuc.success || !sonuc.data.length) throw new DogrulamaHatasi(['Uygulanacak değişiklik yok; dosyayı yeniden yükleyin.']);
       let liste = sonuc.data;
+      if (new Set(liste.map((d) => d.urunId)).size !== liste.length) {
+        throw new DogrulamaHatasi(['Aynı ürün birden fazla satırda değiştirilemez. Dosyayı düzeltip yeniden önizleyin.']);
+      }
       /* Her adımın atladığı satır ayrı tutulur: kayıt çakışmada baştan çalışınca yalnız kendi listesini sıfırlar */
       const kilitli: Atlanan[] = []; let degisen: Atlanan[] = []; let kanalAtlanan: Atlanan[] = [];
       let urunSayisi = 0;
+      let stokDegisti = false;
       // Zarar kilidi (OPT-01): onay + gerekçe yoksa riskli satırın ilgili fiyatı uygulanmaz; varsa önce geçmişe yazılır
       const onay = zararOnayiOku(f);
       if (onay.hata) throw new DogrulamaHatasi([onay.hata]);
@@ -106,18 +110,18 @@ if (Astro.request.method === 'POST') {
       const magazaDegisimi = liste.filter((d) => d.fiyat || d.stok);
       if (magazaDegisimi.length) {
         await magazaGuncelle((m) => {
-          degisen = []; urunSayisi = 0; // çakışmada tekrar çalışabilir
+          degisen = []; urunSayisi = 0; stokDegisti = false; // çakışmada tekrar çalışabilir
           for (const d of magazaDegisimi) {
             const u = m.urunler.find((x) => x.id === d.urunId);
             if (!u) { degisen.push({ id: d.urunId, ad: d.ad, kod: 'silindi' }); continue; }
             if ((d.fiyat && u.fiyat !== d.fiyat.eski) || (d.stok && u.stok !== d.stok.eski)) { degisen.push({ id: d.urunId, ad: d.ad, kod: 'degisti' }); continue; }
             if (d.fiyat) fiyatUygula(u, d.fiyat.yeni);
-            if (d.stok) u.stok = d.stok.yeni;
+            if (d.stok && u.stok !== d.stok.yeni) { u.stok = d.stok.yeni; stokDegisti = true; }
             urunSayisi++;
           }
         }, `Toplu güncelleme (Excel): ${magazaDegisimi.length} ürün`);
         // OPT-02: stok değiştiyse kanallara hemen (arka planda) gönderilir; 5 dk zamanlayıcı yedek olarak kalır
-        if (liste.some((d) => d.stok)) stokDegisimiKuyrugaAl('Toplu güncelleme (Excel) stok değişikliği');
+        if (stokDegisti) stokDegisimiKuyrugaAl('Toplu güncelleme (Excel) stok değişikliği');
       }
       // 2) Kanal özel fiyatları (yalnız ilana bağlı ürünler)
       const kanalDegisimi = liste.filter((d) => d.trendyol || d.hepsiburada);
