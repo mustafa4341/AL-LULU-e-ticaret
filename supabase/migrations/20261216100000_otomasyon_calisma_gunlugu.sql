@@ -29,15 +29,22 @@ CREATE INDEX IF NOT EXISTS idx_ocg_otomasyon_zaman ON public.otomasyon_calisma_g
 CREATE INDEX IF NOT EXISTS idx_ocg_sonuc_zaman ON public.otomasyon_calisma_gunlugu (sonuc, baslangic DESC)
   WHERE sonuc IN ('gecici-hata', 'kalici-hata', 'belirsiz');
 
--- Yalnız sunucu (service role) yazar/okur; anonim ve oturum açmış istemcilere politika verilmez
+-- Yalnız sunucu (x-sunucu-anahtari / sunucu_yetkili_mi veya service_role) yazar/okur; güncelleme ve silme kapalıdır
 ALTER TABLE public.otomasyon_calisma_gunlugu ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.otomasyon_calisma_gunlugu FROM anon, authenticated;
+DROP POLICY IF EXISTS otomasyon_calisma_gunlugu_sunucu ON public.otomasyon_calisma_gunlugu;
+CREATE POLICY otomasyon_calisma_gunlugu_sunucu ON public.otomasyon_calisma_gunlugu
+  FOR ALL USING ((SELECT public.sunucu_yetkili_mi())) WITH CHECK ((SELECT public.sunucu_yetkili_mi()));
+REVOKE ALL ON public.otomasyon_calisma_gunlugu FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON public.otomasyon_calisma_gunlugu TO anon, authenticated, service_role;
 
 -- Saklama: başarılı/atlanan 90 gün, hata/belirsiz 365 gün (zamanlayıcıdan günde bir çağrılabilir)
 CREATE OR REPLACE FUNCTION public.otomasyon_gunlugu_temizle() RETURNS integer
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE silinen integer;
 BEGIN
+  IF NOT public.sunucu_yetkili_mi() THEN
+    RAISE EXCEPTION 'Yetkisiz işlem' USING ERRCODE = '42501';
+  END IF;
   DELETE FROM public.otomasyon_calisma_gunlugu
   WHERE (sonuc IN ('basarili', 'atlandi') AND baslangic < now() - interval '90 days')
      OR (sonuc IN ('kismi-basari', 'gecici-hata', 'kalici-hata', 'belirsiz') AND baslangic < now() - interval '365 days');
@@ -46,6 +53,7 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION public.otomasyon_gunlugu_temizle() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.otomasyon_gunlugu_temizle() TO service_role;
 
 COMMIT;
 

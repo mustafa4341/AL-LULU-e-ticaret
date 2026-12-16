@@ -52,4 +52,4 @@ end;
 $function$;
 
 revoke all on function public.siparis_oku(text) from public, anon, authenticated;
-grant execute on function public.siparis_oku(text) to service_role;
+grant execute on function public.siparis_oku(text) to anon, authenticated, service_role;
