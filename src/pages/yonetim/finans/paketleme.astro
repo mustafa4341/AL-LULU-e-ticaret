@@ -9,7 +9,7 @@ import { finansPara, paraOku, type OnMuhasebeAyar } from '../../../lib/finans';
 import { finansOku, paketlemeTopluKaydet } from '../../../lib/finansDepo';
 import { metin } from '../../../lib/form';
 import { kategoriOnerisi } from '../../../lib/hepsiburadaTarife';
-import { onerilenPaketleme } from '../../../lib/paketleme';
+import { KOLI_ADLARI, onerilenPaketleme, paketlemeMalzemeToplami } from '../../../lib/paketleme';
 import { bosAyarlar } from '../../../lib/pazaryeri';
 import { envanterAyarlariOku } from '../../../lib/pazaryeriDepo';
 
@@ -20,6 +20,11 @@ import { envanterAyarlariOku } from '../../../lib/pazaryeriDepo';
  * Ambalaj ALIŞ faturası faaliyet gideri sayılmaz (FAALIYET_GIDERLERI'nde 'paket' yok): aynı para iki kez gider olmaz.
  */
 let hatalar: string[] = [];
+/** 6.9: malzemeler (birim fiyat), ürün başına reçete/bütçe ve geçmiş ayrı görünümlerdir; kayıt kuralı aynıdır */
+const GORUNUMLER = { urun: 'Ürün reçeteleri', malzeme: 'Malzemeler ve birim fiyatlar', gecmis: 'Geçmiş' } as const;
+type Gorunum = keyof typeof GORUNUMLER;
+const gorunumAl = (x: string | null): Gorunum => x && Object.hasOwn(GORUNUMLER, x) ? x as Gorunum : 'urun';
+let gorunum = gorunumAl(Astro.url.searchParams.get('gorunum'));
 const muhasebeci = Astro.locals.rol === 'muhasebeci';
 const AMBALAJ: { ad: keyof OnMuhasebeAyar['ambalajFiyatlari']; etiket: string; birim: string }[] = [
   { ad: 'patpatM2', etiket: 'Patpat', birim: 'm² başına' },
@@ -35,6 +40,7 @@ const AMBALAJ: { ad: keyof OnMuhasebeAyar['ambalajFiyatlari']; etiket: string; b
 
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
+  gorunum = gorunumAl(metin(f, 'gorunum'));
   try {
     if (muhasebeci) throw new Error('Muhasebeci hesabı yalnız görüntüler.');
     if (metin(f, 'eylem') !== 'kaydet') throw new Error('İşlem tanınmadı.');
@@ -56,9 +62,9 @@ if (Astro.request.method === 'POST') {
       try { ambalaj[a.ad] = paraOku(ham); } catch { throw new Error(`${a.etiket}: tutarı TL olarak yazın.`); }
     }
     const sayi = await paketlemeTopluKaydet(degisimler, ambalaj, Astro.locals.rol);
-    return Astro.redirect('/yonetim/finans/paketleme?ok=' + encodeURIComponent(sayi
+    return Astro.redirect('/yonetim/finans/paketleme?gorunum=' + gorunum + '&ok=' + encodeURIComponent(sayi
       ? `${sayi} ürünün paketleme maliyeti kaydedildi. Kâr hesapları bu tutarla yenilendi (KDV hariç düşülür).`
-      : 'Kaydedildi. Ürün paketleme tutarlarında değişiklik yoktu.'), 303);
+      : gorunum === 'malzeme' ? 'Malzeme birim fiyatları kaydedildi. Ürünlerin kayıtlı paketleme tutarı ve geçmiş siparişlerin kârı değişmedi.' : 'Kaydedildi. Ürün paketleme tutarlarında değişiklik yoktu.'), 303);
   } catch (e) {
     hatalar = [e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.'];
   }
@@ -76,9 +82,18 @@ const girilmis = satirlar.filter((x) => x.kayitli !== undefined).length;
 const oneriFarkli = satirlar.filter((x) => x.oneri !== undefined && x.kayitli !== x.oneri).length;
 const ortalama = girilmis ? Math.round(satirlar.reduce((t, x) => t + (x.kayitli ?? 0), 0) / girilmis) : undefined;
 const urunAdi = new Map(magaza.urunler.map((u) => [u.id, `${u.marka} ${u.kisaAd}`]));
-const sonDegisiklikler = Object.entries(finans.paketlemeGecmisi)
+const tumDegisiklikler = Object.entries(finans.paketlemeGecmisi)
   .flatMap(([id, l]) => l.map((x) => ({ id, ...x })))
-  .sort((a, b) => b.an.localeCompare(a.an)).slice(0, 12);
+  .sort((a, b) => b.an.localeCompare(a.an));
+const sonDegisiklikler = tumDegisiklikler.slice(0, 60);
+const urunGecmisi = (id: string) => [...(finans.paketlemeGecmisi[id] ?? [])].sort((a, b) => b.an.localeCompare(a.an));
+const receteYaz = (d: NonNullable<(typeof finans.hbUrunler)[string]['paketDetay']>) => [
+  d.koli !== 'yok' ? KOLI_ADLARI[d.koli] : 'Ek koli yok',
+  d.patpatM2 ? `patpat ${String(d.patpatM2).replace('.', ',')} m²` : '',
+  d.koruyucu ? `koruyucu ${finansPara(d.koruyucu)}` : '',
+  d.sarf ? `bant/etiket/dolgu ${finansPara(d.sarf)}` : '',
+].filter(Boolean).join(' · ');
+const recetesiOlan = satirlar.filter((x) => finans.hbUrunler[x.u.id]?.paketDetay).length;
 const anYaz = (iso: string) => new Date(iso).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' });
 const ambalaj = finans.onMuhasebe.ambalajFiyatlari;
 ---
@@ -90,51 +105,102 @@ const ambalaj = finans.onMuhasebe.ambalajFiyatlari;
   ]} />
 
 
-  <form method="post" data-tek-gonder data-editor class="yp-iki yp-iki--yan">
-    <input type="hidden" name="eylem" value="kaydet" />
-    <section class="y-kart" id="urunler">
-      <div class="y-kart__bas">
-        <div><h2><PIkon ad="paket-tik" /> Ürün başına paketleme (KDV dahil, gönderi başına)</h2>
-          <p class="y-kart__alt">İki kat patpat, orijinal kutu, koli bandı, etiket ve koruyucu malzeme dahil. Boş bıraktığınız kutu değişmez.</p></div>
-        {!muhasebeci && <button type="button" class="btn btn--cizgi btn--kucuk" data-oneri-doldur>Başlangıç listesindeki tutarları yaz</button>}
-      </div>
-      <div class="y-tablo-kap y-tablo-kap--kart">
-        <table class="y-tablo">
-          <thead><tr><th>Ürün</th><th class="y-sayi">Kayıtlı (KDV dahil)</th><th class="y-sayi">Kârdan düşen (KDV hariç)</th><th class="y-sayi">Başlangıç listesi</th><th>Yeni tutar (TL)</th></tr></thead>
-          <tbody>
-            {satirlar.map((x) => (
-              <tr>
-                <td data-etiket="Ürün"><UrunHucre urun={x.u} boyut="kucuk" etiketler={[x.u.sku, x.u.durum === 'gizli' && 'gizli']} /></td>
-                <td data-etiket="Kayıtlı" class="y-sayi">{x.kayitli === undefined ? <span class="y-chip y-chip--turuncu">Girilmedi</span> : <strong>{finansPara(x.kayitli)}</strong>}</td>
-                <td data-etiket="Kârdan düşen" class="y-sayi">{x.kayitli === undefined ? '—' : finansPara(haric(x.kayitli))}</td>
-                <td data-etiket="Liste" class="y-sayi">{x.oneri === undefined ? <span class="muted">Listede yok</span> : finansPara(x.oneri)}</td>
-                <td data-etiket="Yeni tutar">
-                  <input class="y-girdi pk-tutar" name={'p_' + x.u.id} inputmode="decimal" size="8" placeholder={x.kayitli === undefined ? (x.oneri === undefined ? 'Örn. 40' : tlYaz(x.oneri)) : tlYaz(x.kayitli)}
-                    data-oneri={x.oneri === undefined || x.oneri === x.kayitli ? undefined : tlYaz(x.oneri)} disabled={muhasebeci} aria-label={`${x.u.kisaAd} paketleme maliyeti`} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+  <nav class="fk-gorunum" aria-label="Paketleme görünümü">
+    {Object.entries(GORUNUMLER).map(([id, ad]) => <a href={'/yonetim/finans/paketleme?gorunum=' + id} aria-current={gorunum === id ? 'page' : undefined}>{ad}{id === 'urun' ? <b>{satirlar.length}</b> : id === 'malzeme' ? <b>{AMBALAJ.length}</b> : <b>{tumDegisiklikler.length}</b>}</a>)}
+  </nav>
 
-    <aside class="yp-yigin" aria-label="Ambalaj fiyatları">
-    <section class="y-kart" id="ambalaj">
-      <div class="y-kart__bas"><div><h2><PIkon ad="kutu" /> Ambalaj fiyatları</h2>
-        <p class="y-kart__alt">KDV dahil. Ürün sayfasındaki “Paketlemeyi malzemeden hesapla” bunları kullanır; kayıtlı ürün tutarlarını değiştirmez.</p></div></div>
-      <div class="y-izgara y-izgara--2">
-        {AMBALAJ.map((a) => (
-          <label class="y-alan">{a.etiket} <small>({a.birim})</small>
-            <input name={'a_' + a.ad} inputmode="decimal" value={tlYaz(ambalaj[a.ad])} disabled={muhasebeci} />
-          </label>
-        ))}
-      </div>
-      <p class="y-help">Patpat rulosu 50 m × 1 m = 600 TL → {finansPara(ambalaj.patpatM2)}/m². Paketleme KDV oranı %{kdvOrani} (indirilebilir KDV).</p>
+  {gorunum === 'urun' && (
+    <form method="post" data-tek-gonder data-editor>
+      <input type="hidden" name="eylem" value="kaydet" /><input type="hidden" name="gorunum" value="urun" />
+      <section class="y-kart" id="urunler">
+        <div class="y-kart__bas">
+          <div><h2><PIkon ad="paket-tik" /> Ürün başına paketleme reçetesi ve bütçesi</h2>
+            <p class="y-kart__alt">Gönderi başına KDV dahil tutar. Reçete (malzeme dökümü) ürün sayfasındaki hesaplayıcıyla girilir; kârdan kayıtlı tutar düşülür. Boş bıraktığınız kutu değişmez. {recetesiOlan} üründe reçete var.</p></div>
+          {!muhasebeci && <button type="button" class="btn btn--cizgi btn--kucuk" data-oneri-doldur>Başlangıç listesindeki tutarları yaz</button>}
+        </div>
+        <div class="y-tablo-kap y-tablo-kap--kart">
+          <table class="y-tablo pk-tablo">
+            <thead><tr><th>Ürün</th><th>Reçete</th><th class="y-sayi">Reçeteye göre bugün</th><th class="y-sayi">Kayıtlı (KDV dahil)</th><th class="y-sayi">Kârdan düşen</th><th>Son değişiklik</th><th>Yeni tutar (TL)</th></tr></thead>
+            <tbody>
+              {satirlar.map((x) => {
+                const detay = finans.hbUrunler[x.u.id]?.paketDetay;
+                const receteTutari = detay ? paketlemeMalzemeToplami(detay, ambalaj) : undefined;
+                const gecmis = urunGecmisi(x.u.id);
+                return (
+                <tr>
+                  <td data-etiket="Ürün"><UrunHucre urun={x.u} boyut="kucuk" etiketler={[x.u.sku, x.u.durum === 'gizli' && 'gizli']} href={'/yonetim/urunler/' + encodeURIComponent(x.u.id) + '#bolum-kargo'} /></td>
+                  <td data-etiket="Reçete">{detay ? <small>{receteYaz(detay)}</small> : <span class="muted">Tek tutar (döküm yok)</span>}</td>
+                  <td data-etiket="Reçeteye göre" class="y-sayi">{receteTutari === undefined ? '—' : <>{finansPara(receteTutari)}{x.kayitli !== undefined && receteTutari !== x.kayitli && <small class="y-table-note">Fiyatlar değişti; kayıtlı tutar korunuyor</small>}</>}</td>
+                  <td data-etiket="Kayıtlı" class="y-sayi">{x.kayitli === undefined ? <span class="y-chip y-chip--turuncu">Girilmedi</span> : <strong>{finansPara(x.kayitli)}</strong>}{x.oneri !== undefined && x.oneri !== x.kayitli && <small class="y-table-note">Başlangıç listesi {finansPara(x.oneri)}</small>}</td>
+                  <td data-etiket="Kârdan düşen" class="y-sayi">{x.kayitli === undefined ? '—' : <>{finansPara(haric(x.kayitli))}<small class="y-table-note">KDV hariç</small></>}</td>
+                  <td data-etiket="Son değişiklik">{gecmis[0] ? <details class="pk-gecmis"><summary>{anYaz(gecmis[0].an)}</summary><ol>{gecmis.map((g) => <li>{anYaz(g.an)} · <strong>{g.tutar === null ? 'kaldırıldı' : finansPara(g.tutar)}</strong>{g.kaydeden && <span class="muted"> · {g.kaydeden}</span>}</li>)}</ol></details> : <span class="muted">{x.kayitli === undefined ? 'Kayıt yok' : 'Tarihçe yok (eski kayıt)'}</span>}</td>
+                  <td data-etiket="Yeni tutar">
+                    <input class="y-girdi pk-tutar" name={'p_' + x.u.id} inputmode="decimal" size="8" placeholder={x.kayitli === undefined ? (x.oneri === undefined ? 'Örn. 40' : tlYaz(x.oneri)) : tlYaz(x.kayitli)}
+                      data-oneri={x.oneri === undefined || x.oneri === x.kayitli ? undefined : tlYaz(x.oneri)} disabled={muhasebeci} aria-label={`${x.u.kisaAd} paketleme maliyeti`} />
+                  </td>
+                </tr>
+              ); })}
+            </tbody>
+          </table>
+        </div>
+        {!muhasebeci && <div class="pk-alt"><button type="submit" class="btn btn--sepet"><PIkon ad="tik" boyut={17} />Ürün paketleme tutarlarını kaydet</button><small class="muted">Yeni tutar bugünden geçerli olur; geçmiş siparişlerde kullanılan tutar değişmez.</small></div>}
+      </section>
+    </form>
+  )}
+
+  {gorunum === 'malzeme' && (
+    <form method="post" data-tek-gonder data-editor>
+      <input type="hidden" name="eylem" value="kaydet" /><input type="hidden" name="gorunum" value="malzeme" />
+      <section class="y-kart" id="ambalaj">
+        <div class="y-kart__bas"><div><h2><PIkon ad="kutu" /> Paketleme malzemeleri ve birim fiyatlar</h2>
+          <p class="y-kart__alt">KDV dahil. Ürün reçetelerinin “bugünkü” tutarı bu fiyatlarla hesaplanır; ürünlerin kayıtlı paketleme tutarını ve geçmiş siparişlerin kârını değiştirmez.</p></div></div>
+        <div class="y-tablo-kap y-tablo-kap--kart">
+          <table class="y-tablo pk-malzeme">
+            <thead><tr><th>Malzeme</th><th>Birim</th><th class="y-sayi">Birim fiyat (KDV dahil)</th><th class="y-sayi">KDV hariç</th><th class="y-sayi">Reçetede kullanan</th><th>Yeni fiyat (TL)</th></tr></thead>
+            <tbody>{AMBALAJ.map((a) => {
+              const kullanan = a.ad === 'patpatM2' ? satirlar.filter((x) => (finans.hbUrunler[x.u.id]?.paketDetay?.patpatM2 ?? 0) > 0).length
+                : ['kucukKoli', 'ortaKoli', 'buyukKoli', 'sehpaKoli'].includes(a.ad) ? satirlar.filter((x) => { const k = finans.hbUrunler[x.u.id]?.paketDetay?.koli; return k && k !== 'yok' && a.ad === k + 'Koli'; }).length : undefined;
+              return <tr>
+                <td data-etiket="Malzeme"><strong>{a.etiket}</strong></td>
+                <td data-etiket="Birim">{a.birim}</td>
+                <td data-etiket="Birim fiyat" class="y-sayi"><strong>{finansPara(ambalaj[a.ad])}</strong></td>
+                <td data-etiket="KDV hariç" class="y-sayi">{finansPara(haric(ambalaj[a.ad]))}</td>
+                <td data-etiket="Kullanan" class="y-sayi">{kullanan === undefined ? <span class="muted">Sarf içinde</span> : `${kullanan} ürün`}</td>
+                <td data-etiket="Yeni fiyat"><input class="y-girdi pk-tutar" name={'a_' + a.ad} inputmode="decimal" size="8" placeholder={tlYaz(ambalaj[a.ad])} disabled={muhasebeci} aria-label={`${a.etiket} yeni birim fiyatı`} /></td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </div>
+        <p class="y-help">Patpat rulosu 50 m × 1 m = 600 TL → {finansPara(ambalaj.patpatM2)}/m². Paketleme KDV oranı %{kdvOrani} (indirilebilir KDV). Boş bıraktığınız fiyat değişmez.</p>
+        {!muhasebeci && <div class="pk-alt"><button type="submit" class="btn btn--sepet"><PIkon ad="tik" boyut={17} />Malzeme fiyatlarını kaydet</button></div>}
+      </section>
+    </form>
+  )}
+
+  {gorunum === 'gecmis' && (
+    <section class="y-kart">
+      <div class="y-kart__bas"><div><h2><PIkon ad="gecmis" /> Paketleme tutarı geçmişi</h2>
+        <p class="y-kart__alt">Her kayıt “bu andan itibaren geçerli”dir. Geçmiş siparişin kârı, satış anında geçerli olan tutarla hesaplanır; sonraki değişiklik eski siparişlere uygulanmaz.</p></div></div>
+      {sonDegisiklikler.length === 0
+        ? <p class="y-bos y-bos--satir">Henüz paketleme kaydı yok.</p>
+        : <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+            <thead><tr><th>Geçerlilik başlangıcı</th><th>Ürün</th><th class="y-sayi">Tutar (KDV dahil)</th><th class="y-sayi">Önceki</th><th>Kaydeden</th></tr></thead>
+            <tbody>{sonDegisiklikler.map((x) => {
+              const l = urunGecmisi(x.id);
+              const onceki = l[l.findIndex((g) => g.an === x.an && g.tutar === x.tutar) + 1];
+              return <tr>
+                <td data-etiket="Geçerli">{anYaz(x.an)}</td>
+                <td data-etiket="Ürün">{urunAdi.get(x.id) ?? x.id}</td>
+                <td data-etiket="Tutar" class="y-sayi"><strong>{x.tutar === null ? 'kaldırıldı' : finansPara(x.tutar)}</strong></td>
+                <td data-etiket="Önceki" class="y-sayi">{onceki ? (onceki.tutar === null ? 'kaldırılmıştı' : finansPara(onceki.tutar)) : <span class="muted">İlk kayıt</span>}</td>
+                <td data-etiket="Kaydeden">{x.kaydeden ?? <span class="muted">—</span>}</td>
+              </tr>;
+            })}</tbody>
+          </table></div>}
+      {tumDegisiklikler.length > sonDegisiklikler.length && <p class="y-help">En yeni {sonDegisiklikler.length} kayıt gösteriliyor ({tumDegisiklikler.length} kayıt var).</p>}
+      <p class="y-help">Malzeme birim fiyatları siparişin kârına doğrudan girmez (yalnız reçetenin bugünkü tutarını hesaplar); bu yüzden kâr açısından korunması gereken değer, yukarıdaki ürün paketleme tutarıdır.</p>
     </section>
-      {!muhasebeci && <button type="submit" class="btn btn--sepet pk-kaydet"><PIkon ad="tik" boyut={17} />Paketleme maliyetlerini kaydet</button>}
-    </aside>
-  </form>
+  )}
 
   <BilgiKutusu baslik="Paketleme maliyeti nasıl işler?" anahtar="paketleme-kurallar" ton="ipucu" acik={girilmis < satirlar.length}>
     <ul>
@@ -146,12 +212,6 @@ const ambalaj = finans.onMuhasebe.ambalajFiyatlari;
       <li>İade edilen siparişte kullanılan ambalaj geri gelmez: paketleme gider olarak kalır.</li>
     </ul>
   </BilgiKutusu>
-  <section class="y-kart">
-    <div class="y-kart__bas"><h2><PIkon ad="gecmis" /> Son değişiklikler</h2></div>
-    {sonDegisiklikler.length === 0
-      ? <p class="y-bos y-bos--satir">Henüz paketleme kaydı yok.</p>
-      : <ul class="y-liste-sade">{sonDegisiklikler.map((x) => <li>{anYaz(x.an)} · {urunAdi.get(x.id) ?? x.id}: <strong>{x.tutar === null ? 'kaldırıldı' : finansPara(x.tutar)}</strong>{x.kaydeden && <span class="muted"> · {x.kaydeden}</span>}</li>)}</ul>}
-  </section>
 </Yonetim>
 <script>
   // Başlangıç listesindeki tutarları (03.12.2026) yalnız kutulara yazar; kayıt "Kaydet" ile, sahibin onayıyla olur
@@ -163,5 +223,8 @@ const ambalaj = finans.onMuhasebe.ambalajFiyatlari;
   });
 </script>
 <style>
-  .pk-kaydet { width: 100%; justify-content: center; }
+  .pk-tablo td, .pk-malzeme td { vertical-align: middle; }
+  .pk-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+  .pk-gecmis summary { cursor: pointer; font-size: 13px; }
+  .pk-gecmis ol { margin: 6px 0 0; padding-left: 16px; font-size: 12.5px; display: grid; gap: 3px; }
 </style>

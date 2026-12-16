@@ -628,6 +628,20 @@ export const EnvanterAyarSema = z.object({
   bilerekStoktaYok: z.record(z.string(), z.boolean()).default({}).transform((r): Record<string, boolean> => ({ 'fissler-vitaquick-premium-6l': true, ...r })),
   /** Pazaryeri ürün kodu (kodNormal) → mağaza ürün kimliği */
   eslesmeler: z.record(z.string(), z.string()).default({}),
+  /**
+   * Eşleştirme işlem geçmişi (15.12.2026 bölüm 7.2): elle bağlama, kod değişikliği, satış durumu, kaldırma, "bu kanalda satılmıyor"
+   * ve otomatik bağlama. Yanlış eşleştirme kaldırılınca eski kod burada kalır; aynı koda yeniden bağlanabilir. En yeni 500 kayıt tutulur.
+   * Eski sürüm bu alanı tanımaz ve yazarken düşürebilir; stok ve eşleşme verisini etkilemez.
+   */
+  eslesmeGecmisi: z.array(z.object({
+    tarih: z.string(),
+    kanal: z.enum(['trendyol', 'hepsiburada']),
+    urunId: z.string().max(120),
+    islem: z.enum(['baglandi', 'kod-degisti', 'satis-durumu', 'kaldiriliyor', 'satilmiyor', 'geri-alindi', 'otomatik']),
+    eskiKod: z.string().max(120).optional(),
+    yeniKod: z.string().max(120).optional(),
+    not: z.string().max(200).optional(),
+  })).max(500).default([]),
   epostaBildirimi: z.boolean().default(true),
   /** Zamanlayıcının (5 dk) kendiliğinden yaptığı işler. Panel › Bugünkü işler'den açılıp kapanır. */
   otomasyon: bosIseVarsayilan(z.object({
@@ -1433,6 +1447,11 @@ export const stokOnayiBekliyor = (a: Pick<KanalAyari, 'bekleyenStok'>, urunId?: 
 /** Satışa açık bağlı kod kanalda hiç okunamadı: ilan yok, onaysız ya da kod yanlış. Kanal hiç eşitlenmediyse karar verilmez. */
 export const ilanBulunamadi = (a: Pick<KanalAyari, 'sonApi' | 'sonOtomatikApi'>, e?: Pick<KanalAyari['urunler'][string], 'kod' | 'satista' | 'bildirilen'>): boolean =>
   Boolean(e?.kod && e.satista && e.bildirilen === undefined && (a.sonOtomatikApi || a.sonApi));
+
+/** Eşleştirme geçmişine kayıt ekler (en yeni 500 tutulur). Ayar güncelleme fonksiyonunun içinde çağrılır. */
+export function eslesmeGecmisiYaz(a: Pick<EnvanterAyarlari, 'eslesmeGecmisi'>, kayit: Omit<EnvanterAyarlari['eslesmeGecmisi'][number], 'tarih'> & { tarih?: string }) {
+  a.eslesmeGecmisi = [...(a.eslesmeGecmisi ?? []), { tarih: new Date().toISOString(), ...kayit }].slice(-500);
+}
 
 export const ilanKodlari = (u: Pick<KanalAyari['urunler'][string], 'kod' | 'ekIlanlar'>): string[] =>
   [u.kod, ...(u.ekIlanlar ?? []).map((e) => e.kod)].filter((x): x is string => !!x);

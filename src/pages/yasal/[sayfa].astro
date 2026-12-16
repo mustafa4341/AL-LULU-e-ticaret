@@ -10,9 +10,36 @@ const icerik = sayfa.uret(k.site);
   <div class="container belge">
     <p class="eyebrow"><a href="/bilgi">Yasal bilgiler</a></p>
     <h1>{sayfa.baslik}</h1>
+    <details class="belge-icerik" hidden>
+      <summary>İçindekiler</summary>
+      <nav aria-label="Belge bölümleri"></nav>
+    </details>
     <article class="belge-metin" set:html={icerik} />
     <nav class="belge-diger" aria-label="Diğer yasal metinler">
       {YASAL_SAYFALAR.filter((s) => s.yol !== sayfa.yol).map((s) => <a href={`/yasal/${s.yol}`}>{s.baslik}</a>)}
     </nav>
   </div>
 </Base>
+
+<script is:inline>
+  const liste = document.querySelector('.belge-icerik');
+  const basliklar = document.querySelectorAll('.belge-metin h2');
+  if (liste && basliklar.length > 1) {
+    basliklar.forEach((h, i) => {
+      h.id ||= 'madde-' + (i + 1);
+      const a = document.createElement('a');
+      a.href = '#' + h.id;
+      a.textContent = h.textContent;
+      a.addEventListener('click', () => { liste.open = false; });
+      liste.querySelector('nav').append(a);
+    });
+    liste.hidden = false;
+  }
+</script>
+<style>
+  .belge-icerik { border-block: 1px solid #dfdcd7; margin-block: 18px; }
+  .belge-icerik summary { padding: 14px 0; font-weight: 600; cursor: pointer; }
+  .belge-icerik nav { display: grid; padding-bottom: 12px; }
+  .belge-icerik :global(a) { padding: 11px 0; text-decoration: underline; text-underline-offset: 3px; }
+  .belge-metin :global(h2) { scroll-margin-top: 120px; }
+</style>

@@ -1,9 +1,10 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
-import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
+
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
-import Yapilacak from '../../../components/yonetim/Yapilacak.astro';
+import OzetSatiri from '../../../components/yonetim/OzetSatiri.astro';
+
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { magazaOku } from '../../../lib/depo';
 import { hbSorular, type HbSoru } from '../../../lib/hepsiburadaTalep';
@@ -22,10 +23,18 @@ const kanal = (['trendyol', 'hepsiburada'] as const).find((k) => k === q.get('ka
 const hatalar: string[] = [];
 let hbKimlikHatasi: string | undefined;
 const acik = (k: 'trendyol' | 'hepsiburada') => ['canli', 'test'].includes(pazaryeriApiDurumu(k));
-
+let cevapTaslagi = '';
+let hataSorusu = '';
+const arama = q.get('q')?.trim().slice(0,100) ?? '';
 if (Astro.request.method === 'POST') {
   try {
-    return Astro.redirect(await iadeSoruIslemi(await Astro.request.formData(), kanal), 303);
+    const f = await Astro.request.formData();
+    hataSorusu = String(f.get('kanal')) + '-' + String(f.get('soru'));
+    cevapTaslagi = String(f.get('cevap') ?? '').slice(0,2000);
+    const sonuc = new URL(await iadeSoruIslemi(f, kanal), Astro.url);
+    if (arama) sonuc.searchParams.set('q', arama);
+    if (sonuc.searchParams.has('ok')) sonuc.searchParams.set('gonderildi', hataSorusu);
+    return Astro.redirect(sonuc.pathname + sonuc.search, 303);
   } catch (e) {
     hatalar.push(iadeSoruHatasi(e));
   }
@@ -59,7 +68,12 @@ const sorular: Soru[] = [
 ].sort((a, b) => a.tarih - b.tarih);
 const urunBul = urunBulucu((await magazaOku()).urunler, await envanterAyarlariOku().catch(() => undefined));
 const hbKapali = kanalYazmaKapaliNedeni('hepsiburada');
-const adres = (k?: string) => k ? YOL.sorular + '?kanal=' + k : YOL.sorular;
+const adres = (k?: string) => {
+  const p = new URLSearchParams();
+  if (k) p.set('kanal', k);
+  if (arama) p.set('q', arama);
+  return YOL.sorular + (p.size ? '?' + p : '');
+};
 const bekleyenNo = new Set(hb?.map((s) => s.no));
 /* Hepsiburada geçmişinden gerçek cevap süresi: müşterinin mesajı ile sizin ilk cevabınız arası (Trendyol bu bilgiyi vermiyor) */
 const sureler = gecmis.flatMap((s) => { const m = s.gecmis.find((c) => c.kimden === 'musteri')?.tarih; const c = s.gecmis.find((x) => x.kimden === 'satici')?.tarih; return m && c && c >= m ? [c - m] : []; });
@@ -68,7 +82,8 @@ const sureYaz = (dk: number) => dk >= 60 ? `${Math.floor(dk / 60)} sa ${Math.rou
 const say = (k: 'trendyol' | 'hepsiburada') => sorular.filter((x) => x.kanal === k).length;
 const enEski = sorular[0];
 const kimlik = (s: Soru) => `${s.kanal}-${s.id}`;
-const acilacak = sorular.find((x) => kimlik(x) === q.get('soru')) ?? sorular[0];
+const secilen = sorular.find(x => kimlik(x) === (hataSorusu || q.get('soru')));
+const acilacak = secilen ?? sorular[0];
 const son = gecmis.filter((s) => !bekleyenNo.has(s.no)).sort((a, b) => b.tarih - a.tarih).slice(0, 15);
 ---
 <Yonetim baslik="Müşteri Soruları" altBaslik="Trendyol ve Hepsiburada’da müşterilerden gelen soruları tek yerden cevaplayın." aktif="siparisler" basari={q.get('ok')} {hatalar} genis>
@@ -77,12 +92,12 @@ const son = gecmis.filter((s) => !bekleyenNo.has(s.no)).sort((a, b) => b.tarih -
     <a class="btn btn--sepet" href={adres(kanal)} data-astro-prefetch="false"><PIkon ad="yenile" boyut={18} />Soruları yenile</a>
   </div>
 
-  <section class="y-metrics ms-kutular" aria-label="Soru özeti">
-    <div class="y-metric"><PIkon ad="eposta" /><span>Cevap bekleyen</span><strong>{sorular.length}</strong><small>{enEski ? `En eskisi ${saatOnce(enEski.tarih)}` : 'Bekleyen soru yok'}</small></div>
-    <div class="y-metric y-metric--yesil"><PIkon ad="tik" /><span>Cevaplanan</span><strong>{son.length}</strong><small>Hepsiburada, son kayıtlar</small></div>
-    <div class="y-metric y-metric--altin"><PIkon ad="saat" /><span>Ortalama cevap süresi</span><strong>{ortSure === undefined ? '—' : sureYaz(ortSure)}</strong><small>{ortSure === undefined ? 'Henüz ölçülemedi' : 'Hepsiburada geçmişinden'}</small></div>
-    <div class="y-metric y-metric--gri"><PIkon ad="grafik" /><span>Cevaplama oranı</span><strong>—</strong><small><Yapilacak aciklama="Cevaplanan ve süresi geçen soruların oranı henüz tutulmuyor." /></small></div>
-  </section>
+  {/* Özet: cevap bekleyen sayısı kanal sekmesinde yazıyor; burada yalnız ölçülen diğer sayılar */}
+  <OzetSatiri etiket="Soru özeti" ogeler={[
+    { ad: 'Cevap bekleyen', deger: sorular.length, not: enEski ? `En eskisi ${saatOnce(enEski.tarih)}` : undefined, ton: sorular.length ? 'turuncu' : undefined, yer: 'telefon' },
+    { ad: 'Cevaplanan', deger: son.length, not: 'Hepsiburada, son kayıtlar' },
+    { ad: 'Ortalama cevap süresi', deger: ortSure === undefined ? '—' : sureYaz(ortSure), not: ortSure === undefined ? 'Henüz ölçülemedi' : 'Hepsiburada geçmişinden' },
+  ]} />
 
   <div class="ms-ust">
     <nav class="y-filtreler" aria-label="Kanal">
@@ -93,38 +108,39 @@ const son = gecmis.filter((s) => !bekleyenNo.has(s.no)).sort((a, b) => b.tarih -
   {(['trendyol', 'hepsiburada'] as const).filter((k) => (!kanal || kanal === k) && !acik(k)).map((k) => <p class="y-help">{KANALLAR[k]} bağlantısı bu sunucuda kapalı; soruları listelenemiyor.</p>)}
 
   {hbKimlikHatasi && <aside class="y-veri-not"><PIkon ad="bilgi" boyut={18} /><span>Hepsiburada soruları okunamadı. {hbKimlikHatasi} Bu sırada soruları <a class="y-link" href="https://merchant.hepsiburada.com/">satıcı panelinden</a> yanıtlayabilirsiniz.</span></aside>}
-  {sorular.length ? <div class="ms-duzen" data-sorular>
+  {sorular.length ? <div class:list={['ms-duzen', { 'ms-acik': !!secilen }]} data-sorular>
     <section class="y-kart ms-liste" aria-label="Bekleyen sorular">
-      <label class="ms-ara"><PIkon ad="buyutec" boyut={19} /><input type="search" placeholder="Soru içinde ara…" aria-label="Soru içinde ara" data-soru-ara /></label>
+      <label class="ms-ara"><PIkon ad="buyutec" boyut={19} /><input type="search" placeholder="Soru içinde ara…" aria-label="Soru içinde ara" value={arama} maxlength="100" data-soru-ara /></label>
       <ul>{sorular.map((s) => { const u = urunBul({ ad: s.baslik }); const foto = s.gorsel ?? u?.gorseller[0]?.src; return <li>
-        <a href={'?' + new URLSearchParams({ ...(kanal ? { kanal } : {}), soru: kimlik(s) })} data-soru={kimlik(s)} aria-current={s === acilacak ? 'true' : undefined} data-astro-prefetch="false">
+        <a href={'?' + new URLSearchParams({ ...(kanal ? { kanal } : {}), ...(arama ? { q: arama } : {}), soru: kimlik(s) })} data-soru={kimlik(s)} aria-current={s === acilacak ? 'true' : undefined} data-astro-prefetch="false">
           <KanalLogo kanal={s.kanal} boyut="kucuk" />
           <span class="ms-oge"><strong>{s.ty?.kullanici ?? (s.hb?.siparisNo ? 'Sipariş ' + s.hb.siparisNo : KANALLAR[s.kanal] + ' müşterisi')}</strong><span>{s.metin}</span><small>{u?.kisaAd ?? s.baslik}</small></span>
-          <span class="ms-oge-foto">{foto ? <img src={foto} alt="" width="52" height="52" loading="lazy" referrerpolicy="no-referrer" /> : <PIkon ad="kutu" boyut={24} />}</span>
+          <span class="ms-oge-foto">{foto ? <img src={foto} data-yedek={u?.gorseller.find(g => g.src !== foto)?.src} alt="" width="52" height="52" loading="lazy" referrerpolicy="no-referrer" /> : <PIkon ad="kutu" boyut={24} />}</span>
           <span class="ms-oge-son"><small>{saatOnce(s.tarih)}</small>{s.hb?.sonTarih ? <span class="y-chip y-chip--turuncu">{kalanSure(s.hb.sonTarih)}</span> : <span class="y-chip y-chip--turuncu">Cevap bekliyor</span>}</span>
         </a>
       </li>; })}</ul>
-      <p class="ms-liste-alt">Toplam {sorular.length} soru · en eski üstte</p>
+      <p class="ms-liste-alt" role="status">Toplam {sorular.length} soru · en eski üstte</p>
     </section>
 
     {sorular.map((s) => { const u = urunBul({ ad: s.baslik }); const foto = s.gorsel ?? u?.gorseller[0]?.src; const mesajlar = s.hb?.gecmis.length ? s.hb.gecmis : [{ kimden: 'musteri' as const, metin: s.metin, tarih: s.tarih }]; return <form method="post" class="ms-detay" id={'soru-' + kimlik(s)} data-tek-gonder hidden={s !== acilacak}>
       <input type="hidden" name="kanal" value={s.kanal} /><input type="hidden" name="soru" value={s.id} /><input type="hidden" name="gorulen" value={s.metin} /><input type="hidden" name="suzKanal" value={kanal ?? ''} />
       <section class="y-kart ms-orta">
-        <header class="ms-detay-ust"><KanalLogo kanal={s.kanal} boyut="kucuk" ad /><span>Soru no: {s.id}</span><time>{yTarih.format(new Date(s.tarih))}</time></header>
+          <button type="button" class="y-link ms-geri" data-soru-geri>← Sorulara dön</button>
+        <header class="ms-detay-ust"><KanalLogo kanal={s.kanal} boyut="kucuk" ad /><span>Soru {s.id}</span><time>{yTarih.format(new Date(s.tarih))}</time><span>{sureYaz(Math.max(0, (Date.now() - s.tarih) / 60000))} bekliyor</span></header>
         <div class="ms-kisi">
           <span class="ms-avatar"><PIkon ad="kullanici" boyut={24} /></span>
           <span><strong>{s.ty?.kullanici ?? 'Müşteri'}</strong><small>{KANALLAR[s.kanal]} müşterisi{s.hb?.konu ? ' · ' + s.hb.konu : ''}</small></span>
           {s.hb?.siparisNo && <span class="ms-siparis"><small>Sipariş no</small><a href={'/yonetim/siparisler?durum=tumu&q=' + encodeURIComponent(s.hb.siparisNo)}>{s.hb.siparisNo}<PIkon ad="dis-baglanti" boyut={16} /></a></span>}
         </div>
         <div class="ms-urun">
-          <span class="ms-foto">{foto ? <img src={foto} alt="" width="92" height="92" loading="lazy" referrerpolicy="no-referrer" /> : <PIkon ad="kutu" boyut={36} />}</span>
+          <span class="ms-foto">{foto ? <img src={foto} data-yedek={u?.gorseller.find(g => g.src !== foto)?.src} alt="" width="92" height="92" loading="lazy" referrerpolicy="no-referrer" /> : <PIkon ad="kutu" boyut={36} />}</span>
           <span class="ms-urun-ad"><strong>{u ? `${u.marka} ${u.kisaAd}` : s.baslik}</strong>{s.hb?.stokKodu && <small>Stok kodu: {s.hb.stokKodu}</small>}{u && <span class:list={['y-chip', u.stok > 0 ? 'y-chip--yesil' : 'y-chip--kirmizi']}>{u.stok > 0 ? `Depoda ${u.stok} adet` : 'Stokta yok'}</span>}</span>
           <span class="ms-urun-dugme">{u && <a class="btn btn--cizgi btn--kucuk" href={'/yonetim/urunler/' + u.id}>Ürünü gör</a>}{s.link && <a class="y-link" href={s.link} target="_blank" rel="noopener noreferrer">Kanalda gör ↗</a>}</span>
         </div>
         <h3>Müşteri sorusu</h3>
         <div class="ms-mesajlar">{mesajlar.map((c) => <p class:list={['ms-balon', { 'ms-balon--biz': c.kimden === 'satici' }]}>{c.metin}{c.tarih && <small>{c.kimden === 'satici' ? 'Siz' : 'Müşteri'} · {yTarih.format(new Date(c.tarih))}</small>}</p>)}</div>
         <label class="ms-cevap-ad" for={'cevap-' + kimlik(s)}>Cevabınız</label>
-        <textarea id={'cevap-' + kimlik(s)} name="cevap" rows="6" minlength="10" maxlength="2000" required placeholder="Merhaba, …" data-taslak={kimlik(s)}></textarea>
+        <textarea id={'cevap-' + kimlik(s)} name="cevap" rows="6" minlength="10" maxlength="2000" required placeholder="Merhaba, …" data-taslak={kimlik(s)}>{hataSorusu === kimlik(s) ? cevapTaslagi : ''}</textarea>
         <div class="ms-alt"><small class="muted">10–2000 karakter; telefon, e-posta ve site adresi yazmayın.</small>
           <button class="btn btn--cizgi" type="button" data-taslak-kaydet><PIkon ad="kalem" boyut={17} />Taslak kaydet</button>
           <button class="btn btn--sepet" type="submit" name="eylem" value="soru-cevapla" disabled={s.kanal === 'hepsiburada' && !!hbKapali} title={s.kanal === 'hepsiburada' ? hbKapali : undefined}><PIkon ad="gonder" boyut={18} />Cevabı gönder</button></div>
@@ -132,7 +148,7 @@ const son = gecmis.filter((s) => !bekleyenNo.has(s.no)).sort((a, b) => b.tarih -
       <div class="ms-yan">
         <section class="y-kart"><h2><PIkon ad="katman" />Hazır cevaplar</h2>
           <ul class="ms-sablon">{CEVAP_SABLONLARI.map((t, i) => <li><span title={t}>{CEVAP_SABLON_ADLARI[i] ?? i + 1}</span><button type="button" data-sablon={t} title={t}>Kullan</button></li>)}
-            <li><span>Kendi cevabınızı ekleyin</span><Yapilacak aciklama="Kendi hazır cevaplarınızı kaydetme henüz çalışmıyor; yeri hazır." /></li></ul>
+        </ul>
         </section>
         <section class="y-kart"><h2><PIkon ad="gecmis" />Soru geçmişi</h2>
           <ol class="ms-zaman">
@@ -144,33 +160,98 @@ const son = gecmis.filter((s) => !bekleyenNo.has(s.no)).sort((a, b) => b.tarih -
       </div>
     </form>; })}
   </div> : <section class="y-kart"><p class="y-bos">{ty && hb ? 'Cevap bekleyen soru yok.' : ty || hb ? 'Okunabilen kanallarda cevap bekleyen soru yok.' : 'Cevap kuyruğu okunamadı.'}</p></section>}
-  {son.length > 0 && <details class="y-kart"><summary>Hepsiburada soru geçmişi ({son.length})</summary>
+  {son.length > 0 && <details class="y-kart" id="gecmis"><summary>Hepsiburada soru geçmişi ({son.length})</summary>
     <div class="ms-gecmis">{son.map((s) => <article><UrunHucre urun={urunBul({ ad: s.urun })} ad={s.urun ?? s.konu ?? 'Genel soru'} gorsel={s.gorsel} href={null} kanal="hepsiburada" boyut="kucuk" />{s.gecmis.map((c) => <p class:list={['ms-metin', { 'ms-metin--biz': c.kimden === 'satici' }]}><small>{c.kimden === 'satici' ? 'Siz' : 'Müşteri'}{c.tarih ? ' · ' + yTarih.format(new Date(c.tarih)) : ''}</small>{c.metin}</p>)}</article>)}</div>
   </details>}
-  <PlanliOzellikler ekran="sorular" />
+
 </Yonetim>
 <script>
+  if (location.hash === '#gecmis') document.querySelector<HTMLDetailsElement>('#gecmis')?.setAttribute('open','');
+  for (const img of document.querySelectorAll<HTMLImageElement>('[data-sorular] img')) {
+    const yedek = () => {
+      if (img.dataset.yedek) {
+        img.src = img.dataset.yedek;
+        delete img.dataset.yedek;
+      } else {
+        const yok = document.createElement('small');
+        yok.textContent = 'Görsel yok';
+        img.replaceWith(yok);
+      }
+    };
+    img.addEventListener('error', yedek);
+    if (img.complete && !img.naturalWidth) yedek();
+  }
+  const gonderilen = new URLSearchParams(location.search).get('gonderildi');
+  if (gonderilen && /^(trendyol|hepsiburada)-\d+$/.test(gonderilen)) {
+    try { localStorage.removeItem('y-soru-taslak-' + gonderilen); } catch { /* depolama kapalı */ }
+    const url = new URL(location.href);
+    url.searchParams.delete('gonderildi');
+    history.replaceState(null, '', url);
+  }
   const alan = document.querySelector<HTMLElement>('[data-sorular]');
   if (alan) {
     const ogeler = [...alan.querySelectorAll<HTMLAnchorElement>('[data-soru]')];
-    /* Listeden soru seçimi sayfayı yenilemez; adres çubuğu seçili soruyu taşır */
+    const ara = alan.querySelector<HTMLInputElement>('[data-soru-ara]');
+    const mobil = matchMedia('(max-width: 900px)');
+    const adres = (soru?: string) => {
+      const url = new URL(location.href);
+      for (const ad of ['soru','ok','gonderildi','q']) url.searchParams.delete(ad);
+      if (soru) url.searchParams.set('soru', soru);
+      if (ara?.value.trim()) url.searchParams.set('q', ara.value.trim());
+      return url;
+    };
+    const goster = (soru?: string) => {
+      const aktif = ogeler.find(x => x.dataset.soru === soru) ?? ogeler.find(x => !x.closest('li')!.hidden);
+      for (const x of ogeler) {
+        if (x === aktif) x.setAttribute('aria-current', 'true');
+        else x.removeAttribute('aria-current');
+      }
+      for (const f of alan.querySelectorAll<HTMLElement>('.ms-detay')) f.hidden = f.id !== 'soru-' + aktif?.dataset.soru;
+      alan.classList.toggle('ms-acik', !!soru && aktif?.dataset.soru === soru);
+    };
+    const suz = () => {
+      const q = ara?.value.toLocaleLowerCase('tr').trim() ?? '';
+      for (const a of ogeler) {
+        a.closest('li')!.hidden = !a.textContent!.toLocaleLowerCase('tr').includes(q);
+        a.href = adres(a.dataset.soru).href;
+      }
+      const toplam = ogeler.filter(a => !a.closest('li')!.hidden).length;
+      alan.querySelector('.ms-liste-alt')!.textContent = toplam ? toplam + ' soru · en eski üstte' : 'Aramanızla eşleşen soru yok.';
+    };
+    suz();
+    if (!alan.classList.contains('ms-acik')) goster();
+    ara?.addEventListener('input', () => {
+      suz(); goster();
+      history.replaceState(null, '', adres());
+    });
     for (const a of ogeler) a.addEventListener('click', (e) => {
       if (e.ctrlKey || e.metaKey || e.shiftKey) return;
       e.preventDefault();
-      for (const x of ogeler) x.toggleAttribute('aria-current', false);
-      a.setAttribute('aria-current', 'true');
-      for (const f of alan.querySelectorAll<HTMLElement>('.ms-detay')) f.hidden = f.id !== 'soru-' + a.dataset.soru;
-      history.replaceState(null, '', a.href);
-      if (innerWidth < 900) document.getElementById('soru-' + a.dataset.soru)?.scrollIntoView({ behavior: 'smooth' });
+      goster(a.dataset.soru);
+      if (mobil.matches) {
+        history.pushState({soru:true}, '', a.href);
+        alan.querySelector<HTMLButtonElement>('form:not([hidden]) [data-soru-geri]')?.focus();
+        requestAnimationFrame(() => alan.scrollIntoView({block:'start', behavior:'instant'}));
+      } else history.replaceState(null, '', a.href);
     });
-    const ara = alan.querySelector<HTMLInputElement>('[data-soru-ara]');
-    ara?.addEventListener('input', () => {
-      const q = ara.value.toLocaleLowerCase('tr').trim();
-      for (const a of ogeler) a.closest('li')!.hidden = !!q && !a.textContent!.toLocaleLowerCase('tr').includes(q);
+    for (const b of alan.querySelectorAll('[data-soru-geri]')) b.addEventListener('click', () => {
+      if (history.state?.soru) history.back();
+      else { goster(); history.replaceState(null,'',adres()); ara?.focus(); }
+    });
+    window.addEventListener('popstate', () => {
+      const q = new URLSearchParams(location.search);
+      if (ara) ara.value = q.get('q') ?? '';
+      suz(); goster(q.get('soru') ?? undefined);
     });
     for (const b of alan.querySelectorAll<HTMLButtonElement>('[data-sablon]')) b.addEventListener('click', () => {
       const t = b.closest('form')?.querySelector<HTMLTextAreaElement>('textarea');
-      if (t) { t.value = b.dataset.sablon ?? ''; t.focus(); t.dispatchEvent(new Event('input')); }
+      if (t) {
+        const metin = b.dataset.sablon ?? '';
+        if (t.value.length + metin.length > t.maxLength) { t.focus(); return; }
+        t.setRangeText(metin, t.selectionStart, t.selectionEnd, 'end');
+        t.focus();
+        t.dispatchEvent(new Event('input'));
+      }
     });
     /* Taslak yalnız bu tarayıcıda saklanır; gönderince silinir */
     for (const t of alan.querySelectorAll<HTMLTextAreaElement>('[data-taslak]')) {
@@ -181,11 +262,22 @@ const son = gecmis.filter((s) => !bekleyenNo.has(s.no)).sort((a, b) => b.tarih -
       kaydet?.addEventListener('click', () => {
         try { localStorage.setItem(ad, t.value); if (yazi) { yazi.textContent = 'Taslak kaydedildi'; setTimeout(() => { yazi.textContent = 'Taslak kaydet'; }, 2000); } } catch { /* depolama kapalı */ }
       });
-      t.form?.addEventListener('submit', () => { try { localStorage.removeItem(ad); } catch { /* depolama kapalı */ } });
+
     }
   }
 </script>
 <style>
+  .ms-geri { display:none; }
+  .ms-foto small, .ms-oge-foto small { text-align:center; font-size:11px; line-height:1.2; color:var(--y-muted); }
+  .ms-duzen { scroll-margin-top:70px; }
+  .ms-duzen li[hidden] { display:none !important; }
+  .ms-detay .ms-detay-ust { flex-wrap:wrap; gap:6px 14px; }
+  @media (max-width:900px) {
+    .ms-duzen:not(.ms-acik) .ms-detay, .ms-acik .ms-liste, .ms-acik ~ details { display:none; }
+    .ms-duzen.ms-acik { scroll-margin-top:58px; }
+    .ms-geri { display:block; background:none; padding:0; min-height:44px; border:0; }
+    .ms-acik .btn { min-height:44px; }
+  }
   .ms-kutular { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
   .ms-duzen { display: grid; grid-template-columns: minmax(330px, 38%) minmax(0, 1fr); gap: 16px; align-items: start; margin-bottom: 18px; }
   .ms-duzen .y-kart { margin: 0; }

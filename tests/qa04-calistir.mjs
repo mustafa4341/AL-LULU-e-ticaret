@@ -74,6 +74,14 @@ const PAKETLER = [
   { ad: 'qa06-eklenti-etiket', dosya: 'tests/qa06/eklenti-etiket.mjs', gruplar: ['unit', 'marketplace'], qa: 'QA-06 eklenti etiketi' },
   { ad: 'qa06-canli-duzeltmeler', dosya: 'tests/qa06/canli-duzeltmeler.mjs', gruplar: ['unit', 'finance'], qa: 'QA-06 canlı inceleme' },
   { ad: 'stab01-sermaye-sadelestirme', dosya: 'tests/opt/sermaye-sadelestirme.mjs', gruplar: ['unit', 'finance', 'regression'], qa: 'STAB-01 Paket 8-9' },
+  { ad: 'paket-a-kabul', dosya: 'tests/opt/paket-a-kabul.mjs', gruplar: ['unit', 'finance', 'marketplace', 'regression'], qa: 'Paket A 15.12' },
+  { ad: 'paket-b-kabul', dosya: 'tests/opt/paket-b-kabul.mjs', gruplar: ['unit', 'finance', 'invoice', 'stock', 'regression'], qa: 'Paket B 15.12' },
+  { ad: 'paket-c-kabul', dosya: 'tests/opt/paket-c-kabul.mjs', gruplar: ['unit', 'marketplace', 'regression'], qa: 'Paket C 15.12' },
+  { ad: 'paket-d-kabul', dosya: 'tests/opt/paket-d-kabul.mjs', gruplar: ['unit', 'marketplace', 'stock', 'invoice', 'regression'], qa: 'Paket D 15.12' },
+  { ad: 'hakedis-kabul', dosya: 'tests/opt/hakedis-kabul.mjs', gruplar: ['unit', 'finance', 'regression'], qa: '6.5 Hakediş' },
+  { ad: 'paket-e-kabul', dosya: 'tests/opt/paket-e-kabul.mjs', gruplar: ['unit', 'finance', 'regression'], qa: 'Paket E 15.12' },
+  { ad: 'paket-f-kabul', dosya: 'tests/opt/paket-f-kabul.mjs', gruplar: ['unit', 'regression'], qa: 'Paket F 15.12' },
+  { ad: 'paket-g-kabul', dosya: 'tests/opt/paket-g-kabul.mjs', gruplar: ['unit', 'regression'], qa: 'Paket G 15.12' },
 ];
 const GRUPLAR = new Set(['unit', 'finance', 'invoice', 'marketplace', 'stock', 'security', 'integration', 'regression', 'qa04']);
 for (const g of gruplarIstenen) if (!GRUPLAR.has(g)) { console.error(`Bilinmeyen grup: ${g}. Gruplar: ${[...GRUPLAR].join(', ')}`); process.exit(2); }

@@ -56,6 +56,20 @@ export function oncekiFiyat(gecmis: FiyatKaydi[], kampanyaBaslangic: string, gun
   return enDusuk > guncelFiyat ? enDusuk : undefined;
 }
 
+/**
+ * Mağazada GERÇEKTEN gösterilecek önceki fiyat — vitrin, kart, sepet, ürün akışı ve paneldeki denetim yalnız bunu kullanır (V2 P0-2, 14.12.2026).
+ * Elle girilen tutar yalnız karşılaştırma içindir. Eksiksiz geçmiş varsa kayıtlı en düşük fiyat esas alınır.
+ */
+export function gosterilenOncekiFiyat(u: { fiyat: number; kampanya?: { baslangic: string; oncekiFiyat?: number } | null; fiyatGecmisi: FiyatKaydi[] }): { kayitli?: number; elle?: number; gosterilen?: number } {
+  if (!u.kampanya) return {};
+  // Doğrulanmamış kayıt (taslak/gizli dönem), kendinden önceki geçmişi geçersiz kılar
+  const gecmis: FiyatKaydi[] = [];
+  for (const k of u.fiyatGecmisi) { if (k.dogrulandi) gecmis.push(k); else gecmis.length = 0; }
+  const kayitli = oncekiFiyat(gecmis, u.kampanya.baslangic, YASAL_INDIRIM_GUN, u.fiyat);
+  const elle = u.kampanya.oncekiFiyat && u.kampanya.oncekiFiyat > u.fiyat ? u.kampanya.oncekiFiyat : undefined;
+  return { kayitli, elle, gosterilen: kayitli };
+}
+
 /** "Son N günün en düşük fiyatı": şu anki fiyat son N gündeki en düşük VE arada daha yüksek bir fiyat uygulanmış. */
 export function sonGunlerinEnDusugu(gecmis: FiyatKaydi[], gun: number, guncelFiyat: number, simdi = Date.now()): boolean {
   const fiyatlar = pencereFiyatlari(gecmis, simdi - gun * GUN, simdi + 1, true);

@@ -9,7 +9,10 @@ import { pazaryeriSiparisleriOku } from '../../../../lib/pazaryeriDepo';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow');
-const idler = [...new Set(Astro.url.searchParams.getAll('id'))].slice(0, 60);
+const istenen = [...new Set(Astro.url.searchParams.getAll('id'))];
+const idler = istenen.slice(0, 60);
+const kalan = istenen.slice(60);
+const listeYolu = (no: string[]) => '?' + new URLSearchParams(no.map(id => ['id', id]));
 /* Sipariş listesi okunamazsa boş liste basılmaz: depo "sipariş yok" sanmasın (QA02-003) */
 let okuma: Awaited<ReturnType<typeof oku>>;
 async function oku() { return Promise.all([magazaOku(), siparisleriOku(true), pazaryeriSiparisleriOku()]); }
@@ -18,6 +21,7 @@ try { okuma = await oku(); } catch {
 }
 const [magaza, web, py] = okuma;
 const secili = hazirlikListesi(web, py, magaza).filter((x) => idler.includes(x.anahtar));
+const eksik = idler.filter(id => !secili.some(s => s.anahtar === id));
 const satirlar = toplamaListesi(secili);
 const tarih = new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'medium', timeStyle: 'short' });
 const KANAL = { web: 'Web', trendyol: 'Trendyol', hepsiburada: 'Hepsiburada' } as const;
@@ -56,11 +60,19 @@ const toplam = satirlar.reduce((t, x) => t + x.adet, 0);
     .siparis .kutu { width: 16px; height: 16px; }
     .bos { padding: 24px; background: #fff7e6; border: 1px solid #e9d5a4; border-radius: 10px; }
     @media print { body { background: #fff; } .arac { display: none; } main { padding: 0; max-width: none; } }
+    @media screen {
+      .eksik { padding:12px; border:1px solid #fed7aa; background:#fff7ed; overflow-wrap:anywhere; }
+      .arac { flex-wrap:wrap; }
+      main { max-width:100%; overflow:auto; }
+    }
+    @media print { .eksik { display:none; } }
   </style>
 </head>
 <body>
-  <div class="arac"><button class="dugme" type="button" data-yazdir>Yazdır</button><span>Seçilen {secili.length} sipariş · {toplam} ürün</span></div>
+  <div class="arac">{secili.length > 0 && <button class="dugme" type="button" data-yazdir>Yazdır</button>}<span>Seçilen {secili.length} sipariş · {toplam} ürün</span></div>
   <main>
+    {kalan.length > 0 && <p class="eksik"><a href={listeYolu(kalan)}>Kalan {kalan.length} siparişin toplama listesini aç</a> · Her listede en çok 60 sipariş bulunur.</p>}
+    {eksik.length > 0 && <p class="eksik" role="alert">Kuyrukta bulunamadı · {eksik.join(', ')} <a href={listeYolu(eksik)}>Yalnızca eksikleri tekrar kontrol et</a></p>}
     {!secili.length ? <p class="bos">Seçilen siparişler artık hazırlanacaklar arasında değil (kargolanmış ya da iptal edilmiş olabilir). Listeyi yenileyip yeniden seçin.</p> : <>
       <h1>Ürün Toplama Listesi</h1>
       <p class="alt">{tarih} · {secili.length} sipariş · {satirlar.length} çeşit · toplam {toplam} adet</p>

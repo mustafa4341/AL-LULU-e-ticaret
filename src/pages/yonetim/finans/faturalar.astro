@@ -1,12 +1,13 @@
 ---
 import { randomUUID } from 'node:crypto';
-import { faturaAsamasi } from '../../../lib/faturaAsama';
+import { faturaAsamasi, faturaZamanCizelgesi, gibAsistanOzeti } from '../../../lib/faturaAsama';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
 import '../../../styles/panel-operasyon.css';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import OzetSatiri from '../../../components/yonetim/OzetSatiri.astro';
 import { epostaBagli } from '../../../lib/altyapi';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { finansGunu, finansPara, gecerliGun, paraOku, type FaturaKaydi } from '../../../lib/finans';
@@ -28,6 +29,8 @@ import { yTarih } from '../../../lib/yonetimRapor';
 import { gibOnayliBelgeDogrula } from '../../../lib/gibOnayliBelge';
 import { arkaPlanda } from '../../../lib/arkaPlan';
 import { etiketAnahtari, etiketBasimNotu } from '../../../lib/kargoEtiket';
+import { sayfala } from '../../../lib/listeSayfalama';
+import Sayfalama from '../../../components/yonetim/Sayfalama.astro';
 
 const yol = '/yonetim/finans/faturalar';
 const q = Astro.url.searchParams;
@@ -94,7 +97,9 @@ if (Astro.request.method === 'POST') {
     }
     if (eylem === 'gib-belge') {
       if (Astro.locals.rol !== 'yonetici') throw new Error('Bu işlemi yalnız mağaza yöneticisi yapabilir.');
-      if (!evet(f, 'gibImzaTeyidi')) throw new Error('GİB portalında belgenin onaylı durumunu kontrol edin ve kutuyu işaretleyin.');
+      // 15.12 (6.10): ayrıca "onaylı olduğunu kontrol ettim" kutusu istenmez. Güvenlik kontrolü korunur: XML/ZIP içindeki
+      // belge imzasız ise, GİB numarası, ETTN, tutar, alıcı ya da satıcı VKN siparişle tutmuyorsa belgeDogrula kaydı reddeder;
+      // PDF yalnız kayıtlı faturaya eklenir. Elle numara girişi imzalı XML veya imza doğrulaması sayılmaz.
       const dosyalar = f.getAll('belge').filter((x): x is File => x instanceof File && x.size > 0);
       if (!dosyalar.length) throw new Error('GİB’den indirdiğiniz XML, PDF ya da ZIP dosyasını seçin.');
       if (dosyalar.length > 20) throw new Error('Tek seferde en fazla 20 dosya seçin.');
@@ -299,11 +304,11 @@ if (Astro.request.method === 'POST') {
       const a = adaylar.find((x) => x.anahtar === metin(f, 'anahtar'));
       if (!a) throw new Error('Sipariş bulunamadı. Listeyi yenileyin.');
       const no = metin(f, 'no').toUpperCase().replace(/\s+/g, ' ');
-      if (!/^[A-Z0-9][A-Z0-9 ./-]{0,39}$/.test(no)) throw new Error('Fatura numarasını faturada yazdığı gibi girin (ör. GIB2026000000012).');
+      if (!gibBelgeNoGecerli(no)) throw new Error('Fatura numarasını faturada yazdığı gibi girin (ör. GIB2026000000012).');
       const tarih = metin(f, 'tarih');
       if (!gecerliGun(tarih) || tarih > finansGunu()) throw new Error('Fatura tarihini girin (ileri tarih olamaz).');
-      // İmzalanmamış taslak kesilmiş fatura sayılmaz: elle girilen numarada kullanıcı portalda imzalı olduğunu teyit eder
-      if (!evet(f, 'imzaKontrol')) throw new Error('Kaydetmek için faturanın GİB portalında imzalı (“Onaylandı”) olduğunu kontrol edip kutuyu işaretleyin. İmzalanmamış taslak fatura sayılmaz.');
+      // Tek, açık kayıt eylemi. Operatörün beyanı belge veya kriptografik imza kanıtı değildir.
+      if (metin(f, 'numaraKaydi') !== 'portalda-imzali') throw new Error('Yalnız GİB’de imzalanmış faturanın numarasını kaydedin.');
       const dosya = f.get('dosya');
       const yuklenen = dosya instanceof File && dosya.size ? dosya : undefined;
       if (yuklenen && yuklenen.size > 4 * 1024 * 1024) throw new Error('Dosya en fazla 4 MB olmalı. PDF’i “küçük boyutlu” kaydedin ya da fotoğrafı daha düşük çözünürlükte çekin.');
@@ -311,7 +316,7 @@ if (Astro.request.method === 'POST') {
         kanal: a.kanal, kayit: a.kayit, siparisNo: a.siparisNo, no, tarih, alici: (a.alici.firma || a.alici.ad).slice(0, 200),
         matrah: a.toplam.matrah, kdv: a.toplam.kdv, toplam: a.toplam.genel,
       }, yuklenen);
-      let mesaj = `Fatura ${no} kaydedildi.`;
+      let mesaj = 'Fatura numarası ' + no + ' kaydedildi. ' + (ek ? 'Dosya eklendi.' : 'İmzalı belge henüz arşivlenmedi.');
       if (evet(f, 'ilet')) {
         const iletim = await ilet(a, kayit, ek && kayit.ek ? { ...ek, ad: kayit.ek.ad } : undefined, false);
         mesaj += ' ' + (iletim.mesaj ?? '');
@@ -341,7 +346,7 @@ if (Astro.request.method === 'POST') {
     const seciliVarsayilan = `${yol}?sec=${encodeURIComponent(k.kanal + ':' + k.kayit)}`;
     if (eylem === 'no-duzelt') {
       const no = metin(f, 'no').toUpperCase().replace(/\s+/g, ' ');
-      if (!/^[A-Z0-9][A-Z0-9 ./-]{0,39}$/.test(no)) throw new Error('Fatura numarasını faturada yazdığı gibi girin (ör. GIB2026000000012).');
+      if (!gibBelgeNoGecerli(no)) throw new Error('Fatura numarasını faturada yazdığı gibi girin (ör. GIB2026000000012).');
       if (finans.faturalar.some((x) => x.id !== k.id && !x.iptal && x.no.toUpperCase() === no)) throw new Error('Bu fatura numarası başka bir siparişte kayıtlı.');
       // Gerçek bir numara değiştiriliyorsa neden zorunlu; önceki numara izde saklanır (QA-01 P2-03)
       const neden = metin(f, 'neden').trim().slice(0, 300);
@@ -456,7 +461,17 @@ const say = (d: DurumFiltresi) => kanaldaki.filter((a) => filtreyeUyar(a, d)).le
 // İptal edilen fatura kayıtları silinmez; sipariş yeniden "kesilecek" olur, eski kayıt burada kalır
 const iptaller = finans.faturalar.filter((x) => x.iptal && (!kanal || x.kanal === kanal)).sort((a, b) => b.tarih.localeCompare(a.tarih));
 const iletilecek = kanaldaki.filter((a) => filtreyeUyar(a, 'iletilecek'));
-const liste = kanaldaki.filter((a) => filtreyeUyar(a, durum)).slice(0, 300);
+const tumListe = kanaldaki.filter((a) => filtreyeUyar(a, durum)).slice(0, 300);
+// Sayfalama (V2 · telefonda 49 ekran): 25'erli. Açık fatura (?sec=) başka sayfadaysa o sayfa açılır; işlem dönüşleri bozulmaz.
+const SAYFA_BOYUTLARI = [25, 50, 100] as const;
+const sayfaSorgusu = new URLSearchParams(q);
+const secSirasi = tumListe.findIndex((a) => a.anahtar === q.get('sec'));
+if (secSirasi >= 0 && !q.has('sayfa')) {
+  const b = SAYFA_BOYUTLARI.find((x) => String(x) === q.get('boyut')) ?? 25;
+  sayfaSorgusu.set('sayfa', String(Math.floor(secSirasi / b) + 1));
+}
+const faturaSayfasi = sayfala(tumListe, sayfaSorgusu, 25, SAYFA_BOYUTLARI);
+const liste = faturaSayfasi.gorunen;
 const secili = adaylar.find((a) => a.anahtar === q.get('sec'));
 const adayDurumu = (a: FaturaAdayi) => {
   if (gibTaslagiEski(a)) return { ad: 'GİB’deki taslak eski', ton: 'kirmizi', is: 'Portaldaki taslağı imzalamayın, silip yeniden aktarın' };
@@ -552,6 +567,13 @@ const iletimAciklamasi = (k: FaturaKanali) => k === 'trendyol' ? (tyBagli ? 'Kay
 const bugun = bugunGun;
 const haftaBaslangici = new Date(Date.parse(bugun) - ((new Date(bugun).getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
 const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.startsWith(bugun.slice(0, 7)));
+const gibOzeti = gibAsistanOzeti(finans, {
+  onayli: say('onayli'),
+  iletilecek: say('iletilecek'),
+  hata: say('hata'),
+  gibAcik: gibAcikListe.length,
+});
+const seciliZaman = secili ? faturaZamanCizelgesi(secili) : [];
 ---
 <Yonetim operasyon
   baslik="Faturalar"
@@ -571,13 +593,40 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
   </div>
 
 
-  <div class="y-metrics ft-metrikler">
-    <a class:list={['y-metric', { 'ft-metrik-aktif': durum === 'onayli' }]} href={filtre({ durum: 'onayli' })}><PIkon ad="gonder" /><span>GİB’e hazır</span><strong>{say('onayli')}</strong><small>Aktarım veya imza</small></a>
-    <a class:list={['y-metric y-metric--kirmizi', { 'ft-metrik-aktif': durum === 'eksik' }]} href={filtre({ durum: 'eksik' })}><PIkon ad="uyari" /><span>Bilgi gereken</span><strong>{say('eksik')}</strong><small>Bilgileri tamamlayın</small></a>
-    <a class:list={['y-metric y-metric--mavi', { 'ft-metrik-aktif': durum === 'iletilecek' || durum === 'hata' }]} href={filtre({ durum: 'iletilecek' })}><PIkon ad="eposta" /><span>İletim bekleyen</span><strong>{say('iletilecek')}</strong><small>{say('hata') ? `${say('hata')} tanesinde iletim hatası` : 'Müşteriye veya kanala'}</small></a>
-    <a class:list={['y-metric y-metric--altin', { 'ft-metrik-aktif': durum === 'inceleme' }]} href={filtre({ durum: 'inceleme' })}><PIkon ad="takvim" /><span>Yarına kalan</span><strong>{say('inceleme')}</strong><small>15.00 sonrası siparişler</small></a>
-    <a class:list={['y-metric y-metric--yesil', { 'ft-metrik-aktif': durum === 'kesildi' }]} href={filtre({ durum: 'kesildi' })}><PIkon ad="fatura" /><span>Bu ay kesilen</span><strong>{buAyFaturalari.length}</strong><small>{finansPara(buAyFaturalari.reduce((t, x) => t + x.toplam, 0))}</small></a>
-  </div>
+  {/* Özet: GİB’e hazır ve iletilecek sayıları sekmelerde yazıyor; burada sekmede olmayanlar */}
+  <OzetSatiri etiket="Fatura özeti" ogeler={[
+    { ad: 'Bilgi gereken', deger: say('eksik'), ton: say('eksik') ? 'kirmizi' : undefined, href: filtre({ durum: 'eksik' }) },
+    { ad: 'Yarına kalan', deger: say('inceleme'), not: '15.00 sonrası siparişler', href: filtre({ durum: 'inceleme' }) },
+    { ad: 'Bu ay kesilen', deger: buAyFaturalari.length, not: finansPara(buAyFaturalari.reduce((t, x) => t + x.toplam, 0)), href: filtre({ durum: 'kesildi' }) },
+  ]} />
+
+  <section class="ft-telemetri" data-gib-telemetri aria-label="GİB fatura asistanı durumu">
+    <div class="ft-tel-oge">
+      <span class="ft-tel-et">GİB eklenti durumu</span>
+      <strong class="ft-tel-deger" data-gib-eklenti-durum>
+        <i class="ft-tel-nokta is-belirsiz" aria-hidden="true"></i>
+        <span>Ölçülüyor…</span>
+      </strong>
+      <small data-gib-eklenti-not>Eklenti bu tarayıcıda aranıyor. GİB portal oturumu sunucudan ölçülemez; aktarım sırasında doğrulanır.</small>
+    </div>
+    <div class="ft-tel-oge">
+      <span class="ft-tel-et">Son doğrulanmış işlem</span>
+      <strong class="ft-tel-deger">{gibOzeti.sonIslemTarihi ? anYaz(gibOzeti.sonIslemTarihi) : 'Kayıt yok'}</strong>
+      <small>{gibOzeti.sonIslemTuru ?? 'Henüz arşivlenmiş veya iletilmiş belge bulunmuyor.'}</small>
+    </div>
+    <div class="ft-tel-oge">
+      <span class="ft-tel-et">Bekleyen belgeler</span>
+      <strong class="ft-tel-deger">{gibOzeti.bekleyenGib + gibOzeti.bekleyenIletim} belge</strong>
+      <small>{gibOzeti.bekleyenGib} GİB aktarım/imza · {gibOzeti.bekleyenIletim} kanal/müşteri iletimi</small>
+    </div>
+    <div class="ft-tel-oge">
+      <span class="ft-tel-et">Hatalı / belirsiz</span>
+      <strong class:list={['ft-tel-deger', gibOzeti.hataliVeyaBelirsiz > 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil']}>
+        {gibOzeti.hataliVeyaBelirsiz > 0 ? `${gibOzeti.hataliVeyaBelirsiz} belge kontrol bekliyor` : 'Sorun yok (0)'}
+      </strong>
+      <small>Toplam {gibOzeti.arsivliToplam} imzalı/PDF belge arşivde</small>
+    </div>
+  </section>
 
   <div id="gib-sonuclar" class="ft-gib-sonuclar" data-islendi={gibIslendi} hidden></div>
 
@@ -600,8 +649,8 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
     <nav class="y-filtreler" aria-label="Fatura aşaması filtresi">
       {([['kesilecek', 'Kesilecek', say('kesilecek')], ['onayli', 'GİB’e hazır', say('onayli')], ['iletilecek', 'İletilecek', say('iletilecek')], ['kesildi', 'Kesilen', undefined], ['iptal', 'İptal', iptaller.length], ['tumu', 'Tümü', undefined]] as const).map(([id, ad, sayi]) => <a href={filtre({ durum: id })} aria-current={durum === id ? 'page' : undefined}><span>{ad}</span>{sayi !== undefined && <b>{sayi}</b>}</a>)}
     </nav>
-    <nav class="y-filtreler ft-kanallar" aria-label="Kanal filtresi">
-      <a href={filtre({ kanal: undefined })} aria-current={!kanal ? 'page' : undefined}><span>Tüm kanallar</span></a>
+    <nav class="y-segment ft-kanallar" aria-label="Kanal filtresi">
+      <a href={filtre({ kanal: undefined })} aria-current={!kanal ? 'page' : undefined}><span>Tümü</span></a>
       {(['web', 'trendyol', 'hepsiburada'] as const).map((k) => <a href={filtre({ kanal: k })} aria-current={kanal === k ? 'page' : undefined} title={FATURA_KANAL_ADLARI[k]}><KanalLogo kanal={k} boyut="kucuk" /></a>)}
     </nav>
   </div>
@@ -626,6 +675,18 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
           <a class="btn btn--cizgi btn--kucuk" href={filtre({})}>Paneli Kapat ✕</a>
         </div>
       </div>
+
+      <ol class="fk-zaman ft-zaman-hatti" data-fatura-zaman-cizelgesi aria-label="Fatura işlem zaman çizelgesi">
+        {seciliZaman.map((adim, idx) => (
+          <li class:list={['is-' + adim.durum]} data-adim={adim.kod} aria-current={adim.durum === 'aktif' ? 'step' : undefined}>
+            <span class="fk-zaman__nokta" aria-hidden="true">{adim.durum === 'tamam' ? '✓' : adim.durum === 'sorun' || adim.durum === 'uyari' ? '!' : idx + 1}</span>
+            <strong>{adim.baslik}</strong>
+            <span class:list={['y-chip', 'ft-zaman-cip', adim.durum === 'tamam' ? 'y-chip--yesil' : adim.durum === 'sorun' ? 'y-chip--kirmizi' : adim.durum === 'uyari' ? 'y-chip--turuncu' : adim.durum === 'aktif' ? 'y-chip--mavi' : 'y-chip--gri']}>{adim.durumEtiketi}</span>
+            <small>{adim.detay}</small>
+            {adim.tarih && <time>{anYaz(adim.tarih)}</time>}
+          </li>
+        ))}
+      </ol>
 
       <div class="fm-ikili-calisma">
         {/* Fatura taslağının kaynak bilgileri ve düzeltmeleri */}
@@ -878,7 +939,7 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
               ) : yonetici && (
                 <form method="post" enctype="multipart/form-data" class="fm-dosya-kutu ft-xml">
                   <input type="hidden" name="eylem" value="gib-belge" />
-                  <label class="y-secim"><input type="checkbox" name="gibImzaTeyidi" required /> GİB portalında onaylı olduğunu kontrol ettim</label>
+                  <small class="muted">İmzasız ya da siparişle tutmayan XML kaydedilmez; sistem kendisi kontrol eder.</small>
                   <input type="hidden" name="anahtar" value={secili.anahtar} />
                   <strong>GİB belgesini (XML/ZIP) ekleyin</strong>
                   <small class="muted">XML yüklenince fatura numarası, ETTN, tutar ve imza alanı kontrol edilir.</small>
@@ -1116,7 +1177,7 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
                 {yonetici && (
                   <form method="post" enctype="multipart/form-data" class="fm-dosya-kutu ft-xml" style="margin-top:10px">
                     <input type="hidden" name="eylem" value="gib-belge" />
-                    <label class="y-secim"><input type="checkbox" name="gibImzaTeyidi" required /> GİB portalında onaylı olduğunu kontrol ettim</label>
+                    <small class="muted">İmzasız ya da siparişle tutmayan XML kaydedilmez; sistem kendisi kontrol eder.</small>
                     <input type="hidden" name="anahtar" value={secili.anahtar} />
                     <strong>Önerilen: GİB’den indirdiğiniz belgeyi (XML ya da ZIP) yükleyin</strong>
                     <small class="muted">Numara, ETTN, tarih, alıcı, tutar, KDV ve imza otomatik okunur ve bu taslakla karşılaştırılır; tutmazsa ya da belge başka siparişe aitse kaydedilmez.</small>
@@ -1139,7 +1200,7 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
                 <input type="hidden" name="eylem" value="kaydet" />
                 <input type="hidden" name="anahtar" value={secili.anahtar} />
                 <div class="y-izgara y-izgara--2">
-                  <label class="y-alan">Fatura Numarası (16 hane)<input name="no" required maxlength="40" placeholder="GIB2026000000012" value={seciliGib?.belgeNo ?? ''} autocomplete="off" /></label>
+                  <label class="y-alan">Fatura Numarası (16 hane)<input name="no" required minlength="16" maxlength="16" pattern="[A-Za-z0-9]{3}20[0-9]{11}" placeholder="GIB2026000000012" value={seciliGib?.belgeNo ?? ''} autocomplete="off" /></label>
                   <label class="y-alan">Fatura Tarihi<input type="date" name="tarih" value={bugun} max={bugun} required /></label>
                 </div>
                 <label class="fm-dosya-kutu" style="width:100%">
@@ -1147,9 +1208,9 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
                   <small class="muted">En fazla 4 MB · Otomatik kanal/e-posta iletimi ve muhasebe ZIP arşivi için kullanılır.</small>
                   <input type="file" name="dosya" accept="application/pdf,image/jpeg,image/png" />
                 </label>
-                <label class="y-secim"><input type="checkbox" name="imzaKontrol" required /> <span>Bu numaralı faturanın GİB portalında <strong>imzalı (“Onaylandı”)</strong> olduğunu kontrol ettim</span></label>
+                <p class="y-help">Yalnız GİB’de imzalanmış faturanın numarasını girin. Numara kaydı imzalı belgeyi arşivlemez. XML veya ZIP dosyasını belge yükleme alanından ekleyebilirsiniz.</p>
                 <label class="y-secim"><input type="checkbox" name="ilet" checked={Boolean(ayar?.otomasyon.otomatikFaturaIlet) && (secili.kanal === 'trendyol' ? tyBagli : secili.kanal === 'web' ? smtpAcik : false)} disabled={secili.kanal === 'hepsiburada'} /> <span>{iletimAciklamasi(secili.kanal)}</span></label>
-                <button class="btn btn--sepet" type="submit" style="width:100%;justify-content:center"><PIkon ad="tik" boyut={17} />Faturayı Kaydet{secili.kanal !== 'hepsiburada' ? ' ve İlet' : ''}</button>
+                <button class="btn btn--sepet" type="submit" name="numaraKaydi" value="portalda-imzali" style="width:100%;justify-content:center"><PIkon ad="tik" boyut={17} />İmzalı faturanın numarasını kaydet</button>
               </form>
             </div>
               </details>
@@ -1191,7 +1252,7 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
       </tr>; })}</tbody>
     </table></div> : <p class="y-bos">İptal edilen fatura yok.</p>}
   </section> : <section class="y-kart ft-tablo-kart">
-    <div class="ft-cubuk"><strong>{liste.length} sipariş</strong>
+    <div class="ft-cubuk"><strong>{tumListe.length} sipariş</strong>
     {etiketYetkisi && liste.length > 0 && (
       <form id="kargo-etiket-secim" method="get" action="/yonetim/siparisler/hazirlik/etiketler" target="_blank" class="ft-toplu">
         <input type="hidden" name="geri" value={yol} />
@@ -1207,7 +1268,7 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
       </form>
     )}
     </div>
-    {liste.length ? (
+    {liste.length ? (<>
       <div class="y-tablo-kap y-tablo-kap--kart fm-tablo-kap">
         <table class="y-tablo fm-tablo">
           <thead>
@@ -1256,7 +1317,13 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
                           <span class:list={['y-chip', 'y-chip--' + faturaAsamasi(a.fatura).renk]} title={faturaAsamasi(a.fatura).aciklama}>{faturaAsamasi(a.fatura).ad}</span>
                           {/^(TY|HB)-/.test(a.fatura.no) && !a.fatura.belge?.imzali && <span class="y-chip y-chip--turuncu" title="Kanal kaydından açılan geçici numara; GİB XML yükleyince resmî numarayla güncellenir">Geçici no</span>}
                         </div>
-                        <small class="y-table-note">{a.fatura.belge?.imzali ? 'GİB XML’i arşivde' : 'XML bekleniyor'} · {a.fatura.ek ? (a.fatura.ek.tur === 'application/pdf' ? 'PDF arşivde' : 'Görüntü eklendi') : gibGorunumuVar(a.fatura) ? 'GİB görüntüsü arşivde' : 'PDF bekleniyor'}</small>
+                        <dl class="ft-belge-durum">
+                          <div><dt>Belge no</dt><dd>{/^(TY|HB)-/.test(a.fatura.no) && !a.fatura.belge?.imzali ? <span class="ft-bd ft-bd--uyari">Geçici</span> : <span class="ft-bd ft-bd--tamam">Kayıtlı</span>}</dd></div>
+                          <div><dt>İmzalı arşiv</dt><dd>
+                            {a.fatura.belge?.imzali ? <span class="ft-bd ft-bd--tamam">XML ✓</span> : <span class="ft-bd ft-bd--eksik">XML yok</span>}
+                            {a.fatura.ek ? <span class="ft-bd ft-bd--tamam">{a.fatura.ek.tur === 'application/pdf' ? 'PDF ✓' : 'Görüntü ✓'}</span> : gibGorunumuVar(a.fatura) ? <span class="ft-bd ft-bd--tamam">GİB görüntüsü ✓</span> : <span class="ft-bd ft-bd--eksik">PDF yok</span>}
+                          </dd></div>
+                        </dl>
                         <label class="ft-sec"><input type="checkbox" name="sec" value={a.fatura.id} form="fatura-arsiv-satir-secim" /> Arşiv için seç</label>
                         {a.fatura.iletim.mesaj && <small class="y-table-note fm-durum-notu">{a.fatura.iletim.mesaj}</small>}
                       </div>
@@ -1304,7 +1371,10 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
           </tbody>
         </table>
       </div>
-    ) : (
+      {tumListe.length > Math.min(...SAYFA_BOYUTLARI) && <Sayfalama toplam={tumListe.length} sayfa={faturaSayfasi.sayfa} boyut={faturaSayfasi.boyut} gorunen={liste.length} birim="sipariş"
+        adres={(n) => filtre({ sayfa: n > 1 ? String(n) : undefined, boyut: faturaSayfasi.boyut !== 25 ? String(faturaSayfasi.boyut) : undefined })}
+        boyutlar={SAYFA_BOYUTLARI} boyutAdresi={(n) => filtre({ boyut: n !== 25 ? String(n) : undefined })} etiket="Fatura sayfaları" />}
+    </>) : (
       <p class="y-bos">{durum === 'kesilecek' ? 'Faturası kesilecek sipariş kalmadı.' : durum === 'inceleme' ? 'Aktarım günü bekleyen taslak yok.' : durum === 'eksik' ? 'Bilgi gereken taslak yok.' : durum === 'onayli' ? 'GİB’e aktarım veya imza bekleyen taslak yok.' : durum === 'iletilecek' ? 'İletim bekleyen fatura kalmadı.' : 'Bu filtrede kayıt bulunmuyor.'}</p>
     )}
   </section>}
@@ -1370,7 +1440,7 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
         </div>
         <div class="ft-arsiv-alanlar">
           <input type="file" name="belge" aria-label="GİB XML, ZIP veya PDF belgeleri" multiple accept=".xml,.zip,.pdf,application/xml,text/xml,application/zip,application/pdf" required />
-          <label class="y-secim"><input type="checkbox" name="gibImzaTeyidi" required /> GİB’de onaylı olduklarını kontrol ettim</label>
+          <small class="muted">İmzasız ya da siparişle tutmayan XML kaydedilmez; numara, ETTN, tutar ve alıcı sistemce kontrol edilir.</small>
           <button class="btn btn--cizgi btn--kucuk" type="submit">Arşivle</button>
         </div>
         <p class="y-help" data-gib-dosya-durum role="status" hidden></p>
@@ -1583,15 +1653,52 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
     }
   });
   document.dispatchEvent(new CustomEvent('allulu-gib-sonuc-iste'));
-  setTimeout(() => {
+  /**
+   * 15.12 (6.10): eklenti durumu üç ayrı durumdur.
+   *  · Bağlı: eklenti bu tarayıcıda algılandı (portal oturumu yine aktarım sırasında doğrulanır).
+   *  · Bağlantı yok: masaüstü Chromium tarayıcı (Chrome/Brave/Edge) ama eklenti algılanmadı → kurulum yardımı gösterilir.
+   *  · Ölçülemedi: telefon ya da eklenti çalıştıramayan tarayıcı (Safari/Firefox) → kurulum önerilmez; elle aktarım kullanılır.
+   */
+  const eklentiDurumu = (son: boolean) => {
     const surum = document.documentElement.dataset.alluluGibEklenti;
-    if (!surum) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-yok]').forEach((x) => { x.hidden = false; });
+    const durumEl = document.querySelector<HTMLElement>('[data-gib-eklenti-durum]');
+    const notEl = document.querySelector<HTMLElement>('[data-gib-eklenti-not]');
+    const uaVeri = (navigator as Navigator & { userAgentData?: { mobile?: boolean; brands?: { brand: string }[] } }).userAgentData;
+    const mobil = uaVeri?.mobile ?? /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+    const chromium = !!uaVeri?.brands?.some((x) => /Chromium|Chrome|Brave|Edge/i.test(x.brand)) || /Chrome\//.test(navigator.userAgent);
+    const olculemez = !surum && (mobil || !chromium);
+    if (!surum && !son && !olculemez) return; // içerik betiği geç yüklenebilir: son kontrolü bekle
+    if (durumEl) {
+      const nokta = durumEl.querySelector<HTMLElement>('.ft-tel-nokta');
+      const yazi = durumEl.querySelector<HTMLElement>('span');
+      durumEl.dataset.durum = surum ? 'bagli' : olculemez ? 'olculemedi' : 'yok';
+      if (surum) {
+        const [a = 0, b = 0] = surum.split('.').map(Number);
+        const eski = a === 0 && b < 9;
+        if (nokta) nokta.className = 'ft-tel-nokta ' + (eski ? 'is-uyari' : 'is-kurulu');
+        if (yazi) yazi.textContent = eski ? `Bağlı · eklenti v${surum} (güncelleme önerilir)` : `Bağlı · eklenti v${surum}`;
+        if (notEl) notEl.textContent = 'GİB portal oturumu yalnız aktarım sekmesi açılınca doğrulanır (otomatik giriş yapılmaz).';
+      } else if (olculemez) {
+        if (nokta) nokta.className = 'ft-tel-nokta is-belirsiz';
+        if (yazi) yazi.textContent = mobil ? 'Ölçülemedi · telefonda eklenti çalışmaz' : 'Ölçülemedi · bu tarayıcı eklentiyi desteklemiyor';
+        if (notEl) notEl.textContent = 'GİB’e aktarım bilgisayardaki Chrome, Brave veya Edge ile yapılır; burada “Elle kopyalayın” bölümü kullanılabilir.';
+      } else {
+        if (nokta) nokta.className = 'ft-tel-nokta is-yok';
+        if (yazi) yazi.textContent = 'Bağlantı yok · eklenti algılanmadı';
+        if (notEl) notEl.innerHTML = 'Eklenti algılanmadı. <a class="y-link" href="/yonetim/finans/gib-eklentisi.zip" download>GİB eklentisini indir (ZIP)</a>';
+      }
+    }
+    // Kurulum yardımı yalnız "Bağlantı yok" durumunda: telefonda kurulamayacak eklenti önerilmez
+    if (!surum && !olculemez) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-yok]').forEach((x) => { x.hidden = false; });
     // 0.5.0: toplu aktarım + açık GİB sekmesinde yeniden giriş istemeyen sürüm. Daha eskisi güncelleme ister.
     const [a = 0, b = 0] = (surum ?? '').split('.').map(Number);
     if (surum && a < 1 && b < 5) document.querySelectorAll<HTMLElement>('[data-gib-toplu-eski]').forEach((x) => { x.hidden = false; });
     if (surum && a === 0 && b < 9) document.querySelectorAll<HTMLElement>('[data-gib-eklenti-eski]').forEach((x) => { x.hidden = false; });
-    if (!surum) document.querySelectorAll<HTMLElement>('[data-gib-toplu-eski]').forEach((x) => { x.hidden = false; });
-  }, 800);
+    if (!surum && !olculemez) document.querySelectorAll<HTMLElement>('[data-gib-toplu-eski]').forEach((x) => { x.hidden = false; });
+  };
+  setTimeout(() => eklentiDurumu(false), 800);
+  setTimeout(() => eklentiDurumu(true), 2500);
+  new MutationObserver(() => eklentiDurumu(true)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-allulu-gib-eklenti'] });
 </script>
 <style>
   h3 { font-size: var(--yb-metin); margin: 16px 0 8px; }
@@ -1870,6 +1977,77 @@ const buAyFaturalari = finans.faturalar.filter((x) => !x.iptal && x.tarih.starts
   .ft-arac[open] { padding-bottom: 12px; }
   .ft-araclar .ft-arac { margin: 0; padding-inline: 0; border-radius: 0; border-inline: 0; border-bottom: 0; background: none; }
   .ft-yan .ft-ayar-form { display: grid; gap: 10px; }
-  @media (max-width: 1240px) { .ft-duzen { grid-template-columns: minmax(0, 1fr); } .ft-yan { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); order: -1; } .ft-metrikler { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important; } }
-  @media (max-width: 760px) { .ft-metrikler { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } .ft-yan { grid-template-columns: minmax(0, 1fr); } .ft-yan > .y-kart:not(.ft-gib-toplu) { order: 9; } .ft-sekmeler .y-filtreler { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; } }
+  .ft-telemetri {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+    margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--y-border);
+    border-radius: var(--y-r3); background: var(--y-kutu);
+  }
+  .ft-tel-oge { display: grid; align-content: start; gap: 3px; min-width: 0; padding-right: 10px; border-right: 1px solid var(--y-border); }
+  .ft-tel-oge:last-child { border-right: 0; padding-right: 0; }
+  .ft-tel-et { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--y-muted); }
+  .ft-tel-deger { display: inline-flex; align-items: center; gap: 7px; font-size: var(--yb-kucuk); font-weight: 700; color: var(--y-ink); line-height: 1.3; }
+  .ft-tel-oge small { font-size: 12px; color: var(--y-muted); line-height: 1.35; }
+  .ft-tel-nokta { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--y-border-strong); }
+  .ft-tel-nokta.is-kurulu { background: #16a34a; }
+  .ft-tel-nokta.is-uyari { background: #d97706; }
+  .ft-tel-nokta.is-belirsiz { background: #94a3b8; }
+  .ft-tel-nokta.is-yok { background: #dc2626; }
+  /* 6.10: belge numarası ile imzalı arşiv ayrı satırlar */
+  .ft-belge-durum { display: grid; gap: 3px; margin: 6px 0 4px; font-size: 11.5px; }
+  .ft-belge-durum > div { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ft-belge-durum dt { min-width: 70px; color: var(--y-muted); font-weight: 600; }
+  .ft-belge-durum dd { display: inline-flex; gap: 4px; flex-wrap: wrap; margin: 0; }
+  .ft-bd { padding: 0 7px; border-radius: 6px; font-weight: 650; line-height: 1.7; white-space: nowrap; }
+  .ft-bd--tamam { background: #e8f7ee; color: #12804a; }
+  .ft-bd--uyari { background: #fff4e5; color: #a15c07; }
+  .ft-bd--eksik { background: #fdecec; color: #b42318; }
+  /* 6.10: zaman çizelgesi ortak fk-zaman ile yatay ve kompakt; ayrıntı iki satırla sınırlı (telefonda dikey ve tam) */
+  .ft-zaman-hatti.fk-zaman { margin: 4px 0 18px; }
+  .ft-zaman-hatti .ft-zaman-cip { justify-self: start; margin: 2px 0; font-size: 11px; }
+  .ft-zaman-hatti small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ft-zaman-adim {
+    display: grid; align-content: start; gap: 4px; padding: 11px 12px;
+    border-radius: var(--y-r2); border: 1px solid var(--y-border); background: var(--y-kutu);
+  }
+  .ft-zaman-adim.is-tamam { border-color: #bbf7d0; background: #f8fffb; }
+  .ft-zaman-adim.is-aktif { border-color: #bfdbfe; background: #f7fbff; }
+  .ft-zaman-adim.is-uyari { border-color: #fed7aa; background: #fffaf5; }
+  .ft-zaman-adim.is-sorun { border-color: #fecaca; background: #fff7f7; }
+  .ft-zaman-ust { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 2px; }
+  .ft-zaman-no {
+    width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none;
+    font-size: 11px; font-weight: 700; background: var(--y-soft); color: var(--y-ink-2);
+  }
+  .ft-zaman-adim.is-tamam .ft-zaman-no { background: #16a34a; color: #fff; }
+  .ft-zaman-adim.is-aktif .ft-zaman-no { background: #2563eb; color: #fff; }
+  .ft-zaman-adim.is-uyari .ft-zaman-no { background: #d97706; color: #fff; }
+  .ft-zaman-adim.is-sorun .ft-zaman-no { background: #dc2626; color: #fff; }
+  .ft-zaman-adim strong { font-size: 13px; line-height: 1.25; color: var(--y-ink); }
+  .ft-zaman-adim small { font-size: 11.5px; line-height: 1.38; color: var(--y-muted); }
+  .ft-zaman-adim time { font-size: 11px; color: var(--y-ink-2); font-variant-numeric: tabular-nums; margin-top: 2px; }
+  @media (max-width: 1240px) { .ft-duzen { grid-template-columns: minmax(0, 1fr); } .ft-yan { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); order: -1; } .ft-metrikler { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important; } .ft-telemetri { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ft-tel-oge { border-right: 0; padding-right: 0; } }
+  @media (max-width: 760px) {
+    /* V2 · süzgeç düzeni: telefonda liste önce; yalnız Toplu GİB aktarımı listenin üstünde kalır */
+    .ft-duzen > .ft-yan { display: contents; }
+    .ft-duzen > .ft-yan > .ft-gib-toplu { order: -1; }
+    .ft-duzen > .ft-yan > .y-kart:not(.ft-gib-toplu) { order: 9; }
+    .fm-tablo tbody tr { position: relative; }
+    .fm-tablo td.y-sec { position: absolute; top: 12px; right: 12px; width: auto !important; padding: 0 !important; border: 0 !important; }
+    .fm-tablo td.y-sec::before { display: none !important; }
+    /* Telefon satır kartı: 1) sipariş 2) ürün tek satır 3) alıcı | tutar 4) durum | işlem. Alan başlıkları yazılmaz. */
+    .ft-tablo-kart .fm-tablo.y-tablo tbody tr { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 14px 14px 14px 16px; }
+    .ft-tablo-kart .fm-tablo.y-tablo tbody tr > td { padding: 0 !important; }
+    .ft-tablo-kart .fm-tablo.y-tablo tbody tr > td::before { display: none !important; }
+    .ft-tablo-kart .fm-tablo.y-tablo tbody tr > td[data-etiket="Sipariş"] { grid-column: 1 / -1; padding-right: 44px !important; }
+    .ft-tablo-kart .fm-tablo.y-tablo tbody tr > td[data-etiket="Ürün"] { grid-column: 1 / -1; }
+    .ft-tablo-kart .fm-tablo.y-tablo tbody tr > td[data-etiket="Ürün"] :global(.uh) { gap: 8px; }
+    .ft-tablo-kart .fm-tablo.y-tablo tbody tr > td[data-etiket="Ürün"] :global(.uh__foto) { width: 34px; height: 34px; }
+    .ft-tablo-kart .fm-tablo.y-tablo tbody tr > td[data-etiket="Alıcı"] { grid-column: 1; align-self: center; }
+    .ft-tablo-kart .fm-tablo.y-tablo tbody tr > td[data-etiket="Tutar"] { grid-column: 2; text-align: right !important; }
+    .ft-tablo-kart .fm-tablo.y-tablo tbody tr > td[data-etiket="Fatura Durumu"] { grid-column: 1; align-self: center; }
+    .ft-tablo-kart .fm-tablo.y-tablo tbody tr > td[data-etiket="İşlem"] { grid-column: 2; align-self: center; }
+    .ft-tablo-kart .fm-tablo.y-tablo .ft-siparis small { white-space: nowrap; }
+    .ft-tablo-kart .fm-tablo.y-tablo .fm-durum-notu { display: none; }
+  }
+  @media (max-width: 760px) { .ft-metrikler { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } .ft-yan { grid-template-columns: minmax(0, 1fr); } .ft-yan > .y-kart:not(.ft-gib-toplu) { order: 9; } .ft-sekmeler .y-filtreler { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; } .ft-telemetri { grid-template-columns: minmax(0, 1fr); } .ft-zaman-hatti small { -webkit-line-clamp: unset; display: block; } }
 </style>

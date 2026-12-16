@@ -21,6 +21,12 @@ export function yonetimHazirMi(): boolean {
 const ozet = (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest();
 const imza = (veri: string) => crypto.createHmac('sha256', ortam('OTURUM_GIZLI') ?? '').update(veri).digest('base64url');
 
+// Önizleme yalnız bu oturum, form ve güncel maliyet etkisi için geçerlidir.
+export function maliyetOnayImzasi(oturum: string | undefined, veri: string) {
+  if (!oturum || !yonetimHazirMi()) throw new Error('Önizleme için oturumu yenileyin.');
+  return imza(JSON.stringify(['maliyet-onay-v1', oturum, veri]));
+}
+
 export function parolaDogruMu(girilen: string): boolean {
   const dogru = ortam('YONETIM_PAROLA');
   if (!dogru) return false;

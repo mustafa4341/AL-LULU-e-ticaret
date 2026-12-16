@@ -56,9 +56,10 @@ try {
   const urun = (id, { gtin, ...ek } = {}) => ({ id, marka: 'QA', kisaAd: id, sku: 'SKU-' + id, fiyat: 1000, stok: 10, durum: 'yayinda', kategoriler: [], gorseller: [],
     teknik: gtin ? [['Barkod (EAN)', gtin]] : [], sepetteIndirim: 0, ...ek });
 
-  await test('Finans şema sürümü 6: eski sürüm yeni alanları silemesin diye yükseltildi', () => {
-    assert.equal(F.FINANS_SEMA_SURUMU, 6);
+  await test('Finans şema sürümü 7: eski sürüm yeni alanları silemesin diye yükseltildi', () => {
+    assert.equal(F.FINANS_SEMA_SURUMU, 7);
     const f = F.FinansSema.parse({ belgeler: [], giderler: [], trendyol: [], olaylar: [] });
+    assert.deepEqual([f.hakedisDagitimlari, f.hakedisKesintileri], [[], []]);
     assert.deepEqual([f.kampanyalar, f.kartIadeleri, f.paytrIslemleri], [[], [], {}]);
   });
 

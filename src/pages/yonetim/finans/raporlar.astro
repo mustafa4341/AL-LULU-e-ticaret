@@ -1,4 +1,5 @@
 ---
+import SectionCard from '../../../components/yonetim/SectionCard.astro';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import Filtre from '../../../components/yonetim/Filtre.astro';
 import KarDokumu from '../../../components/yonetim/KarDokumu.astro';
@@ -20,7 +21,6 @@ const gecerli = secim.hatalar.length === 0;
 const v = await finansPanelVerisi(hatalar);
 const kar = gecerli && !kanal ? donemKari(v.finans, panelDefteri(v), bas, son) : undefined;
 const rapor = gecerli && !kanal ? raporla(v.finans, v.web.filter((s) => !s.paytr?.test), bas, son, v.py) : undefined;
-const indir = (tur: string) => '/yonetim/finans/rapor?' + new URLSearchParams({ tur, baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}) });
 const gun = (g: string) => g.split('-').reverse().join('.');
 const kapsam = `${gun(bas)} – ${gun(son)} · ${kanal ? DEFTER_KANAL_ADLARI[kanal] : 'Tüm kanallar'}`;
 const ANA: { tur: string; ad: string; bicim: string; aciklama: string; kanalli: boolean }[] = [
@@ -54,9 +54,31 @@ const kontrol = [
     { ad: 'Defter kayıt günü girilmemiş alış faturası', sayi: v.finans.alisFaturalari.filter((x) => donemde(x.tarih) && x.durum === 'onayli' && !x.kdvKayitTarihi).length, sorun: true, href: YOL.alis + '?kdv=bekleyen' },
   ]),
 ];
+const kontrolAdresi = (href: string) => {
+  const hedef = new URL(href, Astro.url);
+  if (hedef.pathname === YOL.karlilik || hedef.pathname === YOL.hakedis) {
+    hedef.searchParams.set('baslangic', bas);
+    hedef.searchParams.set('bitis', son);
+    if (kanal) hedef.searchParams.set('kanal', kanal);
+  }
+  return hedef.pathname + hedef.search;
+};
 const eksikSayisi = kontrol.filter((x) => x.sorun).reduce((t, x) => t + x.sayi, 0);
-const anaListe = ANA.filter((x) => !kanal || x.kanalli);
-const csvListe = CSV.filter(([, , , kanalli]) => !kanal || kanalli);
+/**
+ * 6.12: bütün indirmeler tek belge merkezinde, biçime göre gruplu. Dönem her dosyaya aynen geçer; kanal seçiliyken
+ * kanala ayrılamayan dosyalar gizlenmez, "Tüm kanallar" diye işaretlenir ve bağlantısı kanalsız verilir (sessiz fark olmaz).
+ */
+type Dosya = { tur: string; ad: string; aciklama: string; kanalli: boolean; one?: boolean };
+const dosyalar: Dosya[] = [...ANA.map((x) => ({ ...x, one: x.tur === 'urun-net-kar' })), ...CSV.map(([tur, ad, aciklama, kanalli]) => ({ tur, ad, aciklama, kanalli }))];
+const bicimi = (d: Dosya) => ANA.find((x) => x.tur === d.tur)?.bicim ?? 'CSV';
+const GRUPLAR = [
+  { bicim: 'XLSX', ad: 'Excel dosyaları', alt: 'Muhasebecinin açıp çalışacağı tablolar' },
+  { bicim: 'PDF', ad: 'Yazdırılabilir özet', alt: 'Tek sayfa dönem özeti' },
+  { bicim: 'ZIP', ad: 'Belge arşivi', alt: 'Faturalar, fişler ve eksik belge listesi' },
+  { bicim: 'CSV', ad: 'Tek tablo (CSV)', alt: 'Muhasebe yazılımına aktarmak için' },
+] as const;
+const dosyaAdresi = (d: Dosya) => '/yonetim/finans/rapor?' + new URLSearchParams({ tur: d.tur, baslangic: bas, bitis: son, ...(kanal && d.kanalli ? { kanal } : {}) });
+const kapsamCipi = (d: Dosya) => !kanal ? 'Tüm kanallar' : d.kanalli ? DEFTER_KANAL_ADLARI[kanal] : 'Tüm kanallar (kanala ayrılamaz)';
 ---
 <Yonetim baslik="Muhasebe Raporları" altBaslik="Muhasebecinize göndereceğiniz dosyalar. Önce eksikleri görün, sonra indirin." aktif="finans" genis {hatalar}>
   <Filtre yol={YOL.raporlar} {bas} {son} kanal={kanal ?? ''} kanallar={Object.entries(DEFTER_KANAL_ADLARI)} tumZaman="2020-01-01" hata={tarihHatasi} />
@@ -65,50 +87,52 @@ const csvListe = CSV.filter(([, , , kanalli]) => !kanal || kanalli);
     <div class="yp-yigin">
     <section class:list={['y-kart', 'rp-kontrol', eksikSayisi ? 'is-eksik' : 'is-tamam']}>
       <div class="y-kart__bas"><div><h2><PIkon ad={eksikSayisi ? 'uyari' : 'tik-daire'} /> İndirmeden önce</h2><p class="y-kart__alt">{kapsam}</p></div><span class:list={['y-chip', 'y-chip--nokta', eksikSayisi ? 'y-chip--turuncu' : 'y-chip--yesil']}>{eksikSayisi ? `${eksikSayisi} eksik` : 'Eksik yok'}</span></div>
-      <ul class="yp-sade">{kontrol.map((x) => <li><a href={x.href}><span class="yp-ikonlu"><PIkon ad={x.sorun && x.sayi ? 'uyari' : 'tik'} boyut={18} class={x.sorun && x.sayi ? 'y-yazi-turuncu' : 'y-yazi-yesil'} />{x.ad}</span><strong>{x.sayi.toLocaleString('tr-TR')}</strong></a></li>)}</ul>
+      <ul class="yp-sade">{kontrol.map((x) => <li><a href={kontrolAdresi(x.href)}><span class="yp-ikonlu"><PIkon ad={x.sorun && x.sayi ? 'uyari' : 'tik'} boyut={18} class={x.sorun && x.sayi ? 'y-yazi-turuncu' : 'y-yazi-yesil'} />{x.ad}</span><strong>{x.sayi.toLocaleString('tr-TR')}</strong></a></li>)}</ul>
       {eksikSayisi > 0 && <p class="y-help">Eksikler dosyayı indirmeyi engellemez; eksik satışlar kâra katılmaz ve dosyada “eksik” yazılır.</p>}
     </section>
-    <section class="y-kart">
-      <div class="y-kart__bas"><div><h2><PIkon ad="indir" /> Ana dosyalar</h2><p class="y-kart__alt">{kapsam}</p></div></div>
-      <ul class="y-dosya-liste">
-        {anaListe.map((x) => <li>
-          <span class={'y-dosya-bicim y-dosya-bicim--' + x.bicim.toLowerCase()}>{x.bicim}</span>
-          <div><strong>{x.ad}</strong><small>{x.aciklama}</small></div>
-          <a class={x.tur === 'urun-net-kar' ? 'btn btn--sepet' : 'btn btn--cizgi'} href={indir(x.tur)}><PIkon ad="indir" boyut={16} />İndir</a>
-        </li>)}
-      </ul>
-      {kanal && <p class="y-help">Belge arşivi ve diğer tablolar bütün kanalları birlikte içerir; <a class="y-link" href={YOL.raporlar + '?' + new URLSearchParams({ baslangic: bas, bitis: son })}>Tüm kanallar</a>ı seçince görünür.</p>}
-    </section>
-    <details class="y-kart" open>
-      <summary>Tek tablo indir (CSV) <small class="muted">· muhasebe yazılımına aktarmak için</small></summary>
-      <ul class="y-dosya-liste">
-        {csvListe.map(([tur, ad, aciklama]) => <li>
-          <span class="y-dosya-bicim y-dosya-bicim--csv">CSV</span>
-          <div><strong>{ad}</strong><small>{aciklama}</small></div>
-          <a class="btn btn--cizgi btn--kucuk" href={indir(tur)}>İndir</a>
-        </li>)}
-      </ul>
-    </details>
+    <SectionCard baslik="Belge merkezi" ikon="indir" sinif="rp-merkez" id="belge-merkezi">
+      <Fragment slot="aciklama">Dönem <strong>{gun(bas)} – {gun(son)}</strong> · Kanal <strong>{kanal ? DEFTER_KANAL_ADLARI[kanal] : 'Tüm kanallar'}</strong>. {kanal ? 'Kanal filtresi yalnız ayrıştırılabilen dosyalara uygulanır.' : 'Dönem tüm dosyalara uygulanır.'}</Fragment>
+      {GRUPLAR.map((g) => {
+        const liste = dosyalar.filter((d) => bicimi(d) === g.bicim);
+        return <div class="rp-grup">
+          <h3>{g.ad} <b class="rp-bicim">{g.bicim}</b><small>{g.alt} · {liste.length} dosya</small></h3>
+          <ul class="y-dosya-liste">
+            {liste.map((d) => <li>
+              <span class={'y-dosya-bicim y-dosya-bicim--' + g.bicim.toLowerCase()}>{g.bicim}</span>
+              <div><strong>{d.ad}</strong><small>{d.aciklama}</small><small class:list={['rp-kapsam', { 'is-genis': kanal && !d.kanalli }]}>{gun(bas)} – {gun(son)} · {kapsamCipi(d)}</small></div>
+              <a class={d.one ? 'btn btn--sepet' : g.bicim === 'CSV' ? 'btn btn--cizgi btn--kucuk' : 'btn btn--cizgi'} href={dosyaAdresi(d)} download><PIkon ad="indir" boyut={16} />İndir</a>
+            </li>)}
+          </ul>
+        </div>;
+      })}
+      {kanal && <p class="y-help">“Tüm kanallar” yazan dosyalar kanala ayrılamaz (belge arşivi, aylık gelir gider, cari kayıtları…); seçili dönemin bütün kanallarını içerir.</p>}
+    </SectionCard>
     </div>
     <div class="yp-yigin">
-      {kar ? <section class="y-kart">
-        <div class="y-kart__bas"><div><h2><PIkon ad="grafik" /> Dosyalardaki kâr dökümü</h2><p class="y-kart__alt">{kapsam} · Excel ve PDF ile aynı hesap</p></div></div>
+      {kar ? <SectionCard baslik="Dosyalardaki kâr dökümü" ikon="grafik">
+        <Fragment slot="aciklama">{kapsam} · Excel ve PDF ile aynı hesap</Fragment>
         <KarDokumu veri={kar} karlilikHref={YOL.karlilik + '?' + new URLSearchParams({ baslangic: bas, bitis: son })} kaynakQ={String(new URLSearchParams({ baslangic: bas, bitis: son }))} />
-      </section> : <section class="y-kart"><p class="y-bos">Kâr dökümü bütün kanallar birlikteyken görünür.</p></section>}
-      {rapor && <section class="y-kart">
-        <div class="y-kart__bas"><h2><PIkon ad="banka" /> Para akışı <small class="muted">· kâr değildir</small></h2></div>
+      </SectionCard> : <section class="y-kart"><p class="y-bos">Kâr dökümü bütün kanallar birlikteyken görünür.</p></section>}
+      {rapor && <SectionCard baslik="Para akışı" ikon="banka">
+        <small slot="ek" class="muted"> · tahsilatlar</small>
         <dl class="y-hesap">
           <div><dt>Web tahsilatı <small>{rapor.satislar.length} ödenmiş sipariş, iadeler düşülmüş</small></dt><dd>{finansPara(rapor.webSatis - rapor.webIade)}</dd></div>
           <div><dt>Kesinleşen Trendyol hakedişi</dt><dd>{finansPara(rapor.trendyolBeklenen)}</dd></div>
           {rapor.hepsiburada.length > 0 && <div><dt>Kesinleşen Hepsiburada hakedişi</dt><dd>{finansPara(rapor.hepsiburadaBeklenen)}</dd></div>}
         </dl>
         <p class="y-help">Ödeme tarihleri ve banka karşılaştırması <a class="y-link" href={YOL.hakedis}>Hakediş ve mutabakat</a> ekranındadır. Resmî beyannameyi mali müşaviriniz hazırlar.</p>
-      </section>}
+      </SectionCard>}
     </div>
   </div>}
 </Yonetim>
 <style>
   .rp-duzen { align-items: start !important; }
+  .rp-grup + .rp-grup { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--y-border); }
+  .rp-grup h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; font-size: var(--yb-metin); }
+  .rp-grup h3 small { color: var(--y-muted); font-size: var(--yb-mini); font-weight: 500; }
+  .rp-bicim { padding: 0 7px; border-radius: 6px; background: var(--y-soft); font-size: 11px; letter-spacing: .03em; }
+  .rp-kapsam { display: block; margin-top: 2px; color: var(--y-muted); }
+  .rp-kapsam.is-genis { color: #a15c07; }
   .rp-kontrol.is-eksik { border-color: var(--y-turuncu-cizgi); }
   .rp-kontrol :global(.y-yazi-turuncu) { color: var(--y-vurgu-canli); }
 </style>

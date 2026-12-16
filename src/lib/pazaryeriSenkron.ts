@@ -539,7 +539,7 @@ export async function pazaryeriSenkron(tetikleyen: 'panel' | 'zamanlayici' | 'bi
     // Otomatik işler (bildirim, fatura iletimi, günlük hakediş…). Süre kalmadıysa bir sonraki çalışmaya kalır.
     let otomasyon: string[] | undefined;
     const kalan = 52_000 - (Date.now() - baslangic0);
-    if (kalan > 6000) otomasyon = await otomatikIsler({ yeniIdler, donenler, ekOzet: disOzet, sureMs: kalan - 2000, gunlukZorla: tetikleyen === 'panel' && gunlukZorla }).catch(() => undefined);
+    if (kalan > 6000) otomasyon = await otomatikIsler({ yeniIdler, donenler, ekOzet: disOzet, sureMs: kalan - 2000, gunlukZorla: tetikleyen === 'panel' && gunlukZorla, tetikleyici: tetikleyen === 'panel' ? 'manuel' : tetikleyen === 'bildirim' ? 'webhook' : 'zamanlayici' }).catch(() => undefined);
     if (!otomasyon && disOzet.length) await otomasyonOzetineEkle(disOzet).catch(() => undefined);
     return { durum: hataVar ? 'hata' : 'tamam', kanallar, otomasyon };
   } finally {

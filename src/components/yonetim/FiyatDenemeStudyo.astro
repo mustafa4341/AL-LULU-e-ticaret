@@ -1,0 +1,655 @@
+---
+/**
+ * Fiyat Deneme (Prova) Stüdyosu (Paket A, 15.12.2026).
+ *
+ * Yayın formunun DIŞINDA çalışır: hiçbir kayıt yazmaz, hiçbir kanala fiyat göndermez.
+ * Hesaplamalar sunucuda ve tarayıcıda birebir aynı ortak fiyat motorunu (lib/fiyatProva → hepsiburadaTarife) kullanır.
+ */
+import KanalLogo from './KanalLogo.astro';
+import PIkon from './PIkon.astro';
+import { finansPara } from '../../lib/finans';
+import { tutarYaz } from '../../lib/fiyat';
+import type { PaketliGirdi } from '../../lib/hepsiburadaTarife';
+import type { kampanyaHesabi } from '../../lib/kampanyaHesabi';
+import { provaKanalHesapla, type ProvaKanali, type ProvaKanalSonucu } from '../../lib/fiyatProva';
+
+export type ProvaUrunVerisi = {
+  id: string;
+  kisaAd: string;
+  marka: string;
+  sku: string;
+  gorsel?: string;
+  stok: number;
+  desi: number;
+  kdv: number;
+  maliyet?: number;
+  alisDahil?: number;
+  paketleme?: number;
+  paketlemeBrut?: number;
+  mevcut: { web?: number; ty?: number; hb?: number };
+  bagli: { web: boolean; ty: boolean; hb: boolean };
+  kanalDurum: { web: string; ty: string; hb: string };
+  kargoNot: { web: string; ty: string; hb: string };
+  lider: { ty?: number; hb?: number };
+  girdi: { web: PaketliGirdi; ty: PaketliGirdi; hb: PaketliGirdi };
+  kampanyalar: {
+    web: Parameters<typeof kampanyaHesabi>[1];
+    ty: Parameters<typeof kampanyaHesabi>[1];
+    hb: Parameters<typeof kampanyaHesabi>[1];
+  };
+};
+
+interface Props {
+  urunler: ProvaUrunVerisi[];
+  hedefMarj: number;
+  varsayilanMinMarj: number;
+  baslangicUrunId?: string;
+  acik?: boolean;
+  baslangicFiyatlar?: { ortak?: number; web?: number; ty?: number; hb?: number };
+}
+
+const { urunler, hedefMarj, varsayilanMinMarj, baslangicUrunId, acik = false, baslangicFiyatlar = {} } = Astro.props;
+const secili = urunler.find((u) => u.id === baslangicUrunId) ?? urunler[0];
+
+const KANALLAR: readonly { id: ProvaKanali; ad: string; logo: 'web' | 'trendyol' | 'hepsiburada'; komAd: string }[] = [
+  { id: 'web', ad: 'Web sitesi', logo: 'web', komAd: 'Kart komisyonu (PayTR)' },
+  { id: 'ty', ad: 'Trendyol', logo: 'trendyol', komAd: 'Komisyon' },
+  { id: 'hb', ad: 'Hepsiburada', logo: 'hepsiburada', komAd: 'Komisyon' },
+];
+
+const para = (k?: number) => k === undefined ? '—' : finansPara(k);
+const isaretli = (k?: number) => k === undefined ? '—' : (k > 0 ? '+' : k < 0 ? '−' : '') + finansPara(Math.abs(k));
+const yuzde = (o?: number) => o === undefined ? '—' : `${o < 0 ? '−' : ''}%${Math.abs(o * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`;
+const tlKutu = (tl?: number) => tl === undefined ? '' : tutarYaz(tl);
+
+const ilkFiyat = (k: ProvaKanali) => baslangicFiyatlar[k] ?? baslangicFiyatlar.ortak ?? secili?.mevcut[k];
+const ilkSonuc = (k: ProvaKanali): ProvaKanalSonucu | undefined => {
+  if (!secili) return undefined;
+  const f = ilkFiyat(k);
+  const m = secili.mevcut[k];
+  return provaKanalHesapla({
+    kanal: k,
+    paket: secili.girdi[k],
+    fiyatKurus: f && f > 0 ? Math.round(f * 100) : undefined,
+    mevcutFiyatKurus: m && m > 0 ? Math.round(m * 100) : undefined,
+    kampanyalar: secili.kampanyalar[k],
+    hedefMarj,
+    minMarj: varsayilanMinMarj,
+    alisDahilKurus: secili.alisDahil,
+    paketlemeBrutKurus: secili.paketlemeBrut,
+  });
+};
+
+const durumEtiketi: Record<ProvaKanalSonucu['durum'], [string, string]> = {
+  uygun: ['Hedef kârda', 'yesil'],
+  'hedef-alti': ['Hedef kâr altında', 'turuncu'],
+  'min-alti': ['Min. kabul altı', 'turuncu'],
+  zarar: ['Zararda', 'kirmizi'],
+  eksik: ['Eksik girdi', 'gri'],
+  bos: ['Fiyat girin', 'gri'],
+};
+
+const paylasim = JSON.stringify({
+  hedefMarj,
+  minMarj: varsayilanMinMarj,
+  urunler,
+});
+---
+
+<section id="prova" class="y-kart pr-studyo" data-prova-studyo hidden={!acik} aria-label="Fiyat deneme ve simülasyon modu">
+  <header class="pr-ust">
+    <div class="pr-ust__sol">
+      <span class="pr-rozet"><PIkon ad="terazi" boyut={15} />Deneme modu · Yayınlamaz</span>
+      <div>
+        <h2>Üç kanallı fiyat simülatörü</h2>
+        <p class="y-kart__alt">Tek fiyatla üç kanalı yan yana kıyaslayın veya her kanal için ayrı fiyat deneyin. Hesaplar ortak fiyat motorundan gelir; gerçek kayıt ve kanal fiyatları değişmez.</p>
+      </div>
+    </div>
+    <div class="pr-ust__sag">
+      <button type="button" class="btn btn--cizgi btn--kucuk" data-pr-sifirla><PIkon ad="yenile" boyut={15} />Denemeyi sıfırla</button>
+      <button type="button" class="btn btn--sepet btn--kucuk" data-pr-aktar title="Yalnız yayın tablosundaki kutulara yazar; kaydetmeden ve onaylamadan yayınlanmaz"><PIkon ad="kalem" boyut={15} />Tabloya aktar (yayınlamaz)</button>
+    </div>
+  </header>
+
+  {!secili ? (
+    <p class="y-bos">Simülasyon için yayında veya taslak ürün bulunamadı.</p>
+  ) : (
+    <>
+      <div class="pr-kontrol">
+        <div class="pr-urun-sec">
+          <div class="pr-urun-foto" data-pr-foto>
+            {secili.gorsel ? <img src={secili.gorsel} alt="" width="48" height="48" /> : <PIkon ad="kutu" boyut={22} />}
+          </div>
+          <label class="y-alan pr-alan-urun">
+            <span>Denenecek ürün</span>
+            <select class="y-girdi" data-pr-urun aria-label="Denenecek ürünü seçin">
+              {urunler.map((u) => (
+                <option value={u.id} selected={u.id === secili.id}>
+                  {u.marka} · {u.kisaAd} ({u.sku || 'SKU yok'})
+                </option>
+              ))}
+            </select>
+          </label>
+          <dl class="pr-urun-meta" data-pr-meta>
+            <div><dt>Alış (KDV hariç)</dt><dd data-pr-maliyet>{para(secili.maliyet)}</dd></div>
+            <div><dt>Alış (KDV dahil)</dt><dd data-pr-alis-dahil>{para(secili.alisDahil)}</dd></div>
+            <div><dt>Desi / KDV</dt><dd data-pr-desi>{secili.desi} desi · %{secili.kdv}</dd></div>
+            <div><dt>Depo</dt><dd data-pr-stok>{secili.stok} adet</dd></div>
+          </dl>
+        </div>
+
+        <div class="pr-fiyat-bar">
+          <label class="y-alan pr-ortak-alan">
+            <span>Tek fiyatla 3 kanalı karşılaştır (TL)</span>
+            <div class="pr-girdi-grup">
+              <input
+                type="text"
+                inputmode="decimal"
+                class="y-girdi pr-ortak-input"
+                data-pr-ortak
+                value={baslangicFiyatlar.ortak !== undefined ? tlKutu(baslangicFiyatlar.ortak) : ''}
+                placeholder={secili.mevcut.web ? tlKutu(secili.mevcut.web) : 'Ör. 14.599'}
+                aria-label="Üç kanal için ortak deneme satış fiyatı"
+              />
+              <span class="pr-birim">TL</span>
+            </div>
+          </label>
+
+          <label class="y-alan pr-min-alan" title="Başabaş (%0) ile Hedef kâr marjı arasındaki minimum kabul edilebilir kâr marjı">
+            <span>Min. kabul marjı (%)</span>
+            <div class="pr-girdi-grup">
+              <input
+                type="text"
+                inputmode="decimal"
+                class="y-girdi pr-min-input"
+                data-pr-min-marj
+                value={(varsayilanMinMarj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}
+                aria-label="Minimum kabul edilebilir kâr marjı yüzdesi"
+              />
+              <span class="pr-birim">%</span>
+            </div>
+          </label>
+
+          <div class="pr-hazirlar" role="group" aria-label="Hızlı fiyat deneme seçenekleri">
+            <span class="pr-hazirlar__etiket">Hızlı dene:</span>
+            <button type="button" class="pr-cip" data-pr-preset="mevcut">Mevcut fiyatlar</button>
+            <button type="button" class="pr-cip" data-pr-preset="esitle-web">Web fiyatını 3 kanala yay</button>
+            <button type="button" class="pr-cip" data-pr-preset="hedef">Hedef kâr (%{(hedefMarj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })})</button>
+            <button type="button" class="pr-cip" data-pr-preset="min">Min. kabul</button>
+            <button type="button" class="pr-cip" data-pr-preset="basabas">Başabaş (%0)</button>
+            <button type="button" class="pr-cip" data-pr-preset="eksi5">−%5</button>
+            <button type="button" class="pr-cip" data-pr-preset="arti5">+%5</button>
+            <button type="button" class="pr-cip" data-pr-preset="lider" hidden={!secili.lider.ty && !secili.lider.hb}>Lider fiyat</button>
+          </div>
+        </div>
+      </div>
+
+        <label class="pr-gorunum">Kanal görünümü
+          <select class="y-girdi" data-pr-gorunum>
+            <option value="">Üç kanalı karşılaştır</option>
+            {KANALLAR.map(k => <option value={k.id}>{k.ad}</option>)}
+          </select>
+        </label>
+      <div class="pr-kanallar">
+        {KANALLAR.map((k) => {
+          const s = ilkSonuc(k.id)!;
+          const [etiket, ton] = durumEtiketi[s.durum];
+          return (
+            <article class:list={['pr-kanal', 'bolge--' + k.id]} data-pr-kanal={k.id}>
+              <header class="pr-kanal__bas">
+                <div class="pr-kanal__kimlik">
+                  <KanalLogo kanal={k.logo} boyut="kucuk" />
+                  <div>
+                    <h3>{k.ad}</h3>
+                    <small data-pr-durum-not={k.id}>{secili.kanalDurum[k.id]} · {secili.kargoNot[k.id]}</small>
+                  </div>
+                </div>
+                <span class={'y-chip y-chip--' + ton} data-pr-durum-chip={k.id}>{etiket}</span>
+              </header>
+
+              <div class="pr-kanal__fiyat">
+                <label class="pr-kanal__girdi-etiket">
+                  <span>Bağımsız deneme fiyatı (KDV dahil)</span>
+                  <div class="pr-girdi-grup">
+                    <input
+                      type="text"
+                      inputmode="decimal"
+                      class="y-girdi pr-kanal-input"
+                      data-pr-fiyat={k.id}
+                      value={tlKutu(ilkFiyat(k.id))}
+                      placeholder="Fiyat girin"
+                      aria-label={`${k.ad} bağımsız deneme fiyatı`}
+                    />
+                    <span class="pr-birim">TL</span>
+                  </div>
+                </label>
+                <div class="pr-kanal__mevcut">
+                  <span>Kayıtlı: <strong data-pr-kayitli={k.id}>{secili.mevcut[k.id] !== undefined ? tlKutu(secili.mevcut[k.id]) + ' TL' : 'Yok'}</strong></span>
+                  <span data-pr-fiyat-fark={k.id}>{s.fiyatFarki ? isaretli(s.fiyatFarki) : 'Değişmedi'}</span>
+                </div>
+              </div>
+
+              <div class:list={['pr-hero', 'is-' + s.durum]} data-pr-hero={k.id}>
+                <div>
+                  <span class="pr-hero__et">Ürün satış kârı <small>(KDV hariç)</small></span>
+                  <strong class="pr-hero__sayi" data-pr-kar={k.id}>{s.durum === 'eksik' ? 'Hesaplanamadı' : para(s.netKar)}</strong>
+                  <small class="pr-hero__fark" data-pr-kar-fark={k.id}>
+                    {s.durum === 'eksik' ? 'Alış maliyeti veya komisyon eksik: kâr hesaplanamaz.' : s.karFarki !== undefined ? `Mevcut kâra fark: ${isaretli(s.karFarki)}` : 'Mevcut kâr verisi yok'}
+                  </small>
+                </div>
+                <div class="pr-hero__sag">
+                  <span class="pr-hero__et">Kâr marjı</span>
+                  <strong class="pr-hero__marj" data-pr-marj={k.id}>{yuzde(s.marj)}</strong>
+                </div>
+              </div>
+
+              <div class="pr-nakit-serit">
+                <div>
+                  <span>Beklenen hakediş</span>
+                  <strong data-pr-hakedis={k.id}>{para(s.hesabaYatan)}</strong>
+                <small class="pr-eksi" data-pr-eksi={k.id} hidden={(s.hesabaYatan ?? 0) >= 0}>Hakediş eksi: kesintiler tahsilatı aşıyor, her satışta kanala borçlanırsınız.</small>
+                </div>
+                <div>
+                  <span title="Stopaj düşüldükten ve KDV mahsubu yapıldıktan sonra kasaya net kalan nakit artışı (Ürün kârı − Stopaj)">Nakit farkı</span>
+                  <strong data-pr-nakit={k.id}>{para(s.nakitFarki)}</strong>
+                  <small data-pr-brut-nakit={k.id}>{s.brutNakit !== undefined ? `KDV öncesi: ${isaretli(s.brutNakit)}` : ''}</small>
+                </div>
+              </div>
+
+              <details class="pr-dokum-kutu" data-pr-dokum-ac>
+              <summary>Kesinti ve vergi ayrıntısı</summary>
+              <dl class="pr-dokum">
+                <div><dt>{k.komAd} <small data-pr-oran={k.id}>{s.oranBp !== undefined ? `(%${(s.oranBp / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 })})` : ''}</small></dt><dd data-pr-komisyon={k.id}>{para(s.komisyon)}</dd></div>
+                <div><dt>Kargo <small>(KDV dahil)</small></dt><dd data-pr-kargo={k.id}>{s.kargoBulunamadi ? 'Tarifede yok' : para(s.kargo)}</dd></div>
+                <div data-pr-musteri-satir={k.id} hidden={!s.musteriKargo}><dt>Müşterinin ödediği kargo</dt><dd data-pr-musteri-kargo={k.id}>{para(s.musteriKargo)}</dd></div>
+                <div><dt>Hizmet ve işlem bedeli</dt><dd data-pr-hizmet={k.id}>{para(s.hizmet)}</dd></div>
+                <div><dt>Paketleme <small>(KDV hariç)</small></dt><dd data-pr-paketleme={k.id}>{para(s.paketleme)}</dd></div>
+                <div><dt>KDV <small data-pr-kdv-detay={k.id}>{s.satisKdv !== undefined ? `Satış ${para(s.satisKdv)} − İnd. ${para(s.kesintiKdv)}` : ''}</small></dt><dd data-pr-kdv={k.id}>{para(s.kdvFarki)}</dd></div>
+                <div><dt>Stopaj <small>(hakedişten kesilir)</small></dt><dd data-pr-stopaj={k.id}>{para(s.stopaj)}</dd></div>
+              </dl>
+              </details>
+
+              <div class="pr-esikler" aria-label={`${k.ad} referans fiyat sınırları`}>
+                <button type="button" class="pr-esik pr-esik--basabas" data-pr-uygula-esik={`${k.id}:basabas`}>
+                  <span>Başabaş <small>%0 kâr</small></span>
+                  <strong data-pr-esik-basabas={k.id}>{para(s.basaBas)}</strong>
+                </button>
+                <button type="button" class="pr-esik pr-esik--min" data-pr-uygula-esik={`${k.id}:min`}>
+                  <span>Min. kabul <small data-pr-min-etiket>%{(varsayilanMinMarj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}</small></span>
+                  <strong data-pr-esik-min={k.id}>{para(s.minKabulFiyat)}</strong>
+                </button>
+                <button type="button" class="pr-esik pr-esik--hedef" data-pr-uygula-esik={`${k.id}:hedef`}>
+                  <span>Hedef kâr <small>%{(hedefMarj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}</small></span>
+                  <strong data-pr-esik-hedef={k.id}>{para(s.hedefFiyat)}</strong>
+                </button>
+              </div>
+              <p class="pr-uyari" data-pr-uyari={k.id} hidden={!s.kayipAraliklari.length}>
+                {s.kayipAraliklari.length > 0 && `Kargo sınırı zarar aralığı: ${s.kayipAraliklari.map(([a, z]) => `${para(a)}–${para(z - 100)}`).join(', ')}`}
+              </p>
+            </article>
+          );
+        })}
+      </div>
+
+      <footer class="pr-alt">
+        <p class="y-help" style="margin:0" role="status" data-pr-mesaj>
+          <PIkon ad="kalkan" boyut={15} /> Bu alan tamamen deneme amaçlıdır. Hiçbir değişiklik kaydedilmez veya pazaryerine gönderilmez.
+        </p>
+        <div class="pr-alt__sag">
+          <a class="y-link" data-pr-urun-link href={'/yonetim/urunler/' + encodeURIComponent(secili.id)}>Ürün kartını aç</a>
+          <a class="y-link" href="/yonetim/fiyatlar/buybox">Buybox kararları</a>
+        </div>
+      </footer>
+    </>
+  )}
+  <script type="application/json" data-prova-veri set:html={paylasim} />
+</section>
+
+<script>
+  import { tutarYaz } from '../../lib/fiyat';
+  import { provaKanalHesapla, type ProvaKanali, type ProvaKanalSonucu } from '../../lib/fiyatProva';
+  import type { ProvaUrunVerisi } from './FiyatDenemeStudyo.astro';
+  // Kesinti ayrıntısı üç kartta birlikte açılır (karşılaştırma hizası bozulmaz)
+  document.addEventListener('toggle', (e) => {
+    const d = e.target as HTMLDetailsElement;
+    if (!(d instanceof HTMLDetailsElement) || !d.matches('[data-pr-dokum-ac]')) return;
+    for (const x of document.querySelectorAll<HTMLDetailsElement>('[data-pr-dokum-ac]')) if (x !== d && x.open !== d.open) x.open = d.open;
+  }, true);
+
+  const kok = document.querySelector<HTMLElement>('[data-prova-studyo]');
+  const veriEl = kok?.querySelector<HTMLScriptElement>('[data-prova-veri]');
+  if (kok && veriEl) {
+    const filtre = kok.querySelector<HTMLSelectElement>('[data-pr-gorunum]');
+    const dar = matchMedia('(max-width:1160px)');
+    const gorunumuAyarla = () => {
+      for (const kart of kok.querySelectorAll<HTMLElement>('[data-pr-kanal]')) {
+        kart.hidden = dar.matches && !!filtre?.value && kart.dataset.prKanal !== filtre.value;
+      }
+    };
+    filtre?.addEventListener('change', gorunumuAyarla);
+    dar.addEventListener('change', gorunumuAyarla);
+    gorunumuAyarla();
+    const veri = JSON.parse(veriEl.textContent || '{}') as { hedefMarj: number; minMarj: number; urunler: ProvaUrunVerisi[] };
+    const byId = new Map(veri.urunler.map((u) => [u.id, u]));
+    const KANALLAR: ProvaKanali[] = ['web', 'ty', 'hb'];
+
+    const urunSec = kok.querySelector<HTMLSelectElement>('[data-pr-urun]');
+    const ortakInput = kok.querySelector<HTMLInputElement>('[data-pr-ortak]');
+    const minMarjInput = kok.querySelector<HTMLInputElement>('[data-pr-min-marj]');
+    const mesajEl = kok.querySelector<HTMLElement>('[data-pr-mesaj]');
+    const liderBtn = kok.querySelector<HTMLButtonElement>('[data-pr-preset="lider"]');
+    const urunLink = kok.querySelector<HTMLAnchorElement>('[data-pr-urun-link]');
+    const fotoKap = kok.querySelector<HTMLElement>('[data-pr-foto]');
+
+    const para = (k?: number) => k === undefined ? '—' : tutarYaz(k / 100) + ' TL';
+    const isaretli = (k?: number) => k === undefined ? '—' : (k > 0 ? '+' : k < 0 ? '−' : '') + tutarYaz(Math.abs(k) / 100) + ' TL';
+    const yuzde = (o?: number) => o === undefined ? '—' : `${o < 0 ? '−' : ''}%${Math.abs(o * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`;
+    const tlKutu = (tl?: number) => tl === undefined ? '' : tutarYaz(tl);
+    const sayiOku = (v: string) => {
+      const t = v.trim().replace(/\s/g, '');
+      if (!t) return undefined;
+      const duz = t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t;
+      const n = Number(duz);
+      return Number.isFinite(n) ? n : undefined;
+    };
+
+    const durumMap: Record<ProvaKanalSonucu['durum'], [string, string]> = {
+      uygun: ['Hedef kârda', 'yesil'],
+      'hedef-alti': ['Hedef kâr altında', 'turuncu'],
+      'min-alti': ['Min. kabul altı', 'turuncu'],
+      zarar: ['Zararda', 'kirmizi'],
+      eksik: ['Eksik girdi', 'gri'],
+      bos: ['Fiyat girin', 'gri'],
+    };
+
+    let sonSonuclar: Partial<Record<ProvaKanali, ProvaKanalSonucu>> = {};
+    const aktifUrun = () => byId.get(urunSec?.value ?? '') ?? veri.urunler[0];
+    const aktifMinMarj = () => {
+      const v = sayiOku(minMarjInput?.value ?? '');
+      if (v === undefined || v < 0) return veri.minMarj;
+      return Math.min(0.85, v / 100);
+    };
+    const kanalInput = (k: ProvaKanali) => kok.querySelector<HTMLInputElement>(`[data-pr-fiyat="${k}"]`);
+    const yaz = (sec: string, deger: string) => { const el = kok.querySelector<HTMLElement>(sec); if (el) el.textContent = deger; };
+
+    const hesapla = () => {
+      const u = aktifUrun();
+      if (!u) return;
+      const minMarj = aktifMinMarj();
+      const minEtiket = `%${(minMarj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`;
+      for (const el of kok.querySelectorAll('[data-pr-min-etiket]')) el.textContent = minEtiket;
+
+      sonSonuclar = {};
+      for (const k of KANALLAR) {
+        const tl = sayiOku(kanalInput(k)?.value ?? '');
+        const mevcut = u.mevcut[k];
+        const s = provaKanalHesapla({
+          kanal: k,
+          paket: u.girdi[k],
+          fiyatKurus: tl && tl > 0 ? Math.round(tl * 100) : undefined,
+          mevcutFiyatKurus: mevcut && mevcut > 0 ? Math.round(mevcut * 100) : undefined,
+          kampanyalar: u.kampanyalar[k],
+          hedefMarj: veri.hedefMarj,
+          minMarj,
+          alisDahilKurus: u.alisDahil,
+          paketlemeBrutKurus: u.paketlemeBrut,
+        });
+        sonSonuclar[k] = s;
+
+        const [et, ton] = durumMap[s.durum];
+        const chip = kok.querySelector<HTMLElement>(`[data-pr-durum-chip="${k}"]`);
+        if (chip) { chip.textContent = et; chip.className = `y-chip y-chip--${ton}`; }
+        const hero = kok.querySelector<HTMLElement>(`[data-pr-hero="${k}"]`);
+        if (hero) hero.className = `pr-hero is-${s.durum}`;
+
+        yaz(`[data-pr-fiyat-fark="${k}"]`, s.fiyatFarki ? isaretli(s.fiyatFarki) : 'Değişmedi');
+        yaz(`[data-pr-kar="${k}"]`, s.durum === 'eksik' ? 'Hesaplanamadı' : para(s.netKar));
+        yaz(`[data-pr-kar-fark="${k}"]`, s.durum === 'eksik' ? 'Alış maliyeti veya komisyon eksik: kâr hesaplanamaz.' : s.karFarki !== undefined ? `Mevcut kâra fark: ${isaretli(s.karFarki)}` : 'Mevcut kâr verisi yok');
+        yaz(`[data-pr-marj="${k}"]`, yuzde(s.marj));
+        yaz(`[data-pr-hakedis="${k}"]`, para(s.hesabaYatan));
+      const eksi = kok.querySelector<HTMLElement>(`[data-pr-eksi="${k}"]`);
+      if (eksi) eksi.hidden = (s.hesabaYatan ?? 0) >= 0;
+      const kargo = kok.querySelector<HTMLElement>(`[data-pr-musteri-satir="${k}"]`);
+      if (kargo) kargo.hidden = !s.musteriKargo;
+      yaz(`[data-pr-musteri-kargo="${k}"]`,para(s.musteriKargo));
+        yaz(`[data-pr-nakit="${k}"]`, para(s.nakitFarki));
+        yaz(`[data-pr-brut-nakit="${k}"]`, s.brutNakit !== undefined ? `KDV öncesi: ${isaretli(s.brutNakit)}` : '');
+        yaz(`[data-pr-oran="${k}"]`, s.oranBp !== undefined ? `(%${(s.oranBp / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 })})` : '');
+        yaz(`[data-pr-komisyon="${k}"]`, para(s.komisyon));
+        yaz(`[data-pr-kargo="${k}"]`, s.kargoBulunamadi ? 'Tarifede yok' : para(s.kargo));
+        yaz(`[data-pr-hizmet="${k}"]`, para(s.hizmet));
+        yaz(`[data-pr-paketleme="${k}"]`, para(s.paketleme));
+        yaz(`[data-pr-kdv="${k}"]`, para(s.kdvFarki));
+        yaz(`[data-pr-kdv-detay="${k}"]`, s.satisKdv !== undefined ? `Satış ${para(s.satisKdv)} − İnd. ${para(s.kesintiKdv)}` : '');
+        yaz(`[data-pr-stopaj="${k}"]`, para(s.stopaj));
+        yaz(`[data-pr-esik-basabas="${k}"]`, para(s.basaBas));
+        yaz(`[data-pr-esik-min="${k}"]`, para(s.minKabulFiyat));
+        yaz(`[data-pr-esik-hedef="${k}"]`, para(s.hedefFiyat));
+
+        const uyari = kok.querySelector<HTMLElement>(`[data-pr-uyari="${k}"]`);
+        if (uyari) {
+          uyari.hidden = !s.kayipAraliklari.length;
+          uyari.textContent = s.kayipAraliklari.length
+            ? `Kargo sınırı zarar aralığı: ${s.kayipAraliklari.map(([a, z]) => `${para(a)}–${para(z - 100)}`).join(', ')}`
+            : '';
+        }
+      }
+    };
+
+    const urunYukle = (u: ProvaUrunVerisi, ozelFiyatlar?: Partial<Record<ProvaKanali, number>>) => {
+      if (urunSec) urunSec.value = u.id;
+      yaz('[data-pr-maliyet]', para(u.maliyet));
+      yaz('[data-pr-alis-dahil]', para(u.alisDahil));
+      yaz('[data-pr-desi]', `${u.desi} desi · %${u.kdv}`);
+      yaz('[data-pr-stok]', `${u.stok} adet`);
+      if (urunLink) urunLink.href = '/yonetim/urunler/' + encodeURIComponent(u.id);
+      if (liderBtn) liderBtn.hidden = !u.lider.ty && !u.lider.hb;
+      if (fotoKap) {
+        fotoKap.replaceChildren();
+        if (u.gorsel) {
+          const img = document.createElement('img');
+          img.src = u.gorsel; img.alt = ''; img.width = 48; img.height = 48;
+          fotoKap.append(img);
+        }
+      }
+      if (ortakInput) ortakInput.value = '';
+      for (const k of KANALLAR) {
+        yaz(`[data-pr-durum-not="${k}"]`, `${u.kanalDurum[k]} · ${u.kargoNot[k]}`);
+        yaz(`[data-pr-kayitli="${k}"]`, u.mevcut[k] !== undefined ? tlKutu(u.mevcut[k]) + ' TL' : 'Yok');
+        const inp = kanalInput(k);
+        if (inp) inp.value = tlKutu(ozelFiyatlar?.[k] ?? u.mevcut[k]);
+      }
+      hesapla();
+    };
+
+    urunSec?.addEventListener('change', () => { const u = aktifUrun(); if (u) urunYukle(u); });
+    ortakInput?.addEventListener('input', () => {
+      const tl = sayiOku(ortakInput.value);
+      if (tl && tl > 0) {
+        for (const k of KANALLAR) { const inp = kanalInput(k); if (inp) inp.value = tlKutu(tl); }
+      }
+      hesapla();
+    });
+    minMarjInput?.addEventListener('input', hesapla);
+    for (const k of KANALLAR) {
+      kanalInput(k)?.addEventListener('input', () => {
+        if (ortakInput) ortakInput.value = '';
+        hesapla();
+      });
+    }
+
+    kok.addEventListener('click', (e) => {
+      const t = e.target instanceof Element ? e.target : null;
+      const presetBtn = t?.closest<HTMLButtonElement>('[data-pr-preset]');
+      const esikBtn = t?.closest<HTMLButtonElement>('[data-pr-uygula-esik]');
+      const u = aktifUrun();
+      if (!u) return;
+
+      if (presetBtn) {
+        const tip = presetBtn.dataset.prPreset;
+        if (ortakInput) ortakInput.value = '';
+        if (tip === 'mevcut') {
+          for (const k of KANALLAR) { const inp = kanalInput(k); if (inp) inp.value = tlKutu(u.mevcut[k]); }
+        } else if (tip === 'esitle-web' && u.mevcut.web) {
+          if (ortakInput) ortakInput.value = tlKutu(u.mevcut.web);
+          for (const k of KANALLAR) { const inp = kanalInput(k); if (inp) inp.value = tlKutu(u.mevcut.web); }
+        } else if (tip === 'hedef' || tip === 'min' || tip === 'basabas') {
+          hesapla();
+          for (const k of KANALLAR) {
+            const s = sonSonuclar[k];
+            const kurus = tip === 'hedef' ? s?.hedefFiyat : tip === 'min' ? s?.minKabulFiyat : s?.basaBas;
+            const inp = kanalInput(k);
+            if (inp && kurus !== undefined) inp.value = tlKutu(kurus / 100);
+          }
+        } else if (tip === 'eksi5' || tip === 'arti5') {
+          const carpan = tip === 'eksi5' ? 0.95 : 1.05;
+          for (const k of KANALLAR) {
+            const inp = kanalInput(k);
+            const baz = sayiOku(inp?.value ?? '') ?? u.mevcut[k];
+            if (inp && baz && baz > 0) inp.value = tlKutu(Math.round(baz * carpan));
+          }
+        } else if (tip === 'lider') {
+          if (u.lider.ty) { const inp = kanalInput('ty'); if (inp) inp.value = tlKutu(u.lider.ty); }
+          if (u.lider.hb) { const inp = kanalInput('hb'); if (inp) inp.value = tlKutu(u.lider.hb); }
+        }
+        hesapla();
+        if (mesajEl) mesajEl.textContent = 'Deneme fiyatları güncellendi. Gerçek kayıt veya kanal fiyatı değişmedi.';
+      } else if (esikBtn) {
+        const [k, tur] = (esikBtn.dataset.prUygulaEsik ?? '').split(':') as [ProvaKanali, 'basabas' | 'min' | 'hedef'];
+        const s = sonSonuclar[k];
+        const kurus = tur === 'hedef' ? s?.hedefFiyat : tur === 'min' ? s?.minKabulFiyat : s?.basaBas;
+        const inp = kanalInput(k);
+        if (inp && kurus !== undefined) {
+          inp.value = tlKutu(kurus / 100);
+          if (ortakInput) ortakInput.value = '';
+          hesapla();
+        }
+      } else if (t?.closest('[data-pr-sifirla]')) {
+        if (minMarjInput) minMarjInput.value = (veri.minMarj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 });
+        urunYukle(u);
+        if (mesajEl) mesajEl.textContent = 'Deneme sıfırlandı; kayıtlı fiyatlara dönüldü.';
+      } else if (t?.closest('[data-pr-aktar]')) {
+        const degerler: Partial<Record<ProvaKanali, number>> = {};
+        for (const k of KANALLAR) {
+          const v = sayiOku(kanalInput(k)?.value ?? '');
+          if (v && v > 0) degerler[k] = v;
+        }
+        window.dispatchEvent(new CustomEvent('fiyat:provadan-aktar', { detail: { urunId: u.id, degerler } }));
+      }
+    });
+
+    window.addEventListener('fiyat:prova-ac', (ev) => {
+      const { urunId, fiyatlar } = (ev as CustomEvent<{ urunId?: string; fiyatlar?: Partial<Record<ProvaKanali, number>> }>).detail ?? {};
+      const u = (urunId && byId.get(urunId)) || aktifUrun();
+      if (u) urunYukle(u, fiyatlar);
+    });
+
+    hesapla();
+  }
+</script>
+
+<style>
+  .pr-studyo { display: grid; gap: 16px; padding: 18px 20px; border: 1px solid color-mix(in srgb, var(--y-vurgu-canli) 28%, var(--y-border)); background: linear-gradient(180deg, #fffaf5 0%, #fff 92px); }
+  .pr-ust { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--y-border); }
+  .pr-ust__sol { display: grid; gap: 6px; min-width: 0; }
+  .pr-ust__sol h2 { margin: 0; font-size: 19px; font-weight: 720; letter-spacing: -.02em; }
+  .pr-ust__sag { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pr-rozet { display: inline-flex; align-items: center; gap: 6px; width: fit-content; padding: 3px 10px; border-radius: 999px; background: #fff0e2; color: var(--y-vurgu-yazi); border: 1px solid #ffd4ad; font-size: var(--yb-mini); font-weight: 700; }
+
+  .pr-kontrol { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--y-border); border-radius: var(--y-r3); background: #fff; }
+  .pr-urun-sec { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+  .pr-urun-foto { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border: 1px solid var(--y-border); border-radius: var(--y-r2); background: var(--y-surface-2); overflow: hidden; }
+  .pr-urun-foto img { width: 100%; height: 100%; object-fit: contain; padding: 3px; }
+  .pr-alan-urun { flex: 1 1 280px; margin: 0; }
+  .pr-urun-meta { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0; padding: 6px 12px; border-radius: var(--y-r2); background: var(--y-surface-2); font-variant-numeric: tabular-nums; }
+  .pr-urun-meta div { display: grid; gap: 1px; }
+  .pr-urun-meta dt { color: var(--y-muted); font-size: var(--yb-mini); }
+  .pr-urun-meta dd { margin: 0; font-size: var(--yb-kucuk); font-weight: 700; color: var(--y-ink); }
+
+  .pr-fiyat-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; padding-top: 12px; border-top: 1px solid var(--y-border); }
+  .pr-ortak-alan { flex: 0 1 260px; margin: 0; }
+  .pr-min-alan { flex: 0 1 155px; margin: 0; }
+  .pr-girdi-grup { display: flex; align-items: center; gap: 6px; }
+  .pr-girdi-grup input { font-variant-numeric: tabular-nums; font-weight: 700; text-align: right; }
+  .pr-ortak-input { font-size: 18px !important; min-height: 44px; border-color: color-mix(in srgb, var(--y-vurgu-canli) 45%, var(--y-border)); }
+  .pr-min-input { min-height: 44px; }
+  .pr-birim { color: var(--y-muted); font-size: var(--yb-kucuk); font-weight: 650; }
+  .pr-hazirlar { flex: 1 1 320px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-bottom: 3px; }
+  .pr-hazirlar__etiket { font-size: var(--yb-mini); font-weight: 650; color: var(--y-muted); margin-right: 2px; }
+  .pr-cip { min-height: 32px; padding: 4px 10px; border: 1px solid var(--y-border); border-radius: 999px; background: var(--y-surface-2); color: var(--y-ink-2); font: 600 var(--yb-mini)/1.2 var(--y-yazi); cursor: pointer; transition: background .12s, border-color .12s; }
+  .pr-cip:hover { background: #fff0e2; border-color: #f5b47c; color: var(--y-vurgu-yazi); }
+
+  .pr-kanallar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
+  .pr-kanal { display: grid; grid-template-rows: auto auto auto auto 1fr auto auto; gap: 12px; padding: 16px; border: 1px solid var(--y-border); border-top: 4px solid var(--f-canli, var(--y-vurgu-canli)); border-radius: var(--y-r3); background: #fff; box-shadow: var(--y-shadow); font-variant-numeric: tabular-nums; }
+  .pr-kanal.bolge--web { --f-canli: var(--k-web); --f-tint: var(--k-web-zemin); --f-channel: var(--k-web-yazi); }
+  .pr-kanal.bolge--ty { --f-canli: var(--k-trendyol); --f-tint: var(--k-trendyol-zemin); --f-channel: var(--k-trendyol-yazi); }
+  .pr-kanal.bolge--hb { --f-canli: var(--k-hepsiburada); --f-tint: var(--k-hepsiburada-zemin); --f-channel: var(--k-hepsiburada-yazi); }
+
+  .pr-kanal__bas { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .pr-kanal__kimlik { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .pr-kanal__kimlik h3 { margin: 0; font-size: 16px; font-weight: 700; color: var(--y-ink); }
+  .pr-kanal__kimlik small { display: block; color: var(--y-muted); font-size: var(--yb-mini); line-height: 1.3; }
+
+  .pr-kanal__fiyat { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--y-r2); background: var(--y-surface-2); border: 1px solid var(--y-border); }
+  .pr-kanal__girdi-etiket { display: grid; gap: 4px; font-size: var(--yb-mini); font-weight: 650; color: var(--y-ink-2); }
+  .pr-kanal-input { min-height: 40px; font-size: 17px !important; background: #fff; }
+  .pr-kanal__mevcut { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: var(--yb-mini); color: var(--y-muted); }
+  .pr-kanal__mevcut strong { color: var(--y-ink); font-weight: 650; }
+
+  .pr-hero { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: var(--y-r2); background: var(--y-yesil-zemin); color: var(--y-yesil); border: 1px solid color-mix(in srgb, var(--y-yesil) 22%, transparent); }
+  .pr-hero.is-zarar { background: var(--y-kirmizi-zemin); color: var(--y-kirmizi); border-color: color-mix(in srgb, var(--y-kirmizi) 25%, transparent); }
+  .pr-hero.is-hedef-alti, .pr-hero.is-min-alti { background: #fff6e0; color: #8a5200; border-color: #f3d08a; }
+  .pr-hero.is-eksik, .pr-hero.is-bos { background: var(--y-soft); color: var(--y-muted); border-color: var(--y-border); }
+  .pr-hero__et { display: block; font-size: var(--yb-mini); font-weight: 650; opacity: .88; }
+  .pr-hero__sayi { display: block; font-size: 27px; font-weight: 780; letter-spacing: -.03em; line-height: 1.15; margin-top: 2px; }
+  .pr-hero__fark { display: block; font-size: var(--yb-mini); margin-top: 3px; opacity: .9; }
+  .pr-hero__sag { text-align: right; flex: none; }
+  .pr-hero__marj { display: block; font-size: 20px; font-weight: 760; letter-spacing: -.02em; margin-top: 2px; }
+
+  .pr-nakit-serit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px 12px; border-radius: var(--y-r2); border: 1px solid var(--y-border); background: #fff; }
+  .pr-nakit-serit > div { display: grid; gap: 2px; min-width: 0; }
+  .pr-nakit-serit > div + div { padding-left: 10px; border-left: 1px solid var(--y-border); }
+  .pr-nakit-serit span { font-size: var(--yb-mini); color: var(--y-muted); font-weight: 600; }
+  .pr-nakit-serit strong { font-size: 15px; font-weight: 720; color: var(--y-ink); }
+  .pr-nakit-serit small { font-size: 11px; color: var(--y-muted); }
+
+  .pr-dokum { margin: 0; display: grid; gap: 0; font-size: var(--yb-kucuk); }
+  .pr-dokum > div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--y-border); }
+  .pr-dokum > div:last-child { border-bottom: 0; }
+  .pr-dokum dt { color: var(--y-ink-2); }
+  .pr-dokum dt small { display: block; color: var(--y-muted); font-size: 11px; }
+  .pr-dokum dd { margin: 0; font-weight: 650; color: var(--y-ink); white-space: nowrap; }
+
+  .pr-esikler { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding-top: 4px; }
+  .pr-esik { display: grid; gap: 2px; text-align: left; padding: 7px 8px; border: 1px solid var(--y-border); border-radius: var(--y-r2); background: var(--y-surface-2); cursor: pointer; font-family: inherit; transition: border-color .12s, background .12s; }
+  .pr-esik:hover { border-color: var(--y-vurgu-canli); background: #fff6ee; }
+  .pr-esik span { font-size: 11px; font-weight: 650; color: var(--y-muted); line-height: 1.25; }
+  .pr-esik span small { display: block; font-weight: 500; }
+  .pr-esik strong { font-size: 13px; font-weight: 740; color: var(--y-ink); white-space: nowrap; }
+  .pr-esik--basabas strong { color: var(--y-kirmizi); }
+  .pr-esik--min strong { color: #9a5800; }
+  .pr-esik--hedef strong { color: var(--y-yesil); }
+
+  .pr-uyari { margin: 0; padding: 6px 9px; border-radius: var(--y-r1); background: #fff3e0; color: #9a4700; font-size: var(--yb-mini); font-weight: 600; }
+  .pr-alt { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding-top: 10px; border-top: 1px solid var(--y-border); }
+  .pr-alt p { display: inline-flex; align-items: center; gap: 6px; }
+  .pr-alt p svg { flex: none; color: var(--y-yesil); }
+  .pr-alt__sag { display: flex; flex-wrap: wrap; gap: 14px; }
+
+  .pr-gorunum, .pr-kanallar [hidden] { display:none !important; }
+  .pr-nakit-serit div:has(.pr-eksi:not([hidden])) :is(small,strong) { color:var(--y-kirmizi) !important; }
+  .pr-hero.is-eksik .pr-hero__sayi { font-size:18px; }
+  @media (max-width:1160px) { .pr-gorunum { display:grid !important; gap:6px; margin:12px 0; font-weight:600; } }
+  @media (max-width: 1160px) { .pr-kanallar { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) {
+    .pr-studyo { padding: 14px; }
+    .pr-esikler { grid-template-columns: 1fr; }
+    .pr-nakit-serit { grid-template-columns: 1fr; }
+    .pr-nakit-serit > div + div { padding-left: 0; padding-top: 8px; border-left: 0; border-top: 1px solid var(--y-border); }
+  }
+  .pr-dokum-kutu > summary { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0; border-top:1px solid var(--y-border); cursor:pointer; color:var(--y-ink-2); font-size:13px; font-weight:650; list-style:none; }
+  .pr-dokum-kutu > summary::-webkit-details-marker { display:none; }
+  .pr-dokum-kutu > summary::after { content:''; width:7px; height:7px; border-right:2px solid var(--y-muted); border-bottom:2px solid var(--y-muted); rotate:45deg; transition:rotate .18s ease; }
+  .pr-dokum-kutu[open] > summary::after { rotate:225deg; }
+  .pr-hero.is-eksik .pr-hero__fark { color:#b45309; font-weight:600; }
+</style>

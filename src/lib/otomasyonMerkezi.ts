@@ -14,9 +14,19 @@ export type KuralDurumu = 'calisiyor' | 'gecikti' | 'engelli' | 'kapali' | 'kani
 export const KURAL_DURUMU: Record<KuralDurumu, [string, 'yesil' | 'turuncu' | 'kirmizi' | 'gri' | 'mavi']> = {
   calisiyor: ['Çalışıyor', 'yesil'], gecikti: ['Gecikiyor', 'turuncu'], engelli: ['Engelli', 'kirmizi'], kapali: ['Kapalı', 'gri'], kanitsiz: ['Açık', 'mavi'],
 };
+export type YenidenDenemeDurumu = 'otomatik' | 'manuel-guvenli' | 'once-kontrol' | 'yok';
 export type OtomasyonKurali = {
   id: string; ad: string; ne: string; grup: 'Sipariş ve stok' | 'Fiyat ve ilan' | 'Belge ve finans' | 'Bildirim';
   durum: KuralDurumu; neden: string; kanit?: string; siklik: string; ayar: { href: string; ad: string };
+  /** PC-01: mevcut verilerden türetilen tetikleyici, sonraki çalışma tahmini, gerçek sayılar, hata, güvenli kontrol ve yeniden deneme durumu */
+  tetikleyici: string;
+  sonrakiCalisma: string;
+  etkilenen?: number;
+  basarili?: number;
+  hatali?: number;
+  ilgiliHata?: string;
+  guvenliKontrol: { href: string; ad: string };
+  yenidenDeneme: { durum: YenidenDenemeDurumu; aciklama: string };
 };
 
 export const IS_DURUMU = {
@@ -54,36 +64,118 @@ export function otomasyonKurallari({ v, faturalar, zamanlayici, stokYazma, epost
   const stokHatasi = durumlar.find(([, d]) => d.stokHata);
   const baslangicsiz = bagli.filter((k) => !v.ayar.kanallar[k].stokBaslangic);
   const ilanlar = KANAL_LISTESI.flatMap((k) => Object.values(v.ayar.kanallar[k].urunler));
-  const iletilen = enYeni((faturalar ?? []).filter((f) => f.iletim.durum === 'gonderildi').map((f) => f.iletim.tarih));
+  const bagliIlanlar = ilanlar.filter((e) => Boolean(e.kod));
+  const takipliIlanlar = ilanlar.filter((e) => e.fiyatTakip);
+  const buyboxIlanlar = ilanlar.filter((e) => Boolean(e.buybox?.tarih));
+  const aktifFaturalar = (faturalar ?? []).filter((f) => !f.iptal);
+  const iletilen = enYeni(aktifFaturalar.filter((f) => f.iletim.durum === 'gonderildi').map((f) => f.iletim.tarih));
+  const faturaBasarili = aktifFaturalar.filter((f) => f.iletim.durum === 'gonderildi' || f.iletim.durum === 'elle').length;
+  const faturaHatali = aktifFaturalar.filter((f) => f.iletim.durum === 'hata').length;
+  const faturaBelirsiz = aktifFaturalar.some((f) => f.iletim.durum === 'hata' && f.iletim.sonuc !== 'gecici' && f.iletim.sonuc !== 'kalici');
+  const faturaIlkHata = aktifFaturalar.find((f) => f.iletim.durum === 'hata')?.iletim.mesaj;
+  const stokBelirsiz = durumlar.some(([, d]) => Boolean(d.k.bekleyenStok));
+  const fiyatHatali = ilanlar.filter((e) => Boolean(e.fiyatHata));
+  const fiyatOnayli = takipliIlanlar.filter((e) => Boolean(e.fiyatOnay) && !e.fiyatHata).length;
+  const talepSayisi = KANAL_LISTESI.reduce((t, k) => t + (v.ayar.kanallar[k].soru.bekleyen ?? 0) + (v.ayar.kanallar[k].iade.bekleyen ?? 0), 0);
   const izinliKanal = Object.values(ot.faturaIletKanallari).some(Boolean);
+
+  const sonrakiTahmin = (durum: KuralDurumu, kanit?: string, aralikDk?: number, olayMi = false): string => {
+    if (durum === 'kapali') return 'Kapalı';
+    if (durum === 'engelli') return 'Engelli (çalışmıyor)';
+    if (olayMi) return 'Olay tetiklemeli';
+    if (!aralikDk) return 'Planlı';
+    const baz = kanit && kanit.length > 10 && Number.isFinite(Date.parse(kanit))
+      ? Date.parse(kanit)
+      : (ot.sonCalisma && Number.isFinite(Date.parse(ot.sonCalisma)) ? Date.parse(ot.sonCalisma) : undefined);
+    if (!baz) return `Zamanlayıcı (${aralikDk >= 1440 ? 'günlük' : aralikDk >= 60 ? `${Math.round(aralikDk / 60)} sa` : `${aralikDk} dk`})`;
+    const hedef = baz + aralikDk * DAKIKA;
+    if (hedef <= simdi) return 'Sıradaki döngüde';
+    const kalanDk = Math.max(1, Math.round((hedef - simdi) / DAKIKA));
+    return kalanDk < 60 ? `~${kalanDk} dk sonra` : kalanDk < 24 * 60 ? `~${Math.round(kalanDk / 60)} sa sonra` : `~${Math.round(kalanDk / 1440)} gün sonra`;
+  };
+
+  const kuralOlustur = (
+    temel: Pick<OtomasyonKurali, 'id' | 'grup' | 'ad' | 'ne' | 'siklik' | 'ayar' | 'tetikleyici' | 'guvenliKontrol'>,
+    kararGirdisi: { acik: boolean; kapaliNeden: string; engel?: string | false; kanit?: string; sinirDk?: number },
+    ek: {
+      aralikDk?: number;
+      olayMi?: boolean;
+      etkilenen?: number;
+      basarili?: number;
+      hatali?: number;
+      ilgiliHata?: string;
+      yenidenDeneme: OtomasyonKurali['yenidenDeneme'];
+    },
+  ): OtomasyonKurali => {
+    const k = karar(kararGirdisi);
+    return {
+      ...temel,
+      ...k,
+      sonrakiCalisma: sonrakiTahmin(k.durum, k.kanit, ek.aralikDk, ek.olayMi),
+      etkilenen: ek.etkilenen,
+      basarili: ek.basarili,
+      hatali: ek.hatali,
+      ilgiliHata: ek.ilgiliHata,
+      yenidenDeneme: ek.yenidenDeneme,
+    };
+  };
+
   return [
-    { id: 'siparis', grup: 'Sipariş ve stok', ad: 'Sipariş alma', ne: 'Pazaryerindeki yeni ve değişen siparişleri panele alır.', siklik: '5 dakikada bir', ayar: KANAL,
-      ...karar({ acik: true, kapaliNeden: '', engel: kanalEngeli || (siparisHatasi && `${KANALLAR[siparisHatasi[0]]}: ${siparisHatasi[1].k.sonApiHata}`),
-        kanit: enYeni(bagli.map((k) => v.ayar.kanallar[k].sonOtomatikApi)), sinirDk: 30 }) },
-    { id: 'stok', grup: 'Sipariş ve stok', ad: 'Ortak stok gönderimi', ne: 'Depo değişince bağlı ilanların adedini günceller.', siklik: 'Stok değişince, en geç 5 dakikada', ayar: KANAL,
-      ...karar({ acik: stokYazma, kapaliNeden: 'Sunucuda stok yazma izni kapalı.',
-        engel: kanalEngeli || (stokHatasi && `${KANALLAR[stokHatasi[0]]}: ${stokHatasi[1].stokHata}`)
-          || (baslangicsiz.length > 0 && `${baslangicsiz.map((k) => KANALLAR[k]).join(' ve ')} için başlangıç sayımı onaylanmadı.`),
-        kanit: enYeni(ilanlar.map((e) => e.stokGonderimTarih ?? e.tarih)) }) },
-    { id: 'toplama', grup: 'Sipariş ve stok', ad: '“Toplanıyor” bildirimi', ne: 'Yeni Trendyol paketini hemen hazırlanıyor yapar; müşteri iptali kapanır.', siklik: 'Yeni pakette', ayar: BILDIRIM,
-      ...karar({ acik: ot.otoToplama, kapaliNeden: 'Tercih kapalı; paketi siz başlatırsınız.', engel: !ty && 'Trendyol bağlı değil.' }) },
-    { id: 'fiyat', grup: 'Fiyat ve ilan', ad: 'Otomatik fiyat takibi', ne: 'Yalnız takibi açtığınız ürünlerde kanal fiyatını sizin belirlediğiniz hedefe çeker. Rakibe göre fiyat değiştirmez.', siklik: '5 dakikada bir', ayar: { href: YOL.fiyatKurallari, ad: 'Fiyat kuralları' },
-      ...karar({ acik: ot.otoFiyat && ilanlar.some((e) => e.fiyatTakip), kapaliNeden: ot.otoFiyat ? 'Takibi açık ürün yok; fiyat yalnız siz gönderince gider.' : 'Ana anahtar kapalı.', engel: kanalEngeli,
-        kanit: enYeni(ilanlar.filter((e) => e.fiyatTakip).map((e) => e.fiyatTarih)) }) },
-    { id: 'baglama', grup: 'Fiyat ve ilan', ad: 'İlan bağlama', ne: 'Barkodu veya stok kodu aynı olan ilanı siteye bağlar. Fiyata dokunmaz.', siklik: 'Günde bir', ayar: BILDIRIM,
-      ...karar({ acik: ot.otoBagla, kapaliNeden: 'Tercih kapalı.', engel: kanalEngeli, kanit: ot.sonGunluk, sinirDk: 48 * 60 }) },
-    { id: 'taslak', grup: 'Fiyat ve ilan', ad: 'Yeni ilanı taslak ekleme', ne: 'Trendyol’da açılan yeni ilanı siteye taslak ürün olarak ekler; yayına almaz.', siklik: 'Saatte bir', ayar: BILDIRIM,
-      ...karar({ acik: ot.otoTaslak, kapaliNeden: 'Tercih kapalı.', engel: !ty && 'Trendyol bağlı değil.', kanit: ot.sonTaslakKontrol, sinirDk: 180 }) },
-    { id: 'buybox', grup: 'Fiyat ve ilan', ad: 'Buybox okuma', ne: 'Sıranızı ve lider fiyatı okur. Fiyat değiştirmez.', siklik: 'Günde bir', ayar: { href: YOL.buybox, ad: 'Buybox' },
-      ...karar({ acik: true, kapaliNeden: '', engel: kanalEngeli, kanit: enYeni(ilanlar.map((e) => e.buybox?.tarih)), sinirDk: 36 * 60 }) },
-    { id: 'fatura', grup: 'Belge ve finans', ad: 'Fatura iletimi ve tekrar deneme', ne: 'Doğrulanmış faturayı kanala gönderir; geçici hatada en çok 5 kez yeniden dener.', siklik: 'Kayıttan 2 dakika sonra, tekrar 30 dakikada', ayar: BILDIRIM,
-      ...karar({ acik: ot.otomatikFaturaIlet && izinliKanal, kapaliNeden: ot.otomatikFaturaIlet ? 'Ana ayar açık ama hiçbir kanala izin verilmemiş.' : 'Tercih kapalı; faturayı siz gönderirsiniz.', kanit: iletilen }) },
-    { id: 'hakedis', grup: 'Belge ve finans', ad: 'Hakediş ve kargo faturası okuma', ne: 'Ekstreyi, kargo kesintilerini ve ilan onaylarını tazeler.', siklik: 'Günde bir', ayar: BILDIRIM,
-      ...karar({ acik: ot.gunlukIsler, kapaliNeden: 'Günlük işler kapalı.', engel: !ty && 'Trendyol bağlı değil.', kanit: ot.sonGunluk, sinirDk: 48 * 60 }) },
-    { id: 'talepler', grup: 'Bildirim', ad: 'Soru ve iade takibi', ne: 'Cevap bekleyen soruları ve iade taleplerini sayar.', siklik: '30 dakikada bir', ayar: { href: YOL.sorular, ad: 'Müşteri soruları' },
-      ...karar({ acik: true, kapaliNeden: '', engel: kanalEngeli, kanit: enYeni(KANAL_LISTESI.flatMap((k) => [v.ayar.kanallar[k].soru.tarih, v.ayar.kanallar[k].iade.tarih])), sinirDk: 120 }) },
-    { id: 'eposta', grup: 'Bildirim', ad: 'Yeni sipariş ve kritik stok e-postası', ne: 'Pazaryeri siparişi gelince ve stok eşiğin altına inince size yazar.', siklik: 'Olay anında', ayar: BILDIRIM,
-      ...karar({ acik: v.ayar.epostaBildirimi && ot.yeniSiparisBildir, kapaliNeden: 'E-posta bildirimi kapalı.', engel: !epostaAcik && 'E-posta sunucusu bu ortamda bağlı değil.' }) },
+    kuralOlustur(
+      { id: 'siparis', grup: 'Sipariş ve stok', ad: 'Sipariş alma', ne: 'Pazaryerindeki yeni ve değişen siparişleri panele alır.', siklik: '5 dakikada bir', tetikleyici: 'Zamanlayıcı (5 dk) + anlık bildirim', ayar: KANAL, guvenliKontrol: { href: YOL.siparisler, ad: 'Siparişleri kontrol et' } },
+      { acik: true, kapaliNeden: '', engel: kanalEngeli || (siparisHatasi && `${KANALLAR[siparisHatasi[0]]}: ${siparisHatasi[1].k.sonApiHata}`), kanit: enYeni(bagli.map((k) => v.ayar.kanallar[k].sonOtomatikApi)), sinirDk: 30 },
+      { aralikDk: 5, etkilenen: bagli.length, basarili: bagli.filter((k) => !v.durum(k).k.sonApiHata && Boolean(v.ayar.kanallar[k].sonOtomatikApi)).length, hatali: bagli.filter((k) => Boolean(v.durum(k).k.sonApiHata)).length, ilgiliHata: siparisHatasi?.[1].k.sonApiHata, yenidenDeneme: { durum: 'otomatik', aciklama: 'Salt okuma; 5 dk döngüsünde güvenle tekrarlanır.' } },
+    ),
+    kuralOlustur(
+      { id: 'stok', grup: 'Sipariş ve stok', ad: 'Ortak stok gönderimi', ne: 'Depo değişince bağlı ilanların adedini günceller.', siklik: 'Stok değişince, en geç 5 dakikada', tetikleyici: 'Stok değişimi + 5 dk kuyruk', ayar: KANAL, guvenliKontrol: { href: YOL.senkron + '#stok-farklari', ad: 'Stok farklarını incele' } },
+      { acik: stokYazma, kapaliNeden: 'Sunucuda stok yazma izni kapalı.', engel: kanalEngeli || (stokHatasi && `${KANALLAR[stokHatasi[0]]}: ${stokHatasi[1].stokHata}`) || (baslangicsiz.length > 0 && `${baslangicsiz.map((k) => KANALLAR[k]).join(' ve ')} için başlangıç sayımı onaylanmadı.`), kanit: enYeni(ilanlar.map((e) => e.stokGonderimTarih ?? e.tarih)) },
+      { aralikDk: 5, etkilenen: bagliIlanlar.length, basarili: bagliIlanlar.filter((e) => Boolean(e.stokGonderimTarih ?? e.tarih)).length, hatali: stokHatasi ? 1 : 0, ilgiliHata: stokHatasi?.[1].stokHata, yenidenDeneme: stokBelirsiz ? { durum: 'once-kontrol', aciklama: 'Bekleyen stok onayı var; tekrar göndermeden önce kanalı kontrol edin.' } : { durum: 'manuel-guvenli', aciklama: 'Farklar Senkronizasyon ekranından güvenli biçimde yeniden eşitlenebilir.' } },
+    ),
+    kuralOlustur(
+      { id: 'toplama', grup: 'Sipariş ve stok', ad: '“Toplanıyor” bildirimi', ne: 'Yeni Trendyol paketini hemen hazırlanıyor yapar; müşteri iptali kapanır.', siklik: 'Yeni pakette', tetikleyici: 'Yeni Trendyol siparişi olayı', ayar: BILDIRIM, guvenliKontrol: { href: YOL.siparisler + '?kanal=trendyol&durum=islem', ad: 'Trendyol paketlerini gör' } },
+      { acik: ot.otoToplama, kapaliNeden: 'Tercih kapalı; paketi siz başlatırsınız.', engel: !ty && 'Trendyol bağlı değil.' },
+      { olayMi: true, yenidenDeneme: { durum: 'once-kontrol', aciklama: 'Paket durumunu siparişte kontrol ettikten sonra manuel başlatılabilir.' } },
+    ),
+    kuralOlustur(
+      { id: 'fiyat', grup: 'Fiyat ve ilan', ad: 'Otomatik fiyat takibi', ne: 'Yalnız takibi açtığınız ürünlerde kanal fiyatını sizin belirlediğiniz hedefe çeker. Rakibe göre fiyat değiştirmez.', siklik: '5 dakikada bir', tetikleyici: 'Zamanlayıcı (5 dk · yalnız takipli)', ayar: { href: YOL.fiyatKurallari, ad: 'Fiyat kuralları' }, guvenliKontrol: { href: YOL.fiyatlar + '?durum=fark', ad: 'Fiyat farklarını kontrol et' } },
+      { acik: ot.otoFiyat && takipliIlanlar.length > 0, kapaliNeden: ot.otoFiyat ? 'Takibi açık ürün yok; fiyat yalnız siz gönderince gider.' : 'Ana anahtar kapalı.', engel: kanalEngeli, kanit: enYeni(takipliIlanlar.map((e) => e.fiyatTarih)) },
+      { aralikDk: 5, etkilenen: takipliIlanlar.length, basarili: fiyatOnayli, hatali: fiyatHatali.length, ilgiliHata: fiyatHatali[0]?.fiyatHata, yenidenDeneme: { durum: 'once-kontrol', aciklama: 'Reddedilen fiyatlar zarar kilidi ve sınır kontrolü sonrası elle gönderilir.' } },
+    ),
+    kuralOlustur(
+      { id: 'baglama', grup: 'Fiyat ve ilan', ad: 'İlan bağlama', ne: 'Barkodu veya stok kodu aynı olan ilanı siteye bağlar. Fiyata dokunmaz.', siklik: 'Günde bir', tetikleyici: 'Günlük zamanlayıcı', ayar: BILDIRIM, guvenliKontrol: { href: YOL.eslestirme + '?filtre=bekliyor', ad: 'Bekleyen eşleşmeleri gör' } },
+      { acik: ot.otoBagla, kapaliNeden: 'Tercih kapalı.', engel: kanalEngeli, kanit: ot.sonGunluk, sinirDk: 48 * 60 },
+      { aralikDk: 1440, etkilenen: bagliIlanlar.length, yenidenDeneme: { durum: 'manuel-guvenli', aciklama: 'Eşleştirme ekranından güvenle tekrar çalıştırılabilir.' } },
+    ),
+    kuralOlustur(
+      { id: 'taslak', grup: 'Fiyat ve ilan', ad: 'Yeni ilanı taslak ekleme', ne: 'Trendyol’da açılan yeni ilanı siteye taslak ürün olarak ekler; yayına almaz.', siklik: 'Saatte bir', tetikleyici: 'Saatlik zamanlayıcı', ayar: BILDIRIM, guvenliKontrol: { href: '/yonetim/urunler?filtre=taslak', ad: 'Taslak ürünleri incele' } },
+      { acik: ot.otoTaslak, kapaliNeden: 'Tercih kapalı.', engel: !ty && 'Trendyol bağlı değil.', kanit: ot.sonTaslakKontrol, sinirDk: 180 },
+      { aralikDk: 60, yenidenDeneme: { durum: 'manuel-guvenli', aciklama: 'Yalnız taslak ekler; yayındaki ürünleri değiştirmez.' } },
+    ),
+    kuralOlustur(
+      { id: 'buybox', grup: 'Fiyat ve ilan', ad: 'Buybox okuma', ne: 'Sıranızı ve lider fiyatı okur. Fiyat değiştirmez.', siklik: 'Günde bir', tetikleyici: 'Günlük zamanlayıcı (salt okuma)', ayar: { href: YOL.buybox, ad: 'Buybox' }, guvenliKontrol: { href: YOL.buybox, ad: 'Buybox ekranını kontrol et' } },
+      { acik: true, kapaliNeden: '', engel: kanalEngeli, kanit: enYeni(ilanlar.map((e) => e.buybox?.tarih)), sinirDk: 36 * 60 },
+      { aralikDk: 1440, etkilenen: bagliIlanlar.length, basarili: buyboxIlanlar.length, hatali: 0, yenidenDeneme: { durum: 'manuel-guvenli', aciklama: 'Salt okuma; Buybox ekranından “Buybox’ı şimdi oku” ile güvenle tazelenir.' } },
+    ),
+    kuralOlustur(
+      { id: 'fatura', grup: 'Belge ve finans', ad: 'Fatura iletimi ve tekrar deneme', ne: 'Doğrulanmış faturayı kanala gönderir; geçici hatada en çok 5 kez yeniden dener.', siklik: 'Kayıttan 2 dakika sonra, tekrar 30 dakikada', tetikleyici: 'Belge arşivi + 30 dk tekrar', ayar: BILDIRIM, guvenliKontrol: { href: YOL.faturalar + '?durum=iletilecek', ad: 'İletim bekleyen faturalar' } },
+      { acik: ot.otomatikFaturaIlet && izinliKanal, kapaliNeden: ot.otomatikFaturaIlet ? 'Ana ayar açık ama hiçbir kanala izin verilmemiş.' : 'Tercih kapalı; faturayı siz gönderirsiniz.', kanit: iletilen },
+      { aralikDk: 30, etkilenen: aktifFaturalar.length, basarili: faturaBasarili, hatali: faturaHatali, ilgiliHata: faturaIlkHata, yenidenDeneme: faturaBelirsiz ? { durum: 'once-kontrol', aciklama: 'Belirsiz fatura iletimi var; tekrar göndermeden pakette kontrol edin.' } : { durum: 'otomatik', aciklama: 'Geçici kesintilerde en çok 5 kez otomatik denenir; kalıcı hata elle düzeltilir.' } },
+    ),
+    kuralOlustur(
+      { id: 'hakedis', grup: 'Belge ve finans', ad: 'Hakediş ve kargo faturası okuma', ne: 'Ekstreyi, kargo kesintilerini ve ilan onaylarını tazeler.', siklik: 'Günde bir', tetikleyici: 'Günlük zamanlayıcı (salt okuma)', ayar: BILDIRIM, guvenliKontrol: { href: YOL.hakedis, ad: 'Hakediş ekranını kontrol et' } },
+      { acik: ot.gunlukIsler, kapaliNeden: 'Günlük işler kapalı.', engel: !ty && 'Trendyol bağlı değil.', kanit: ot.sonGunluk, sinirDk: 48 * 60 },
+      { aralikDk: 1440, yenidenDeneme: { durum: 'manuel-guvenli', aciklama: 'Hakediş ekranından dönem seçerek güvenle yeniden çekilebilir.' } },
+    ),
+    kuralOlustur(
+      { id: 'talepler', grup: 'Bildirim', ad: 'Soru ve iade takibi', ne: 'Cevap bekleyen soruları ve iade taleplerini sayar.', siklik: '30 dakikada bir', tetikleyici: 'Zamanlayıcı (30 dk · salt okuma)', ayar: { href: YOL.sorular, ad: 'Müşteri soruları' }, guvenliKontrol: { href: YOL.iadeler, ad: 'İade ve soruları gör' } },
+      { acik: true, kapaliNeden: '', engel: kanalEngeli, kanit: enYeni(KANAL_LISTESI.flatMap((k) => [v.ayar.kanallar[k].soru.tarih, v.ayar.kanallar[k].iade.tarih])), sinirDk: 120 },
+      { aralikDk: 30, etkilenen: talepSayisi, yenidenDeneme: { durum: 'otomatik', aciklama: 'Salt okuma; 30 dakikada bir otomatik tazelenir.' } },
+    ),
+    kuralOlustur(
+      { id: 'eposta', grup: 'Bildirim', ad: 'Yeni sipariş ve kritik stok e-postası', ne: 'Pazaryeri siparişi gelince ve stok eşiğin altına inince size yazar.', siklik: 'Olay anında', tetikleyici: 'Sipariş / kritik stok olayı', ayar: BILDIRIM, guvenliKontrol: { href: YOL.servisKontrol, ad: 'Servis kontrolünü aç' } },
+      { acik: v.ayar.epostaBildirimi && ot.yeniSiparisBildir, kapaliNeden: 'E-posta bildirimi kapalı.', engel: !epostaAcik && 'E-posta sunucusu bu ortamda bağlı değil.' },
+      { olayMi: true, yenidenDeneme: { durum: 'yok', aciklama: 'Olay bazlı bildirim; başarısız e-postalar İş Merkezi ve Servis Kontrolü’nde görünür.' } },
+    ),
   ];
 }
 

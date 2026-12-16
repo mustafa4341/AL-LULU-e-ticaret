@@ -1,3 +1,4 @@
+import { topluCikti } from './topluCikti';
 import { bildirim, onayla } from './etkilesim';
 import { olcek } from './olcek';
 import { formatTL, sepetteFiyat, setToplamlari } from '../lib/fiyat';
@@ -77,7 +78,7 @@ document.addEventListener('click', (e) => {
   const sablon = ekle?.parentElement?.querySelector('template');
   if (ekle && sablon?.content.firstElementChild) {
     const satir = sablon.content.firstElementChild.cloneNode(true) as HTMLElement;
-    ekle.before(satir);
+    if (sablon.parentElement === ekle.parentElement) sablon.before(satir); else ekle.before(satir);
     satir.querySelector<HTMLElement>('input, textarea, select')?.focus();
     degistir(satir);
   }
@@ -167,19 +168,6 @@ for (const alan of document.querySelectorAll<HTMLElement>('[data-panel-secim]'))
       sec(undefined, true);
       dugmeler.find((x) => x.dataset.panelSec === kayit.id)?.focus();
     });
-    kayit.querySelectorAll<HTMLButtonElement>('[data-panel-gecis]').forEach((gecis) => {
-      gecis.addEventListener('click', () => {
-        const hedefId = gecis.dataset.panelGecis;
-        if (!hedefId || !kaydiBirak()) return;
-        // Komşu siparişin paneli sayfada yoksa (yalnız seçili panel basılır, P2-1) o satırın adresine gidilir
-        if (!kayitlar.some((x) => x.id === hedefId)) {
-          const adres = dugmeler.find((x) => x.dataset.panelSec === hedefId && x instanceof HTMLAnchorElement) as HTMLAnchorElement | undefined;
-          if (adres) location.assign(adres.href);
-          return;
-        }
-        sec(hedefId, true);
-      });
-    });
     const sekmeDugmeleri = [...kayit.querySelectorAll<HTMLButtonElement>('[data-sp-sekme]')];
     const sekmeIcerikleri = [...kayit.querySelectorAll<HTMLElement>('[data-sp-icerik]')];
     const sekmeAc = (ad: string) => {
@@ -232,21 +220,9 @@ if (toplu) {
     secimDurumu();
   }));
   toplu.querySelector('[data-y-toplu-temizle]')?.addEventListener('click', () => { kutular.forEach((x) => { x.checked = false; }); secimDurumu(); });
+  const cikti = topluCikti(document.querySelector<HTMLDialogElement>('[data-cikti-sonucu]')!);
   const calistir = (b: HTMLButtonElement) => {
-    const form = document.createElement('form');
-    const alan = (ad: string, deger: string) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = ad; i.value = deger; form.append(i); };
-    secili().forEach((no) => alan('no', no));
-    if (b.dataset.yTopluEylem === 'belge') {
-      form.method = 'post'; form.action = '/yonetim/finans/belge';
-      alan('islem', 'olustur'); alan('tur', toplu.querySelector<HTMLSelectElement>('[data-y-toplu-tur]')?.value ?? 'ozet');
-      alan('geri', location.pathname + location.search);
-    } else {
-      form.method = 'get'; form.action = '/yonetim/finans/etiket'; form.target = '_blank';
-      if (b.dataset.yTopluEylem === 'toplama') alan('tur', 'toplama'); else alan('bicim', b.dataset.bicim ?? 'a4');
-    }
-    document.body.append(form);
-    form.submit();
-    form.remove();
+    cikti(b, secili(), toplu.querySelector<HTMLSelectElement>('[data-y-toplu-tur]')?.value ?? 'ozet');
   };
   toplu.addEventListener('click', (e) => {
     const b = (e.target as Element).closest<HTMLButtonElement>('[data-y-toplu-eylem]');
@@ -405,9 +381,9 @@ function siralama(liste: HTMLElement, secici: string, yenile: () => void) {
     const satir = b?.closest(secici);
     if (!b || !satir) return;
     if (b.dataset.sira === 'yukari' || b.hasAttribute('data-bolum-yukari')) {
-      satir.previousElementSibling?.before(satir);
+      if (satir.previousElementSibling?.matches(secici)) satir.previousElementSibling.before(satir);
     } else {
-      satir.nextElementSibling?.after(satir);
+      if (satir.nextElementSibling?.matches(secici)) satir.nextElementSibling.after(satir);
     }
     sirayiBildir();
     b.focus();
@@ -579,7 +555,8 @@ if (urunForm) {
   const duzenle = () => {
     const f = new FormData(urunForm);
     const adres = urunForm.querySelector('[data-url-onizleme]');
-    if (adres && !urunForm.dataset.kayit) adres.textContent = '/urun/' + kod([f.get('marka'), f.get('kisaAd') || f.get('ad')].join(' '));
+    const adKaynagi = [f.get('marka'), f.get('kisaAd') || f.get('ad')].join(' ').trim();
+    if (adres && !urunForm.dataset.kayit) adres.textContent = '/urun/' + (adKaynagi ? kod(adKaynagi) : 'marka-urun-adi');
     const ozet = urunForm.querySelector('[data-indirim-onizleme]');
     if (ozet) {
       const fiyat = sayiCoz(String(f.get('fiyat') ?? '')) ?? 0;
@@ -820,6 +797,207 @@ document.addEventListener('submit', (e) => {
 });
 
 /* ---------- Küçük bildirimler ---------- */
+/* ---------- Kendiliğinden uygulanan liste süzgeçleri (V2 · süzgeç düzeni) ----------
+ * form[data-oto-suz]: açılır liste ya da kanal düğmesi değişince form gönderilir; arama kutusunda Enter yeter.
+ * Tarih kutuları açılır menüde olduğundan anında gönderilmez (iki tarih birlikte seçilir). */
+document.addEventListener('change', (e) => {
+  const alan = e.target as HTMLInputElement | HTMLSelectElement;
+  const form = alan.form;
+  if (!form?.matches('[data-oto-suz]') || alan.closest('.y-suz-cekmece') || alan.type === 'date' || alan.type === 'search' || alan.type === 'text') return;
+  form.setAttribute('aria-busy', 'true');
+  form.requestSubmit();
+});
+
+/* Süzgeç çekmecesi (V2 · süzgeç düzeni; Shopify ürün listesi: “Süzgeçler” + “Sırala” + açık süzgeç etiketleri; Linear süzgeç menüsü):
+ * satırda yalnız arama, “Süzgeçler” ve “Sırala” kalır. Kanal, kategori, tarih ve diğer seçimler sağdan açılan çekmecededir ve “Uygula” ile
+ * birlikte uygulanır. Açık süzgeçler satırda tek dokunuşla kaldırılan etiketlerdir. Betiksiz oturumda form olduğu gibi kalır.
+ * Çekmece formun İÇİNDEDİR: alan adları, adres parametreleri ve gönderim değişmez. */
+const SIRA_SECICI = ':scope > select:is([name="sira"], [aria-label*="ırala" i])';
+for (const form of document.querySelectorAll<HTMLFormElement>('form[data-oto-suz]')) {
+  const ara = form.querySelector<HTMLInputElement>(':scope > input[type="search"]');
+  const sira = form.querySelector<HTMLSelectElement>(SIRA_SECICI);
+  const tasinacak = [...form.querySelectorAll<HTMLElement>(':scope > :is(select, details, a, .y-link, .y-kanal-sec)')].filter((x) => x !== sira);
+  if (!ara || !tasinacak.some((x) => x.matches('select, details, .y-kanal-sec'))) continue;
+  const etiketi = (x: Element) => x.getAttribute('aria-label') ?? x.querySelector('summary')?.textContent?.trim() ?? '';
+  const ikon = (ad: string, b = 17) => `<svg width="${b}" height="${b}" aria-hidden="true"><use href="#i-${ad}"></use></svg>`;
+  const cekmece = document.createElement('dialog');
+  cekmece.className = 'y-cekmece y-suz-cekmece';
+  const baslikId = 'suz-' + Math.random().toString(36).slice(2, 8);
+  cekmece.setAttribute('aria-labelledby', baslikId);
+  cekmece.innerHTML = `<header><div><h2 id="${baslikId}" tabindex="-1">Süzgeçler</h2><small>Seçimler “Uygula” ile listeye yansır</small></div><button type="button" class="y-icon-button" data-suz-kapat aria-label="Kapat">${ikon('carpi-daire', 20)}</button></header><div class="y-suz-govde"></div><footer><button type="button" class="btn btn--cizgi" data-suz-temizle>Temizle</button><button type="submit" class="btn btn--sepet">Uygula</button></footer>`;
+  const govde = cekmece.querySelector<HTMLElement>('.y-suz-govde')!;
+  for (const x of tasinacak) {
+    if (x.matches('a, .y-link')) { x.remove(); continue; } // “Filtreleri temizle” bağlantısı yerine çekmecedeki Temizle ve “Tümünü temizle” var
+    const bolum = document.createElement('div'); bolum.className = 'y-suz-bolum';
+    if (x instanceof HTMLSelectElement) {
+      const l = document.createElement('label'); l.className = 'y-alan'; l.append(document.createTextNode(etiketi(x)), x); bolum.append(l);
+    } else if (x.matches('.y-kanal-sec')) {
+      const b = document.createElement('strong'); b.className = 'y-suz-bolum__baslik'; b.textContent = etiketi(x) || 'Satış kanalı'; bolum.append(b, x);
+    } else if (x instanceof HTMLDetailsElement) {
+      const b = document.createElement('strong'); b.className = 'y-suz-bolum__baslik'; b.textContent = /Görünüm/.test(etiketi(x)) ? 'Görünüm' : 'Tarih aralığı';
+      const ic = x.querySelector<HTMLElement>(':scope > div');
+      if (ic?.querySelector('input[type="date"]')) ic.querySelectorAll('button[type="submit"], a.y-link').forEach(el => el.remove());
+      bolum.append(b, ...(ic ? [...ic.childNodes] : [])); x.remove();
+    }
+    govde.append(bolum);
+  }
+  form.append(cekmece);
+  // Açık süzgeçler
+  type Acik = { metin: string; kaldir: () => void };
+  const acik: Acik[] = [];
+  // Durum sekmesinde zaten seçili görünen değer (data-sekmede) ikinci kez süzgeç etiketi olmaz
+  for (const s of govde.querySelectorAll('select')) if (s.selectedIndex > 0 && !s.options[s.selectedIndex]?.hasAttribute('data-sekmede')) acik.push({ metin: `${etiketi(s)}: ${s.options[s.selectedIndex].text}`, kaldir: () => { s.selectedIndex = 0; } });
+  for (const g of govde.querySelectorAll<HTMLElement>('.y-kanal-sec')) {
+    const r = [...g.querySelectorAll<HTMLInputElement>('input[type="radio"]')]; const k = r.findIndex((x) => x.checked);
+    if (k > 0) { const l = r[k].closest('label')?.cloneNode(true) as HTMLElement | undefined; l?.querySelector('.y-kanal-logo')?.remove(); acik.push({ metin: `Kanal: ${l?.textContent?.trim() || r[k].value}`, kaldir: () => { r[0].checked = true; } }); }
+  }
+  if (ara.value.trim()) acik.push({ metin: 'Arama: ' + ara.value.trim(), kaldir: () => { ara.value = ''; } });
+  const tarihler = [...govde.querySelectorAll<HTMLInputElement>('input[type="date"]')];
+  if (tarihler.some((x) => x.value)) acik.push({ metin: `Tarih: ${tarihler.map((x) => x.value.split('-').reverse().join('.') || '…').join(' – ')}`, kaldir: () => { for (const x of tarihler) x.value = ''; } });
+  const temizle = () => {
+    ara.value = '';
+    for (const s of govde.querySelectorAll('select')) s.selectedIndex = 0;
+    for (const g of govde.querySelectorAll('.y-kanal-sec')) { const r = g.querySelector<HTMLInputElement>('input[type="radio"]'); if (r) r.checked = true; }
+    for (const x of govde.querySelectorAll<HTMLInputElement>('input:not([type="hidden"], [type="radio"], [type="checkbox"])')) x.value = '';
+  };
+  const gonder = () => { form.setAttribute('aria-busy', 'true'); form.requestSubmit(); };
+  // Satır: Süzgeçler (+ sayı) ve Sırala
+  const dugme = document.createElement('button');
+  dugme.type = 'button'; dugme.className = 'btn btn--cizgi y-suz-ac'; dugme.setAttribute('aria-haspopup', 'dialog');
+  dugme.setAttribute('aria-label', acik.length ? `Süzgeçler, ${acik.length} açık` : 'Süzgeçler');
+  dugme.innerHTML = `${ikon('ayarlar-cubuk')}<span>Süzgeçler</span>` + (acik.length ? `<b aria-label="${acik.length} açık süzgeç">${acik.length}</b>` : '');
+  ara.after(dugme);
+  let son: Element = dugme;
+  if (sira) {
+    const menu = document.createElement('details'); menu.className = 'y-tarih y-sirala';
+    const secili = sira.options[sira.selectedIndex]?.text ?? '';
+    menu.innerHTML = `<summary class="btn btn--cizgi" title="Sıralama: ${secili.replace(/"/g, '')}" aria-label="Sırala: ${secili.replace(/"/g, '')}">${ikon('degistir')}<span>Sırala</span>${sira.selectedIndex > 0 ? '<i aria-hidden="true"></i>' : ''}</summary><div role="menu" aria-label="Sıralama"></div>`;
+    const liste = menu.querySelector('div')!;
+    [...sira.options].forEach((o, n) => {
+      const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(n === sira.selectedIndex)); b.textContent = o.text;
+      b.addEventListener('click', () => { sira.selectedIndex = n; menu.open = false; gonder(); });
+      liste.append(b);
+    });
+    sira.hidden = true; sira.tabIndex = -1;
+    dugme.after(menu); son = menu;
+  }
+  const sonuc = form.querySelector<HTMLElement>(':scope > [data-suz-sonuc]');
+  if (acik.length || sonuc) {
+    const etiketler = document.createElement('div'); etiketler.className = 'y-suz-etiketler';
+    for (const a of acik) {
+      const e = document.createElement('button'); e.type = 'button'; e.className = 'y-suz-etiket';
+      e.innerHTML = `<span></span>${ikon('carpi-daire', 14)}`; e.querySelector('span')!.textContent = a.metin; e.setAttribute('aria-label', a.metin + ' süzgecini kaldır');
+      e.addEventListener('click', () => { a.kaldir(); gonder(); });
+      etiketler.append(e);
+    }
+    if (acik.length) {
+      const hepsi = document.createElement('button'); hepsi.type = 'button'; hepsi.className = 'y-link y-suz-hepsi'; hepsi.textContent = 'Temizle';
+      hepsi.addEventListener('click', () => { temizle(); gonder(); });
+      etiketler.append(hepsi);
+    }
+    // Sonuç sayısı ("104 / 212 kayıt") etiket satırının sağında; ayrı uyarı şeridi yok
+    if (sonuc) etiketler.append(sonuc);
+    son.after(etiketler);
+  }
+  form.classList.add('y-suz-hazir');
+  let oncekiArama = ara.value;
+  dugme.addEventListener('click', () => { oncekiArama = ara.value; cekmece.showModal(); cekmece.querySelector<HTMLElement>('h2')?.focus(); });
+  cekmece.querySelector('[data-suz-kapat]')?.addEventListener('click', () => cekmece.close());
+  cekmece.addEventListener('click', (e) => { if (e.target === cekmece) cekmece.close(); });
+  // Kapatılan çekmecenin uygulanmamış seçimlerini sonraki arama veya sıralamaya taşıma.
+  cekmece.addEventListener('close', () => {
+    ara.value = oncekiArama;
+    for (const s of govde.querySelectorAll('select')) s.selectedIndex = Math.max(0, [...s.options].findIndex(o => o.defaultSelected));
+    for (const x of govde.querySelectorAll('input')) {
+      if (x.type === 'radio' || x.type === 'checkbox') x.checked = x.defaultChecked;
+      else x.value = x.defaultValue;
+    }
+    dugme.focus();
+  });
+  cekmece.querySelector('[data-suz-temizle]')?.addEventListener('click', temizle);
+}
+
+/* Telefonda sekmeler tek açılır liste (“Tüm ürünler (15) ▾”): her nav.y-filtreler için kendiliğinden kurulur.
+ * Sayfa kendi listesini zaten veriyorsa (.y-sekme-sec) dokunulmaz. Seçim, sekme bağlantısının adresine gider. */
+for (const nav of document.querySelectorAll<HTMLElement>('main :is(nav.y-filtreler, .y-sekme-cizgi, nav[data-sekme-sec])')) {
+  if (nav.parentElement?.querySelector(':scope > .y-sekme-sec') || nav.previousElementSibling?.matches('.y-sekme-sec')) continue;
+  const dugmeler = [...nav.querySelectorAll<HTMLButtonElement>(':scope > button')];
+  if (dugmeler.length >= 2) {
+    // Düğme sekmeler (sayfa içi süzgeç): listeden seçim aynı düğmeye basar
+    const etiket = document.createElement('label'); etiket.className = 'y-sekme-sec';
+    const sec = document.createElement('select'); sec.className = 'y-girdi'; sec.setAttribute('aria-label', nav.getAttribute('aria-label') ?? 'Görünüm');
+    const yenile = () => { sec.replaceChildren(...dugmeler.map((d, n) => new Option((d.textContent ?? '').replace(/\s+/g, ' ').trim(), String(n), false, d.getAttribute('aria-pressed') === 'true' || d.getAttribute('aria-current') === 'true'))); };
+    yenile(); sec.addEventListener('change', () => { dugmeler[Number(sec.value)]?.click(); yenile(); });
+    for (const d of dugmeler) d.addEventListener('click', () => setTimeout(yenile));
+    etiket.append(sec); nav.before(etiket);
+    continue;
+  }
+  const baglantilar = [...nav.querySelectorAll<HTMLAnchorElement>('a[href]')];
+  if (baglantilar.length < 2) continue;
+  const etiket = document.createElement('label'); etiket.className = 'y-sekme-sec';
+  const sec = document.createElement('select'); sec.className = 'y-girdi'; sec.setAttribute('aria-label', nav.getAttribute('aria-label') ?? 'Görünüm');
+  for (const a of baglantilar) {
+    const ad = (a.querySelector('span:not(.y-kanal-logo)')?.textContent ?? a.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const sayi = a.querySelector('b')?.textContent?.trim();
+    sec.append(new Option(sayi ? `${ad} (${sayi})` : ad, a.href, false, a.getAttribute('aria-current') === 'page' || a.getAttribute('aria-current') === 'true'));
+  }
+  sec.addEventListener('change', () => { location.href = sec.value; });
+  etiket.append(sec); nav.before(etiket);
+}
+
+/* Sayfa içinde sıralayan açılır listeler ([data-sirala-menu]) simgeli “Sırala” menüsüne döner; seçim aynı listeye yazılır ve
+ * “change” olayı gönderilir (sayfanın kendi sıralama kodu çalışır). Liste gizli kalır, değer kaybolmaz. */
+for (const sec of document.querySelectorAll<HTMLSelectElement>('select[data-sirala-menu]')) {
+  if (sec.closest('form[data-oto-suz]')) continue;
+  const menu = document.createElement('details'); menu.className = 'y-tarih y-sirala';
+  const ozet = () => sec.options[sec.selectedIndex]?.text ?? '';
+  menu.innerHTML = `<summary class="btn btn--cizgi"><svg width="17" height="17" aria-hidden="true"><use href="#i-degistir"></use></svg><span>Sırala</span></summary><div role="menu" aria-label="Sıralama"></div>`;
+  const ust = menu.querySelector('summary')!;
+  const isaret = () => { ust.setAttribute('aria-label', 'Sırala: ' + ozet()); ust.title = 'Sıralama: ' + ozet(); ust.querySelector('i')?.remove(); if (sec.selectedIndex > 0) { const i = document.createElement('i'); i.setAttribute('aria-hidden', 'true'); ust.append(i); } };
+  const liste = menu.querySelector('div')!;
+  const ciz = () => liste.replaceChildren(...[...sec.options].map((o, n) => {
+    const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(n === sec.selectedIndex)); b.textContent = o.text;
+    b.addEventListener('click', () => { sec.selectedIndex = n; sec.dispatchEvent(new Event('change', { bubbles: true })); menu.open = false; ciz(); isaret(); });
+    return b;
+  }));
+  ciz(); isaret();
+  const kap = (sec.closest('label') ?? sec) as HTMLElement;
+  kap.after(menu); kap.hidden = true;
+}
+
+/* Telefonda katlanır bölümler (ör. Genel Bakış grafikleri): masaüstünde açık, telefonda kapalı gelir */
+if (matchMedia('(max-width: 759px)').matches) for (const d of document.querySelectorAll<HTMLDetailsElement>('details[data-telefonda-kapali]')) d.open = false;
+
+/* Ortak dosya alanı: tarayıcının dile bağlı “Choose File” düğmesi yerine Türkçe düğme, seçilen dosyanın adı ve sürükle-bırak.
+ * Kendi görünümü olan alanlara (.yp-birak, fotoğraf seçimi) dokunulmaz. Girdi aynı kalır: ad, zorunluluk ve dinleyiciler korunur. */
+for (const girdi of document.querySelectorAll<HTMLInputElement>('main input[type="file"]:not([data-gorsel-sec])')) {
+  if (girdi.closest('.yp-birak, .y-dosya')) continue;
+  const kutu = document.createElement('span');
+  kutu.className = 'y-dosya';
+  girdi.before(kutu);
+  const dugme = document.createElement('span');
+  dugme.className = 'y-dosya__dugme'; dugme.setAttribute('aria-hidden', 'true');
+  dugme.textContent = girdi.multiple ? 'Dosyaları seç' : 'Dosya seç';
+  const ad = document.createElement('span');
+  ad.className = 'y-dosya__ad'; ad.setAttribute('aria-live', 'polite');
+  const yaz = () => {
+    const d = [...(girdi.files ?? [])];
+    ad.textContent = d.length > 1 ? `${d.length} dosya: ${d.map((x) => x.name).join(', ')}` : d[0]?.name ?? (girdi.multiple ? 'Dosya seçilmedi · buraya da bırakabilirsiniz' : 'Dosya seçilmedi');
+    kutu.classList.toggle('is-secili', d.length > 0);
+  };
+  kutu.append(girdi, dugme, ad); yaz();
+  girdi.addEventListener('change', yaz);
+  girdi.form?.addEventListener('reset', () => setTimeout(yaz));
+  kutu.addEventListener('dragover', (e) => { e.preventDefault(); kutu.classList.add('is-surukle'); });
+  kutu.addEventListener('dragleave', () => kutu.classList.remove('is-surukle'));
+  kutu.addEventListener('drop', (e) => {
+    e.preventDefault(); kutu.classList.remove('is-surukle');
+    const d = e.dataTransfer?.files; if (!d?.length) return;
+    const aktar = new DataTransfer(); for (const x of [...d].slice(0, girdi.multiple ? d.length : 1)) aktar.items.add(x);
+    girdi.files = aktar.files; girdi.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
 /* ---------- Üç noktalı menüler: dışarı tıklayınca / Esc ile kapanır ---------- */
 document.addEventListener('click', (e) => {
   const hedef = e.target as Element;

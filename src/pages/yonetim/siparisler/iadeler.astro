@@ -1,17 +1,19 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
-import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
+import Sayfalama from '../../../components/yonetim/Sayfalama.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import DurumHapi from '../../../components/yonetim/DurumHapi.astro';
-import Yapilacak from '../../../components/yonetim/Yapilacak.astro';
+
 import PIkon from '../../../components/yonetim/PIkon.astro';
+import OzetSatiri from '../../../components/yonetim/OzetSatiri.astro';
+import KanalSecici from '../../../components/yonetim/KanalSecici.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { HB_TALEP_BEKLEYEN, HB_TALEP_SURUYOR, hbRetNedenleri, hbTalepler, type HbTalepKaydi } from '../../../lib/hepsiburadaTalep';
 import { iadeSoruHatasi, iadeSoruIslemi, kalanSure } from '../../../lib/iadeSoru';
 import { guvenliBaglanti } from '../../../lib/istek';
 import { YOL } from '../../../lib/panelNavigasyon';
-import { KANALLAR, PY_DURUM_ADLARI, pazaryeriKimligi, testKaydiMi } from '../../../lib/pazaryeri';
+import { KANALLAR, kalemIadeBekliyor, PY_DURUM_ADLARI, pazaryeriKimligi, testKaydiMi } from '../../../lib/pazaryeri';
 import { kanalYazmaKapaliNedeni, pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, pazaryeriHazirMi, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import { iadeEdildi } from '../../../lib/siparisAkisi';
@@ -110,8 +112,8 @@ const bekleyen = talepler.filter((t) => t.bekliyor).length;
 const sinir = Date.now() - 90 * 86_400_000;
 type Iptal = { kanal: Kanal; no: string; href: string; tarih: string; ad: string; durum: string; tutar: number; kontrol: boolean; kalem: { urunId?: string; ad: string; adet: number; kodlar: (string | undefined)[] }; kalemSayisi: number };
 const iptaller: Iptal[] = [
-  ...web.filter((s) => !s.paytr?.test && (s.durum === 'iptal' || iadeEdildi(s))).map((s): Iptal => ({ kanal: 'web', no: s.no, href: '/yonetim/siparisler/' + s.no, tarih: s.gecmis.at(-1)?.tarih ?? s.tarih, ad: `${s.musteri.ad} ${s.musteri.soyad}`, durum: iadeEdildi(s) ? 'İade edildi' : 'İptal edildi', tutar: s.toplam, kontrol: s.durum === 'iptal' && !!s.kargoTakip, kalem: { urunId: s.kalemler[0]!.tip === 'set' ? s.kalemler[0]!.parcalar[0]?.urunId : s.kalemler[0]!.id, ad: s.kalemler[0]!.ad, adet: s.kalemler[0]!.adet, kodlar: [s.kalemler[0]!.sku] }, kalemSayisi: s.kalemler.length })),
-  ...py.filter((s) => !testKaydiMi(s) && ['iptal', 'iade', 'teslim-edilemedi'].includes(s.durum)).map((s): Iptal => ({ kanal: s.kanal, no: s.siparisNo, href: '/yonetim/siparisler/pazaryeri/' + encodeURIComponent(s.id), tarih: s.gecmis.at(-1)?.tarih ?? s.tarih, ad: s.musteri ?? '—', durum: PY_DURUM_ADLARI[s.durum], tutar: s.toplam / 100, kontrol: s.kalemler.some((x) => x.donusKontrolu), kalem: { urunId: s.kalemler[0]!.urunId, ad: s.kalemler[0]!.ad, adet: s.kalemler[0]!.adet, kodlar: [s.kalemler[0]!.barkod, s.kalemler[0]!.stokKodu] }, kalemSayisi: s.kalemler.length })),
+  ...web.filter((s) => !s.paytr?.test && (s.durum === 'iptal' || iadeEdildi(s) || s.kalemler.some(k => !!k.iadeAdet))).map((s): Iptal => ({ kanal: 'web', no: s.no, href: '/yonetim/siparisler/' + s.no, tarih: s.gecmis.at(-1)?.tarih ?? s.tarih, ad: `${s.musteri.ad} ${s.musteri.soyad}`, durum: iadeEdildi(s) ? 'İade edildi' : s.durum === 'iptal' ? 'İptal edildi' : 'Kısmi iade', tutar: s.toplam, kontrol: s.durum === 'iptal' && !!s.kargoTakip, kalem: { urunId: s.kalemler[0]!.tip === 'set' ? s.kalemler[0]!.parcalar[0]?.urunId : s.kalemler[0]!.id, ad: s.kalemler[0]!.ad, adet: s.kalemler[0]!.adet, kodlar: [s.kalemler[0]!.sku] }, kalemSayisi: s.kalemler.length })),
+  ...py.filter((s) => !testKaydiMi(s) && (['iptal', 'iade', 'teslim-edilemedi'].includes(s.durum) || s.kalemler.some(k => !!k.iadeAdet || !!k.kanalIadeId))).map((s): Iptal => ({ kanal: s.kanal, no: s.siparisNo, href: '/yonetim/siparisler/pazaryeri/' + encodeURIComponent(s.id), tarih: s.gecmis.at(-1)?.tarih ?? s.tarih, ad: s.musteri ?? '—', durum: ['iptal', 'iade', 'teslim-edilemedi'].includes(s.durum) ? PY_DURUM_ADLARI[s.durum] : 'İade kaydı', tutar: s.toplam / 100, kontrol: s.kalemler.some(kalemIadeBekliyor), kalem: { urunId: s.kalemler[0]!.urunId, ad: s.kalemler[0]!.ad, adet: s.kalemler[0]!.adet, kodlar: [s.kalemler[0]!.barkod, s.kalemler[0]!.stokKodu] }, kalemSayisi: s.kalemler.length })),
 ].filter((x) => (!kanal || x.kanal === kanal) && Date.parse(x.tarih) >= sinir).sort((a, b) => Number(b.kontrol) - Number(a.kontrol) || Date.parse(b.tarih) - Date.parse(a.tarih));
 /* Tek tablo: talepler (son 30 gün) ve iptal/iade edilmiş siparişler (son 90 gün) */
 type Grup = 'bekleyen' | 'suruyor' | 'onaylanan' | 'reddedilen' | 'kapanan' | 'iptal';
@@ -134,43 +136,67 @@ const araKucuk = ara.toLocaleLowerCase('tr');
 const nedenler = [...new Set(satirlar.map((x) => x.neden).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'tr'));
 const neden = nedenler.find((n) => n === q.get('neden'));
 const suzulen = satirlar.filter((x) => (!neden || x.neden === neden) && (!araKucuk || [x.no, x.musteri, x.ad, x.alt].join(' ').toLocaleLowerCase('tr').includes(araKucuk)));
-const gorunen = suzulen.filter((x) => !grup || x.grup === grup).slice(0, 200);
-const say = (g: Grup) => satirlar.filter((x) => x.grup === g).length;
+const eslesen = suzulen.filter(x => !grup || x.grup === grup);
+const boyut = 50;
+const sayfa = Math.max(1, Math.min(Math.ceil(eslesen.length / boyut), Math.floor(Number(q.get('sayfa'))) || 1));
+const gorunen = eslesen.slice((sayfa - 1) * boyut, sayfa * boyut);
+const say = (g: Grup) => suzulen.filter((x) => x.grup === g).length;
 const adres = (ek: Record<string, string | undefined> = {}) => { const u = new URLSearchParams(Object.entries({ kanal, durum: grup, q: ara || undefined, neden, ...ek }).filter((x): x is [string, string] => !!x[1])); return u.size ? YOL.iadeler + '?' + u : YOL.iadeler; };
+// Yalnızca bire bir sipariş/paket eşleşmesiyle finans ve stok bilgisi göster.
+const webKayitlari = new Map(web.map(s => [s.no, s]));
+const pazarKayitlari = new Map(py.map(s => [s.id, s]));
+function iadeAkisi(x: Satir) {
+  const talep = x.talep;
+  const webKaydi = x.kanal === 'web' ? webKayitlari.get(x.no) : undefined;
+  const id = x.iptal?.href.split('/').at(-1) ??
+    (talep?.ty?.paketId ? 'trendyol-' + talep.ty.paketId : hbSiparis(talep?.hb?.siparisNo)?.split('/').at(-1));
+  const aday = id && x.kanal !== 'web' ? pazarKayitlari.get(id) : undefined;
+  const pazar = aday?.siparisNo === x.no && aday.kanal === x.kanal ? aday : undefined;
+  const href = webKaydi ? '/yonetim/siparisler/' + x.no : pazar ? '/yonetim/siparisler/pazaryeri/' + encodeURIComponent(pazar.id) : undefined;
+  const fatura = webKaydi ? 'web:' + x.no : pazar ? pazar.kanal + ':' + pazar.id : undefined;
+  const hareketler = (webKaydi?.kalemler ?? pazar?.kalemler ?? []).flatMap(k => k.iadeler ?? []);
+  const kontrol = !!x.iptal?.kontrol || pazar?.kalemler.some(kalemIadeBekliyor);
+  const depo = new Set<string>();
+  if (kontrol) depo.add('Kontrol bekliyor');
+  for (const h of hareketler) depo.add(h.karar === 'satilabilir' ? 'Satılabilir' : 'Hasarlı');
+  if (pazar?.kalemler.some(k => k.stok === 'hasarli')) depo.add('Hasarlı');
+  if (pazar?.kalemler.some(k => k.stok === 'geri-alindi' && k.durum === 'iade')) depo.add('Stoğa döndü');
+  const odeme = new Set<string>(hareketler.map(h => h.paraDurumu === 'yapildi' ? 'İade kaydedildi' : 'İade bekliyor'));
+  if (talep?.hb?.iadeTutari) odeme.add('Kanal iadesi · ' + para(talep.hb.iadeTutari));
+  return { href, fatura, depo: [...depo].join(' · '), odeme: [...odeme].join(' · '), hareketler };
+}
 ---
 <Yonetim baslik="İade ve İptaller" altBaslik="Trendyol, Hepsiburada ve web sitesinin iade talepleri ile iptal edilen siparişleri tek ekranda." aktif="siparisler" basari={q.get('ok')} {hatalar} genis>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
     <a class="btn btn--cizgi" href="/yasal/iptal-iade-kosullari" target="_blank" rel="noopener"><PIkon ad="belge" boyut={18} />İade politikası</a>
-    <span class="it-planli"><button type="button" class="btn btn--cizgi" disabled><PIkon ad="indir" boyut={18} />Raporu indir</button><Yapilacak aciklama="İade listesini Excel'e indirme henüz çalışmıyor; yeri hazır." /></span>
+
   </div>
 
-  <section class="y-metrics it-kutular" aria-label="İade özeti">
-    <a class="y-metric" href={YOL.iadeler}><PIkon ad="kutu" /><span>Toplam talep</span><strong>{talepler.length}</strong><small>Son 30 gün</small></a>
-    <a class:list={['y-metric', 'y-metric--altin', { 'is-dolu': bekleyen > 0 }]} href={adres({ durum: 'bekleyen' })}><PIkon ad="saat" /><span>İnceleme bekler</span><strong>{bekleyen}</strong><small>{bekleyen ? 'Süresinde yanıt verin' : 'Bekleyen yok'}</small></a>
-    <a class="y-metric y-metric--yesil" href={adres({ durum: 'onaylanan' })}><PIkon ad="tik-daire" /><span>Onaylanan</span><strong>{say('onaylanan')}</strong><small>Kabul edilen talepler</small></a>
-    <a class="y-metric y-metric--kirmizi" href={adres({ durum: 'reddedilen' })}><PIkon ad="carpi-daire" /><span>Reddedilen</span><strong>{say('reddedilen')}</strong><small>Ret verilen talepler</small></a>
-    <a class="y-metric y-metric--mor" href={adres({ durum: 'iptal' })}><PIkon ad="iade" /><span>İptal edilen</span><strong>{say('iptal')}</strong><small>{iptaller.filter((x) => x.kontrol).length ? `${iptaller.filter((x) => x.kontrol).length} dönen ürün kontrol bekliyor` : 'Son 90 gün'}</small></a>
-  </section>
+  {/* Özet: sekmelerde olmayan sayı (son 30 günün talebi). Telefonda sekmeler açılır listeye döndüğü için bekleyen sayısı da görünür. */}
+  <OzetSatiri etiket="İade özeti" ogeler={[
+    { ad: 'İade talebi (son 30 gün)', deger: talepler.length, href: YOL.iadeler },
+    { ad: 'İnceleme bekleyen', deger: bekleyen, ton: bekleyen > 0 ? 'turuncu' : undefined, href: adres({ durum: 'bekleyen' }), yer: 'telefon' },
+  ]} />
 
   <nav class="y-filtreler" aria-label="Talep durumu">
-    <a href={adres({ durum: undefined })} aria-current={!grup ? 'page' : undefined}><span>Tümü</span><b>{satirlar.length}</b></a>
+    <a href={adres({ durum: undefined })} aria-current={!grup ? 'page' : undefined}><span>Tümü</span><b>{suzulen.length}</b></a>
     {(Object.entries(GRUP_ADI)).filter(([id]) => id !== 'suruyor' || say('suruyor') > 0).map(([id, ad]) => <a href={adres({ durum: id })} aria-current={grup === id ? 'page' : undefined}><i class={'it-nokta is-' + id} aria-hidden="true"></i><span>{ad}</span><b>{say(id as Grup)}</b></a>)}
   </nav>
 
   {kanal !== 'web' && (['trendyol', 'hepsiburada'] as const).filter((k) => (!kanal || kanal === k) && !acik(k)).map((k) => <p class="y-help">{KANALLAR[k]} bağlantısı bu sunucuda kapalı; talepleri listelenemiyor.</p>)}
 
   <section class="y-kart it-kart">
-    <form class="y-toolbar it-suzgec" method="get">
+    <form class="y-toolbar it-suzgec" method="get" data-oto-suz>
       {grup && <input type="hidden" name="durum" value={grup} />}
-      <select class="y-girdi" name="kanal" aria-label="Satış kanalı"><option value="">Tüm kanallar</option>{Object.entries(KANAL_AD).map(([id, ad]) => <option value={id} selected={kanal === id}>{ad}</option>)}</select>
-      <select class="y-girdi" name="neden" aria-label="İade nedeni"><option value="">Tüm iade nedenleri</option>{nedenler.map((n) => <option value={n} selected={neden === n}>{n}</option>)}</select>
       <input class="y-girdi" type="search" name="q" value={ara} placeholder="Sipariş no, müşteri, ürün adı…" aria-label="Talep ara" />
+      <KanalSecici secili={kanal ?? ''} secenekler={Object.entries(KANAL_AD)} />
+      <select class="y-girdi" name="neden" aria-label="İade nedeni"><option value="">Tüm iade nedenleri</option>{nedenler.map((n) => <option value={n} selected={neden === n}>{n}</option>)}</select>
       {(kanal || neden || ara || grup) && <a class="y-link" href={YOL.iadeler}>Filtreleri temizle</a>}
-      <button class="btn btn--cizgi" type="submit"><PIkon ad="filtre" boyut={18} />Filtrele</button>
+      <button class="btn btn--cizgi" type="submit" data-oto-dugme><PIkon ad="filtre" boyut={18} />Filtrele</button>
     </form>
     {gorunen.length === 0 ? <p class="y-bos">{satirlar.length ? 'Bu süzgeçte kayıt yok.' : 'Son 30 günde iade talebi, son 90 günde iptal yok.'}</p> : <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo it-tablo">
       <thead><tr><th>Talep</th><th>Müşteri</th><th>Ürün</th><th>İade nedeni</th><th class="y-sayi">Tutar</th><th>Talep tarihi</th><th>Durum</th><th>İşlem</th></tr></thead>
-      {gorunen.map((x, i) => { const u = urunBul({ urunId: x.urunId, kodlar: x.kodlar, ad: x.ad }); const t = x.talep; return <tbody>
+      {gorunen.map((x, i) => { const u = urunBul({ urunId: x.urunId, kodlar: x.kodlar, ad: x.ad }); const t = x.talep; const akis = iadeAkisi(x); return <tbody>
         <tr class={'it-satir is-' + x.grup}>
           <td data-etiket="Talep"><div class="it-no"><KanalLogo kanal={x.kanal} boyut="kucuk" /><span>{x.iptal ? <a href={x.iptal.href}>{x.no}</a> : <strong>{x.no}</strong>}<em class:list={[{ 'is-iptal': x.tur === 'İptal' }]}>{x.tur}</em></span></div></td>
           <td data-etiket="Müşteri"><span class="it-musteri"><PIkon ad="kullanici" boyut={18} />{x.musteri || '—'}</span></td>
@@ -179,25 +205,42 @@ const adres = (ek: Record<string, string | undefined> = {}) => { const u = new U
           <td data-etiket="Tutar" class="y-sayi"><strong class="y-tutar">{x.tutar === undefined ? '—' : para(x.tutar)}</strong></td>
           <td data-etiket="Talep tarihi" class="it-tarih">{x.tarih ? <>{new Date(x.tarih).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Istanbul' })}<small>{new Date(x.tarih).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' })}</small></> : '—'}</td>
           <td data-etiket="Durum"><DurumHapi ton={x.grup === 'bekleyen' ? 'turuncu' : x.durum[1] as 'gri'}>{x.grup === 'bekleyen' ? 'İnceleme bekliyor' : x.durum[0]}</DurumHapi>{t?.hb?.sonTarih && t.bekliyor && <small class="it-sure"><PIkon ad="saat" boyut={14} />{kalanSure(t.hb.sonTarih)}</small>}</td>
-          <td data-etiket="İşlem" class="it-islem">{t ? <button type="button" class:list={['btn', 'btn--kucuk', t.bekliyor ? 'btn--sepet' : 'btn--cizgi']} aria-expanded="false" aria-controls={'talep-' + i} data-it-ac>{t.bekliyor ? 'İncele' : 'Detay'}</button>
-            : <a class:list={['btn', 'btn--kucuk', 'btn--cizgi']} href={x.iptal!.href}>{x.iptal!.kontrol ? 'Kontrol et' : 'Detay'}</a>}</td>
+          <td data-etiket="İşlem" class="it-islem"><button type="button" class:list={['btn', 'btn--kucuk', t?.bekliyor ? 'btn--sepet' : 'btn--cizgi']} aria-expanded="false" aria-controls={'talep-' + i} data-it-ac>{t?.bekliyor ? 'İncele' : 'Detay'}</button></td>
         </tr>
-        {t && <tr class="it-ayrinti" id={'talep-' + i} hidden><td colspan="8">
+        <tr class="it-ayrinti" id={'talep-' + i} hidden><td colspan="8">
+          <section class="it-akis">
+            <ol aria-label="İade aşamaları">
+              <li><b>1 · {t ? 'Talep' : 'Sipariş hareketi'}</b>{zaman(x.tarih)}</li>
+              <li><b>2 · {t ? 'Kanal kararı' : 'Durum'}</b>{x.durum[0]}
+                {t?.bekliyor && <small>{t.hb?.sonTarih ? 'Son işlem ' + zaman(t.hb.sonTarih) : 'Son tarih bildirilmedi'}</small>}
+              </li>
+              <li><b>3 · Depo kontrolü</b>{akis.depo || 'Sonuç kaydı yok'}</li>
+              <li><b>4 · Para iadesi</b>{akis.odeme || 'Ödeme kaydı doğrulanmadı'}</li>
+            </ol>
+            {akis.hareketler.map(h => <small>{zaman(Date.parse(h.tarih))} · {h.adet} adet · {h.karar === 'satilabilir' ? 'Satılabilir' : 'Hasarlı'} · {h.paraDurumu === 'yapildi' ? 'İade kaydedildi' : 'Ödeme bekliyor'} {h.paraIadesi != null && para(h.paraIadesi / 100)}</small>)}
+            <nav>
+              {akis.href && <a class="y-link" href={akis.href + '#urunler'}>Ürün ve stok kontrolü</a>}
+              {akis.fatura && <a class="y-link" href={'/yonetim/finans/faturalar?sec=' + encodeURIComponent(akis.fatura) + '#secili'}>Fatura bilgileri</a>}
+              {akis.href && <a class="y-link" href={akis.href + (x.kanal === 'web' ? '#odeme-bilgisi' : '#siparis-hakedis')}>Finans hareketleri</a>}
+            </nav>
+          </section>
+          {t && <details class="it-karar" open={!t.bekliyor}>
+            <summary>{t.bekliyor ? 'Talebi incele ve karar ver' : 'Talep ayrıntıları'}</summary>
           {t.ty && <form method="post" class="it-form">
             <input type="hidden" name="claim" value={t.ty.id} /><input type="hidden" name="suzKanal" value={kanal ?? ''} />
             <p class="y-help">{[t.ty.kargo, t.ty.kargoTakip && 'Takip ' + t.ty.kargoTakip].filter(Boolean).join(' · ')}
               {guvenliBaglanti(t.ty.kargoLink) && <> · <a class="y-link" href={guvenliBaglanti(t.ty.kargoLink)} target="_blank" rel="noopener noreferrer">Kargoyu izle ↗</a></>}
               {t.ty.paketId && <> · <a class="y-link" href={'/yonetim/siparisler/pazaryeri/trendyol-' + encodeURIComponent(t.ty.paketId)}>Siparişi aç</a></>}</p>
             <ul class="it-kalemler">{t.ty.kalemler.map((k) => <li>
-              {k.durum === 'WaitingInAction' ? <input type="checkbox" name="kalem" value={k.kalemId} checked aria-label={'Onaylanacak: ' + k.urun} /> : <span></span>}
+              {k.durum === 'WaitingInAction' ? <input type="checkbox" name="kalem" value={k.kalemId} aria-label={'Onaylanacak: ' + k.urun} /> : <span></span>}
               <div><strong>{k.urun}</strong> <b class="y-tutar">{para(k.fiyat)}</b><small>{[k.sebep && 'Sebep: ' + k.sebep, k.musteriNotu && `Müşteri notu: “${k.musteriNotu}”`, k.otomatik && 'Otomatik kabul edildi'].filter(Boolean).join(' · ')}</small></div>
               <span class={'y-chip y-chip--' + (TY_DURUM[k.durum]?.[1] ?? 'gri')}>{TY_DURUM[k.durum]?.[0] ?? k.durum}</span>
             </li>)}</ul>
-            {t.bekliyor && <div class="it-islem">
+              {t.bekliyor && <details class="it-onay"><summary>Seçili ürünleri değerlendir</summary><div class="it-islem">
               <label class="y-secim"><input type="checkbox" name="kontrol" required /> Ürün depoya ulaştı, kontrol ettim; sorun yok.</label>
               <button class="btn btn--sepet" type="submit" name="eylem" value="iade-onayla">İadeyi onayla</button>
               <small class="muted">Ret gerekiyorsa Trendyol satıcı panelinden fotoğraflı ret talebi açın.</small>
-            </div>}
+              </div></details>}
           </form>}
           {t.hb && (() => { const h = t.hb; const adr = hbSiparis(h.siparisNo); return <div class="it-form">
             <p class="y-help">Talep {h.no}{h.sonTarih && t.bekliyor ? ` · yanıt için son tarih ${zaman(h.sonTarih)}` : ''}{adr && <> · <a class="y-link" href={adr}>Siparişi aç</a></>}</p>
@@ -210,7 +253,7 @@ const adres = (ek: Record<string, string | undefined> = {}) => { const u = new U
                 {h.sonuc && <small>Sonuç: {h.sonuc === 'Change' ? 'yeni ürün gönderilecek' : h.sonuc === 'Refund' ? 'para iadesi' : h.sonuc}</small>}</div>
               <span></span>
             </li></ul>
-            {t.bekliyor && <div class="it-islem">
+              {t.bekliyor && <details class="it-onay"><summary>Talebi değerlendir</summary><div class="it-islem">
               {/missinginvoice/i.test(h.tur) ? <p class="y-help">Eksik fatura talebi, fatura Hepsiburada satıcı paneline yüklenerek kabul edilir.</p> : <form method="post" class="it-islem">
                 <input type="hidden" name="talep" value={h.no} /><input type="hidden" name="siparis" value={h.siparisNo ?? ''} /><input type="hidden" name="suzKanal" value={kanal ?? ''} />
                 {degisimMi(h) && <fieldset class="it-secim"><legend>Nasıl sonuçlansın?</legend>
@@ -232,14 +275,16 @@ const adres = (ek: Record<string, string | undefined> = {}) => { const u = new U
                 </form>
               </details>
               {hbKapali && <p class="y-help">{hbKapali}</p>}
-            </div>}
+              </div></details>}
           </div>; })()}
-        </td></tr>}
+          </details>}
+        </td></tr>
       </tbody>; })}
     </table></div>}
-    <p class="it-alt">{gorunen.length} / {satirlar.length} kayıt · Trendyol 48 saat içinde işlem yapılmayan iadeyi otomatik kabul eder. Hasarlı ya da eksik ürünü reddederken ne gördüğünüzü yazın. Stok dönüşü ve geri ödeme sipariş sayfasından yönetilir. <a class="y-link" href="/yonetim/siparisler?durum=iptal">İptal edilen bütün siparişler</a></p>
+    <Sayfalama toplam={eslesen.length} {sayfa} {boyut} gorunen={gorunen.length} birim="kayıt" etiket="İade ve iptal sayfaları" adres={n => adres({sayfa:String(n)})} />
+    <p class="it-alt">Talepler son 30 günü, iptal ve iade kayıtları son 90 günü kapsar. Talep onayından sonra stok dönüşünü ve ödemeyi ayrıca kontrol edin.</p>
   </section>
-  <PlanliOzellikler ekran="iadeler" />
+
 </Yonetim>
 <script>
   /* İncele / Detay: talebin formu satırın altında açılır; aynı anda tek talep açık kalır */
@@ -257,7 +302,13 @@ const adres = (ek: Record<string, string | undefined> = {}) => { const u = new U
 <style>
   .it-kutular { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
   .it-kutular .is-dolu { border-color: #ffdfae; background: #fff7e8; }
-  .it-planli { display: inline-flex; align-items: center; gap: 8px; }
+  .it-akis { background:var(--y-kutu); border:1px solid var(--y-border); border-radius:10px; padding:14px; display:grid; gap:10px; }
+  .it-akis ol { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:0; padding:0; list-style:none; }
+  .it-akis li { display:grid; align-content:start; gap:4px; color:var(--y-muted); border-left:2px solid var(--y-border); padding-left:10px; }
+  .it-akis b { color:var(--y-ink); }
+  .it-akis nav { display:flex; flex-wrap:wrap; gap:10px 20px; }
+  .it-karar > summary, .it-onay > summary { padding:13px 4px; cursor:pointer; font-weight:600; color:var(--y-vurgu-yazi); }
+  .it-ayrinti[hidden] { display:none !important; }
   .it-nokta { width: 10px; height: 10px; border-radius: 50%; background: var(--y-faint); }
   .it-nokta.is-bekleyen { background: #f5a524; } .it-nokta.is-onaylanan { background: #22b455; } .it-nokta.is-reddedilen { background: #e5484d; } .it-nokta.is-iptal { background: #7c3aed; } .it-nokta.is-suruyor { background: #2f80ed; }
   .it-kart { padding: 0 !important; overflow: hidden; }
@@ -292,7 +343,13 @@ const adres = (ek: Record<string, string | undefined> = {}) => { const u = new U
   @media (max-width: 1240px) { .it-kutular { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important; } }
   @media (max-width: 760px) {
     .it-kutular { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-    .it-ayrinti > td { padding: 0 !important; background: none !important; }
+    .it-ayrinti:not([hidden]), .it-ayrinti:not([hidden]) > td { display:block !important; padding:8px !important; background:none !important; width:100%; }
+    .it-akis ol { grid-template-columns:minmax(0,1fr); }
+    .it-form { padding:12px; }
+    .it-form, .it-karar, .it-onay, .it-kalemler, .it-kalemler li { min-width:0; overflow-wrap:anywhere; }
+    .it-kalemler li { grid-template-columns:auto minmax(0,1fr); padding:8px; }
+    .it-kalemler li > .y-chip { grid-column:1/-1; justify-self:start; }
+    .it-islem .btn { min-height:44px; }
     .it-islem .btn { width: 100%; }
     .y-filtreler { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   }

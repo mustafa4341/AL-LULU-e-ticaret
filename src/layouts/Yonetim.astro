@@ -25,6 +25,7 @@ interface Props {
 const { baslik, altBaslik, aktif, basari, hatalar = [], operasyon, ikon } = Astro.props;
 const tadilat = Astro.locals.katalog?.site.tadilat.aktif;
 const baglanti = supabaseDurumu();
+const testPaneli = Boolean(process.env.TASARIM_KANAL_ORNEK);
 /* Rozetler: hazırlanacak/kargolanacak sipariş ve stok uyarısı sayısı (ara katman okumayı önceden başlatır) */
 const { web: bekleyenWeb, pazar: bekleyenPazar, stok: stokUyari, iade: acikIade = 0, soru = 0, donus = 0, kanalHata = 0 } = await (Astro.locals.panelRozet ?? panelRozetiOku());
 const bekleyen = bekleyenWeb + bekleyenPazar;
@@ -81,7 +82,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
     <a class="skip-link" href="#y-icerik">İçeriğe geç</a>
     <header class="y-top">
       <button type="button" class="y-icon-button y-menu-dugme" aria-label="Menüyü aç veya kapat" aria-controls="y-menu" aria-expanded="true" data-menu-ac><PIkon ad="menu" boyut={20} /></button>
-      <a href="/yonetim" class="y-brand" aria-label="Al Lulu Home yönetimi"><PIkon ad="logo-ev" boyut={26} /><span>AL LULU HOME</span></a>
+      <a href="/yonetim" class="y-brand" aria-label="Al Lulu Home yönetimi"><PIkon ad="logo-ev" boyut={26} /><span>{testPaneli ? 'AL LULU · TEST' : 'AL LULU HOME'}</span></a>
       <nav class="y-kirinti" aria-label="Bulunduğunuz yer">
         <ol>{kirinti.map(([ad, adres], i) => <li>{i === kirinti.length - 1 ? <span aria-current="location">{ad}</span> : adres ? <a href={adres}>{ad}</a> : <span>{ad}</span>}</li>)}</ol>
       </nav>
@@ -93,7 +94,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
           <div>
             <strong>Yardım ve kısayollar</strong>
             <p class="y-kisayol"><span><kbd>Ctrl</kbd> <kbd>K</kbd> Her yerde ara</span><span><kbd>/</kbd> Bu sayfada ara</span><span><kbd>Ctrl</kbd> <kbd>S</kbd> Kaydet</span><span><kbd>Esc</kbd> Yan paneli kapat</span></p>
-            <a href="/yonetim#otomasyon"><PIkon ad="takvim-tik" boyut={17} /><span>İş Merkezi &amp; Otomasyon<small>Yapılacak işler ve arka plan kontrolleri</small></span></a>
+            <a href={YOL.isKuyrugu}><PIkon ad="takvim-tik" boyut={17} /><span>İş Merkezi<small>Yapılacak işler ve arka plan kontrolleri</small></span></a>
             <a href={YOL.kanallar}><PIkon ad="zincir" boyut={17} /><span>Satış kanalları<small>Bağlantı, eşitleme ve stok eşleştirme</small></span></a>
             <a href={YOL.servisKontrol} data-astro-prefetch="false"><PIkon ad="hedef" boyut={17} /><span>Servis kontrolü<small>Bağlantıları sınar, sorunları onarır</small></span></a>
             <a href="/yonetim/yapilacaklar"><PIkon ad="liste" boyut={17} /><span>Yapılacak özellikler<small>Yeri hazır, henüz çalışmayan işler</small></span></a>
@@ -111,7 +112,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
             <a href={YOL.sorular}><PIkon ad="soru" boyut={17} /><span>{soru ? `${soru} müşteri sorusu cevap bekliyor` : 'Müşteri sorularını kontrol et'}<small>Trendyol ve Hepsiburada · son eşitleme</small></span>{soru > 0 && <b class="y-chip y-chip--kirmizi">{soru}</b>}</a>
             {kanalHata > 0 && <a href={YOL.senkron}><PIkon ad="uyari" boyut={17} /><span>{kanalHata} kanalda eşitleme hatası<small>Satış Kanalları › Senkronizasyon ve Hatalar</small></span><b class="y-chip y-chip--kirmizi">{kanalHata}</b></a>}
             <a href="/yonetim/urunler?filtre=kritik"><PIkon ad="uyari" boyut={17} /><span>{stokUyari ? `${stokUyari} ürün stok uyarısında` : 'Stok uyarısı yok'}<small>Tükenen veya uyarı eşiğine inen yayındaki ürünler</small></span>{stokUyari > 0 && <b class="y-chip y-chip--kirmizi">{stokUyari}</b>}</a>
-            <a href="/yonetim"><PIkon ad="takvim-tik" boyut={17} /><span>İş Merkezi’nin tamamı<small>Fatura, iade, eşleştirme ve otomatik işler</small></span></a>
+            <a href={YOL.isKuyrugu}><PIkon ad="takvim-tik" boyut={17} /><span>İş kuyruğunu aç<small>Fatura, iade, eşleştirme ve otomatik işler</small></span></a>
           </div>
         </details>
         <details class="y-ust-menu y-account">
@@ -128,7 +129,7 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
     </header>
     <button type="button" class="y-mobile-scrim" aria-label="Menüyü kapat" data-menu-kapat hidden></button>
     <nav id="y-menu" class="y-sidebar" aria-label="Yönetim menüsü">
-      <a href="/yonetim" class="y-sidebar-brand" title="Al Lulu Home"><span class="y-logo-halka"><PIkon ad="logo-ev" boyut={36} /></span><span><strong>AL LULU HOME</strong><small>Yönetim Paneli</small></span></a>
+      <a href="/yonetim" class="y-sidebar-brand" title="Al Lulu Home"><span class="y-logo-halka"><PIkon ad="logo-ev" boyut={36} /></span><span><strong>AL LULU HOME</strong><small>{testPaneli ? 'Test paneli · örnek veri' : 'Yönetim Paneli'}</small></span></a>
       <div class="y-nav-liste">
         {menu.map(({ id, ad, adres }) => <>
           <a href={adres} aria-current={bolum === id && !secili ? 'page' : undefined} class:list={['y-nav-link', { 'is-grup': bolum === id, 'y-nav-settings': id === 'ayarlar' }]} title={ad}>
@@ -146,9 +147,9 @@ const baglantiYazisi = baglanti === 'bagli' ? 'Veritabanı bağlı' : baglanti =
       <div class="y-sidebar-alt">
         <a class:list={['y-magaza-durum', { 'is-bakim': tadilat }]} href="/yonetim/ayarlar?bolum=sistem" title="Bakım modunu yönet">
           <i aria-hidden="true"></i>
-          <span><strong>Mağaza durumu: {tadilat ? 'Bakımda' : 'Yayında'}</strong><small>Tüm kanallar tek ortak stoktan satar</small></span>
+          <span><strong>{testPaneli ? 'Yerel test ortamı' : 'Mağaza durumu · ' + (tadilat ? 'Bakımda' : 'Yayında')}</strong><small>{testPaneli ? 'Satış kanalları simülasyonda' : 'Tüm kanallar tek ortak stoktan satar'}</small></span>
         </a>
-        <a href="/" target="_blank" rel="noopener" class="y-sidebar-store" title="Canlı mağazayı aç"><PIkon ad="dis-baglanti" boyut={17} /><span>Canlı mağazayı aç</span></a>
+        <a href="/" target="_blank" rel="noopener" class="y-sidebar-store" title={testPaneli ? 'Test mağazasını aç' : 'Canlı mağazayı aç'}><PIkon ad="dis-baglanti" boyut={17} /><span>{testPaneli ? 'Test mağazasını aç' : 'Canlı mağazayı aç'}</span></a>
       </div>
     </nav>
     <nav class="y-bottom-nav" aria-label="Mobil yönetim menüsü">

@@ -38,7 +38,7 @@ export const KategoriSema = z.object({
 });
 export type Kategori = z.infer<typeof KategoriSema>;
 
-export const SSSSema = z.object({ soru: metin.min(1), cevap: metin.min(1) });
+export const SSSSema = z.object({ soru: metin.min(1), cevap: metin.min(1), gizli: z.boolean().optional() });
 export type SSSMaddesi = z.infer<typeof SSSSema>;
 
 export const UrunSema = z.object({
@@ -196,6 +196,12 @@ export const SiteSema = z.object({
   }),
   taksit: z.object({ pesinFiyatinaTaksit: z.number().int().min(2).max(12).nullable(), genelMetin: metin }),
   duyurular: z.array(metin.min(1)).default([]),
+  seoBaslik: metin.max(120).optional(),
+  seoAciklama: metin.max(320).optional(),
+  vitrinDuyurusu: z.object({
+    urunId: metin.min(1), metin: metin.min(1).max(120),
+    baslangic: z.iso.date(), bitis: z.iso.date(),
+  }).refine((d) => d.baslangic <= d.bitis, 'Kampanyanın bitişi başlangıçtan önce olamaz.').optional(),
   iadeGun: z.number().int().min(14).default(14),
   /** Havale/EFT stok rezervasyonu (QA02-009): süre ve sahte siparişle stok kilitlemeyi sınırlayan ayarlar */
   havale: bosIseVarsayilan(z.object({

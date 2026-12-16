@@ -1,0 +1,92 @@
+---
+/**
+ * Mağaza Düzenleyici Ortak Görünüm & Önizleme Şeridi (Paket C · PC-02).
+ * Ana sayfa, duyurular, kampanyalar, fiyat rozetleri ve bakım ekranı arasında
+ * ayarları tek karmaşık forma boğmadan ortak önizleme ve geçiş deneyimi sunar.
+ */
+import PIkon from './PIkon.astro';
+import type { PanelIkonAdi } from './panelIkon';
+
+interface Props {
+  aktif: 'anasayfa' | 'duyuru' | 'fiyat' | 'kampanya' | 'tadilat';
+  fiyatStili?: string;
+}
+
+const { aktif, fiyatStili } = Astro.props;
+
+const OGLER: { id: Props['aktif']; ad: string; alt: string; href: string; ikon: PanelIkonAdi }[] = [
+  { id: 'anasayfa', ad: 'Ana sayfa vitrini', alt: 'Hero, sıra ve vitrin', href: '/yonetim/site-duzeni?bolum=anasayfa', ikon: 'magaza' },
+  { id: 'duyuru', ad: 'Duyurular & üst şerit', alt: 'Üst bant ve metinler', href: '/yonetim/site-duzeni?bolum=duyuru', ikon: 'zil' },
+  { id: 'fiyat', ad: 'Fiyat, rozet ve kart', alt: 'Gerçek fiyat/rozet önizlemesi', href: '/yonetim/fiyat-onizleme', ikon: 'etiket' },
+  { id: 'kampanya', ad: 'Kampanya ve kupon', alt: 'İndirim kuralları ve kâr provası', href: '/yonetim/fiyatlar/kampanyalar', ikon: 'simsek' },
+  { id: 'tadilat', ad: 'Bakım ekranı', alt: 'Geçici kapanış görünümü', href: '/yonetim/site-duzeni?bolum=tadilat', ikon: 'anahtar' },
+];
+---
+
+<nav class="mo-serit" data-magaza-onizleme-serit aria-label="Mağaza görünümü ve ortak önizleme geçişleri">
+  <div class="mo-sekmeler">
+    {OGLER.map((o) => (
+      <a href={o.href} class:list={['mo-oge', { 'is-aktif': aktif === o.id }]} aria-current={aktif === o.id ? 'page' : undefined}>
+        <PIkon ad={o.ikon} boyut={16} />
+        <span>
+          <strong>{o.ad}</strong>
+          <small>{o.alt}</small>
+        </span>
+      </a>
+    ))}
+  </div>
+  <div class="mo-sag">
+    {fiyatStili && <span class="y-chip y-chip--gri">Aktif fiyat stili: {fiyatStili}</span>}
+    <a class="btn btn--cizgi btn--kucuk" href="/" target="_blank" rel="noopener">
+      <PIkon ad="dis-baglanti" boyut={15} /> Canlı mağaza ↗
+    </a>
+  </div>
+</nav>
+
+<style>
+  .mo-serit {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    margin: 0 0 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--y-border);
+    border-radius: var(--y-r3);
+    background: var(--y-kutu);
+  }
+  .mo-sekmeler {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+  .mo-oge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 11px;
+    border: 1px solid transparent;
+    border-radius: var(--y-r2);
+    color: var(--y-ink-2);
+    text-decoration: none;
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  .mo-oge:hover { background: var(--y-surface-2); border-color: var(--y-border); color: var(--y-ink); }
+  .mo-oge.is-aktif {
+    background: linear-gradient(180deg, #fff7ef, #ffefe0);
+    border-color: #f5b988;
+    color: var(--y-ink);
+  }
+  .mo-oge.is-aktif :global(svg) { color: var(--y-vurgu-yazi); }
+  .mo-oge span { display: grid; line-height: 1.2; }
+  .mo-oge strong { font-size: 13px; font-weight: 650; }
+  .mo-oge small { font-size: 11px; color: var(--y-muted); }
+  .mo-sag { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  @media (max-width: 760px) {
+    .mo-sekmeler { flex-wrap: wrap; gap: 6px; width: 100%; }
+    .mo-oge { flex: 1 1 auto; padding: 7px 10px; }
+    .mo-oge small { display: none; }
+  }
+</style>

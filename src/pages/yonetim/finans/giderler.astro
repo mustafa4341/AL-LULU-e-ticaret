@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import Yonetim from '../../../layouts/Yonetim.astro';
 import Serit from '../../../components/yonetim/Serit.astro';
 import Olculer from '../../../components/yonetim/Olculer.astro';
+import FormCekmece from '../../../components/yonetim/FormCekmece.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import type { PanelIkonAdi } from '../../../components/yonetim/panelIkon';
 import { GIDER_KATEGORILERI, MANUEL_GIDER_KATEGORILERI, finansGunu, finansPara, gecerliGun, paraOku, type Gider } from '../../../lib/finans';
@@ -11,6 +12,7 @@ import { aySecimi } from '../../../lib/finansPanel';
 import { metin } from '../../../lib/form';
 import { reklamAvansi } from '../../../lib/onMuhasebe';
 import { YOL } from '../../../lib/panelNavigasyon';
+import { FAALIYET_GIDERLERI } from '../../../lib/satisDefteri';
 
 /**
  * Giderler: işletme giderlerinin TEK kayıt ekranı (reklam, ambalaj, web kargosu, yazılım, muhasebe…).
@@ -34,7 +36,7 @@ const giderGirdisi = (f: FormData) => {
   const kdv = kdvHam ? paraOku(kdvHam) : undefined;
   if (kdv !== undefined && kdv >= tutar) throw new Error('KDV tutarı gider tutarından küçük olmalı.');
   // Reklam harcaması önceden yüklenen bakiyeden düştüyse nakit çıkışı sayılmaz (QA-01 P0-08)
-  const bakiyeden = kategori === 'reklam' && metin(f, 'bakiyeden') === 'on';
+  const bakiyeden = kategori === 'reklam' && (metin(f, 'bakiyeden') === 'on' || metin(f, 'odemeSekli') === 'reklam-bakiyesi');
   return { tutar, tarih, kategori, not: metin(f, 'not').slice(0, 300), ...(kdv ? { kdv } : {}), ...(kdv && metin(f, 'belgeElde') === 'on' ? { belgeElde: true as const } : {}), ...(bakiyeden ? { odeme: 'reklam-bakiyesi' as const } : {}) };
 };
 const git = (tarih: string, ok: string) => Astro.redirect(YOL.giderler + '?' + new URLSearchParams({ ay: tarih.slice(0, 7), ok }), 303);
@@ -100,6 +102,12 @@ const adres = (ek: Record<string, string | undefined>) => {
 const csv = '/yonetim/finans/rapor?' + new URLSearchParams({ tur: 'giderler', baslangic: ay.bas, bitis: ay.son });
 const gunYaz = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium', timeZone: 'UTC' });
 const KATEGORI_IKON: Record<string, PanelIkonAdi> = { urun: 'kutu', kargo: 'kargo', paket: 'paket-tik', komisyon: 'yuzde', hizmet: 'yuzde', reklam: 'hedef', 'reklam-bakiye': 'simsek', iade: 'iade', diger: 'cuzdan' };
+/** 6.8: gider ile tedarikçi borcu ödemesi aynı işlem gibi görünmesin; her satırın kâr ve nakit etkisi Çetele kuralıyla yazılır */
+const karaYazilir = (g: Gider) => (FAALIYET_GIDERLERI as readonly string[]).includes(g.kategori);
+const ODEME_ADI = (g: Gider) => g.odeme === 'reklam-bakiyesi' ? 'Reklam bakiyesinden' : g.kategori === 'reklam-bakiye' ? 'Ön ödeme (nakit/banka)' : 'Nakit veya banka';
+const ayKisa = (t: string) => new Intl.DateTimeFormat('tr-TR', { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(t));
+const cokAy = new Set(giderler.map((g) => g.tarih.slice(0, 7))).size > 1;
+const cariOdeme = YOL.alis + '?sekme=cari#odeme-formu';
 ---
 <Yonetim baslik="Giderler" altBaslik="Reklam, ambalaj, kargo, yazılım ve diğer işletme giderlerinin tek kayıt ekranı." aktif="finans" genis basari={q0.get('ok')} {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
@@ -109,7 +117,7 @@ const KATEGORI_IKON: Record<string, PanelIkonAdi> = { urun: 'kutu', kargo: 'karg
       {ay.sonraki ? <a class="y-icon-button" href={YOL.giderler + '?ay=' + ay.sonraki} aria-label="Sonraki ay">›</a> : <span class="y-icon-button" aria-hidden="true">›</span>}
     </div>
     <a class="btn btn--cizgi" href={csv}><PIkon ad="indir" boyut={17} />CSV indir</a>
-    {!saltOkunur && <a class="btn btn--sepet" href={adres({ duzenle: undefined }) + '#gider-formu'}><PIkon ad="arti" boyut={17} />Gider ekle</a>}
+    {!saltOkunur && <a class="btn btn--sepet" href={adres({ duzenle: undefined }) + '#gider-formu'} data-cekmece-ac="gider-formu"><PIkon ad="arti" boyut={17} />Gider ekle</a>}
   </div>
 
   <Olculer etiket="Gider özeti" kutular={[
@@ -119,86 +127,103 @@ const KATEGORI_IKON: Record<string, PanelIkonAdi> = { urun: 'kutu', kargo: 'karg
     ...(avans.yuklenen > 0 ? [{ ad: 'Kalan reklam bakiyesi', deger: finansPara(avans.kalan), not: `Yüklenen ${finansPara(avans.yuklenen)}`, ikon: 'grafik' as const }] : []),
   ]} />
 
-  <div class="yp-iki yp-iki--yan gd-duzen">
-    <section class="y-kart">
-      <div class="y-kart__bas"><h2><PIkon ad="liste" /> Gider kayıtları ({giderler.length})</h2></div>
-      <form class="y-toolbar" method="get" role="search">
-        <input type="hidden" name="ay" value={ay.ay} />
-        <input type="search" name="q" class="y-girdi" value={q} placeholder="Kategori, açıklama veya ay ara…" aria-label="Gider ara" />
-        <button class="btn btn--cizgi">Ara</button>
-        {q && <a class="y-link" href={adres({ q: undefined })}>Temizle</a>}
-      </form>
-      {kategoriler.length > 1 && <div class="y-suzgec__cipler" role="group" aria-label="Kategori" style="margin-bottom:12px">
-        <a href={adres({ kategori: undefined })} aria-current={!kategoriSecimi ? 'true' : undefined}>Tümü</a>
-        {kategoriler.map(([id, n]) => <a href={adres({ kategori: id })} aria-current={kategoriSecimi === id ? 'true' : undefined}>{GIDER_KATEGORILERI[id as Gider['kategori']]} · {finansPara(n)}</a>)}
-      </div>}
-      {giderler.length ? (
-        <div class="y-tablo-kap y-tablo-kap--kart">
-          <table class="y-tablo">
-            <thead>
-              <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Gider ve belge</th><th class="bolge--gider">Tutar</th>{!saltOkunur && <th class="bolge--islem">İşlem</th>}</tr>
-              <tr><th>Kategori ve açıklama</th><th>Belge</th><th class="y-sayi bolge--gider">KDV dahil</th>{!saltOkunur && <th class="y-sayi bolge--islem"></th>}</tr>
-            </thead>
-            <tbody>{giderler.map((g) => (
-              <tr class:list={{ 'is-secili': duzen?.id === g.id }}>
-                <td data-etiket="Kategori"><div class="y-ikonlu"><span class="y-harf"><PIkon ad={KATEGORI_IKON[g.kategori] ?? 'cuzdan'} boyut={20} /></span><div><strong>{GIDER_KATEGORILERI[g.kategori]}</strong><small>{[g.not, gunYaz.format(new Date(g.tarih)), g.odeme === 'reklam-bakiyesi' && 'reklam bakiyesinden'].filter(Boolean).join(' · ')}</small></div></div></td>
-                <td data-etiket="Belge">{g.ek ? <a class="y-chip y-chip--yesil" href={'/yonetim/finans/belge?ek=gider&id=' + g.id} target="_blank" rel="noopener">{g.ek.tur === 'application/pdf' ? 'PDF' : 'Fotoğraf'} ↗</a> : g.belgeElde ? <span class="y-chip y-chip--gri">Faturası sizde</span> : <span class="y-chip y-chip--turuncu">Eksik</span>}</td>
-                <td data-etiket="Tutar" class="y-sayi y-nowrap bolge--gider"><strong class="y-tutar">{finansPara(g.tutar)}</strong>{g.kdv ? <small class="y-table-note">KDV {finansPara(g.kdv)}</small> : null}</td>
-                {!saltOkunur && <td class="y-islem bolge--islem">
-                  <a class="btn btn--cizgi btn--kucuk" href={adres({ duzenle: g.id }) + '#gider-formu'}>Düzenle</a>
-                  <form method="post" style="display:inline"><input type="hidden" name="eylem" value="gider-sil" /><input type="hidden" name="id" value={g.id} />
-                    <button type="submit" class="btn btn--cizgi btn--kucuk y-sil" data-onayla={'Bu gider silinsin mi?\n' + GIDER_KATEGORILERI[g.kategori] + ' · ' + finansPara(g.tutar) + ' · ' + g.tarih + '\nEklenen fiş arşivde kalır.'}>Sil</button>
-                  </form>
-                </td>}
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      ) : <p class="y-bos">{q ? 'Aramaya uygun gider yok.' : `${ay.ad} için gider kaydı yok.`}</p>}
-    </section>
+  {!saltOkunur && <p class="gd-ayrim y-help">
+    <span><strong>Gider</strong> işletmenin harcamasıdır (reklam, ambalaj, yazılım, hasar…) ve bu ekrana girilir.</span>
+    <span><strong>Tedarikçiye ödeme</strong> gider değildir: alış faturasıyla oluşan borcu kapatır, kârı değiştirmez. <a class="y-link" href={cariOdeme}>Alış ve tedarikçiler → Ödeme kaydet</a></span>
+  </p>}
 
-    <aside class="yp-yigin" aria-label="Gider ekleme ve dağılım">
-    {!saltOkunur && <section class="y-kart" id="gider-formu">
-      <div class="y-kart__bas">
-        <h2><PIkon ad={duzen ? 'kalem' : 'arti'} /> {duzen ? 'Gideri düzenle' : 'Gider ekle'}</h2>
-        {duzen && <a class="y-link" href={adres({ duzenle: undefined })}>Vazgeç</a>}
+  {kategoriler.length > 1 && <details class="y-kart fk-acilir gd-dagilim" open data-telefonda-kapali>
+    <summary class="y-kart__bas"><h2><PIkon ad="katman" /> Nereye gitti?</h2></summary>
+    <Serit etiket="Kategoriye göre gider" dilimler={kategoriler.map(([id, n], i) => ({ ad: GIDER_KATEGORILERI[id as Gider['kategori']], deger: n, yazi: finansPara(n), renk: ['#ff7a1a', '#7c3aed', '#2f95f5', '#22a757', '#f5a524', '#b9b8c3'][i % 6]!, href: adres({ kategori: id }) }))} />
+  </details>}
+
+  <section class="y-kart">
+    <div class="y-kart__bas"><h2><PIkon ad="liste" /> Gider kayıtları ({giderler.length})</h2></div>
+    <form class="y-toolbar" method="get" role="search" data-oto-suz>
+      <input type="hidden" name="ay" value={ay.ay} />
+      <input type="search" name="q" class="y-girdi" value={q} placeholder="Kategori, açıklama veya ay ara…" aria-label="Gider ara" />
+      <button class="btn btn--cizgi" data-oto-dugme>Ara</button>
+      {q && <a class="y-link" href={adres({ q: undefined })}>Temizle</a>}
+    </form>
+    {kategoriler.length > 1 && <div class="y-suzgec__cipler" role="group" aria-label="Kategori" style="margin-bottom:12px">
+      <a href={adres({ kategori: undefined })} aria-current={!kategoriSecimi ? 'true' : undefined}>Tümü</a>
+      {kategoriler.map(([id, n]) => <a href={adres({ kategori: id })} aria-current={kategoriSecimi === id ? 'true' : undefined}>{GIDER_KATEGORILERI[id as Gider['kategori']]} · {finansPara(n)}</a>)}
+    </div>}
+    {giderler.length ? (
+      <div class="y-tablo-kap y-tablo-kap--kart">
+        <table class="y-tablo gd-tablo">
+          <thead>
+            <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Gider</th><th colspan="2" class="bolge--bilgi">Ödeme ve etki</th><th class="bolge--bilgi">Belge</th><th colspan="2" class="bolge--gider">Tutar</th>{!saltOkunur && <th class="bolge--islem">İşlem</th>}</tr>
+            <tr><th>Tarih ve dönem</th><th>Kategori ve açıklama</th><th class="bolge--bilgi">Ödeme şekli</th><th class="bolge--bilgi">Etkisi</th><th class="bolge--bilgi">Fiş / fatura</th><th class="y-sayi bolge--gider">KDV</th><th class="y-sayi bolge--gider">KDV dahil</th>{!saltOkunur && <th class="y-sayi bolge--islem"></th>}</tr>
+          </thead>
+          <tbody>{giderler.map((g) => (
+            <tr class:list={{ 'is-secili': duzen?.id === g.id }}>
+              <td data-etiket="Tarih" class="y-nowrap">{gunYaz.format(new Date(g.tarih))}{cokAy && <small class="y-table-note">Dönem: {ayKisa(g.tarih)}</small>}</td>
+              <td data-etiket="Kategori"><div class="y-ikonlu"><span class="y-harf"><PIkon ad={KATEGORI_IKON[g.kategori] ?? 'cuzdan'} boyut={20} /></span><div><strong>{GIDER_KATEGORILERI[g.kategori]}</strong>{g.not && <small>{g.not}</small>}</div></div></td>
+              <td data-etiket="Ödeme" class="bolge--bilgi">{ODEME_ADI(g)}</td>
+              <td data-etiket="Etkisi" class="bolge--bilgi"><span class="fk-etki">
+                {karaYazilir(g) ? <span class="kar">Kâr −</span> : <span class="bilgi" title="Satış defterinde ya da stokta zaten sayılır; kâra ikinci kez yazılmaz">Kâra ayrıca yazılmaz</span>}
+                {g.odeme === 'reklam-bakiyesi' ? <span class="bilgi">Nakit etkisi yok</span> : <span class="nakit">Nakit −</span>}
+              </span></td>
+              <td data-etiket="Belge" class="bolge--bilgi">{g.ek ? <a class="y-chip y-chip--yesil" href={'/yonetim/finans/belge?ek=gider&id=' + g.id} target="_blank" rel="noopener">{g.ek.tur === 'application/pdf' ? 'PDF' : 'Fotoğraf'} ↗</a> : g.belgeElde ? <span class="y-chip y-chip--gri">Faturası sizde</span> : <span class="y-chip y-chip--turuncu">Eksik</span>}</td>
+              <td data-etiket="KDV" class="y-sayi y-nowrap bolge--gider">{g.kdv ? finansPara(g.kdv) : <span class="muted">KDV’siz</span>}</td>
+              <td data-etiket="Tutar" class="y-sayi y-nowrap bolge--gider"><strong class="y-tutar">{finansPara(g.tutar)}</strong></td>
+              {!saltOkunur && <td class="y-islem bolge--islem">
+                <a class="btn btn--cizgi btn--kucuk" href={adres({ duzenle: g.id }) + '#gider-formu'}>Düzenle</a>
+                <form method="post" style="display:inline"><input type="hidden" name="eylem" value="gider-sil" /><input type="hidden" name="id" value={g.id} />
+                  <button type="submit" class="btn btn--cizgi btn--kucuk y-sil" data-onayla={'Bu gider silinsin mi?\n' + GIDER_KATEGORILERI[g.kategori] + ' · ' + finansPara(g.tutar) + ' · ' + g.tarih + '\nEklenen fiş arşivde kalır.'}>Sil</button>
+                </form>
+              </td>}
+            </tr>
+          ))}</tbody>
+          {giderler.length > 1 && <tfoot><tr><td colspan="5"><strong>Toplam</strong> · {giderler.length} kayıt</td><td class="y-sayi">{finansPara(kdvToplam)}</td><td class="y-sayi"><strong class="y-tutar">{finansPara(toplam)}</strong></td>{!saltOkunur && <td></td>}</tr></tfoot>}
+        </table>
       </div>
-      <form method="post" action={YOL.giderler + '?ay=' + ay.ay} class="y-izgara" enctype="multipart/form-data" data-tek-gonder>
-        <input type="hidden" name="eylem" value={duzen ? 'gider-duzenle' : 'gider-ekle'} />
-        {duzen ? <input type="hidden" name="id" value={duzen.id} /> : <input type="hidden" name="islemAnahtari" value={t('islemAnahtari') || randomUUID()} />}
-        <div class="y-izgara y-izgara--2">
-          <label class="y-alan">Tarih<input name="tarih" type="date" required max={bugun} value={form.tarih} /></label>
-          <label class="y-alan">Tutar (TL, KDV dahil)<input name="tutar" inputmode="decimal" required placeholder="249,90" autocomplete="off" value={form.tutar} /></label>
-        </div>
-        <label class="y-alan">Kategori
-          <select name="kategori" required>
-            {Object.entries(duzen ? GIDER_KATEGORILERI : MANUEL_GIDER_KATEGORILERI).map(([id, ad]) => <option value={id} selected={form.kategori === id}>{ad}</option>)}
+    ) : <p class="y-bos">{q ? 'Aramaya uygun gider yok.' : `${ay.ad} için gider kaydı yok.`} {!saltOkunur && <a class="y-link" href={adres({ duzenle: undefined }) + '#gider-formu'} data-cekmece-ac="gider-formu">Gider ekle</a>}</p>}
+  </section>
+
+  {!saltOkunur && <FormCekmece id="gider-formu" baslik={duzen ? 'Gideri düzenle' : 'Gider ekle'} alt={duzen ? 'Değişiklik aynı kaydın üzerine yazılır' : 'Kategori, KDV, ödeme şekli ve belge · dönem tarihten belirlenir'} ikon={duzen ? 'kalem' : 'arti'} acik={!!duzen || !!ekle}>
+    <form method="post" action={YOL.giderler + '?ay=' + ay.ay} class="y-izgara" enctype="multipart/form-data" data-tek-gonder>
+      <input type="hidden" name="eylem" value={duzen ? 'gider-duzenle' : 'gider-ekle'} />
+      {duzen ? <input type="hidden" name="id" value={duzen.id} /> : <input type="hidden" name="islemAnahtari" value={t('islemAnahtari') || randomUUID()} />}
+      <div class="y-izgara y-izgara--2">
+        <label class="y-alan">Tutar (TL, KDV dahil)<input name="tutar" inputmode="decimal" required placeholder="249,90" autocomplete="off" value={form.tutar} /></label>
+        <label class="y-alan">Tarih (dönem bu güne göre)<input name="tarih" type="date" required max={bugun} value={form.tarih} /></label>
+      </div>
+      <label class="y-alan">Kategori
+        <select name="kategori" required>
+          {Object.entries(duzen ? GIDER_KATEGORILERI : MANUEL_GIDER_KATEGORILERI).map(([id, ad]) => <option value={id} selected={form.kategori === id}>{ad}</option>)}
+        </select>
+      </label>
+      <label class="y-alan">Açıklama<input name="not" maxlength="300" value={form.not} placeholder="Ör. Kasım kargo faturası" /></label>
+      <div class="y-izgara y-izgara--2">
+        <label class="y-alan">İçindeki KDV (TL, faturalıysa)<input name="kdv" inputmode="decimal" placeholder="Boş: KDV’siz / belgesiz" autocomplete="off" value={form.kdv} /></label>
+        <label class="y-alan">Ödeme şekli
+          <select name="odemeSekli">
+            <option value="nakit" selected={!form.bakiyeden}>Nakit veya banka</option>
+            <option value="reklam-bakiyesi" selected={form.bakiyeden}>Reklam bakiyesinden (yalnız reklam)</option>
           </select>
         </label>
-        <label class="y-alan">Açıklama<input name="not" maxlength="300" value={form.not} placeholder="Ör. Kasım kargo faturası" /></label>
-        <label class="y-alan">İçindeki KDV (TL, faturalıysa)<input name="kdv" inputmode="decimal" placeholder="Boş: KDV’siz / belgesiz" autocomplete="off" value={form.kdv} /></label>
-        <label class="y-secim"><input type="checkbox" name="belgeElde" checked={form.belgeElde} /> <span>Faturası bende veya muhasebecide (dosya yüklemeden KDV’si düşülsün)</span></label>
-        <label class="y-secim"><input type="checkbox" name="bakiyeden" checked={form.bakiyeden} /> <span>Reklam, önceden yüklenen reklam bakiyesinden düştü</span></label>
-        {!duzen && <label class="y-alan">Fiş veya fatura, isteğe bağlı (PDF, JPG, PNG · en çok 4 MB)<input type="file" name="belge" accept="application/pdf,image/jpeg,image/png" capture="environment" /></label>}
-        <button class="btn btn--sepet" type="submit">{duzen ? 'Değişiklikleri kaydet' : 'Gideri kaydet'}</button>
-      </form>
-      <details class="y-aciklama">
-        <summary>Hangi gider buraya girilmez?</summary>
-        <ul>
-          <li>Pazaryeri komisyonu ve kargosu: ekstreden otomatik gelir (<a class="y-link" href={YOL.hakedis}>Hakediş ve mutabakat</a>).</li>
-          <li>Satmak için alınan ürün: <a class="y-link" href={YOL.alis}>Alış ve tedarikçiler</a>’e girilir; satıldığında maliyet olur.</li>
-          <li>Reklam bakiyesi yüklemesi nakit çıkışıdır; harcandıkça “Reklam” seçip bakiye kutusunu işaretleyin.</li>
-        </ul>
-      </details>
-    </section>}
-    {kategoriler.length > 1 && <section class="y-kart">
-      <div class="y-kart__bas"><h2><PIkon ad="katman" /> Nereye gitti?</h2></div>
-      <Serit etiket="Kategoriye göre gider" dilimler={kategoriler.map(([id, n], i) => ({ ad: GIDER_KATEGORILERI[id as Gider['kategori']], deger: n, yazi: finansPara(n), renk: ['#ff7a1a', '#7c3aed', '#2f95f5', '#22a757', '#f5a524', '#b9b8c3'][i % 6]!, href: adres({ kategori: id }) }))} />
-    </section>}
-    </aside>
-  </div>
+      </div>
+      <label class="y-secim"><input type="checkbox" name="belgeElde" checked={form.belgeElde} /> <span>Faturası bende veya muhasebecide (dosya yüklemeden KDV’si düşülsün)</span></label>
+      {!duzen && <label class="y-alan">Fiş veya fatura, isteğe bağlı (PDF, JPG, PNG · en çok 4 MB)<input type="file" name="belge" accept="application/pdf,image/jpeg,image/png" capture="environment" /></label>}
+      <button class="btn btn--sepet" type="submit">{duzen ? 'Değişiklikleri kaydet' : 'Gideri kaydet'}</button>
+      {duzen && <a class="y-link" href={adres({ duzenle: undefined })}>Vazgeç</a>}
+    </form>
+    <details class="y-aciklama">
+      <summary>Hangi işlem buraya girilmez?</summary>
+      <ul>
+        <li><strong>Tedarikçiye ödeme</strong> gider değildir, borcu azaltır: <a class="y-link" href={cariOdeme}>Alış ve tedarikçiler → Ödeme kaydet</a>.</li>
+        <li>Satmak için alınan ürün: <a class="y-link" href={YOL.alis}>Alış faturası</a> olarak girilir; satıldığında maliyet olur.</li>
+        <li>Pazaryeri komisyonu ve kargosu ekstreden otomatik gelir (<a class="y-link" href={YOL.hakedis}>Hakediş ve mutabakat</a>).</li>
+        <li>Reklam bakiyesi yüklemesi nakit çıkışıdır; harcandıkça “Reklam” seçip ödeme şeklini “Reklam bakiyesinden” yapın.</li>
+      </ul>
+    </details>
+  </FormCekmece>}
 </Yonetim>
 <style>
-  .gd-duzen { grid-template-columns: minmax(0, 1fr) 370px; }
-  @media (max-width: 1240px) { .gd-duzen { grid-template-columns: minmax(0, 1fr); } }
+  .gd-ayrim { display: grid; gap: 4px; margin: 0 0 14px; }
+  .gd-dagilim { margin-bottom: 14px; }
+  .gd-tablo td { vertical-align: middle; }
+  .gd-tablo tfoot td { border-top: 1px solid var(--y-border); padding-top: 10px; }
 </style>

@@ -3,6 +3,7 @@ import Yonetim from '../../layouts/Yonetim.astro';
 import PlanliOzellikler from '../../components/yonetim/PlanliOzellikler.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../components/yonetim/UrunHucre.astro';
+import OzetSatiri from '../../components/yonetim/OzetSatiri.astro';
 import Onizleme from '../../components/yonetim/Onizleme.astro';
 import { DogrulamaHatasi, gorselKaydet, gorselSil, magazaGuncelle, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../lib/depo';
 import { formatTL } from '../../lib/fiyat';
@@ -22,6 +23,8 @@ import { kanalStokOku, pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, sonKargoFirmalari } from '../../lib/pazaryeriDepo';
 import { stokDegisimiKuyrugaAl } from '../../lib/pazaryeriSenkron';
 import { setIlanBagla, setIlanKaldir, setIlanSatis } from '../../lib/setIlan';
+import { setDarbogazAnalizi } from '../../lib/setStok';
+import { kritikEsik } from '../../lib/pazaryeri';
 import { yTarih } from '../../lib/yonetimRapor';
 let hatalar: string[] = [];
 const basari = Astro.url.searchParams.get('ok');
@@ -121,7 +124,14 @@ const setKanallari = s && !yeni ? KANAL_LISTESI.map((kanal) => {
   return { kanal, e, girdi, hesap, alt: tam ? hedefFiyat(tam, 0) : undefined, hedef: tam ? marjFiyati(tam, (setFinans!.onMuhasebe.hedefMarjBp ?? 1000) / 10_000) : undefined, api: ['canli', 'test'].includes(pazaryeriApiDurumu(kanal)) };
 }) : [];
 const seciliSetFiyat = s && !yeni ? k.setFiyati(s) : undefined;
-const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
+const seciliAnaliz = s ? setDarbogazAnalizi(s, urunHaritasi, ayrilan, setAyar, m.setler) : undefined;
+const seciliSatilabilir = seciliAnaliz?.satilabilirSet ?? 0;
+/** Liste: yayın durumu ile satın alınabilirlik ayrı sayılır (yayında ama stok bekleyen set satın alınamaz) */
+const yayindakiSetler = m.setler.filter((x) => x.durum === 'yayinda');
+const satinAlinabilir = yayindakiSetler.filter((x) => setSatilabilirAdet(x) > 0 && k.setEngelleri(x).length === 0).length;
+const stokBekleyen = yayindakiSetler.filter((x) => k.setEngelleri(x, false, { stokGerekli: false }).length === 0 && setSatilabilirAdet(x) === 0).length;
+/** Bir parçayı kullanan diğer setler (bağlantılı): parça stoğu ortaktır */
+const parcayiKullanan = (urunId: string, haric: string) => m.setler.filter((x) => x.id !== haric && x.kalemler.some((kl) => kl.urunId === urunId));
 ---
 <Yonetim baslik={s ? yeni ? "Yeni Set" : s.ad || "Seti Düzenle" : "Setler"} altBaslik={s ? 'Set bileşenlerini, indirim kuralını ve vitrin görünümünü yapılandırın.' : 'Birlikte satılan ürün setlerini, satılabilir stok adetlerini ve set indirimlerini yönetin.'} aktif="setler" basari={basari} hatalar={hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
@@ -187,6 +197,9 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
                       data-tekil-sepet={k.fiyatBilgisi(u).sepette?.fiyat}
                       data-ad={`${u.marka} ${u.kisaAd}`}
                       data-stok={u.durum === 'yayinda' ? serbestStok(u) : 0}
+                      data-fiziksel={u.stok}
+                      data-ayrilan={ayrilan.get(u.id) ?? 0}
+                      data-guvenlik={kritikEsik(setAyar, u.id)}
                       data-ortak={JSON.stringify(ortakSetler(u.id))}
                       data-maliyet={(setFinans && alisGosterimi(setFinans, u.id).net) ?? ''}
                       data-set-urun-kutu
@@ -194,7 +207,7 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
                     {g && <img src={g.src} alt="" width="38" height="38" loading="lazy" />}
                     <span>
                       <strong>{u.marka} {u.kisaAd}</strong>
-                      <small>{formatTL(u.fiyat)} · Stok: {u.stok}{u.durum !== 'yayinda' ? ' · ' + YAYIN_ADLARI[u.durum] : ''}</small>
+                      <small>{formatTL(u.fiyat)} · Fiziksel {u.stok} · Ayrılan {ayrilan.get(u.id) ?? 0} · Satılabilir {serbestStok(u)}{u.durum !== 'yayinda' ? ' · ' + YAYIN_ADLARI[u.durum] : ''}</small>
                     </span>
                   </label>
                   <label class="y-set-urun-secim__adet">
@@ -320,12 +333,13 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
     </table></div>
   </section>}
   </> : <>
-    <div class="y-metrics y-metrics--finans">
-      <div class="y-metric"><PIkon ad="set" /><span>Toplam set</span><strong>{m.setler.length}</strong><small>Katalogdaki set kayıtları</small></div>
-      <div class="y-metric y-metric--yesil"><PIkon ad="tik-daire" /><span>Yayında</span><strong>{m.setler.filter((x) => x.durum === 'yayinda').length - vitrinDisi}</strong><small>Müşteri vitrinde görebiliyor</small></div>
-      <div class="y-metric"><PIkon ad="kalem" /><span>Taslak / gizli</span><strong>{m.setler.filter((x) => x.durum !== 'yayinda').length}</strong><small>Hazırlık veya yayın dışı</small></div>
-      <div class:list={['y-metric', { 'y-metric--kirmizi': vitrinDisi > 0 }]}><PIkon ad="uyari" /><span>Vitrin dışında</span><strong>{vitrinDisi}</strong><small>Bileşen veya fiyat ayarı eksik</small></div>
-    </div>
+    <OzetSatiri etiket="Set özeti" ogeler={[
+      { ad: 'Yayında', deger: yayindakiSetler.length - vitrinDisi, birim: 'set', not: 'Vitrinde görünüyor' },
+      { ad: 'Satın alınabilir', deger: satinAlinabilir, birim: 'set', ton: satinAlinabilir ? 'yesil' : undefined, not: 'Yayında ve stoğu yeterli' },
+      { ad: 'Stok bekleyen', deger: stokBekleyen, birim: 'set', ton: stokBekleyen ? 'turuncu' : undefined, not: 'Yayında, bileşen stoğu yok' },
+      { ad: 'Taslak / gizli', deger: m.setler.filter((x) => x.durum !== 'yayinda').length, birim: 'set' },
+      ...(vitrinDisi ? [{ ad: 'Vitrin dışında', deger: vitrinDisi, birim: 'set', ton: 'kirmizi' as const, not: 'Bileşen veya fiyat ayarı eksik' }] : []),
+    ]} />
     {!!m.site.kuponlar?.length && <section class="y-kart" id="kuponlar">
       <h2>Kargo kartı kuponları</h2>
       <p class="y-ipucu">Kuponlar yalnızca web mağazasında, tekil ürünün sepetteki fiyatına uygulanır. Her siparişte bir kod kullanılabilir.</p>
@@ -345,33 +359,49 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
     {m.setler.length ? <section class="y-kart">
       <div class="y-kart__bas"><div><h2><PIkon ad="set" /> Set listesi</h2><p class="y-kart__alt">Set fiyatı, ayrı ayrı alındığındaki tutar, müşteri kazancı ve bileşen stoklarına göre satılabilir set adedi.</p></div></div>
       <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo"><thead>
-        <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Set ve içindeki ürünler</th><th class="bolge--stok">Ortak depo</th><th class="bolge--satis">Fiyat ve kazanç</th><th colspan="2" class="bolge--islem">Yayın ve işlem</th></tr>
-        <tr><th>Set</th><th>Bileşen ürünler</th><th class="y-sayi bolge--stok">Satılabilir</th><th class="y-sayi bolge--satis">Set fiyatı</th><th class="bolge--islem">Durum</th><th class="bolge--islem">İşlem</th></tr></thead><tbody>
+        <tr><th>Set</th><th>Bileşenler</th><th>Satın alınabilirlik</th><th class="y-sayi">Set fiyatı</th><th>Yayın</th><th><span class="visually-hidden">İşlem</span></th></tr></thead><tbody>
       {m.setler.map((x) => {
         const f = k.setFiyati(x);
-        const setEngelListesi = k.setEngelleri(x);
-        const engel = x.durum === "yayinda" && setEngelListesi.length > 0;
-        const vitrinde = x.durum === 'yayinda' && k.setEngelleri(x, false, { stokGerekli: false }).length === 0;
+        const stoksuzEngeller = k.setEngelleri(x, false, { stokGerekli: false });
+        const vitrinde = x.durum === 'yayinda' && stoksuzEngeller.length === 0;
         const satilabilir = setSatilabilirAdet(x);
+        const analiz = setDarbogazAnalizi(x, urunHaritasi, ayrilan, setAyar, m.setler);
+        const darbogaz = analiz.darbogazlar[0];
         const gorsel = x.gorsel?.src ?? f.dokum[0]?.urun.gorseller[0]?.src;
         return <tr>
           <td data-etiket="Set">
             <UrunHucre ad={x.ad} gorsel={gorsel} href={"?duzenle=" + x.id} etiketler={[x.rozet, x.oneCikan && 'Ana sayfada', ...kanaldaki(x.id).map((kanal) => KANALLAR[kanal])]} />
           </td>
-          <td data-etiket="Bileşen ürünler" class="y-urunler">
-            <div class="uh-dizi">{f.dokum.map((d) => <span class="uh-dizi__oge">{d.urun.gorseller[0] ? <img src={d.urun.gorseller[0].src} alt="" width="36" height="36" loading="lazy" /> : <span class="uh-dizi__bos"><PIkon ad="kutu" boyut={16} /></span>}<span>{d.adet > 1 && <b>{d.adet}× </b>}{d.urun.kisaAd}</span></span>)}</div>
-            {engel && <small class="y-table-note" style="color:var(--y-kirmizi)">{setEngelListesi.join(' · ')}</small>}
+          <td data-etiket="Bileşenler" class="st-bilesenler">
+            <details class="st-acilir">
+              <summary>
+                <span class="st-yigin" aria-hidden="true">{f.dokum.slice(0, 4).map((d) => d.urun.gorseller[0] ? <img src={d.urun.gorseller[0].src} alt="" width="28" height="28" loading="lazy" /> : <span class="st-yigin__bos"><PIkon ad="kutu" boyut={13} /></span>)}</span>
+                <span class="st-ozet-metin"><strong>{f.dokum.reduce((t, d) => t + d.adet, 0)} parça</strong> <small>{f.dokum.map((d) => d.urun.kisaAd).join(', ')}</small></span>
+              </summary>
+              <ul class="st-bilesen-listesi">{f.dokum.map((d) => {
+                const b = analiz.bilesenler.find((z) => z.urunId === d.urun.id);
+                const digerleri = parcayiKullanan(d.urun.id, x.id);
+                return <li class:list={{ 'is-darbogaz': b?.darbogazMi && analiz.bilesenler.length > 1 }}>
+                  <a class="y-link" href={'/yonetim/urunler/' + encodeURIComponent(d.urun.id) + '?alan=stok'}>{d.adet > 1 && `${d.adet}× `}{d.urun.kisaAd}</a>
+                  {b && <span class="st-bilesen-stok" title={`Fiziksel ${b.fizikselStok} · Ayrılan ${b.ayrilanStok} · Uyarı eşiği ${b.guvenlikStogu}`}>{b.satilabilirStok} satılabilir · {b.setKapasitesi} set</span>}
+                  {digerleri.length > 0 && <small class="st-diger">Ortak parça: {digerleri.map((o, i) => <>{i > 0 && ', '}<a class="y-link" href={'?duzenle=' + encodeURIComponent(o.id)}>{o.ad}</a></>)}</small>}
+                </li>;
+              })}</ul>
+            </details>
+            {stoksuzEngeller.length > 0 && <small class="y-table-note" style="color:var(--y-kirmizi)">{stoksuzEngeller.join(' · ')}</small>}
           </td>
-          <td data-etiket="Satılabilir" class="y-sayi y-nowrap bolge--stok">
-            <span class:list={['y-chip', satilabilir > 0 ? 'y-chip--yesil' : 'y-chip--kirmizi']}>{satilabilir} set</span>
+          <td data-etiket="Satın alınabilirlik" class="st-alinabilir">
+            <strong class:list={['st-adet', satilabilir > 0 ? 'is-var' : 'is-yok']}>{satilabilir} set</strong>
+            {darbogaz && analiz.bilesenler.length > 1 && <small class="st-darbogaz-not" title={`Fiziksel ${darbogaz.fizikselStok} · Ayrılan ${darbogaz.ayrilanStok} · Uyarı eşiği ${darbogaz.guvenlikStogu}`}>Sınırlayan: <b>{darbogaz.kisaAd}</b> ({darbogaz.satilabilirStok} / {darbogaz.gerekliAdet} gerekli)</small>}
+            {analiz.ortakSetler.length > 0 && <small class="y-table-note">Ortak stok: {analiz.ortakSetler.length} set daha</small>}
           </td>
-          <td data-etiket="Set fiyatı" class="y-sayi y-nowrap bolge--satis">
-            <strong class="y-tutar">{formatTL(f.fiyat)}</strong><small class="y-table-note">Ayrı ayrı {formatTL(f.ayriAyri)}</small>
-            {f.fiyat > f.ayriAyri ? <small class="y-table-note y-yazi-kirmizi">Set {formatTL(f.fiyat - f.ayriAyri)} daha pahalı</small>
-              : <span class="y-kar-rozet" style="margin-top:5px;font-size:var(--yb-kucuk)">{formatTL(f.kazanc)} tasarruf</span>}
+          <td data-etiket="Set fiyatı" class="y-sayi y-nowrap">
+            <strong class="y-tutar">{formatTL(f.fiyat)}</strong>
+            {f.fiyat > f.ayriAyri ? <small class="y-table-note y-yazi-kirmizi">Ayrı ayrı {formatTL(f.ayriAyri)} · set {formatTL(f.fiyat - f.ayriAyri)} pahalı</small>
+              : <small class="y-table-note">Ayrı ayrı {formatTL(f.ayriAyri)} · <b class="y-yazi-yesil">{formatTL(f.kazanc)} tasarruf</b></small>}
           </td>
-          <td data-etiket="Durum" class="bolge--islem"><span class:list={['y-chip', engel ? 'y-chip--kirmizi' : 'y-chip--' + (DURUM_RENGI[x.durum] ?? 'gri')]}>{engel ? (vitrinde ? 'Stok bekliyor' : 'Vitrin dışında') : YAYIN_ADLARI[x.durum]}</span></td>
-          <td class="y-islem bolge--islem"><a class="btn btn--cizgi btn--kucuk" href={"?duzenle=" + x.id}><PIkon ad="kalem" boyut={16} />Düzenle</a></td>
+          <td data-etiket="Yayın"><span class:list={['y-chip y-chip--nokta', x.durum === 'yayinda' && !vitrinde ? 'y-chip--kirmizi' : 'y-chip--' + (DURUM_RENGI[x.durum] ?? 'gri')]}>{x.durum === 'yayinda' && !vitrinde ? 'Vitrin dışında' : YAYIN_ADLARI[x.durum]}</span></td>
+          <td class="y-islem"><a class="btn btn--cizgi btn--kucuk" href={"?duzenle=" + x.id}><PIkon ad="kalem" boyut={16} />Düzenle</a></td>
         </tr>;
       })}
       </tbody></table></div>
@@ -387,19 +417,33 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
     const form = hesap.closest('form')!;
     const tl = (k: number) => (k / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
     const yaz = () => {
-      const l = [...form.querySelectorAll<HTMLInputElement>('[data-set-urun-kutu]:checked')].map((x) => ({ ad: x.dataset.ad ?? '', stok: Number(x.dataset.stok), maliyet: x.dataset.maliyet ? Number(x.dataset.maliyet) : undefined, ortak: JSON.parse(x.dataset.ortak ?? '[]') as string[], adet: Math.max(1, Number(form.querySelector<HTMLInputElement>(`[name="kalem_adet_${CSS.escape(x.value)}"]`)?.value) || 1) }));
+      const l = [...form.querySelectorAll<HTMLInputElement>('[data-set-urun-kutu]:checked')].map((x) => ({
+        ad: x.dataset.ad ?? '',
+        stok: Number(x.dataset.stok),
+        fiziksel: Number(x.dataset.fiziksel ?? x.dataset.stok),
+        ayrilan: Number(x.dataset.ayrilan ?? 0),
+        guvenlik: Number(x.dataset.guvenlik ?? 0),
+        maliyet: x.dataset.maliyet ? Number(x.dataset.maliyet) : undefined,
+        ortak: JSON.parse(x.dataset.ortak ?? '[]') as string[],
+        adet: Math.max(1, Number(form.querySelector<HTMLInputElement>(`[name="kalem_adet_${CSS.escape(x.value)}"]`)?.value) || 1),
+      }));
       hesap.hidden = !l.length; if (!l.length) return;
       const set = Math.min(...l.map((x) => Math.floor(x.stok / x.adet))); const dar = l.filter((x) => Math.floor(x.stok / x.adet) === set);
       const ul = hesap.querySelector('[data-st-satirlar]')!; ul.textContent = '';
       for (const x of l) {
         const li = document.createElement('li'); const s = document.createElement('span'); const b = document.createElement('b'); const k = document.createElement('small');
-        s.textContent = x.ad; k.textContent = `${x.adet} adet · ${x.maliyet === undefined ? 'maliyet girilmemiş' : 'maliyet ' + tl(x.maliyet * x.adet)}`; s.append(k);
-        b.textContent = `${x.stok} stok`; b.className = x.stok < x.adet ? 'y-yazi-kirmizi' : dar.includes(x) ? 'y-yazi-turuncu' : 'y-yazi-yesil'; li.append(s, b); ul.append(li);
+        const kap = Math.floor(x.stok / x.adet);
+        const darMi = dar.includes(x);
+        if (darMi) li.className = 'is-darbogaz';
+        s.textContent = x.ad + (darMi ? ' · Sınırlayan bileşen' : '');
+        k.textContent = `${x.adet} adet gerekli · Fiziksel ${x.fiziksel} · Ayrılan ${x.ayrilan} · Güvenlik ${x.guvenlik} · Satılabilir ${x.stok} (${kap} set) · ${x.maliyet === undefined ? 'maliyet girilmemiş' : 'maliyet ' + tl(x.maliyet * x.adet)}`;
+        s.append(k);
+        b.textContent = `${x.stok} satılabilir`; b.className = x.stok < x.adet ? 'y-yazi-kirmizi' : darMi ? 'y-yazi-turuncu' : 'y-yazi-yesil'; li.append(s, b); ul.append(li);
       }
       const eksik = l.filter((x) => x.maliyet === undefined).length; const ortak = [...new Set(l.flatMap((x) => x.ortak))];
       hesap.querySelector('[data-st-maliyet]')!.textContent = eksik ? `en az ${tl(l.reduce((t, x) => t + (x.maliyet ?? 0) * x.adet, 0))}` : tl(l.reduce((t, x) => t + x.maliyet! * x.adet, 0));
       const sayi = hesap.querySelector('[data-st-adet]')!; sayi.textContent = `${set} adet`; sayi.className = set > 0 ? 'y-yazi-yesil' : 'y-yazi-kirmizi';
-      hesap.querySelector('[data-st-not]')!.textContent = [l.length < 2 && 'Set için en az iki ürün seçin.', set >= 0 && l.length > 1 && `Sınırlayan: ${dar.map((x) => x.ad).join(', ')}.`, eksik && `${eksik} ürünün maliyeti eksik.`, ortak.length && `Aynı parçayı kullanan set: ${ortak.join(', ')}. Stok ortaktır.`].filter(Boolean).join(' ');
+      hesap.querySelector('[data-st-not]')!.textContent = [l.length < 2 && 'Set için en az iki ürün seçin.', set >= 0 && l.length > 1 && `Sınırlayan bileşen: ${dar.map((x) => `${x.ad} (${x.stok} satılabilir / ${x.adet} gerekli)`).join(', ')}.`, eksik && `${eksik} ürünün maliyeti eksik.`, ortak.length && `Aynı parçayı kullanan set: ${ortak.join(', ')}. Stok ortaktır.`].filter(Boolean).join(' ');
     };
     form.addEventListener('input', yaz); form.addEventListener('change', yaz); yaz();
   }
@@ -417,7 +461,7 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
     border: 1.5px solid var(--y-border);
     border-radius: var(--y-r2);
     background: var(--y-kutu);
-    transition: border-color .15s, background-color .15s;
+    transition: border-color .12s, background-color .12s;
   }
   .y-set-urun-secim:has(input[type="checkbox"]:checked) {
     border-color: var(--y-kirmizi);
@@ -473,7 +517,29 @@ const seciliSatilabilir = s ? setSatilabilirAdet(s) : 0;
   .st-hesap :global(li span) { display: grid; font-weight: 600; }
   .st-hesap :global(small) { color: var(--y-muted); font-size: var(--yb-mini); font-weight: 450; }
   .st-hesap :global(li b) { font-weight: 700; white-space: nowrap; }
+  .st-hesap :global(li.is-darbogaz) { background: rgba(242, 101, 0, .06); margin: 0 -10px; padding: 9px 10px; border-radius: var(--y-r2); }
   .st-hesap :global(.y-yazi-turuncu) { color: #c94a00; }
+  .st-acilir > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; padding: 2px 0; }
+  .st-acilir > summary::-webkit-details-marker { display: none; }
+  .st-acilir > summary::after { content: ''; flex: none; width: 7px; height: 7px; margin-left: auto; border-right: 2px solid var(--y-muted); border-bottom: 2px solid var(--y-muted); rotate: 45deg; transition: rotate .18s ease; }
+  .st-acilir[open] > summary::after { rotate: 225deg; }
+  .st-yigin { display: inline-flex; flex: none; }
+  .st-yigin > * { width: 30px; height: 30px; margin-left: -8px; border: 2px solid #fff; border-radius: 8px; background: #fff; object-fit: contain; box-shadow: 0 0 0 1px var(--y-border); }
+  .st-yigin > :first-child { margin-left: 0; }
+  .st-yigin__bos { display: grid; place-items: center; color: var(--y-faint); }
+  .st-ozet-metin { display: grid; min-width: 0; }
+  .st-ozet-metin strong { font-size: 13.5px; }
+  .st-ozet-metin small { overflow: hidden; color: var(--y-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; max-width: 340px; }
+  .st-bilesen-listesi { display: grid; gap: 0; margin: 8px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--y-border); }
+  .st-bilesen-listesi li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 7px 0; border-bottom: 1px solid var(--y-border-soft, #f1f1ef); font-size: 13px; }
+  .st-bilesen-listesi li.is-darbogaz { box-shadow: inset 3px 0 0 #f59e0b; padding-left: 8px; }
+  .st-bilesen-listesi .st-diger { grid-column: 1 / -1; color: var(--y-muted); font-size: 11.5px; }
+  .st-alinabilir { min-width: 190px; }
+  .st-adet { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .st-adet.is-var { background: var(--y-yesil-zemin); color: var(--y-yesil); }
+  .st-adet.is-yok { background: var(--y-kirmizi-zemin); color: var(--y-kirmizi); }
+  .st-bilesen-stok { display: block; font-size: 11px; color: var(--y-muted); font-weight: 500; }
+  .st-darbogaz-not { display: block; max-width: 260px; margin-top: 4px; white-space: normal; color: #9a3412 !important; font-size: 12px; }
   .st-hesap dl { display: grid; gap: 4px; margin: 10px 0 0; }
   .st-hesap dl > div { display: flex; justify-content: space-between; gap: 12px; }
   .st-hesap dd { margin: 0; font-weight: 700; }

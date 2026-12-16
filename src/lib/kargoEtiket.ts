@@ -39,7 +39,26 @@ export type KargoEtiketi = {
   uyarilar: string[];
 };
 export type EtiketEngeli = { anahtar: string; kanal?: EtiketKanali; siparisNo: string; neden: string };
-export type EtiketBasimKaydi = { ilk: string; son: string; sayi: number; barkodlar?: string[]; kaydeden?: string };
+export type EtiketBasimKaydi = {
+  ilk: string;
+  son: string;
+  sayi: number;
+  barkodlar?: string[];
+  kaydeden?: string;
+  olusturuldu?: string;
+  acildi?: string;
+  baskiDogrulandi?: string;
+  baskiDogrulayan?: string;
+  paketHazir?: string;
+};
+export type EtiketAsamaKodu = 'olusturuldu' | 'acildi' | 'baski-dogrulandi' | 'paket-hazir' | 'teslim';
+export type EtiketAsamasi = {
+  kod: EtiketAsamaKodu;
+  ad: string;
+  ton: 'gri' | 'mavi' | 'turuncu' | 'yesil';
+  aciklama: string;
+  tarih?: string;
+};
 
 export const ETIKET_KANAL_ADLARI: Record<EtiketKanali, string> = { web: 'Web', trendyol: 'Trendyol', hepsiburada: 'Hepsiburada' };
 
@@ -230,9 +249,47 @@ export async function kargoEtiketleriHazirla(hamAnahtarlar: string[], k: EtiketK
   };
 }
 
-/** Basım kaydı özeti (liste ekranlarında “etiket basıldı” işareti) */
+/**
+ * Kargo etiketi 5 aşamalı yaşam döngüsü (Paket D · PD-01):
+ * Oluşturuldu → Açıldı / indirildi → Baskı doğrulandı → Paket hazır → Kargoya teslim edildi.
+ * PDF açılması veya indirilmesi fiziksel baskı kanıtı sayılmaz; eski kayıtlar (baskiDogrulandi yok) dürüstçe 'acildi' döner.
+ */
+export function etiketAsamasi(
+  k?: EtiketBasimKaydi,
+  durum?: { paketlendi?: boolean; kargoda?: boolean; etiketHazir?: boolean },
+): EtiketAsamasi {
+  if (durum?.kargoda) {
+    return { kod: 'teslim', ad: 'Kargoya teslim edildi', ton: 'yesil', aciklama: 'Gönderi kargo firmasına teslim edilmiş görünüyor.', tarih: k?.son };
+  }
+  if (k?.paketHazir || durum?.paketlendi) {
+    const baskiNot = k?.baskiDogrulandi ? 'Fiziksel baskı doğrulandı ve paket kapatıldı.' : 'Ürünler paketlendi; kargo teslimi ayrı durumdur.';
+    return { kod: 'paket-hazir', ad: 'Paket hazır', ton: 'yesil', aciklama: baskiNot, tarih: k?.paketHazir ?? k?.baskiDogrulandi ?? k?.son };
+  }
+  if (k?.baskiDogrulandi) {
+    return { kod: 'baski-dogrulandi', ad: 'Baskı doğrulandı', ton: 'yesil', aciklama: 'Fiziksel etiket çıktısı kullanıcı/paketleme adımında onaylandı.', tarih: k.baskiDogrulandi };
+  }
+  if (k && k.sayi >= 1) {
+    return {
+      kod: 'acildi',
+      ad: 'Açıldı · baskı bekleniyor',
+      ton: 'turuncu',
+      aciklama: 'Etiket dosyası açıldı veya indirildi; fiziksel yazıcı çıktısı henüz doğrulanmadı.',
+      tarih: k.acildi ?? k.son,
+    };
+  }
+  if (durum?.etiketHazir) {
+    return { kod: 'olusturuldu', ad: 'Etiket hazır', ton: 'mavi', aciklama: 'Gönderi barkodu/etiketi oluşturuldu; henüz açılmadı veya yazdırılmadı.', tarih: k?.olusturuldu };
+  }
+  return { kod: 'olusturuldu', ad: 'Etiket bekleniyor', ton: 'gri', aciklama: 'Kargo barkodu hazırlık başlatılınca oluşur.' };
+}
+
+/** Basım kaydı özeti: PDF açılması ile doğrulanmış fiziksel baskıyı ayırır (PD-01). */
 export function etiketBasimNotu(k?: EtiketBasimKaydi): string | undefined {
   if (!k) return undefined;
-  const t = new Date(k.son).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-  return k.sayi > 1 ? `Etiket ${k.sayi} kez basıldı · son ${t}` : `Etiket basıldı · ${t}`;
+  const f = (iso: string) => new Date(iso).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  if (k.baskiDogrulandi) {
+    return k.sayi > 1 ? `Baskı doğrulandı (${k.sayi}. çıktı) · ${f(k.baskiDogrulandi)}` : `Baskı doğrulandı · ${f(k.baskiDogrulandi)}`;
+  }
+  const t = f(k.acildi ?? k.son);
+  return k.sayi > 1 ? `PDF ${k.sayi} kez açıldı (baskı doğrulanmadı) · son ${t}` : `PDF açıldı (baskı doğrulanmadı) · ${t}`;
 }

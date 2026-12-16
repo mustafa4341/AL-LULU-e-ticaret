@@ -4,9 +4,10 @@ import PIkon from './PIkon.astro';
 import Serit from './Serit.astro';
 import { finansPara } from '../../lib/finans';
 import type { SiparisKari } from '../../lib/siparisKari';
+import type { SiparisHakedisOzeti } from '../../lib/siparisHakedis';
 
-interface Props { kar: SiparisKari; web?: boolean }
-const { kar, web = false } = Astro.props;
+interface Props { kar: SiparisKari; web?: boolean; hakedis?: SiparisHakedisOzeti }
+const { kar, web = false, hakedis } = Astro.props;
 const isaretli = (n: number) => (n < 0 ? '−' : '') + finansPara(Math.abs(n));
 const RENK: Record<string, string> = { urun: '#8b8a94', komisyon: '#2f95f5', kargo: '#f5a524', diger: '#b9b7c4', kar: '#16a34a' };
 const ETIKET = { kesin: ['Kesin', 'yesil'], tahmini: ['Tahmini', 'mavi'], eksik: ['Bilgi eksik', 'turuncu'] } as const;
@@ -21,8 +22,21 @@ const etiket = kar.durum in ETIKET ? ETIKET[kar.durum as keyof typeof ETIKET] : 
       <p class:list={['sk-net', kar.net < 0 ? 'is-zarar' : 'is-kar']}>{isaretli(kar.net)}{kar.marj !== undefined && <small>%{(kar.marj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} marj</small>}</p>
       {kar.iadeli && <p class="y-help">İade veya iptal edilen satış ters kaydıyla kapandı; kalan tutar geri alınamayan kargo ve kesintilerdir.</p>}
       {kar.dagilim && <Serit etiket="Satış gelirinin dağılımı" pay={false} dilimler={kar.dagilim.kalemler.filter((k) => k.tutar !== 0).map((k) => ({ ad: k.ad, deger: k.tutar, yazi: isaretli(k.tutar), renk: RENK[k.kod] ?? '#b9b7c4' }))} />}
-      <p class="y-help">KDV hariç.{kar.durum === 'tahmini' && (web ? ' Kargo tutarı tarifeden alındı.' : ' Ekstre ve kargo faturası gelince kesinleşir.')}</p>
+      <p class="y-help">KDV hariç · {web ? 'Web' : 'Pazaryeri'} satış defteri{kar.nedenler.length > 0 && ' · ' + kar.nedenler.join(' · ')}</p>
     </>}
+  {hakedis && (
+    <div class="sk-hakedis" id="siparis-hakedis" data-siparis-hakedis>
+      <div class="sk-hakedis__ust">
+        <span class="sk-hakedis__baslik"><PIkon ad="banka" boyut={15} /> Hakediş &amp; Banka Mutabakatı</span>
+        <span class:list={['y-chip', 'y-chip--' + hakedis.durumTon]}>{hakedis.durumAd}</span>
+      </div>
+      <p class="sk-hakedis__not">{hakedis.aciklama}</p>
+      {hakedis.bildirimOzeti && <small class="sk-hakedis__meta">{hakedis.bildirimOzeti}</small>}
+      <div class="sk-hakedis__linkler">
+        <a class="btn btn--cizgi btn--kucuk" href={hakedis.bankaHref}><PIkon ad="cuzdan" boyut={14} /> Hakediş ve mutabakatı aç →</a>
+      </div>
+    </div>
+  )}
 </section>
 <style>
   .sk-net { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 12px; font-size: 27px; font-weight: 750; letter-spacing: -.02em; line-height: 1.15; }
@@ -31,4 +45,10 @@ const etiket = kar.durum in ETIKET ? ETIKET[kar.durum as keyof typeof ETIKET] : 
   .sk-net.is-zarar { color: var(--y-kirmizi); }
   .sk-net.is-eksik { color: var(--y-muted); font-size: 20px; }
   .sk-kart .y-help { margin: 10px 0 0; }
+  .sk-hakedis { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--y-border); display: grid; gap: 6px; }
+  .sk-hakedis__ust { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+  .sk-hakedis__baslik { display: inline-flex; align-items: center; gap: 6px; font-size: var(--yb-kucuk); font-weight: 650; color: var(--y-ink); }
+  .sk-hakedis__not { margin: 0; font-size: var(--yb-mini); color: var(--y-ink-2); line-height: 1.45; }
+  .sk-hakedis__meta { font-size: var(--yb-mini); color: var(--y-muted); }
+  .sk-hakedis__linkler { margin-top: 2px; display: flex; flex-wrap: wrap; gap: 6px; }
 </style>

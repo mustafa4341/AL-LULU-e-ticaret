@@ -19,6 +19,7 @@ import { pazaryeriApiDurumu } from '../../lib/pazaryeriApi';
 import { SIPARIS_DURUM_ADLARI, type SiteAyarlari, type Urun } from '../../lib/sema';
 import { gonderildi, iadeEdildi, iptalEdilebilir, siradakiDurum, stokAyrilamadi } from '../../lib/siparisAkisi';
 import { siparisKariKesinMi, type SiparisMerkeziKaydi } from '../../lib/siparisMerkezi';
+import type { SiparisHakedisOzeti } from '../../lib/siparisHakedis';
 import { tyOrtakEtiketVar } from '../../lib/trendyolApi';
 import { yTarih } from '../../lib/yonetimRapor';
 
@@ -28,8 +29,8 @@ interface Props {
   acik: boolean;
   geriBazAdresi: string;
   kapatAdresi: string;
-  oncekiPanelId?: string;
-  sonrakiPanelId?: string;
+  oncekiAdres?: string;
+  sonrakiAdres?: string;
   siraBilgisi: string;
   kargoAyar: SiteAyarlari['kargo'];
   urunSecenekleri: Urun[];
@@ -37,6 +38,8 @@ interface Props {
   origin: string;
   /** İade/iptal edilen siparişin satış defterindeki sonucu (net etki ve zarar kalemleri, kuruş) */
   iadeOzeti?: { satirYok: true } | { satirYok: false; net?: number; kargo: number; hizmet: number; komisyon: number; hasarli: number; paketleme: number; tahmini: boolean; notlar: string[] };
+  /** Hakediş ve banka mutabakatı bağlamsal geçiş özeti (PB-05) */
+  hakedisOzeti?: SiparisHakedisOzeti;
 }
 
 const {
@@ -45,14 +48,15 @@ const {
   acik,
   geriBazAdresi,
   kapatAdresi,
-  oncekiPanelId,
-  sonrakiPanelId,
+  oncekiAdres,
+  sonrakiAdres,
   siraBilgisi,
   kargoAyar,
   urunSecenekleri,
   kullanilabilirStok,
   origin,
   iadeOzeti,
+  hakedisOzeti,
 } = Astro.props;
 
 const geriAdresi = `${geriBazAdresi}${geriBazAdresi.includes('?') ? '&' : '?'}sec=${encodeURIComponent(s.anahtar)}`;
@@ -153,13 +157,13 @@ const kdvUzlasma = (() => {
 
     <div class="sp-ust__sag">
       <div class="sp-gecis" role="group" aria-label="Siparişler arası geçiş">
-        <button type="button" class="y-icon-button" data-panel-gecis={oncekiPanelId} disabled={!oncekiPanelId} title="Önceki sipariş" aria-label="Önceki sipariş">
+        <a class="y-icon-button" href={oncekiAdres} aria-disabled={!oncekiAdres ? 'true' : undefined} title="Önceki sipariş" aria-label="Önceki sipariş">
           <PIkon ad="ok-sol" boyut={16} />
-        </button>
+        </a>
         <span class="sp-gecis__sira">{siraBilgisi}</span>
-        <button type="button" class="y-icon-button" data-panel-gecis={sonrakiPanelId} disabled={!sonrakiPanelId} title="Sonraki sipariş" aria-label="Sonraki sipariş">
+        <a class="y-icon-button" href={sonrakiAdres} aria-disabled={!sonrakiAdres ? 'true' : undefined} title="Sonraki sipariş" aria-label="Sonraki sipariş">
           <PIkon ad="sag" boyut={16} />
-        </button>
+        </a>
       </div>
       <a class="y-icon-button" href={detayGeriHref} title="Tam sayfa sipariş detayını aç" aria-label={s.no + ' tam detay sayfası'}>
         <PIkon ad="dis-baglanti" boyut={17} />
@@ -931,6 +935,21 @@ const kdvUzlasma = (() => {
       )}
       {s.kazanc.not && <small class="muted" style="display:block;margin-top:6px">{s.kazanc.not}</small>}
     </div>
+
+    {hakedisOzeti && (
+      <div class="sp-kart" data-siparis-hakedis>
+        <div class="sp-kart__bas">
+          <h3><PIkon ad="banka" boyut={17} /> Hakediş &amp; Banka Mutabakatı</h3>
+          <span class:list={['y-chip', 'y-chip--' + hakedisOzeti.durumTon]}>{hakedisOzeti.durumAd}</span>
+        </div>
+        <p class="sp-aciklama" style="margin:0">{hakedisOzeti.aciklama}</p>
+        {hakedisOzeti.bildirimOzeti && <small class="muted" style="display:block;margin-top:4px">{hakedisOzeti.bildirimOzeti}</small>}
+        <div class="sp-buton-grup" style="margin-top:10px">
+          <a class="btn btn--cizgi btn--kucuk" href={hakedisOzeti.bankaHref}><PIkon ad="cuzdan" boyut={15} /> Banka eşleşmesine git →</a>
+          <a class="btn btn--cizgi btn--kucuk" href={hakedisOzeti.href}>Kanal hakedişi ({hakedisOzeti.donemBas.slice(5).split('-').reverse().join('.')} – {hakedisOzeti.donemSon.slice(5).split('-').reverse().join('.')})</a>
+        </div>
+      </div>
+    )}
   </div>
 
   {/* ==================== SEKME 3: MÜŞTERİ, NOT VE GEÇMİŞ ==================== */}

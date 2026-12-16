@@ -141,6 +141,30 @@ const ilerle = () => {
 };
 const dur = () => { clearTimeout(cizgiZaman); clearTimeout(cizgiBitis); cizgi.classList.remove('is-acik'); };
 
+// Tam sayfa isteğinde sonuçların yenilendiğini duyur.
+const surec = document.createElement('p');
+surec.className = 'y-sonuc-bekliyor';
+surec.setAttribute('role', 'status');
+surec.hidden = true;
+document.body.append(surec);
+function sonucuBekle(form?: HTMLFormElement) {
+  const alan = form?.closest('main');
+  if (!alan) return;
+  for (const el of alan.querySelectorAll<HTMLElement>('.y-tablo-kap, .y-tablo, [data-liste-sonuc]')) {
+    if (el.closest('[data-y-sonuc-bekliyor]') || el.hasAttribute('aria-busy')) continue;
+    el.setAttribute('aria-busy', 'true');
+    el.dataset.ySonucBekliyor = '';
+  }
+  surec.hidden = false;
+  surec.textContent = 'Sonuçlar yükleniyor…';
+}
+window.addEventListener('pageshow', () => {
+  surec.hidden = true;
+  for (const el of document.querySelectorAll('[data-y-sonuc-bekliyor]')) {
+    el.removeAttribute('aria-busy');
+    el.removeAttribute('data-y-sonuc-bekliyor');
+  }
+});
 const mesgul = new Map<HTMLFormElement, HTMLElement | undefined>();
 const birak = (form: HTMLFormElement) => { const b = mesgul.get(form); mesgul.delete(form); b?.removeAttribute('aria-busy'); b?.classList.remove('is-isleniyor'); };
 document.addEventListener('submit', (e) => {
@@ -155,7 +179,12 @@ document.addEventListener('submit', (e) => {
   const yeniSekme = (b?.getAttribute('formtarget') ?? form.target) === '_blank';
   if (yeniSekme) return;
   ilerle();
-  if (form.method !== 'post') return;
+  if (form.method !== 'post') {
+    if (form.matches('[data-oto-suz], [data-filtre-form], .y-suzgec__tarih, .y-toolbar') && !form.hasAttribute('download')) {
+      queueMicrotask(() => { if (!e.defaultPrevented) sonucuBekle(form); });
+    }
+    return;
+  }
   mesgul.set(form, b);
   b?.setAttribute('aria-busy', 'true'); b?.classList.add('is-isleniyor');
   // İndirme gibi sayfayı değiştirmeyen gönderimler kilitli kalmasın; tek gönderimlik işlemler (data-tek-gonder) yanıt gelene kadar kilitlidir
@@ -195,13 +224,17 @@ if (pencere) {
   const sonKul = pencere.querySelector<HTMLElement>('[data-ara-son]')!;
   const bosYazi = pencere.querySelector<HTMLElement>('[data-ara-yok]')!;
   const satir = (s: Sonuc) => `<a class="y-ara-satir" role="option" href="${kacis(s.href)}">${s.gorsel ? `<img src="${kacis(s.gorsel)}" alt="" width="34" height="34">` : `<i>${ikon(s.ikon, 19)}</i>`}<span><strong>${kacis(s.baslik)}</strong><small>${kacis(s.alt)}</small></span></a>`;
-  const gorunen = () => [...pencere.querySelectorAll<HTMLAnchorElement>('.y-ara-satir')].filter((x) => x.offsetParent !== null);
+  const gorunen = () => [...pencere.querySelectorAll<HTMLAnchorElement>('.y-ara-satir')].filter((x) => !x.closest('[hidden]'));
   let secili = -1;
   const sec = (i: number) => {
     const l = gorunen(); if (!l.length) { secili = -1; return; }
     secili = (i + l.length) % l.length;
-    l.forEach((x, n) => x.setAttribute('aria-selected', String(n === secili)));
-    l[secili]!.scrollIntoView({ block: 'nearest' });
+    const satir = l[secili]!;
+    for (const onceki of pencere.querySelectorAll('[aria-selected="true"]')) {
+      if (satir !== onceki) onceki.setAttribute('aria-selected', 'false');
+    }
+    satir.setAttribute('aria-selected', 'true');
+    if (pencere.open) satir.scrollIntoView({ block: 'nearest' });
   };
 
   /* Son açılan ekranlar yalnız bu tarayıcıda tutulur; müşteri adı yazılmaz, sayfa başlığı yazılır */
@@ -259,8 +292,13 @@ if (pencere) {
   const ac = () => {
     const l = oku().filter((x) => x.h !== bu.h).slice(0, 5);
     sonKul.innerHTML = l.length ? '<h3>Son kullanılanlar</h3>' + l.map((x) => satir({ tur: '', baslik: x.b, alt: 'Son açılan ekran', href: x.h, ikon: x.i })).join('') : '';
+    // Listeyi kapalıyken hazırla. Görünmeyen tüm bağlantıların düzenini hesaplatma.
+    girdi.value = '';
+    ara();
+    suz();
     if (!pencere.open) pencere.showModal();
-    girdi.value = ''; suz(); ara(); girdi.focus();
+    pencere.querySelector('.y-ara-govde')?.scrollTo(0, 0);
+    if (document.activeElement !== girdi) girdi.focus({ preventScroll: true });
   };
   document.querySelector('[data-panel-ara]')?.addEventListener('click', ac);
   document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); ac(); } });

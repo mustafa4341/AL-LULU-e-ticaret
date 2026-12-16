@@ -56,7 +56,35 @@ const seciliKategoriUrunleri = k && !yeni ? m.urunler.filter((u) => u.kategorile
   <div slot="ust-sag" class="y-ust-aksiyonlar">
     {k ? <><a class="btn btn--cizgi" href="/yonetim/kategoriler"><PIkon ad="ok-sol" boyut={18} />Kategorilere dön</a><button type="submit" form="kategori-form" class="btn btn--sepet"><PIkon ad="tik" boyut={18} />Kaydet</button></> : <a href="?duzenle=yeni" class="btn btn--sepet"><PIkon ad="arti" boyut={18} />Yeni kategori</a>}
   </div>
-  {k ? <form method="post" id="kategori-form" class="y-kart" data-editor>
+  <div class="kt-duzen" data-secili={k ? (yeni ? 'yeni' : k.id) : undefined}>
+  {listeK.length ? <form method="post" class="y-kart kt-liste" data-editor aria-label="Kategori sırası">
+    <input type="hidden" name="eylem" value="sirala" />
+    <details class="kt-liste__ac" open>
+      <summary><span><strong>Kategoriler</strong> <small>{listeK.length} kategori · {m.urunler.length} ürün</small></span></summary>
+      <p class="kt-ipucu">Sırayı ↑ ↓ düğmeleriyle ya da sürükleyerek değiştirin; mağaza menüsü bu sırayı izler.</p>
+      <ol class="kt-agac" data-sirala>{listeK.map((x, i) => {
+        const urunSayisi = m.urunler.filter((u) => u.kategoriler.includes(x.id)).length;
+        return <li data-sira-satir class:list={{ 'is-secili': k && x.id === k.id }}>
+          <input type="hidden" name="siraId" value={x.id} />
+          <span class="kt-tutamak" aria-hidden="true">⋮⋮</span>
+          <span class="kt-no" data-sira-no>{i + 1}</span>
+          <a class="kt-ad" href={'?duzenle=' + encodeURIComponent(x.id)} aria-current={k && x.id === k.id ? 'page' : undefined}>
+            <span class="kt-ikon"><PIkon ad={x.ikon} boyut={17} /></span>
+            <span><strong>{x.ad}</strong><small>{urunSayisi} ürün{!x.menudeGoster ? ' · menüde gizli' : ''}{!x.anaSayfadaGoster ? ' · ana sayfada yok' : ''}{x.yakindaGoster ? ' · boşsa “Yakında”' : ''}</small></span>
+          </a>
+          <span class="kt-sira-dugme">
+            <button type="button" class="y-icon-button" data-sira="yukari" aria-label={x.ad + ' bir üste taşı'}><Ikon ad="yukari" boyut={14} /></button>
+            <button type="button" class="y-icon-button" data-sira="asagi" aria-label={x.ad + ' bir alta taşı'}><Ikon ad="asagi" boyut={14} /></button>
+          </span>
+        </li>;
+      })}</ol>
+      <div class="kt-liste__alt">
+        <span data-kayit-durum class="y-form-state" role="status"></span>
+        <button type="submit" class="btn btn--sepet btn--kucuk" data-sira-kaydet hidden><PIkon ad="tik" boyut={16} />Sırayı kaydet</button>
+      </div>
+    </details>
+  </form> : <p class="y-kart muted">Henüz kategori yok.</p>}
+  {k ? <form method="post" id="kategori-form" class="y-kart kt-editor" data-editor>
     <input type="hidden" name="id" value={yeni ? 'yeni' : k.id} />
     <div class="y-kart__bas">
       <div>
@@ -111,40 +139,61 @@ const seciliKategoriUrunleri = k && !yeni ? m.urunler.filter((u) => u.kategorile
         <button class="btn btn--tehlike" type="submit" name="eylem" value="sil" formnovalidate data-onayla="Bu kategori silinsin mi?">Kategoriyi sil</button>
       </details>
     )}
-  </form> : listeK.length ? <form method="post" class="y-kategori-siralama y-kart" data-editor>
-    <input type="hidden" name="eylem" value="sirala" />
-    <div class="y-kart__bas">
-      <div>
-        <h2><PIkon ad="kategori" /> Kategori listesi ({listeK.length})</h2>
-        <p class="y-kart__alt">Sırayı oklarla ya da sürükleyerek değiştirin, ardından <strong>“Sırayı kaydet”</strong> düğmesine basın.</p>
-      </div>
-      <div class="y-ust-aksiyonlar">
-        <span data-kayit-durum class="y-form-state" role="status"></span>
-        <button type="submit" class="btn btn--sepet" data-sira-kaydet hidden><PIkon ad="tik" boyut={18} />Sırayı kaydet</button>
-      </div>
-    </div>
-    <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo"><thead><tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Sıra ve kategori</th><th class="bolge--stok">Ürünler</th><th colspan="3" class="bolge--web">Mağazada görünüm</th><th class="bolge--islem">İşlem</th></tr><tr><th>Sıra</th><th>Kategori</th><th class="bolge--stok">Bağlı ürün</th><th class="bolge--web">Üst menü</th><th class="bolge--web">Ana sayfa</th><th class="bolge--web">Ürün yokken</th><th class="bolge--islem"></th></tr></thead>
-      <tbody data-sirala>{listeK.map((k, i) => {
-        const urunSayisi = m.urunler.filter((u) => u.kategoriler.includes(k.id)).length;
-        return (
-          <tr data-sira-satir>
-            <td data-etiket="Sıra" class="y-nowrap"><input type="hidden" name="siraId" value={k.id} /><span data-sira-no style="display:inline-block;min-width:20px;font-weight:600">{i + 1}</span> <button type="button" class="y-icon-button" data-sira="yukari" aria-label={k.ad + ' yukarı'}><Ikon ad="yukari" boyut={14} /></button><button type="button" class="y-icon-button" data-sira="asagi" aria-label={k.ad + ' aşağı'}><Ikon ad="asagi" boyut={14} /></button></td>
-            <td data-etiket="Kategori">
-              <div class="y-tablo-urun">
-                <span class="y-ikon-kare"><PIkon ad={k.ikon} boyut={20} /></span>
-                <span>
-                  <a class="y-tablo-urun__ad" href={'?duzenle=' + k.id}>{k.ad}</a>
-                  {k.aciklama && <small class="y-table-note">{k.aciklama}</small>}
-                </span>
-              </div>
-            </td>
-            <td data-etiket="Bağlı ürün" class="bolge--stok"><div class="uh-dizi">{m.urunler.filter((u) => u.kategoriler.includes(k.id) && u.gorseller[0]).slice(0, 3).map((u) => <img class="kt-foto" src={u.gorseller[0]!.src} alt="" width="34" height="34" loading="lazy" />)}<strong>{urunSayisi} ürün</strong></div></td>
-            <td data-etiket="Üst menü" class="bolge--web"><span class:list={['y-chip', k.menudeGoster ? 'y-chip--yesil' : 'y-chip--gri']}>{k.menudeGoster ? 'Açık' : 'Kapalı'}</span></td>
-            <td data-etiket="Ana sayfa" class="bolge--web"><span class:list={['y-chip', k.anaSayfadaGoster ? 'y-chip--yesil' : 'y-chip--gri']}>{k.anaSayfadaGoster ? 'Açık' : 'Kapalı'}</span></td>
-            <td data-etiket="Ürün yokken" class="bolge--web"><span class:list={['y-chip', k.yakindaGoster ? 'y-chip--turuncu' : 'y-chip--gri']}>{k.yakindaGoster ? 'Yakında' : 'Gizli'}</span></td>
-            <td class="y-islem bolge--islem"><a class="btn btn--cizgi btn--kucuk" href={'?duzenle=' + k.id}><PIkon ad="kalem" boyut={16} />Düzenle</a></td>
-          </tr>
-        );
-      })}</tbody></table></div>
-  </form> : <p class="y-kart muted">Henüz kategori yok.</p>}
+  </form> : <section class="y-kart kt-bos" aria-label="Kategori seçin">
+    <span class="kt-bos__ikon"><PIkon ad="kategori" boyut={26} /></span>
+    <h2>Düzenlemek için soldan bir kategori seçin</h2>
+    <p>Kategori adı, vitrin ikonu, açıklaması ve menü / ana sayfa görünürlüğü burada açılır. Sıra değişikliği listeden kaydedilir.</p>
+    <dl class="kt-bos__sayilar">
+      <div><dt>Menüde görünen</dt><dd>{listeK.filter((x) => x.menudeGoster).length}</dd></div>
+      <div><dt>Ana sayfada</dt><dd>{listeK.filter((x) => x.anaSayfadaGoster).length}</dd></div>
+      <div><dt>Ürünsüz kategori</dt><dd>{listeK.filter((x) => !m.urunler.some((u) => u.kategoriler.includes(x.id))).length}</dd></div>
+    </dl>
+  </section>}
+  </div>
 </Yonetim>
+<script>
+  // Telefonda seçili kategori düzenlenirken liste açılır başlığa küçülür
+  const liste = document.querySelector<HTMLDetailsElement>('.kt-liste__ac');
+  if (liste && document.querySelector('.kt-editor') && matchMedia('(max-width: 860px)').matches) liste.open = false;
+</script>
+<style>
+  .kt-duzen { display:grid; gap:16px; grid-template-columns:minmax(300px,360px) minmax(0,1fr); align-items:start; }
+  .kt-liste { margin:0; padding:0 !important; overflow:hidden; position:sticky; top:calc(var(--y-top-height, 64px) + 14px); }
+  .kt-liste__ac > summary { display:flex; align-items:center; justify-content:space-between; padding:14px 16px; cursor:pointer; list-style:none; border-bottom:1px solid var(--y-border); }
+  .kt-liste__ac > summary::-webkit-details-marker { display:none; }
+  .kt-liste__ac > summary span { display:grid; }
+  .kt-liste__ac > summary small { color:var(--y-muted); font-size:12px; }
+  .kt-ipucu { margin:0; padding:8px 16px; color:var(--y-muted); font-size:12px; border-bottom:1px solid var(--y-border); }
+  .kt-agac { margin:0; padding:4px 0; list-style:none; }
+  .kt-agac li { display:grid; grid-template-columns:14px 22px minmax(0,1fr) auto; align-items:center; gap:6px; padding:4px 10px 4px 8px; border-left:3px solid transparent; transition:background-color .12s ease; }
+  .kt-agac li:hover { background:var(--y-surface-2); }
+  .kt-agac li.is-secili { border-left-color:var(--y-accent, #f26500); background:var(--y-vurgu-zemin); }
+  .kt-agac li[draggable="true"] { cursor:grab; }
+  .kt-tutamak { color:var(--y-faint); font-size:11px; letter-spacing:-2px; user-select:none; }
+  .kt-no { color:var(--y-muted); font-size:12px; font-weight:650; font-variant-numeric:tabular-nums; text-align:right; }
+  .kt-ad { display:flex; align-items:center; gap:9px; min-width:0; min-height:44px; color:var(--y-ink); text-decoration:none; }
+  .kt-ad > span:last-child { display:grid; min-width:0; }
+  .kt-ad strong { overflow:hidden; font-size:14px; text-overflow:ellipsis; white-space:nowrap; }
+  .kt-ad small { overflow:hidden; color:var(--y-muted); font-size:11.5px; text-overflow:ellipsis; white-space:nowrap; }
+  .kt-ad:hover strong { text-decoration:underline; }
+  .kt-ikon { display:grid; place-items:center; flex:none; width:30px; height:30px; border-radius:8px; background:var(--y-surface-2); color:var(--y-ink-2); }
+  .kt-sira-dugme { display:flex; gap:2px; }
+  .kt-sira-dugme .y-icon-button { width:30px; height:30px; }
+  .kt-liste__alt { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 16px; border-top:1px solid var(--y-border); }
+  .kt-liste__alt:not(:has([data-sira-kaydet]:not([hidden]))):not(:has(.y-form-state:not(:empty))) { display:none; }
+  .kt-editor { margin:0; min-width:0; }
+  .kt-bos { display:grid; justify-items:start; gap:12px; margin:0; }
+  .kt-bos h2 { margin:0; font-size:17px; }
+  .kt-bos p { margin:0; color:var(--y-ink-2); font-size:14px; max-width:560px; }
+  .kt-bos__ikon { display:grid; place-items:center; width:48px; height:48px; border-radius:12px; background:var(--y-vurgu-zemin); color:#e85d00; }
+  .kt-bos__sayilar { display:flex; flex-wrap:wrap; gap:6px 28px; margin:0; }
+  .kt-bos__sayilar div { display:grid; }
+  .kt-bos__sayilar dt { color:var(--y-muted); font-size:12px; }
+  .kt-bos__sayilar dd { margin:0; font-size:20px; font-weight:750; font-variant-numeric:tabular-nums; }
+  @media (max-width:860px) {
+    .kt-duzen { grid-template-columns:minmax(0,1fr); }
+    .kt-liste { position:static; }
+    .kt-duzen:not([data-secili]) .kt-bos { display:none; }
+    .kt-sira-dugme .y-icon-button { width:44px; height:44px; }
+  }
+</style>

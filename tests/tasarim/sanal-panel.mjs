@@ -36,7 +36,19 @@ const exe = (ad) => path.join(bin, process.platform === 'win32' ? ad + '.exe' : 
 const init = spawnSync(exe('initdb'), ['-D', PG, '-U', 'qa', '-A', 'trust', '-E', 'UTF8', '--locale=C'], { encoding: 'utf8' });
 if (init.status !== 0) { console.error('[tasarim] initdb: ' + init.stderr); process.exit(1); }
 const pgPort = await bosPort();
-const pg = spawn(exe('postgres'), ['-D', PG, '-p', String(pgPort), '-c', 'listen_addresses=127.0.0.1', '-c', 'fsync=off'], { stdio: 'ignore' });
+// Yalnız süreyi tut. Sorgu metni ve parametreler rapora girmez.
+const olcum = process.env.TASARIM_SQL_MS;
+const pg = spawn(exe('postgres'), ['-D', PG, '-p', String(pgPort), '-c', 'listen_addresses=127.0.0.1', '-c', 'fsync=off', ...(olcum ? ['-c', 'log_duration=on', '-c', 'lc_messages=C'] : [])], { stdio: ['ignore', 'ignore', 'pipe'] });
+let kalan = '';
+pg.stderr.setEncoding('utf8').on('data', parca => {
+  if (!olcum) return;
+  const satirlar = (kalan + parca).split('\n');
+  kalan = satirlar.pop();
+  for (const satir of satirlar) {
+    const sure = /duration:\s+(\d+(?:\.\d+)?) ms/.exec(satir);
+    if (sure) fs.appendFileSync(olcum, Date.now() + ',' + sure[1] + '\n');
+  }
+});
 for (let i = 0; i < 60 && !(await acik(pgPort)); i++) await new Promise((r) => setTimeout(r, 300));
 Object.assign(process.env, { QA_PG_PORT: String(pgPort), QA_PSQL: exe('psql') });
 let astro;
@@ -57,7 +69,28 @@ await psql(DB, `do $$ begin create role anon nologin; create role authenticated 
   create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text, owner uuid, created_at timestamptz default now(), metadata jsonb);
   alter table storage.objects enable row level security;`);
 for (const g of migrationlar(KOK)) if (g.surum !== '20261121160000') await psql(DB, 'begin;\n' + fs.readFileSync(path.join(KOK, 'supabase', 'migrations', g.ad), 'utf8') + '\ncommit;');
-const sunucu = await baslat(DB, 0);
+// İsteğe bağlı yerel test sürücüsü. Her HTTP çağrısında yeni psql.exe
+// başlatma maliyetini kaldırır. Uygulamanın bağımlılıkları değişmez.
+let sorgu;
+if (process.env.TASARIM_PG_MODUL) {
+  const { Pool } = createRequire(import.meta.url)(path.resolve(process.env.TASARIM_PG_MODUL));
+  const havuz = new Pool({ database: DB, host: '127.0.0.1', port: pgPort, user: 'qa', max: 12,
+    types: { getTypeParser: () => x => x } });
+  sorgu = async (db, text) => {
+    if (db !== DB) throw new Error('Yalnız sentetik test veritabanı kullanılabilir.');
+    const istemci = await havuz.connect();
+    try {
+      const cevap = await istemci.query({ text, rowMode: 'array' });
+      return [cevap].flat().flatMap(x => x.rows).map(row => row.join('|')).join('\n');
+    } catch (e) {
+      await istemci.query('rollback');
+      throw Object.assign(e, { kod: e.code });
+    } finally {
+      istemci.release();
+    }
+  };
+}
+const sunucu = await baslat(DB, 0, sorgu);
 Object.assign(process.env, { SUPABASE_URL: sunucu.url, SUPABASE_KEY: 'anon', SUPABASE_SUNUCU_ANAHTARI: TEST_ANAHTARI, ILK_KURULUM: '1' });
 
 /* ---------- Sentetik veri (uygulamanın kendi işlevleriyle) ---------- */
@@ -169,10 +202,24 @@ if (sunucu.sayac.hata.length) console.log('[tasarim] veritabanı uyarıları:', 
 const yapilandirma = fs.existsSync(path.join(KOK, 'astro.yerel.config.mjs')) ? ['--config', 'astro.yerel.config.mjs'] : [];
 // Trendyol ve Hepsiburada taklit edilir (bağlı kanal, sorular ve iade talepleri görünsün diye). Anahtarlar sentetiktir; kanal-taklidi.mjs
 // yerel adres dışındaki bütün istekleri durdurduğu için bu süreçte DIS_SERVISLER_KAPALI kaldırılabilir.
-const ornekYolu = path.join(os.tmpdir(), 'tasarim-kanal-ornek.json');
+const ornekYolu = path.join(os.tmpdir(), 'tasarim-kanal-ornek-' + port + '.json');
 fs.writeFileSync(ornekYolu, JSON.stringify(pazar.map((s) => ({ kanal: s.kanal, siparisNo: s.siparisNo, paketNo: s.paketNo, musteri: s.musteri ?? '', urun: s.kalemler[0].ad, kod: s.kalemler[0].barkod ?? s.kalemler[0].stokKodu, tutar: s.toplam / 100 }))));
 const kanalOrtami = { TASARIM_KANAL_ORNEK: ornekYolu, DIS_SERVISLER_KAPALI: '', TRENDYOL_SATICI_ID: '1', TRENDYOL_API_KEY: 'sentetik', TRENDYOL_API_SECRET: 'sentetik', TRENDYOL_ORTAM: 'canli',
   HEPSIBURADA_MERCHANT_ID: '00000000-0000-0000-0000-000000000000', HEPSIBURADA_KULLANICI: 'sentetik', HEPSIBURADA_PAROLA: 'sentetik', HEPSIBURADA_USER_AGENT: 'sentetik', HEPSIBURADA_ORTAM: 'canli',
   NODE_OPTIONS: [process.env.NODE_OPTIONS, '--import ' + pathToFileURL(path.join(KOK, 'tests/tasarim/kanal-taklidi.mjs')).href].filter(Boolean).join(' ') };
-astro = spawn(process.execPath, [path.join(KOK, 'node_modules/astro/bin/astro.mjs'), 'dev', ...yapilandirma, '--port', port, '--host', '127.0.0.1'], { cwd: KOK, env: { ...process.env, ...kanalOrtami }, stdio: 'inherit' });
-astro.on('exit', kapat);
+const derlenmis = process.env.TASARIM_DERLENMIS === '1';
+const komut = derlenmis ? ['dist/server/entry.mjs'] : [path.join(KOK, 'node_modules/astro/bin/astro.mjs'), 'dev', ...yapilandirma, '--port', port, '--host', '127.0.0.1'];
+function calistir() {
+  astro = spawn(process.execPath, komut, { cwd: KOK, env: { ...process.env, ...kanalOrtami, HOST: '127.0.0.1', PORT: port }, stdio: 'inherit' });
+  astro.once('exit', kapat);
+}
+calistir();
+// Sunucu yeniden başlatma sınaması aynı sentetik PostgreSQL kümesini kullanır.
+if (derlenmis && process.env.TASARIM_YENILE) {
+  fs.watchFile(process.env.TASARIM_YENILE, { interval: 500 }, (yeni, eski) => {
+    if (yeni.mtimeMs <= eski.mtimeMs || astro.killed) return;
+    astro.off('exit', kapat);
+    astro.once('exit', calistir);
+    astro.kill();
+  });
+}

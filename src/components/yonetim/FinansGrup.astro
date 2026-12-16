@@ -1,0 +1,54 @@
+---
+/**
+ * Gruplu finans özeti (bölüm 6.1–6.4, 15.12.2026). Ürün satış kârı, faaliyet kârı, nakit, vergi ve borç AYRI gruplarda durur;
+ * aynı kutu dizisinde karışmaz. Her tutar kaynağına (href) ve kesinlik rozetine bağlanabilir.
+ * Telefonda: ilk grup açık, `telefondaKapali` işaretli gruplar katlanır (scripts/yonetim.ts · data-telefonda-kapali).
+ */
+import PIkon from './PIkon.astro';
+import Kesinlik from './Kesinlik.astro';
+import type { PanelIkonAdi } from './panelIkon';
+
+type Rozet = { tur: 'kesin' | 'tahmini' | 'eksik'; metin?: string; href?: string; title?: string };
+export type FinansOgesi = { ad: string; deger: string; not?: string; ton?: 'yesil' | 'kirmizi' | 'turuncu'; href?: string; ana?: boolean; kesinlik?: Rozet };
+export type FinansGrubu = {
+  baslik: string; ikon?: PanelIkonAdi; tur?: 'kar' | 'nakit' | 'borc' | 'vergi' | 'stok' | 'gri'; alt?: string; rozet?: Rozet;
+  ogeler: FinansOgesi[]; telefondaKapali?: boolean;
+};
+interface Props { gruplar: FinansGrubu[]; etiket?: string; genis?: boolean }
+const { gruplar, etiket = 'Finansal özet', genis = false } = Astro.props;
+---
+<section class:list={['fk-gruplar', genis && 'fk-gruplar--genis']} aria-label={etiket}>
+  {gruplar.map((g) => (
+    <details class:list={['fk-grup', g.tur && 'fk-grup--' + g.tur]} open data-telefonda-kapali={g.telefondaKapali ? '' : undefined}>
+      <summary class="fk-grup__bas">
+        <h2>{g.ikon && <PIkon ad={g.ikon} />}{g.baslik}</h2>
+        {g.alt && <small>{g.alt}</small>}
+        {g.rozet && <Kesinlik {...g.rozet} />}
+      </summary>
+      <div class:list={['fk-grup__ogeler', g.ogeler.length === 4 && 'fk-grup__ogeler--4']}>
+        {g.ogeler.map((o) => {
+          const E = o.href ? 'a' : 'div';
+          return (
+            <E class:list={['fk-oge', o.ana && 'fk-oge--ana', o.ton && 'is-' + o.ton]} href={o.href}>
+              <span class="fk-oge__ad">{o.ad}</span>
+              <strong class="fk-oge__deger">{o.deger}</strong>
+              {(o.not || o.kesinlik) && <span class="fk-oge__not">{o.kesinlik && <Kesinlik {...o.kesinlik} href={undefined} />}{o.not}</span>}
+            </E>
+          );
+        })}
+      </div>
+    </details>
+  ))}
+</section>
+<style>
+  @media (min-width: 761px) {
+    .fk-grup > summary { pointer-events: none; }
+    .fk-grup > summary :global(a) { pointer-events: auto; }
+  }
+  @media (max-width: 760px) {
+    .fk-grup > summary { cursor: pointer; }
+    .fk-grup > summary::after { content: '▾'; margin-left: auto; color: var(--y-muted); transition: transform 200ms; }
+    .fk-grup:not([open]) > summary::after { transform: rotate(-90deg); }
+    .fk-grup:not([open]) { gap: 0; padding-block: 12px; }
+  }
+</style>

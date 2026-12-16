@@ -1,7 +1,9 @@
 ---
 /**
- * Pazar Analizi: lider fiyat geçmişi, fiyat konumu, marka ve kanal sonuçları, veri kaynakları. Yalnız okur.
- * Yalnız kanaldan okunan fiyat ve kendi satış kaydımız kullanılır. Rakibin satış adedi, arama hacmi gibi alınamayan bilgi için sayı yazılmaz.
+ * Pazar Analizi (Paket A, 15.12.2026):
+ * Lider fiyat geçmişi, fiyat konumu, marka ve kanal sonuçları, veri kaynakları. Yalnız okur.
+ * Veri olmayan günler gerçek ölçüm yapılmış gibi düz çizgiyle birleştirilmez: segmentler koparılır,
+ * boşluk aralıkları ve veri kapsamı (ölçülen/toplam gün + kaynak + son okuma) açıkça gösterilir.
  */
 import '../../../styles/kanal-ozet.css';
 import Yonetim from '../../../layouts/Yonetim.astro';
@@ -11,7 +13,7 @@ import Olculer from '../../../components/yonetim/Olculer.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
 import Serit from '../../../components/yonetim/Serit.astro';
-import { buyboxGecmisiOku, gecmisAnahtari } from '../../../lib/buyboxGecmisi';
+import { buyboxGecmisiOku, eksikGunAraliklari, fiyatSerisiSegmentleri, gecmisAnahtari, gunIndeksi } from '../../../lib/buyboxGecmisi';
 import { finansPara } from '../../../lib/finans';
 import { finansPanelVerisi, isaretliPara, panelDefteri } from '../../../lib/finansPanel';
 import { tutarYaz } from '../../../lib/fiyat';
@@ -27,6 +29,7 @@ if (!gecmis) hatalar.push('Fiyat geçmişi okunamadı. Bu, kayıt olmadığı an
 const KANAL = ['trendyol', 'hepsiburada'] as const;
 const ayar = v.envanter;
 const gun = (t?: string) => t ? t.slice(0, 10).split('-').reverse().join('.') : '—';
+const saat = (t?: string) => t ? new Date(t).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Henüz okunmadı';
 const tl = (n?: number) => n === undefined ? '—' : tutarYaz(n) + ' TL';
 const para = (n: number) => isaretliPara(n, finansPara);
 const yuzde = (n: number, hane = 1) => (n < 0 ? '−' : n > 0 ? '+' : '') + '%' + Math.abs(n * 100).toLocaleString('tr-TR', { maximumFractionDigits: hane });
@@ -46,7 +49,7 @@ const digerKonum = okunan.length - konum.sizde - konum.yakin - konum.pahali;
 const rakipli = karsilastirilan.filter((x) => !x.sizde);
 const ortFark = rakipli.length ? rakipli.reduce((t, x) => t + x.fark!, 0) / rakipli.length : undefined;
 
-/* Seçilen ürünün geçmişi */
+/* Seçilen ürünün geçmişi: gerçek takvim aralığı + boşluk algılama (eksik günler birleştirilmez) */
 const secenekler = [...new Map(ilanlar.map((x) => [x.u.id, x.u])).values()].sort((a, b) => `${a.marka} ${a.kisaAd}`.localeCompare(`${b.marka} ${b.kisaAd}`, 'tr'));
 const uzunluk = (id: string, k: Kanal) => gecmis?.[gecmisAnahtari(k, id)]?.length ?? 0;
 const enUzun = [...ilanlar].sort((a, b) => uzunluk(b.u.id, b.kanal) - uzunluk(a.u.id, a.kanal))[0];
@@ -55,22 +58,34 @@ const istenen = KANAL.find((k) => k === q.get('kanal'));
 const kanal: Kanal = istenen ?? (urun && uzunluk(urun.id, 'hepsiburada') > uzunluk(urun.id, 'trendyol') ? 'hepsiburada' : 'trendyol');
 const DONEM = [30, 60, 120] as const;
 const donem = DONEM.find((n) => n === Number(q.get('gun'))) ?? 30;
-const seri = (urun && gecmis?.[gecmisAnahtari(kanal, urun.id)] || []).filter((x) => x.g >= gunEkle(v.bugun, -donem + 1) && (x.lider !== undefined || x.biz !== undefined));
-const EN = 980, BOY = 250, SOL = 62, SAG = 14, UST = 14, ALT = 28;
+const basGun = gunEkle(v.bugun, -donem + 1);
+const seri = (urun && gecmis?.[gecmisAnahtari(kanal, urun.id)] || []).filter((x) => x.g >= basGun && x.g <= v.bugun && (x.lider !== undefined || x.biz !== undefined));
+const kapsam = eksikGunAraliklari(seri, basGun, v.bugun);
+const liderParcalar = fiyatSerisiSegmentleri(seri, 'lider');
+const bizParcalar = fiyatSerisiSegmentleri(seri, 'biz');
+const seciliIlan = urun ? ilanlar.find((x) => x.u.id === urun.id && x.kanal === kanal) : undefined;
+
+const EN = 980, BOY = 260, SOL = 64, SAG = 16, UST = 16, ALT = 30;
 const fiyatlar = seri.flatMap((x) => [x.lider, x.biz]).filter((x): x is number => x !== undefined);
-const [enAz, enCok] = [Math.min(...fiyatlar), Math.max(...fiyatlar)];
-/* Fiyat çizgisi sıfırdan başlamaz (eksen değerleri yazılıdır); bar değil çizgi olduğu için yanıltmaz */
-const { adim } = eksen(Math.max(enCok - enAz, enCok * 0.04), 4);
-const taban = Math.floor(enAz / adim) * adim; const tavan = Math.max(taban + adim, Math.ceil(enCok / adim) * adim);
-const gunNo = (g: string) => Math.round(Date.parse(g) / 86_400_000);
-const [g0, g1] = seri.length ? [gunNo(seri[0]!.g), gunNo(seri.at(-1)!.g)] : [0, 1];
-const x = (g: string) => SOL + (g1 === g0 ? 0.5 : (gunNo(g) - g0) / (g1 - g0)) * (EN - SOL - SAG);
+const [enAz, enCok] = fiyatlar.length ? [Math.min(...fiyatlar), Math.max(...fiyatlar)] : [0, 100];
+const { adim } = eksen(Math.max(enCok - enAz, enCok * 0.04, 10), 4);
+const taban = Math.floor(enAz / adim) * adim;
+const tavan = Math.max(taban + adim, Math.ceil(enCok / adim) * adim);
+const [g0, g1] = [gunIndeksi(basGun), gunIndeksi(v.bugun)];
+const gunAdim = g1 > g0 ? (EN - SOL - SAG) / (g1 - g0) : (EN - SOL - SAG);
+const x = (g: string) => SOL + (g1 === g0 ? 0.5 : (gunIndeksi(g) - g0) / (g1 - g0)) * (EN - SOL - SAG);
 const y = (n: number) => UST + ((tavan - n) / (tavan - taban)) * (BOY - UST - ALT);
-const cizgi = (ad: 'lider' | 'biz') => seri.filter((s) => s[ad] !== undefined).map((s, i) => `${i ? 'L' : 'M'}${x(s.g).toFixed(1)},${y(s[ad]!).toFixed(1)}`).join('');
+const parcaYolu = (noktalar: typeof seri, ad: 'lider' | 'biz') =>
+  noktalar.map((s, i) => i ? `H${x(s.g).toFixed(1)}V${y(s[ad]!).toFixed(1)}` : `M${x(s.g).toFixed(1)},${y(s[ad]!).toFixed(1)}`).join('');
 const izgara = seri.length ? Array.from({ length: Math.round((tavan - taban) / adim) + 1 }, (_, i) => taban + i * adim) : [];
 const ilk = seri[0]; const son = seri.at(-1);
 const liderDegisim = ilk?.lider && son?.lider && seri.length > 1 ? (son.lider - ilk.lider) / ilk.lider : undefined;
-const etiketGunleri = seri.filter((_, i) => i === 0 || i === seri.length - 1 || (seri.length > 6 && i === Math.floor(seri.length / 2)));
+const ortaGun = gunEkle(basGun, Math.floor((donem - 1) / 2));
+const eksenGunleri = [
+  { g: basGun, hiza: 'start' as const },
+  { g: ortaGun, hiza: 'middle' as const },
+  { g: v.bugun, hiza: 'end' as const },
+];
 const adres = (ek: Record<string, string>) => Astro.url.pathname + '?' + new URLSearchParams({ ...(urun ? { urun: urun.id } : {}), kanal, gun: String(donem), ...ek }) + '#gecmis';
 
 /* Kendi satışımız: satış defteri (son 90 gün marka, son 30 gün kanal) */
@@ -81,6 +96,11 @@ const markalar = [...Map.groupBy(aralik(90).filter((r) => r.urunId), (r) => mark
   const t = defterToplami(l); const f = rakipli.filter((z) => z.u.marka === ad);
   return { ad, t, fark: f.length ? f.reduce((n, z) => n + z.fark!, 0) / f.length : undefined };
 }).sort((a, b) => b.t.musteriOdedigi - a.t.musteriOdedigi);
+/* Marka yazım farkı (ör. ERATEC / Eratec): kayıtlar doğrulanmadan birleştirilmez, yalnız işaretlenir */
+const markaAnahtari = (ad: string) => ad.trim().toLocaleLowerCase('tr-TR');
+const yazimGruplari = [...Map.groupBy(markalar, (m) => markaAnahtari(m.ad)).values()].filter((g) => g.length > 1).map((g) => g.map((m) => m.ad));
+const yazimFarkli = new Set(yazimGruplari.flat());
+const karKapsami = markalar.reduce((t, m) => ({ hesaplanan: t.hesaplanan + m.t.karliSatir, eksik: t.eksik + m.t.eksikSatir }), { hesaplanan: 0, eksik: 0 });
 const simdi = aralik(30); const once = aralik(30, 30);
 const kanallar = (['web', 'trendyol', 'hepsiburada'] as const).map((k) => {
   const l = simdi.filter((r) => r.kanal === k); const t = defterToplami(l); const o = defterToplami(once.filter((r) => r.kanal === k));
@@ -90,25 +110,28 @@ const kanallar = (['web', 'trendyol', 'hepsiburada'] as const).map((k) => {
 const sonOkuma = (k: Kanal) => ilanlar.filter((z) => z.kanal === k && z.g).map((z) => z.g!.tarih).sort().pop();
 const ilkGun = Object.values(gecmis ?? {}).flatMap((l) => l[0]?.g ?? []).sort()[0];
 const KAYNAK: { ad: string; verir: string; son: string; guven: [string, 'yesil' | 'mavi' | 'gri'] }[] = [
-  { ad: 'Trendyol Buybox', verir: 'Sıranız ve lider fiyat. Diğer satıcıların adı ve adedi yok.', son: gun(sonOkuma('trendyol')), guven: sonOkuma('trendyol') ? ['Kanaldan okundu', 'yesil'] : ['Henüz okunmadı', 'gri'] },
-  { ad: 'Hepsiburada Buybox', verir: 'Sıranız, satıcı sayısı ve ilk 3 fiyat.', son: gun(sonOkuma('hepsiburada')), guven: sonOkuma('hepsiburada') ? ['Kanaldan okundu', 'yesil'] : ['Henüz okunmadı', 'gri'] },
-  { ad: 'Fiyat geçmişi', verir: 'Günde bir kayıt, en çok 120 gün. Okunmayan gün boş kalır.', son: ilkGun ? `${gun(ilkGun)} gününden beri` : '—', guven: ilkGun ? ['Panelin kaydı', 'mavi'] : ['Kayıt birikmedi', 'gri'] },
+  { ad: 'Trendyol Buybox', verir: 'Sıranız ve lider fiyat. Diğer satıcıların adı ve adedi yok.', son: saat(sonOkuma('trendyol')), guven: sonOkuma('trendyol') ? ['Kanaldan okundu', 'yesil'] : ['Henüz okunmadı', 'gri'] },
+  { ad: 'Hepsiburada Buybox', verir: 'Sıranız, satıcı sayısı ve ilk 3 fiyat.', son: saat(sonOkuma('hepsiburada')), guven: sonOkuma('hepsiburada') ? ['Kanaldan okundu', 'yesil'] : ['Henüz okunmadı', 'gri'] },
+  { ad: 'Fiyat geçmişi', verir: 'Günde bir kayıt, en çok 120 gün. Okunmayan gün boş bırakılır, birleştirilmez.', son: ilkGun ? `${gun(ilkGun)} gününden beri` : '—', guven: ilkGun ? ['Panelin kaydı', 'mavi'] : ['Kayıt birikmedi', 'gri'] },
   { ad: 'Satış defteri', verir: 'Kendi satış, kâr ve iadeniz.', son: gun(v.bugun), guven: ['Panelin kaydı', 'mavi'] },
   { ad: 'Arama hacmi ve rakip satış adedi', verir: 'Pazaryerleri bu bilgiyi satıcıya vermiyor.', son: '—', guven: ['Kaynak yok', 'gri'] },
 ];
 ---
 <Yonetim baslik="Pazar Analizi" altBaslik="Lider fiyatın seyri, pazardaki fiyat konumunuz ve satışınızın markaya göre dağılımı." aktif="urunler" {hatalar} genis>
   <FiyatSekmeleri aktif="pazar" />
-  <Olculer etiket="Pazar özeti" kutular={[
+  <Olculer ince etiket="Pazar özeti" kutular={[
     { ad: 'İzlenen ilan', deger: `${okunan.length} / ${ilanlar.length}`, not: okunan.length < ilanlar.length ? `${ilanlar.length - okunan.length} ilan okunmadı` : 'Bütün bağlı ilanlar', ikon: 'goz', href: YOL.buybox + (okunan.length < ilanlar.length ? '?durum=okunmadi' : '') },
     { ad: 'Buybox sizde', deger: okunan.length ? String(konum.sizde) : '—', not: okunan.length ? 'ilan' : 'Okuma bekleniyor', ikon: 'kupa', ton: 'yesil', href: YOL.buybox + '?durum=sizde' },
     { ad: 'Lidere ortalama fark', deger: ortFark === undefined ? '—' : yuzde(ortFark), not: ortFark === undefined ? 'Karşılaştırılacak ilan yok' : `${rakipli.length} ilanda, geride olduklarınız`, ikon: 'yuzde', ton: ortFark !== undefined && ortFark > 0 ? 'turuncu' : undefined, href: YOL.buybox + '?durum=geride' },
-    { ad: 'Son okuma', deger: gun([sonOkuma('trendyol'), sonOkuma('hepsiburada')].filter((z): z is string => !!z).sort().pop()), not: 'Günde bir okunur', ikon: 'gecmis' },
+    { ad: 'Son okuma', deger: gun([sonOkuma('trendyol'), sonOkuma('hepsiburada')].filter((z): z is string => !!z).sort().pop()), not: `TY ${gun(sonOkuma('trendyol'))} · HB ${gun(sonOkuma('hepsiburada'))}`, ikon: 'gecmis' },
   ]} />
 
   <section class="y-kart" id="gecmis">
     <div class="y-kart__bas">
-      <div><h2><PIkon ad="trend" /> Fiyat geçmişi</h2>{liderDegisim !== undefined && <p class="y-kart__alt">Lider fiyat {gun(ilk!.g)} gününden beri <strong>{yuzde(liderDegisim)}</strong>: {tl(ilk!.lider)} → {tl(son!.lider)}</p>}</div>
+      <div>
+        <h2><PIkon ad="trend" /> Fiyat geçmişi <span class="pz-tur">Pazar verisi</span></h2>
+        {liderDegisim !== undefined && <p class="y-kart__alt">Lider fiyat {gun(ilk!.g)} – {gun(son!.g)} arasında <strong>{yuzde(liderDegisim)}</strong>: {tl(ilk!.lider)} → {tl(son!.lider)}</p>}
+      </div>
       <form method="get" class="pz-sec" action="#gecmis">
         <select class="y-girdi" name="urun" aria-label="Ürün">{secenekler.map((u) => <option value={u.id} selected={u.id === urun?.id}>{u.marka} {u.kisaAd}</option>)}</select>
         <select class="y-girdi" name="kanal" aria-label="Kanal">{KANAL.map((k) => <option value={k} selected={k === kanal}>{KANALLAR[k]}</option>)}</select>
@@ -116,29 +139,71 @@ const KAYNAK: { ad: string; verir: string; son: string; guven: [string, 'yesil' 
         <button class="btn btn--cizgi" type="submit">Göster</button>
       </form>
     </div>
+
+    <div class="pz-kaynak-serit" aria-label="Grafik veri kaynağı ve kapsamı">
+      <span><PIkon ad="veritabani" boyut={14} /> Kaynak: <strong>{KANALLAR[kanal]} Buybox okuması</strong></span>
+      <span><PIkon ad="takvim" boyut={14} /> Kapsam: <strong>{kapsam.olculenGun} / {kapsam.toplamGun} gün ölçüldü</strong>{kapsam.eksikGun > 0 && ` (${kapsam.eksikGun} gün veri yok)`}</span>
+      <span><PIkon ad="gecmis" boyut={14} /> Son güncelleme: <strong>{saat(seciliIlan?.g?.tarih ?? sonOkuma(kanal))}</strong></span>
+    </div>
+
     <div class="pz-ust">
-      <p class="pz-anahtar"><span><i class="biz"></i>Bizim fiyat</span><span><i class="lider"></i>Lider fiyat</span></p>
+      <p class="pz-anahtar">
+        <span><i class="biz"></i>Bizim fiyat</span>
+        <span><i class="lider"></i>Lider fiyat</span>
+        <span><i class="bosluk"></i>Veri yok (ölçüm yapılmayan gün)</span>
+      </p>
       <div class="y-suzgec__cipler" role="group" aria-label="Dönem">{DONEM.map((n) => <a href={adres({ gun: String(n) })} aria-current={n === donem ? 'true' : undefined}>{n} gün</a>)}</div>
     </div>
-    {seri.length > 1 ? <>
-      <div class="pz-kaydir"><svg class="pz-grafik" viewBox={`0 0 ${EN} ${BOY}`} role="img" aria-label={`${urun!.kisaAd}, ${KANALLAR[kanal]}: bizim fiyat ve lider fiyat, ${seri.length} gün`}>
+
+    {seri.length > 0 ? <>
+      <div class="pz-kaydir"><svg class="pz-grafik" viewBox={`0 0 ${EN} ${BOY}`} role="img" aria-label={`${urun!.kisaAd}, ${KANALLAR[kanal]}: son ${donem} günde ${kapsam.olculenGun} gün ölçüldü, ${kapsam.eksikGun} gün veri yok`}>
+        <defs>
+          <pattern id="pz-bos-desen" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="8" stroke="#eef1f5" stroke-width="1.5" />
+          </pattern>
+        </defs>
+        {kapsam.bosluklar.map((b) => {
+          const x1 = Math.max(SOL, x(b.basGun) - gunAdim * 0.45);
+          const x2 = Math.min(EN - SAG, x(b.bitisGun) + gunAdim * 0.45);
+          return <rect x={x1.toFixed(1)} y={UST} width={Math.max(4, x2 - x1).toFixed(1)} height={BOY - UST - ALT} class="bosluk-bant" data-bosluk-gun={b.gunSayisi}>
+            <title>{b.basGun === b.bitisGun ? `${gun(b.basGun)} · ölçüm yok` : `${gun(b.basGun)} – ${gun(b.bitisGun)} · ${b.gunSayisi} gün ölçüm yok`}</title>
+          </rect>;
+        })}
         {izgara.map((n) => <g><line x1={SOL} x2={EN - SAG} y1={y(n)} y2={y(n)} class="izgara" /><text x={SOL - 9} y={y(n) + 4} text-anchor="end">{n.toLocaleString('tr-TR')}</text></g>)}
-        <path d={cizgi('lider')} class="lider" /><path d={cizgi('biz')} class="biz" />
-        {etiketGunleri.map((s, i) => <text x={x(s.g)} y={BOY - 7} text-anchor={i === 0 ? 'start' : s === son ? 'end' : 'middle'}>{gun(s.g).slice(0, 5)}</text>)}
-        {seri.map((s, i) => { const bas = i ? (x(seri[i - 1]!.g) + x(s.g)) / 2 : SOL; const bit = i < seri.length - 1 ? (x(s.g) + x(seri[i + 1]!.g)) / 2 : EN - SAG; const kx = Math.min(EN - SAG - 186, Math.max(SOL, x(s.g) - 93)); return <g class="pz-gun" tabindex="0" aria-label={`${gun(s.g)}: biz ${tl(s.biz)}, lider ${tl(s.lider)}${s.sira ? `, ${s.sira}. sıra` : ''}`}>
-          <rect x={bas} y={UST} width={Math.max(1, bit - bas)} height={BOY - UST - ALT} fill="transparent" />
-          <g class="pz-ipucu"><line x1={x(s.g)} x2={x(s.g)} y1={UST} y2={BOY - ALT} class="imlec" />
-            {s.lider !== undefined && <circle cx={x(s.g)} cy={y(s.lider)} r="4.5" class="lider" />}{s.biz !== undefined && <circle cx={x(s.g)} cy={y(s.biz)} r="4.5" class="biz" />}
-            <rect x={kx} y={UST} width="186" height="66" rx="9" class="kutu" /><text x={kx + 12} y={UST + 19} class="koyu">{gun(s.g)}{s.sira ? `, ${s.sira}. sıra` : ''}</text><text x={kx + 12} y={UST + 38}>Biz {tl(s.biz)}</text><text x={kx + 12} y={UST + 55}>Lider {tl(s.lider)}</text></g>
-        </g>; })}
+        {liderParcalar.map((p) => p.tekNokta
+          ? <circle cx={x(p.noktalar[0]!.g)} cy={y(p.noktalar[0]!.lider!)} r="4" class="lider tek-nokta" />
+          : <path d={parcaYolu(p.noktalar, 'lider')} class="lider" data-segment="lider" />)}
+        {bizParcalar.map((p) => p.tekNokta
+          ? <circle cx={x(p.noktalar[0]!.g)} cy={y(p.noktalar[0]!.biz!)} r="4" class="biz tek-nokta" />
+          : <path d={parcaYolu(p.noktalar, 'biz')} class="biz" data-segment="biz" />)}
+        {seri.map((s) => <>{s.lider !== undefined && <circle cx={x(s.g)} cy={y(s.lider)} r="2.4" class="lider olcum" />}{s.biz !== undefined && <circle cx={x(s.g)} cy={y(s.biz)} r="2.4" class="biz olcum" />}</>)}
+        {eksenGunleri.map((e) => <text x={x(e.g)} y={BOY - 8} text-anchor={e.hiza}>{gun(e.g).slice(0, 5)}</text>)}
+        {seri.map((s, i) => {
+          const bas = Math.max(SOL, i ? (x(seri[i - 1]!.g) + x(s.g)) / 2 : x(s.g) - gunAdim / 2);
+          const bit = Math.min(EN - SAG, i < seri.length - 1 ? (x(s.g) + x(seri[i + 1]!.g)) / 2 : x(s.g) + gunAdim / 2);
+          const kx = Math.min(EN - SAG - 190, Math.max(SOL, x(s.g) - 95));
+          return <g class="pz-gun" tabindex="0" aria-label={`${gun(s.g)}: biz ${tl(s.biz)}, lider ${tl(s.lider)}${s.sira ? `, ${s.sira}. sıra` : ''}`}>
+            <rect x={bas} y={UST} width={Math.max(4, bit - bas)} height={BOY - UST - ALT} fill="transparent" />
+            <g class="pz-ipucu">
+              <line x1={x(s.g)} x2={x(s.g)} y1={UST} y2={BOY - ALT} class="imlec" />
+              {s.lider !== undefined && <circle cx={x(s.g)} cy={y(s.lider)} r="4.5" class="lider" />}
+              {s.biz !== undefined && <circle cx={x(s.g)} cy={y(s.biz)} r="4.5" class="biz" />}
+              <rect x={kx} y={UST} width="190" height="66" rx="9" class="kutu" />
+              <text x={kx + 12} y={UST + 19} class="koyu">{gun(s.g)}{s.sira ? `, ${s.sira}. sıra` : ''}</text>
+              <text x={kx + 12} y={UST + 38}>Biz {tl(s.biz)}</text>
+              <text x={kx + 12} y={UST + 55}>Lider {tl(s.lider)}</text>
+            </g>
+          </g>;
+        })}
       </svg></div>
-      <details class="y-aciklama"><summary>Tablo olarak göster ({seri.length} gün)</summary><div class="y-tablo-kap"><table class="y-tablo y-tablo--sik"><thead><tr><th>Gün</th><th class="y-sayi">Sıra</th><th class="y-sayi">Bizim fiyat</th><th class="y-sayi">Lider fiyat</th></tr></thead><tbody>{[...seri].reverse().map((s) => <tr><td>{gun(s.g)}</td><td class="y-sayi">{s.sira ?? '—'}</td><td class="y-sayi">{tl(s.biz)}</td><td class="y-sayi">{tl(s.lider)}</td></tr>)}</tbody></table></div></details>
-    </> : <div class="y-bos"><p>{!gecmis ? 'Geçmiş okunamadı.' : seri.length === 1 ? `İlk kayıt ${gun(seri[0]!.g)}. Çizgi için en az iki gün gerekir.` : 'Bu ürün ve kanal için fiyat kaydı henüz yok. Her günlük Buybox okumasında bir gün eklenir.'}</p><a class="btn btn--cizgi btn--kucuk" href={YOL.buybox}>Buybox ekranını aç</a></div>}
+      <p class="y-help" style="margin:6px 0 8px">Noktalar ölçüm günleridir. Fiyat bir sonraki ölçüme kadar aynı kabul edilir (basamaklı çizgi); ara değer uydurulmaz. Ölçüm olmayan günler taralı boşluktur. Telefonda bir güne dokunarak tarih ve fiyatı görebilirsiniz.</p>
+      <details class="y-aciklama"><summary>Tablo olarak göster ({seri.length} ölçülen gün{kapsam.eksikGun > 0 ? ` · ${kapsam.eksikGun} gün veri yok` : ''})</summary><div class="y-tablo-kap"><table class="y-tablo y-tablo--sik"><thead><tr><th>Gün</th><th class="y-sayi">Sıra</th><th class="y-sayi">Bizim fiyat</th><th class="y-sayi">Lider fiyat</th></tr></thead><tbody>{[...seri].reverse().map((s) => <tr><td>{gun(s.g)}</td><td class="y-sayi">{s.sira ?? '—'}</td><td class="y-sayi">{tl(s.biz)}</td><td class="y-sayi">{tl(s.lider)}</td></tr>)}</tbody></table></div></details>
+    </> : <div class="y-bos"><p>{!gecmis ? 'Geçmiş okunamadı.' : 'Bu ürün ve kanal için seçilen dönemde fiyat ölçümü henüz yok. Her günlük Buybox okumasında bir gün eklenir.'}</p><a class="btn btn--cizgi btn--kucuk" href={YOL.buybox}>Buybox ekranını aç</a></div>}
   </section>
 
   <div class="yp-iki">
     <section class="y-kart">
-      <div class="y-kart__bas"><h2><PIkon ad="hedef" /> Fiyat konumunuz</h2><a class="y-link" href={YOL.buybox}>İlanları aç</a></div>
+      <div class="y-kart__bas"><h2><PIkon ad="hedef" /> Fiyat konumunuz <span class="pz-tur">Pazar verisi</span></h2><a class="y-link" href={YOL.buybox}>İlanları aç</a></div>
       {okunan.length ? <Serit etiket="Okunan ilanların fiyat konumu" dilimler={[
         { ad: 'Buybox sizde', deger: konum.sizde, yazi: `${konum.sizde} ilan`, renk: '#16a34a', href: YOL.buybox + '?durum=sizde' },
         { ad: 'Lidere yakın', alt: 'en çok %3 pahalı', deger: konum.yakin, yazi: `${konum.yakin} ilan`, renk: '#f5a524' },
@@ -147,16 +212,17 @@ const KAYNAK: { ad: string; verir: string; son: string; guven: [string, 'yesil' 
       ]} /> : <p class="y-bos">Buybox henüz okunmadı. Okununca konumunuz burada görünür.</p>}
     </section>
     <section class="y-kart">
-      <div class="y-kart__bas"><div><h2><PIkon ad="grafik" /> Kendi performansınız</h2><p class="y-kart__alt">Son 30 gün, önceki 30 güne göre</p></div></div>
+      <div class="y-kart__bas"><div><h2><PIkon ad="grafik" /> Kendi performansınız <span class="pz-tur pz-tur--kendi">Kendi satışınız</span></h2><p class="y-kart__alt">Son 30 gün, önceki 30 güne göre</p></div></div>
       <div class="y-tablo-kap"><table class="y-tablo y-tablo--sik"><thead><tr><th>Kanal</th><th class="y-sayi">Satılan</th><th class="y-sayi">Satış</th><th class="y-sayi">Değişim</th><th class="y-sayi">İade</th></tr></thead>
         <tbody>{kanallar.map((z) => <tr><td><span class="y-ikonlu"><KanalLogo kanal={z.k} boyut="kucuk" />{DEFTER_KANAL_ADLARI[z.k]}</span></td><td class="y-sayi">{z.satilan}</td><td class="y-sayi">{finansPara(Math.max(0, z.t.musteriOdedigi))}</td><td class="y-sayi">{z.degisim === undefined ? '—' : <span class={z.degisim < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>{yuzde(z.degisim, 0)}</span>}</td><td class="y-sayi">{z.iade === undefined ? '—' : '%' + Math.round(z.iade * 100)}</td></tr>)}</tbody></table></div>
     </section>
   </div>
 
   <section class="y-kart" id="markalar">
-    <div class="y-kart__bas"><div><h2><PIkon ad="etiket" /> Marka analizi</h2><p class="y-kart__alt">Son 90 gün, kendi satışınız. Pazarın tamamını göstermez.</p></div><a class="y-link" href={YOL.karlilik + '?' + new URLSearchParams({ baslangic: gunEkle(v.bugun, -89), bitis: v.bugun })}>Kârlılığı aç</a></div>
-    {markalar.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo" data-siralanabilir><thead><tr><th>Marka</th><th class="y-sayi">Satılan</th><th class="y-sayi">Satış</th><th class="y-sayi">Ürün kârı</th><th class="y-sayi">Marj</th><th class="y-sayi">Lidere fark</th></tr></thead>
-      <tbody>{markalar.map((m) => <tr><td data-etiket="Marka"><strong>{m.ad}</strong>{m.t.eksikSatir > 0 && <small class="y-table-note">{m.t.eksikSatir} satışın kâr bilgisi eksik</small>}</td><td data-etiket="Satılan" class="y-sayi">{m.t.adet}</td><td data-etiket="Satış" class="y-sayi">{para(m.t.musteriOdedigi)}</td><td data-etiket="Ürün kârı" class="y-sayi">{m.t.karliSatir ? <strong class={m.t.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>{para(m.t.netKar)}</strong> : '—'}</td><td data-etiket="Marj" class="y-sayi">{m.t.marj === undefined ? '—' : '%' + (m.t.marj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}</td><td data-etiket="Lidere fark" class="y-sayi">{m.fark === undefined ? '—' : yuzde(m.fark)}</td></tr>)}</tbody></table></div> : <p class="y-bos">Son 90 günde satış yok.</p>}
+    <div class="y-kart__bas"><div><h2><PIkon ad="etiket" /> Marka analizi <span class="pz-tur pz-tur--kendi">Kendi satışınız</span></h2><p class="y-kart__alt">Son 90 gün. Pazarın tamamını göstermez; “Lidere fark” sütunu Buybox okumasından gelir.{karKapsami.eksik > 0 ? ` Kâr kapsamı: ${karKapsami.hesaplanan} / ${karKapsami.hesaplanan + karKapsami.eksik} satış satırı (${karKapsami.eksik} satırda alış maliyeti eksik, kâr hesaplanamadı).` : ''}</p></div><a class="y-link" href={YOL.karlilik + '?' + new URLSearchParams({ baslangic: gunEkle(v.bugun, -89), bitis: v.bugun })}>Kârlılığı aç</a></div>
+    {yazimGruplari.length > 0 && <p class="pz-yazim"><PIkon ad="uyari" boyut={16} /><span>Aynı marka farklı yazılmış olabilir: {yazimGruplari.map((g, i) => <>{i > 0 && ' · '}<strong>{g.join(' / ')}</strong> (<a class="y-link" href={'/yonetim/urunler?q=' + encodeURIComponent(g[0]!)}>ürünleri aç</a>)</>)}. Kayıtlar doğrulanmadan birleştirilmez; ürün kartlarında marka yazımını eşitleyince tek satır olur.</span></p>}
+    {markalar.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo" data-siralanabilir><thead><tr><th>Marka</th><th class="y-sayi">Satılan</th><th class="y-sayi">Satış</th><th class="y-sayi">Ürün kârı</th><th class="y-sayi">Marj</th><th class="y-sayi" title="Buybox okumasından (pazar verisi)">Lidere fark <small>pazar</small></th></tr></thead>
+      <tbody>{markalar.map((m) => <tr><td data-etiket="Marka"><strong>{m.ad}</strong>{yazimFarkli.has(m.ad) && <span class="y-chip y-chip--turuncu pz-yazim-chip" title="Başka yazımla da kayıtlı">Yazım farkı</span>}{m.t.eksikSatir > 0 && <small class="y-table-note">{m.t.eksikSatir} satışın kâr bilgisi eksik</small>}</td><td data-etiket="Satılan" class="y-sayi">{m.t.adet}</td><td data-etiket="Satış" class="y-sayi">{para(m.t.musteriOdedigi)}</td><td data-etiket="Ürün kârı" class="y-sayi">{m.t.karliSatir ? <strong class={m.t.netKar < 0 ? 'y-yazi-kirmizi' : 'y-yazi-yesil'}>{para(m.t.netKar)}</strong> : '—'}</td><td data-etiket="Marj" class="y-sayi">{m.t.marj === undefined ? '—' : '%' + (m.t.marj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}</td><td data-etiket="Lidere fark" class="y-sayi">{m.fark === undefined ? '—' : yuzde(m.fark)}</td></tr>)}</tbody></table></div> : <p class="y-bos">Son 90 günde satış yok.</p>}
   </section>
 
   <section class="y-kart" id="kaynaklar">
@@ -169,23 +235,37 @@ const KAYNAK: { ad: string; verir: string; son: string; guven: [string, 'yesil' 
 <style>
   .pz-sec { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
   .pz-sec select { width: auto; max-width: 300px; }
+  .pz-kaynak-serit { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 12px; padding: 8px 12px; border-radius: var(--y-r2); background: var(--y-surface-2); border: 1px solid var(--y-border); font-size: var(--yb-mini); color: var(--y-ink-2); }
+  .pz-kaynak-serit span { display: inline-flex; align-items: center; gap: 5px; }
+  .pz-kaynak-serit strong { color: var(--y-ink); font-weight: 650; }
   .pz-ust { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
-  .pz-anahtar { display: flex; gap: 18px; margin: 0; color: var(--y-ink-2); font-size: var(--yb-kucuk); }
+  .pz-anahtar { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0; color: var(--y-ink-2); font-size: var(--yb-kucuk); }
   .pz-anahtar span { display: inline-flex; align-items: center; gap: 7px; }
   .pz-anahtar i { width: 18px; height: 3px; border-radius: 3px; }
-  .pz-anahtar .biz { background: #f26500; } .pz-anahtar .lider { background: #475569; }
+  .pz-anahtar .biz { background: #f26500; }
+  .pz-anahtar .lider { background: #475569; }
+  .pz-anahtar .bosluk { width: 14px; height: 12px; border-radius: 3px; border: 1px solid #cbd5e1; background: repeating-linear-gradient(45deg, #f8fafc, #f8fafc 3px, #e2e8f0 3px, #e2e8f0 5px); }
   .pz-grafik { display: block; width: 100%; min-width: 720px; height: auto; overflow: visible; }
   .pz-kaydir { overflow-x: auto; }
   .pz-grafik text { fill: var(--y-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .pz-grafik .bosluk-bant { fill: url(#pz-bos-desen); opacity: .75; }
   .pz-grafik .izgara { stroke: #ececf1; }
   .pz-grafik path { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
   .pz-grafik path.biz { stroke: #f26500; } .pz-grafik path.lider { stroke: #475569; }
   .pz-grafik circle { stroke: #fff; stroke-width: 2; } .pz-grafik circle.biz { fill: #f26500; } .pz-grafik circle.lider { fill: #475569; }
   .pz-gun { outline: none; }
-  .pz-ipucu { opacity: 0; pointer-events: none; transition: opacity .1s; }
-  .pz-gun:hover .pz-ipucu, .pz-gun:focus-visible .pz-ipucu { opacity: 1; }
+  .pz-ipucu { opacity: 0; pointer-events: none; transition: opacity .15s; }
+  .pz-gun:hover .pz-ipucu, .pz-gun:focus .pz-ipucu { opacity: 1; } /* dokunma (focus) da ipucunu açar */
+  .pz-gun:focus { outline: none; }
   .pz-ipucu .imlec { stroke: #c9c7d3; stroke-dasharray: 3 3; }
   .pz-ipucu .kutu { fill: #fff; stroke: var(--y-border-strong); }
   .pz-grafik .koyu { fill: var(--y-ink); font-weight: 650; }
   @media (max-width: 640px) { .pz-sec, .pz-sec select { width: 100%; max-width: none; } }
+  .pz-grafik circle.olcum { stroke: none; }
+  .pz-grafik circle.olcum.biz { fill: #f26500; } .pz-grafik circle.olcum.lider { fill: #475569; }
+  .pz-tur { display: inline-flex; align-items: center; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #eef2f7; color: #475569; font-size: 11.5px; font-weight: 650; vertical-align: middle; }
+  .pz-tur--kendi { background: var(--y-vurgu-zemin); color: #c2410c; }
+  .pz-yazim { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 10px; padding: 9px 12px; border: 1px solid #f5d0a9; border-radius: var(--y-r2); background: #fffaf3; color: var(--y-ink-2); font-size: 13px; }
+  .pz-yazim > svg { flex: none; color: #c2410c; margin-top: 2px; }
+  .pz-yazim-chip { margin-left: 6px; }
 </style>

@@ -32,18 +32,18 @@ const hata = q0.get('hata');
         {!saltOkunur && <section class="y-kart">
           <div class="y-kart__bas">
             <div>
-              <h2><PIkon ad="arti" /> Hızlı Belge Oluştur (Web Siparişi)</h2>
-              <p class="y-kart__alt">Bir web siparişi seçip koli içi fiş, sipariş özeti veya toplama listesini anında PDF olarak indirin.</p>
+            <h2><PIkon ad="arti" /> Web siparişi için belge</h2>
+            <p class="y-kart__alt">1 sipariş · A4 PDF · Koli sayısı web siparişinde kayıtlı değil.</p>
             </div>
           </div>
           {siparisler.length ? (
-            <form method="post" action="/yonetim/finans/belge" class="y-izgara">
+            <form data-koli-form method="post" action="/yonetim/finans/belge" class="y-izgara">
               <input type="hidden" name="islem" value="olustur" />
               <input type="hidden" name="geri" value={koliBelgeleriYolu} />
               <div class="y-izgara y-izgara--2">
                 <label class="y-alan">Web Siparişi Seçin
                   <select name="no" required>
-                    {siparisler.slice(0, 50).map((s) => (
+                    {siparisler.map((s) => (
                       <option value={s.no}>{s.no} · {s.musteri.ad} {s.musteri.soyad} ({finansPara(Math.round(s.toplam * 100))})</option>
                     ))}
                   </select>
@@ -66,11 +66,12 @@ const hata = q0.get('hata');
                   <span>Fiyatları gizle (hediye paketi için)</span>
                 </label>
               </div>
-              <div>
-                <button class="btn btn--sepet" type="submit" style="width:100%;justify-content:center">
-                  <PIkon ad="belge" boyut={18} /> PDF Belgeyi Oluştur ve İndir
-                </button>
-              </div>
+            <div class="fn-olustur">
+              <button class="btn btn--sepet" type="submit" name="indir" value="1"><PIkon ad="belge" boyut={18} />Oluştur ve indir</button>
+              <button class="btn btn--cizgi" type="submit" name="indir" value="0">Yalnızca oluştur</button>
+              <a class="y-link fn-atla" href="#koli-onizleme">Önizlemeye git</a>
+            </div>
+            <small class="muted">Mevcut belge aynı numarayla açılır. İndirdikten sonra yazdırmayı ayrıca başlatın.</small>
             </form>
           ) : <p class="muted">Belge oluşturmak için en az bir web siparişi bulunmalıdır.</p>}
         </section>}
@@ -144,21 +145,19 @@ const hata = q0.get('hata');
       </div>
 
       <aside class="fn-sutun">
-        <section class="y-kart">
+        <section id="koli-onizleme" class="y-kart">
           <div class="y-kart__bas">
             <div>
-              <h2><PIkon ad="goz" /> Canlı A4 Belge Görünümü</h2>
-              <p class="y-kart__alt">Müşteriye veya koli içine girecek A4 tasarım önizlemesi.</p>
+              <h2><PIkon ad="goz" /> A4 önizleme</h2>
+              <p class="y-kart__alt" data-koli-bilgi>İlk sayfa · Özel not belge oluşturulurken eklenir.</p>
             </div>
           </div>
-          <label class="y-alan" style="margin-bottom:10px">Önizlenen şablon
-            <select data-koli-onizleme-tur>
-              {TURLER.map((t) => <option value={t}>{BELGE_TURLERI[t]}</option>)}
-            </select>
-          </label>
+          {saltOkunur && <label class="y-alan">Şablon
+            <select data-koli-onizleme-tur>{TURLER.map(t => <option value={t}>{BELGE_TURLERI[t]}</option>)}</select>
+          </label>}
           {siparisler.length ? (
             <div class="fn-a4-cerceve">
-              <img id="fn-canli-a4" src="/yonetim/finans/belge?onizle=1&tur=ozet" alt="A4 Belge Önizlemesi" width="595" height="842" loading="lazy" />
+              <img id="fn-canli-a4"  alt="A4 Belge Önizlemesi" width="595" height="842" loading="eager" />
             </div>
           ) : <p class="muted">Önizleme için örnek sipariş bekleniyor.</p>}
         </section>
@@ -214,13 +213,41 @@ const hata = q0.get('hata');
     </dialog>}
 </Yonetim>
 <script>
-  const tur = document.querySelector<HTMLSelectElement>('[data-koli-onizleme-tur]');
+  const form = document.querySelector<HTMLFormElement>('[data-koli-form]');
+  const tur = document.querySelector<HTMLSelectElement>('[data-koli-form] [name=tur], [data-koli-onizleme-tur]');
+  const siparis = form?.querySelector<HTMLSelectElement>('[name=no]');
+  const gizle = form?.querySelector<HTMLInputElement>('[name=fiyatGizle]');
   const onizleme = document.querySelector<HTMLImageElement>('#fn-canli-a4');
-  tur?.addEventListener('change', () => {
-    if (onizleme) onizleme.src = '/yonetim/finans/belge?' + new URLSearchParams({ onizle: '1', tur: tur.value });
-  });
+  const bilgi = document.querySelector<HTMLElement>('[data-koli-bilgi]');
+  if (tur && onizleme && bilgi) {
+    const goster = () => {
+      const q = new URLSearchParams({ onizle: '1', tur: tur.value });
+      if (siparis) q.set('no', siparis.value);
+      if (gizle?.checked) q.set('fiyatGizle', '1');
+      onizleme.style.visibility = 'hidden';
+      bilgi.textContent = 'Önizleme hazırlanıyor…';
+      onizleme.src = '/yonetim/finans/belge?' + q;
+    };
+    onizleme.addEventListener('load', () => {
+      onizleme.style.visibility = 'visible';
+      bilgi.textContent = [siparis?.value, 'İlk sayfa', 'Varsa özel not oluştururken eklenir'].filter(Boolean).join(' · ');
+    });
+    onizleme.addEventListener('error', () => { bilgi.textContent = 'Önizleme açılamadı. Siparişi ve belge türünü kontrol edin.'; });
+    for (const alan of [tur, siparis, gizle]) alan?.addEventListener('change', goster);
+    goster();
+  }
 </script>
 <style>
+  .fn-olustur { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .fn-atla { display:none; }
+  #koli-onizleme { scroll-margin-top:84px; }
+  @media (max-width:1080px) {
+    .fn-iki-sutun > .fn-sutun { display:contents; }
+    .fn-iki-sutun .y-kart:has([data-koli-form]) { order:-2; }
+    #koli-onizleme { order:-1; }
+    .fn-atla { display:block; }
+    .fn-olustur .btn { min-height:44px; flex:1 1 auto; }
+  }
   .fn-iki-sutun {
     display: grid;
     grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.9fr);
@@ -243,6 +270,7 @@ const hata = q0.get('hata');
   .fn-a4-cerceve img {
     width: 100%;
     max-width: 360px;
+    aspect-ratio: 595 / 842;
     height: auto;
     background: var(--y-kutu);
     border-radius: var(--y-r1);

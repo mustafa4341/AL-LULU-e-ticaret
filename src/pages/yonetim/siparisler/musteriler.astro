@@ -3,7 +3,11 @@
 import Yonetim from '../../../layouts/Yonetim.astro';
 import KanalLogo from '../../../components/yonetim/KanalLogo.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
-import PlanliOzellikler from '../../../components/yonetim/PlanliOzellikler.astro';
+import OzetSatiri from '../../../components/yonetim/OzetSatiri.astro';
+import KanalSecici from '../../../components/yonetim/KanalSecici.astro';
+import { hbSorular } from '../../../lib/hepsiburadaTalep';
+import { pazaryeriApiDurumu } from '../../../lib/pazaryeriApi';
+import { tumYorumlar } from '../../../lib/yorum';
 import Sayfalama from '../../../components/yonetim/Sayfalama.astro';
 import { siparisleriOku } from '../../../lib/depo';
 import { musteriListesi, type Musteri } from '../../../lib/musteriler';
@@ -36,7 +40,7 @@ const kanal = (Object.keys(KANAL_AD) as Kanal[]).find((k) => k === q.get('kanal'
 const ara = (q.get('q') ?? '').trim();
 const sira = ['tutar', 'siparis', 'ad'].find((x) => x === q.get('sira')) ?? 'son';
 const aranan = ara.toLocaleLowerCase('tr'), rakam = ara.replace(/\D/g, '');
-const suzulen = tumu.filter((m) => (!kanal || m.kanal === kanal) && (!aranan || [m.ad, m.konum, m.eposta, m.sonNo].join(' ').toLocaleLowerCase('tr').includes(aranan) || (rakam.length >= 4 && (m.telefon ?? '').replace(/\D/g, '').includes(rakam))));
+const suzulen = tumu.filter((m) => (!kanal || m.kanal === kanal) && (!aranan || [m.ad, m.konum, m.eposta, ...m.gecmis.map(x => x.no)].join(' ').toLocaleLowerCase('tr').includes(aranan) || (rakam.length >= 4 && (m.telefon ?? '').replace(/\D/g, '').includes(rakam))));
 const liste = suzulen.filter(gorunum.uyar).sort((a, b) => sira === 'tutar' ? b.tutar - a.tutar : sira === 'siparis' ? b.siparis - a.siparis || b.tutar - a.tutar : sira === 'ad' ? a.ad.localeCompare(b.ad, 'tr') : b.son.localeCompare(a.son));
 const BOYUTLAR = [15, 30, 50, 100] as const;
 const boyut = BOYUTLAR.find((n) => String(n) === q.get('adet')) ?? 30;
@@ -57,6 +61,33 @@ const ortalama = alanlar.length ? Math.round(alanlar.reduce((t, m) => t + m.tuta
 const enCok = [...alanlar].sort((a, b) => b.tutar - a.tutar)[0];
 const basHarf = (ad: string) => ad.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x.charAt(0).toLocaleUpperCase('tr')).join('') || '?';
 const tarih = (iso: string) => new Date(iso).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Istanbul' });
+// URL yalnızca sipariş kimliğini taşır. İletişim bilgileri bağlantıya yazılmaz.
+const kartId = (m: Musteri) => m.sonHref.split('/').at(-1)!;
+const secilen = gorunen.find(m => kartId(m) === q.get('kart'));
+const sayfaNo = String(sayfa);
+const bolumler = { siparisler: 'Siparişler', iadeler: 'İade ve iptal', destek: 'Destek' };
+const bolum = Object.keys(bolumler).find(b => q.get('bolum') === b) ?? 'siparisler';
+const destek: { baslik: string; metin: string; href: string }[] = [];
+let destekNotu = '';
+if (secilen && bolum === 'destek') {
+  const numaralar = new Set(secilen.gecmis.map(s => s.no));
+  try {
+    if (secilen.kanal === 'web') {
+      destekNotu = 'Son 500 web değerlendirmesinde sipariş numarası eşleşen yorumlar.';
+      const yorumlar = await tumYorumlar({ hataBildir:true });
+      for (const y of yorumlar) if (numaralar.has(y.siparisNo)) {
+        destek.push({baslik: y.siparisNo + ' · ' + y.puan + ' yıldız', metin: y.metin || 'Yazılı yorum yok', href:'/yonetim/yorumlar?durum=tumu&sec=' + y.id});
+      }
+    } else if (secilen.kanal === 'hepsiburada' && ['canli','test'].includes(pazaryeriApiDurumu('hepsiburada'))) {
+      destekNotu = 'Sipariş numarası eşleşen açık sorular ve son sayfadaki yazışmalar.';
+      const [acik, kapali] = await Promise.all([hbSorular(), hbSorular('gecmis',1)]);
+      const acikNo = new Set(acik.map(s => s.no));
+      for (const s of [...acik, ...kapali.filter(s => !acikNo.has(s.no))]) if (s.siparisNo && numaralar.has(s.siparisNo)) {
+        destek.push({baslik:s.siparisNo + ' · Soru ' + s.no, metin:s.metin, href:YOL.sorular + '?kanal=hepsiburada' + (acikNo.has(s.no) ? '&soru=hepsiburada-' + s.no : '#gecmis')});
+      }
+    } else destekNotu = 'Bu kanalda sorular siparişle güvenilir biçimde eşleştirilemiyor.';
+  } catch { destekNotu = 'Destek kayıtları okunamadı. Yeniden deneyin.'; }
+}
 ---
 <Yonetim baslik="Müşteriler" altBaslik="Üç kanaldan alışveriş yapan müşteriler, sipariş sayıları ve harcamaları." aktif="siparisler" basari={q.get('ok')} {hatalar} genis>
   <div slot="ust-sag" class="y-ust-aksiyonlar">
@@ -64,46 +95,78 @@ const tarih = (iso: string) => new Date(iso).toLocaleDateString('tr-TR', { day: 
     <a class="btn btn--sepet" href={YOL.siparisler}><PIkon ad="sepet" boyut={18} />Siparişler</a>
   </div>
 
-  <section class="y-metrics mu-kutular" aria-label="Müşteri özeti">
-    <a class="y-metric" href={YOL.musteriler}><PIkon ad="kullanicilar" /><span>Toplam müşteri</span><strong>{tumu.length.toLocaleString('tr-TR')}</strong><small>Üç kanal birlikte</small></a>
-    <a class="y-metric y-metric--yesil" href={adres({ gorunum: 'yeni', sayfa: undefined })}><PIkon ad="arti" /><span>Bu ay yeni</span><strong>{buAyYeni.toLocaleString('tr-TR')}</strong><small>İlk siparişi bu ay</small></a>
-    <a class="y-metric y-metric--mor" href={adres({ gorunum: 'tekrar', sayfa: undefined })}><PIkon ad="yenile" /><span>Tekrar alan</span><strong>{tekrar.toLocaleString('tr-TR')}</strong><small>{alanlar.length ? `Müşterilerin %${Math.round((tekrar / alanlar.length) * 100)} kadarı` : 'Henüz yok'}</small></a>
-    <div class="y-metric y-metric--mavi"><PIkon ad="para" /><span>Müşteri başına harcama</span><strong>{kurusTL(ortalama)}</strong><small>Ortalama, iptaller hariç</small></div>
-    <a class="y-metric y-metric--altin" href={adres({ sira: 'tutar', gorunum: undefined })}><PIkon ad="kupa" /><span>En çok alışveriş</span><strong>{enCok ? kurusTL(Math.round(enCok.tutar / 100) * 100) : '—'}</strong><small>{enCok ? `${enCok.ad} · ${enCok.siparis} sipariş` : 'Satış kaydı yok'}</small></a>
-  </section>
+  {secilen && <section class="y-kart mu-detay" id="musteri-karti">
+    <header>
+      <div><h2><KanalLogo kanal={secilen.kanal} boyut="kucuk" />{secilen.ad}</h2>
+        <small>{secilen.konum} · {secilen.siparis} satış · {kurusTL(secilen.tutar)} · {secilen.donen} iade veya iptal</small>
+      </div>
+      <a class="y-link" href={adres({sayfa:sayfaNo})}>Listeye dön</a>
+    </header>
+    {secilen.kanal !== 'web' && <small class="muted">Ad ve bölgeye göre gruplandı. Aynı adreste farklı alıcılar olabilir. Yalnızca sipariş takibinde kullanın.</small>}
+    <nav aria-label="Müşteri kartı">
+      {Object.entries(bolumler).map(([id,ad]) => <a href={adres({sayfa:sayfaNo,kart:kartId(secilen),bolum:id})} aria-current={id===bolum?'page':undefined}>{ad}</a>)}
+    </nav>
+    {bolum === 'destek' ? <>
+      <p class="y-help">{destekNotu}</p>
+      {destek.map(x => <a class="mu-kayit" href={x.href}><strong>{x.baslik}</strong><span>{x.metin}</span></a>)}
+      {secilen.kanal !== 'web' && <a class="y-link" href={YOL.sorular+'?kanal='+secilen.kanal}>Kanal sorularını aç</a>}
+    </> : <>
+      {bolum === 'iadeler' && !secilen.donen && <p>Bu siparişlerde iade veya iptal kaydı yok.</p>}
+      {secilen.gecmis.filter(s => bolum !== 'iadeler' || s.dondu).map(s => <a class="mu-kayit" href={s.href}>
+        <strong>{s.no}</strong><span>{s.urun}</span>
+        <small>{tarih(s.tarih)}{s.dondu && ' · İade / iptal'}</small>
+        <b>{s.kurus ? kurusTL(s.kurus) : 'Siparişi incele'} →</b>
+      </a>)}
+    </>}
+  </section>}
+  <div class:list={{'mu-arkada':!!secilen}}>
+  <OzetSatiri etiket="Müşteri özeti" ogeler={[
+    { ad: 'Bu ay yeni', deger: buAyYeni, not: 'İlk siparişi bu ay', href: adres({ gorunum: 'yeni', sayfa: undefined }) },
+    { ad: 'Müşteri başına harcama', deger: kurusTL(ortalama), not: 'Ortalama, iptaller hariç' },
+    { ad: 'En çok alışveriş', deger: enCok ? kurusTL(Math.round(enCok.tutar / 100) * 100) : '—', not: enCok ? enCok.ad : undefined, href: adres({ sira: 'tutar', gorunum: undefined }), yer: 'masaustu' },
+  ]} />
 
   <nav class="y-filtreler" aria-label="Müşteri görünümü">{GORUNUM.map((g) => <a href={adres({ gorunum: g.id || undefined })} aria-current={g === gorunum ? 'page' : undefined}><span>{g.ad}</span><b>{suzulen.filter(g.uyar).length.toLocaleString('tr-TR')}</b></a>)}</nav>
 
   <section class="y-kart mu-kart">
-    <form class="y-toolbar mu-suzgec" method="get">
+    <form class="y-toolbar mu-suzgec" method="get" data-oto-suz>
       {gorunum.id && <input type="hidden" name="gorunum" value={gorunum.id} />}
       {boyut !== 30 && <input type="hidden" name="adet" value={String(boyut)} />}
       <input class="y-girdi" type="search" name="q" value={ara} placeholder="Ad, telefon, e-posta, şehir veya sipariş no…" aria-label="Müşteri ara" />
-      <select class="y-girdi" name="kanal" aria-label="Satış kanalı"><option value="">Tüm kanallar</option>{Object.entries(KANAL_AD).map(([id, ad]) => <option value={id} selected={kanal === id}>{ad}</option>)}</select>
+      <KanalSecici secili={kanal ?? ''} secenekler={Object.entries(KANAL_AD)} />
       <select class="y-girdi" name="sira" aria-label="Sıralama"><option value="">Son alışverişe göre</option><option value="tutar" selected={sira === 'tutar'}>En çok harcayan</option><option value="siparis" selected={sira === 'siparis'}>En çok sipariş veren</option><option value="ad" selected={sira === 'ad'}>Ada göre</option></select>
-      <button class="btn btn--cizgi" type="submit"><PIkon ad="filtre" boyut={18} />Filtrele</button>
+      <button class="btn btn--cizgi" type="submit" data-oto-dugme><PIkon ad="filtre" boyut={18} />Filtrele</button>
       {(ara || kanal || gorunum.id) && <a class="y-link" href={YOL.musteriler}>Temizle</a>}
     </form>
     {gorunen.length === 0 ? <p class="y-bos">{tumu.length ? 'Bu süzgeçte müşteri yok.' : 'Henüz siparişi olan müşteri yok.'}</p> : <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo mu-tablo">
       <thead><tr><th>Müşteri</th><th>İletişim</th><th>Kanal</th><th class="y-sayi">Sipariş</th><th class="y-sayi">Toplam harcama</th><th>Son alışveriş</th><th>Durum</th><th>İşlem</th></tr></thead>
       <tbody>{gorunen.map((m) => <tr>
-        <td data-etiket="Müşteri"><div class="mu-kisi"><span class={'mu-harf is-' + m.kanal} aria-hidden="true">{basHarf(m.ad)}</span><span><strong>{m.ad}</strong>{m.konum && <small><PIkon ad="konum" boyut={14} />{m.konum}</small>}</span></div></td>
+        <td data-etiket="Müşteri"><div class="mu-kisi"><span class={'mu-harf is-' + m.kanal} aria-hidden="true">{basHarf(m.ad)}</span><span><a class="y-link" href={adres({sayfa:sayfaNo,kart:kartId(m)})}>{m.ad}</a>{m.konum && <small><PIkon ad="konum" boyut={14} />{m.konum}</small>}</span></div></td>
         <td data-etiket="İletişim" class="mu-iletisim">{m.telefon ? <a href={'tel:' + m.telefon.replace(/[^\d+]/g, '')}><PIkon ad="telefon" boyut={16} />{m.telefon}</a> : <small class="muted">{KANAL_AD[m.kanal]} paylaşmıyor</small>}{m.eposta && <a href={'mailto:' + m.eposta}><PIkon ad="eposta" boyut={16} />{m.eposta}</a>}</td>
         <td data-etiket="Kanal"><KanalLogo kanal={m.kanal} boyut="kucuk" ad /></td>
         <td data-etiket="Sipariş" class="y-sayi"><strong>{m.siparis}</strong></td>
         <td data-etiket="Toplam harcama" class="y-sayi"><strong class="y-tutar">{kurusTL(m.tutar)}</strong></td>
         <td data-etiket="Son alışveriş" class="mu-son"><a href={m.sonHref} title={yTarih.format(new Date(m.son))}>{tarih(m.son)}</a><small title={m.sonUrun}>{m.sonUrun}</small></td>
         <td data-etiket="Durum"><span class="mu-durum">{m.siparis > 1 && <span class="y-chip y-chip--mor">Tekrar alan</span>}{simdi - Date.parse(m.ilk) < 30 * GUN && m.siparis <= 1 && <span class="y-chip y-chip--yesil">Yeni</span>}{m.donen > 0 && <span class="y-chip y-chip--kirmizi">{m.donen} iptal/iade</span>}{m.siparis <= 1 && m.donen === 0 && simdi - Date.parse(m.ilk) >= 30 * GUN && <span class="y-chip y-chip--gri">Tek sipariş</span>}</span></td>
-        <td data-etiket="İşlem" class="mu-islem"><a class="btn btn--cizgi btn--kucuk" href={'/yonetim/siparisler?' + new URLSearchParams({ durum: 'tumu', kanal: m.kanal, q: m.telefon ?? m.ad })}>Siparişleri</a></td>
+          <td data-etiket="İşlem" class="mu-islem"><a class="btn btn--cizgi btn--kucuk" href={adres({sayfa:sayfaNo,kart:kartId(m)})} data-musteri-kart>Müşteri kartı</a></td>
       </tr>)}</tbody>
     </table></div>}
     <Sayfalama toplam={liste.length} {sayfa} {boyut} gorunen={gorunen.length} birim="müşteri" etiket="Müşteri liste sayfaları" adres={(n) => adres({ sayfa: String(n) })} boyutlar={BOYUTLAR} boyutAdresi={(n) => adres({ adet: n === 30 ? undefined : String(n) })} />
   </section>
   <p class="y-help">Trendyol ve Hepsiburada müşterinin telefonunu ve e-postasını vermez. Bu kanallarda aynı ad, il ve ilçe tek müşteri sayılır.</p>
-  <PlanliOzellikler ekran="musteriler" />
+  </div>
 </Yonetim>
 <style>
-  .mu-kutular { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+  .mu-detay { display:grid; gap:12px; overflow-wrap:anywhere; }
+  .mu-detay header, .mu-detay nav, .mu-kayit { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+  .mu-detay header { justify-content:space-between; }
+  .mu-detay nav { gap:0; border-bottom:1px solid var(--y-border); }
+  .mu-detay nav a { padding:12px 9px; font-size:13px; color:var(--y-muted); text-decoration:none; }
+  .mu-detay nav [aria-current] { color:var(--y-vurgu-yazi); border-bottom:2px solid var(--y-vurgu-canli); }
+  .mu-kayit { color:var(--y-ink); text-decoration:none; padding:10px 0; border-bottom:1px solid var(--y-border); }
+  .mu-kayit strong, .mu-kayit:hover { color:var(--y-vurgu-yazi); }
+  .mu-kayit span { flex:1 1 220px; }
+  @media(max-width:760px) { .mu-arkada { display:none; } .mu-kayit span { flex-basis:100%; } }
   .mu-kutular strong { white-space: nowrap; }
   .mu-kutular small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mu-kart { padding: 0 !important; overflow: hidden; }

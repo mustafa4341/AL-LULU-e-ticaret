@@ -38,20 +38,34 @@ const {
   hakedis,
 } = await panelIsleriniOku();
 
+const kuyruk = Astro.url.searchParams.get('gorunum') === 'isler';
 const bugun = finansGunu();
 /* Dönem seçici (?ay=2026-11): satış, kâr ve dağılım kartları seçilen aya göre; iş, stok ve bağlantı kartları hep bugünkü durum */
 const buAy = bugun.slice(0, 7);
 const aySecenekleri = Array.from({ length: 12 }, (_, n) => { const t = new Date(buAy + '-01T00:00:00Z'); t.setUTCMonth(t.getUTCMonth() - n); return t.toISOString().slice(0, 7); });
 const istenenAy = Astro.url.searchParams.get('ay') ?? '';
-const secilenAy = aySecenekleri.includes(istenenAy) ? istenenAy : buAy;
-const ayBaslangici = secilenAy + '-01';
-const donemSonu = secilenAy === buAy ? bugun : aySonu(secilenAy);
+/* Ortak dönem seçici (V2 · 2.1): hazır aralıklar (bugün, son 7/30 gün) ya da ay; satış, kâr, grafik, kanal ve çok satan kartları buna uyar */
+const HAZIR_DONEMLER = { bugun: { ad: 'Bugün', gun: 1 }, '7g': { ad: 'Son 7 gün', gun: 7 }, '30g': { ad: 'Son 30 gün', gun: 30 } } as const;
+type HazirDonem = keyof typeof HAZIR_DONEMLER;
+const istenenDonem = Astro.url.searchParams.get('donem') ?? '';
+const donemKodu = Object.hasOwn(HAZIR_DONEMLER, istenenDonem) ? istenenDonem as HazirDonem : undefined;
+const hazirDonem = donemKodu ? HAZIR_DONEMLER[donemKodu] : undefined;
+const secilenAy = !hazirDonem && aySecenekleri.includes(istenenAy) ? istenenAy : buAy;
+const ayBaslangici = hazirDonem ? gunEkle(bugun, -(hazirDonem.gun - 1)) : secilenAy + '-01';
+const donemSonu = hazirDonem || secilenAy === buAy ? bugun : aySonu(secilenAy);
+const donemGunu = Math.round((Date.parse(donemSonu) - Date.parse(ayBaslangici)) / 86_400_000) + 1;
+/* Sayfalar arası dönem taşıma (İş Merkezi ↔ Genel Bakış) */
+const donemEki = donemKodu ? 'donem=' + donemKodu : secilenAy !== buAy ? 'ay=' + secilenAy : '';
 // Kâr tek kaynaktan: Satış ve Kârlılık, Finans Özeti ve Excel ile aynı satış defteri (KDV hariç, satış anındaki maliyet).
 // Defter panelIsleri'nde bir kez okunur (görevler ve hakediş de aynı satırlardan); burada yalnız dönem süzülür.
 const donemKari = (bas: string, son: string) => faaliyetOzeti(defter.filter((r) => r.gun >= bas && r.gun <= son), finans.giderler, bas, son,
   tySiparisDisiKesinti(finans, bas, son, tyBilinenDefterden(defter)));
+const kaynak = (tur: 'netkar' | 'urunkari' | 'satis') =>
+  '/yonetim/finans/kaynak?' + new URLSearchParams({ tur, baslangic: ayBaslangici, bitis: donemSonu });
 const ayKar = donemKari(ayBaslangici, donemSonu);
-const onceki = gecenAy(donemSonu);
+/* Karşılaştırma: ayda geçen ayın aynı günleri, hazır aralıkta hemen önceki eşit uzunlukta dönem */
+const onceki = hazirDonem ? { bas: gunEkle(ayBaslangici, -hazirDonem.gun), ayniGun: gunEkle(ayBaslangici, -1), son: gunEkle(ayBaslangici, -1) } : gecenAy(donemSonu);
+const kiyasAdi = hazirDonem ? 'önceki döneme göre' : 'geçen aya göre';
 const gecenKar = donemKari(onceki.bas, onceki.ayniGun);
 const ayOzeti = kanalToplamlari(siparisler, pazar, ayBaslangici, donemSonu);
 const gecenAyniGun = kanalToplamlari(siparisler, pazar, onceki.bas, onceki.ayniGun);
@@ -66,12 +80,32 @@ const ayAdi = (gun: string) => new Intl.DateTimeFormat('tr-TR', { month: 'long',
 
 /* Grafik: son 12 ay bir kez hesaplanır; günlük, haftalık ve aylık görünüm tarayıcıda aynı veriden toplanır */
 const seri = gunlukSeri(siparisler, pazar, defter, donemSonu, 366);
-const seri30 = seri.slice(-30);
+/* Günlük görünüm seçilen dönemin günleri (en az 7 gün, tek günlük dönemde son 7 gün) */
+const grafikGunu = Math.max(7, Math.min(366, donemGunu));
+const seri30 = seri.slice(-grafikGunu);
 const g = cizgiGrafik(seri30);
 const kisaTL = (kurus: number) => { const v = kurus / 100; return Math.abs(v) >= 1_000_000 ? `${(v / 1_000_000).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} Mn` : Math.abs(v) >= 1000 ? `${(v / 1000).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} B` : v.toLocaleString('tr-TR', { maximumFractionDigits: 0 }); };
 const gunAy = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const ayYil = (ay: string) => { const a = new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(ay + '-01T00:00:00Z')); return a.charAt(0).toLocaleUpperCase('tr') + a.slice(1); };
 const gunYaz = (gun: string) => gunAy.format(new Date(gun + 'T00:00:00Z'));
+const donemAdi = hazirDonem ? hazirDonem.ad : secilenAy === buAy ? 'Bu ay' : ayYil(secilenAy);
+const aralikYaz = (bas: string, son: string) => bas === son ? gunYaz(bas) : `${gunYaz(bas)} – ${gunYaz(son)}`;
+const grafikNotu = { gun: aralikYaz(seri30[0]?.gun ?? ayBaslangici, donemSonu), hafta: 'Son 13 hafta', ay: 'Son 12 ay' };
+/* İş Merkezi: son tarih yazımı (V2 · 2.2) */
+const simdiAn = Date.now();
+const istSaat = new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
+const sonTarihYaz = (s?: { an: number; gunluk?: boolean }) => {
+  if (!s || !Number.isFinite(s.an)) return undefined;
+  const gun = finansGunu(new Date(s.an));
+  const gunAdi = gun === bugun ? 'bugün' : gun === gunEkle(bugun, 1) ? 'yarın' : gunYaz(gun);
+  const yazi = s.gunluk ? gunAdi : `${gunAdi} ${istSaat.format(s.an)}`;
+  const gecti = s.an <= simdiAn;
+  const yakin = !gecti && s.an - simdiAn <= (s.gunluk ? 2 * 86_400_000 : 6 * 3_600_000);
+  return { metin: gecti ? `Süresi geçti · ${yazi}` : `Son: ${yazi}`, durum: gecti ? 'gecti' : yakin ? 'yakin' : 'normal', an: s.an };
+};
+/* İş başlığı ile kayıt adedi ayrı: sayı "n kayıt", tutar olduğu gibi, sayısız uyarıda rozet yok */
+const kayitYaz = (sayi: number | string) => typeof sayi === 'number' ? `${sayi.toLocaleString('tr-TR')} kayıt` : sayi === '!' ? '' : sayi;
+const kayitAdedi = (l: { sayi: number | string }[]) => l.reduce((t, x) => t + (typeof x.sayi === 'number' ? x.sayi : 0), 0);
 
 /* Satış kanalları halkası: renk kanala bağlıdır, sıraya değil */
 const KANAL_RENGI: Record<string, string> = { trendyol: '#ff7a1a', hepsiburada: '#7c3aed', web: '#2f95f5' };
@@ -85,9 +119,11 @@ const dilimler = ayOzeti.kanallar.filter((k) => k.kurus > 0).sort((a, b) => b.ku
 /* Geçen aya göre ilerleme: uydurma hedef yok, ölçü geçen ayın kendi cirosu */
 const ilerleme = gecenTam.toplam.kurus > 0 ? toplamKurus / gecenTam.toplam.kurus : undefined;
 const yay = Math.PI * 78;
+const kiyas = hazirDonem ? { onceki: 'Önceki dönem', simdi: hazirDonem.ad } : { onceki: ayAdi(onceki.bas), simdi: ayAdi(ayBaslangici) };
 
 /* Bilinen nakit akışı: kanalların bildirdiği ödeme günleri ve alış faturası vadeleri (önümüzdeki 4 hafta) */
 const odemeler = acikAlislar(finans);
+const acikBorc = odemeler.reduce((t, x) => t + x.tutar, 0);
 const yaklasan = odemeler.find((x) => x.vade >= bugun) ?? odemeler[0];
 const vadesiGecen = odemeler.filter((x) => x.vade < bugun).reduce((t, x) => t + x.tutar, 0);
 const takvim = hakedisler(finans, defter, buAy + '-01', bugun, bugun).flatMap((x) => x.takvim);
@@ -120,10 +156,26 @@ const gruplar = (() => {
 })();
 const ilkSekme = acilIsler.length ? 'acil' : 'bugun';
 const isSekmeleri = [
-  { id: 'acil', ad: 'Önce bunlar', sayi: acilIsler.length },
-  { id: 'bugun', ad: 'Sıradakiler', sayi: rutinIsler.length },
-  { id: 'bilgi', ad: 'Bilgi · acil değil', sayi: bilgiIsleri.length },
+  { id: 'acil', ad: 'Öncelikli', sayi: acilIsler.length, kayit: kayitAdedi(acilIsler) },
+  { id: 'bugun', ad: 'Sıradakiler', sayi: rutinIsler.length, kayit: kayitAdedi(rutinIsler) },
+  { id: 'bilgi', ad: 'Bilgi', sayi: bilgiIsleri.length, kayit: kayitAdedi(bilgiIsleri) },
 ];
+const ilkSeciliIs = acilIsler[0] ?? rutinIsler[0] ?? bilgiIsleri[0];
+const isVerisi = (x: (typeof isler)[number]) => JSON.stringify({
+  kimlik: x.kimlik,
+  ad: x.ad,
+  aciklama: x.aciklama ?? '',
+  eylem: x.eylem ?? 'İncele',
+  url: x.url,
+  ton: x.ton,
+  sayi: String(x.sayi),
+  kanal: x.kanal ?? '',
+  kanalAd: x.kanal ? (x.kanal === 'web' ? 'Web sitesi' : KANALLAR[x.kanal]) : 'Tüm kanallar',
+  etkiKategori: x.etki.kategori,
+  etkiMetin: x.etki.metin,
+  kayit: kayitYaz(x.sayi),
+  son: sonTarihYaz(x.sonTarih) ?? null,
+});
 
 const azalanlar = [...tukenen, ...kritikStok].slice(0, 5);
 const yayindaki = magaza.urunler.filter((u) => u.durum === 'yayinda');
@@ -160,64 +212,223 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
 ---
 
 <Yonetim
-  baslik="İş Merkezi"
-  altBaslik={`${tarihBaslik} · Bugün ${kurusTL(bugunOzeti.toplam.kurus)} satış, ${bugunOzeti.toplam.adet} sipariş.`}
+  baslik={kuyruk ? "İş Merkezi" : "Genel Bakış"}
+  altBaslik={kuyruk ? `${tarihBaslik} · ${acilIsler.length + rutinIsler.length} iş başlığı · ${kayitAdedi([...acilIsler, ...rutinIsler]).toLocaleString('tr-TR')} kayıt bekliyor` : `${tarihBaslik} · Bugün ${kurusTL(bugunOzeti.toplam.kurus)} satış, ${bugunOzeti.toplam.adet} sipariş.`}
   aktif="ozet"
   genis
   basari={Astro.url.searchParams.get('ok')}
   hatalar={Astro.url.searchParams.get('hata') ? [Astro.url.searchParams.get('hata')!] : []}
 >
-  <div slot="ust-sag" class="y-ust-aksiyonlar">
-    <details class="y-ust-menu gb-donem">
-      <summary class="btn btn--cizgi"><PIkon ad="takvim" boyut={19} /><span><b>{secilenAy === buAy ? 'Bu ay' : ayYil(secilenAy)}</b> ({gunYaz(ayBaslangici)} – {gunYaz(aySonu(secilenAy))})</span><PIkon ad="asagi" boyut={16} /></summary>
-      <div>{aySecenekleri.map((a) => <a href={a === buAy ? '/yonetim' : '/yonetim?ay=' + a} aria-current={a === secilenAy ? 'true' : undefined}><span>{ayYil(a)}</span>{a === secilenAy && <PIkon ad="tik" boyut={17} />}</a>)}</div>
-    </details>
+  <div slot="ust-sag" class="y-ust-aksiyonlar gb-aksiyon">
+    {kuyruk ? <a class="btn btn--cizgi" href={YOL.isMerkezi + (donemEki ? '?' + donemEki : '')}><PIkon ad="grafik" boyut={17} />Genel Bakış</a> : <details class="y-ust-menu gb-donem">
+      <summary class="btn btn--cizgi" aria-label={`Dönem: ${donemAdi}, ${aralikYaz(ayBaslangici, donemSonu)}. Değiştir`}><PIkon ad="takvim" boyut={19} /><span><b>{donemAdi}</b><span class="gb-aralik"> ({aralikYaz(ayBaslangici, donemSonu)})</span></span><PIkon ad="asagi" boyut={16} /></summary>
+      <div>
+        <small class="gb-donem__baslik">Hazır aralık</small>
+        {(Object.keys(HAZIR_DONEMLER) as HazirDonem[]).map((k) => <a href={'/yonetim?donem=' + k} aria-current={k === donemKodu ? 'true' : undefined}><span>{HAZIR_DONEMLER[k].ad}</span>{k === donemKodu && <PIkon ad="tik" boyut={17} />}</a>)}
+        <small class="gb-donem__baslik">Ay</small>
+        {aySecenekleri.map((a) => <a href={a === buAy ? '/yonetim' : '/yonetim?ay=' + a} aria-current={!hazirDonem && a === secilenAy ? 'true' : undefined}><span>{a === buAy ? 'Bu ay' : ayYil(a)}</span>{!hazirDonem && a === secilenAy && <PIkon ad="tik" boyut={17} />}</a>)}
+      </div>
+    </details>}
     <a class="btn btn--sepet" href="/yonetim/siparisler"><PIkon ad="sepet" boyut={18} />Siparişleri işle ({canliSiparisToplami})</a>
   </div>
 
-  {/* Beş ana rakam */}
-  <section class="y-metrics gb-kpiler" aria-label="Dönem özeti">
-    <a class="y-metric" href="/yonetim/finans">
+  {kuyruk ? <div class="gb-kuyruk">
+        {/* Yapılacaklar: acil, sıradaki ve bilgi işleri tek kartta; Linear tarzı sol kuyruk + sağ çözüm çalışma alanı (PB-04) */}
+    <section class="y-kart gb-isler" id="acil-isler" aria-labelledby="gb-is-b" data-is-sekme>
+      <div class="y-kart__bas">
+        <div>
+          <h2 id="gb-is-b"><PIkon ad="notlar" />İş kuyruğu</h2>
+          <p class="y-kart__alt">Satıra dokunun: riski, son tarihi ve çözüm yolu açılır. Kayıtlar düzelince iş kendiliğinden kalkar.</p>
+        </div>
+        <div class="y-sekmeler" role="tablist" aria-label="İş önceliği">{isSekmeleri.map((s) => <button type="button" role="tab" id={`is-sekme-${s.id}`} aria-controls={`is-${s.id}`} aria-selected={s.id === ilkSekme ? 'true' : 'false'} aria-label={`${s.ad}: ${s.sayi} iş`}>{s.ad} <b data-sekme-sayi={s.id}>{s.sayi}</b></button>)}</div>
+      </div>
+      {/* Çözülen işler: kaynak kayıtlar düzelince iş listeden düşer; son açılıştan beri düşenler burada bir kez gösterilir */}
+      <div class="gb-cozulen" data-cozulen hidden>
+        <PIkon ad="tik" boyut={17} />
+        <p><b>Son açılıştan beri kuyruktan kalkanlar</b> <span data-cozulen-liste></span><small>Kaynak kayıtlarda sorun artık görünmüyor.</small></p>
+        <button type="button" class="y-icon-button" data-cozulen-kapat aria-label="Kapat">×</button>
+      </div>
+      <details class="gb-ertelenen-kutu" data-ertele-liste-kutu hidden>
+        <summary><PIkon ad="saat" boyut={16} /><span><b data-ertele-sayi>0</b> iş ertelendi<span data-ertele-ilk></span></span><span class="gb-ertelenen-ac">Göster</span></summary>
+        <ul class="gb-ertelenen-liste" data-ertele-liste></ul>
+      </details>
+      <div id="is-acil" role="tabpanel" aria-labelledby="is-sekme-acil" hidden={ilkSekme !== 'acil'}>
+        {(() => { const s = isSekmeleri.find((x) => x.id === 'acil')!; return s.sayi > 0 && <p class="gb-panel-ozet" data-panel-ozet={'acil'}><span data-ozet-is>{s.sayi} iş başlığı</span>{s.kayit > 0 && <> · {s.kayit.toLocaleString('tr-TR')} kayıt</>}<span data-ozet-ertelenen></span></p>; })()}
+        {acilIsler.length === 0 && <p class="y-bos">Acil iş yok. Her şey yolunda.</p>}
+        <ul class="gb-liste">{acilIsler.map((x) => <li data-is-satir data-is-kimlik={x.kimlik} data-is-veri={isVerisi(x)} class:list={['gb-is-satir', 'is-acil', { 'is-secili': ilkSeciliIs?.kimlik === x.kimlik }]}>
+          <button type="button" class="gb-is-sec" data-is-sec={x.kimlik}>
+            {x.kanal && x.kanal !== 'web' ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <i class="gb-nokta"></i>}
+            <span class="gb-liste__ad">
+              <strong title={x.ad}>{x.ad}</strong>
+              {x.aciklama && <small title={x.aciklama}>{x.aciklama}</small>}
+            </span>
+            <span class="gb-is-sag">{(() => { const s = sonTarihYaz(x.sonTarih); return s && <span class={'gb-son is-' + s.durum}>{s.metin}</span>; })()}{kayitYaz(x.sayi) && <b class="y-chip y-chip--kirmizi">{kayitYaz(x.sayi)}</b>}</span>
+          </button>
+          <a class="gb-eylem" href={x.url}>{x.eylem ?? 'İncele'}<PIkon ad="ok-sag" boyut={15} /></a>
+        </li>)}</ul>
+      </div>
+      <div id="is-bugun" role="tabpanel" aria-labelledby="is-sekme-bugun" hidden={ilkSekme !== 'bugun'}>
+        {(() => { const s = isSekmeleri.find((x) => x.id === 'bugun')!; return s.sayi > 0 && <p class="gb-panel-ozet" data-panel-ozet={'bugun'}><span data-ozet-is>{s.sayi} iş başlığı</span>{s.kayit > 0 && <> · {s.kayit.toLocaleString('tr-TR')} kayıt</>}<span data-ozet-ertelenen></span></p>; })()}
+        {gruplar.length === 0 && <p class="y-bos">{acilIsler.length === 0 ? 'Bekleyen sipariş, fatura veya stok göreviniz yok. Her şey yolunda.' : 'Acil işler dışında görev yok.'}</p>}
+        {gruplar.map((gr) => <>
+          <h3 class="gb-grup">{gr.ad}</h3>
+          <ul class="gb-liste">{gr.liste.map((x) => <li data-is-satir data-is-kimlik={x.kimlik} data-is-veri={isVerisi(x)} class:list={['gb-is-satir', { 'is-secili': ilkSeciliIs?.kimlik === x.kimlik }]}>
+            <button type="button" class="gb-is-sec" data-is-sec={x.kimlik}>
+              {x.kanal && x.kanal !== 'web' ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <i class="gb-nokta"></i>}
+              <span class="gb-liste__ad">
+                <strong title={x.ad}>{x.ad}</strong>
+                {x.aciklama && <small title={x.aciklama}>{x.aciklama}</small>}
+              </span>
+              <span class="gb-is-sag">{(() => { const s = sonTarihYaz(x.sonTarih); return s && <span class={'gb-son is-' + s.durum}>{s.metin}</span>; })()}{kayitYaz(x.sayi) && <b class="y-chip">{kayitYaz(x.sayi)}</b>}</span>
+            </button>
+            <a class="gb-eylem" href={x.url}>{x.eylem ?? 'Aç'}<PIkon ad="ok-sag" boyut={15} /></a>
+          </li>)}</ul>
+        </>)}
+      </div>
+      <div id="is-bilgi" role="tabpanel" aria-labelledby="is-sekme-bilgi" hidden>
+        {(() => { const s = isSekmeleri.find((x) => x.id === 'bilgi')!; return s.sayi > 0 && <p class="gb-panel-ozet" data-panel-ozet={'bilgi'}><span data-ozet-is>{s.sayi} iş başlığı</span>{s.kayit > 0 && <> · {s.kayit.toLocaleString('tr-TR')} kayıt</>}<span data-ozet-ertelenen></span></p>; })()}
+        {bilgiIsleri.length === 0 && <p class="y-bos">Bilgi notu yok.</p>}
+        <ul class="gb-liste">{bilgiIsleri.map((x) => <li data-is-satir data-is-kimlik={x.kimlik} data-is-veri={isVerisi(x)} class:list={['gb-is-satir', { 'is-secili': ilkSeciliIs?.kimlik === x.kimlik }]}>
+          <button type="button" class="gb-is-sec" data-is-sec={x.kimlik}>
+            {x.kanal && x.kanal !== 'web' ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <i class="gb-nokta"></i>}
+            <span class="gb-liste__ad">
+              <strong title={x.ad}>{x.ad}</strong>
+              {x.aciklama && <small title={x.aciklama}>{x.aciklama}</small>}
+            </span>
+            <span class="gb-is-sag">{kayitYaz(x.sayi) && <b class="y-chip y-chip--gri">{kayitYaz(x.sayi)}</b>}</span>
+          </button>
+          <a class="gb-eylem" href={x.url}>{x.eylem ?? 'Aç'}<PIkon ad="ok-sag" boyut={15} /></a>
+        </li>)}</ul>
+      </div>
+    </section>
+
+
+    <aside aria-label="Çözüm çalışma alanı ve günlük işler">
+      {/* Sağ Çözüm Çalışma Alanı (Linear yaklaşımı · PB-04) */}
+      <div class="gb-cozum-perde" data-cozum-perde hidden></div>
+      <section class="y-kart gb-cozum" data-is-cozum aria-labelledby="gb-cozum-baslik">
+        <button type="button" class="y-icon-button gb-cozum__kapat" data-cozum-kapat aria-label="Ayrıntıyı kapat">×</button>
+        <div class="gb-cozum__ust">
+          <span class:list={['y-chip', ilkSeciliIs?.ton === 'kirmizi' ? 'y-chip--kirmizi' : ilkSeciliIs?.ton === 'turuncu' ? 'y-chip--turuncu' : 'y-chip--gri']} data-cozum-oncelik>
+            {ilkSeciliIs?.ton === 'kirmizi' ? 'Kritik öncelik' : ilkSeciliIs?.ton === 'turuncu' ? 'Sıradaki iş' : 'Bilgi notu'}
+          </span>
+          <span class="y-chip y-chip--gri" data-cozum-kanal>
+            {ilkSeciliIs?.kanal ? (ilkSeciliIs.kanal === 'web' ? 'Web sitesi' : KANALLAR[ilkSeciliIs.kanal]) : 'Tüm kanallar'}
+          </span>
+          {ilkSeciliIs && <span class="gb-cozum__sayi" data-cozum-sayi>{kayitYaz(ilkSeciliIs.sayi)}</span>}
+        </div>
+        {ilkSeciliIs ? (
+          <>
+            <h2 id="gb-cozum-baslik" data-cozum-ad>{ilkSeciliIs.ad}</h2>
+            <p class="gb-cozum__aciklama" data-cozum-aciklama>{ilkSeciliIs.aciklama || 'İlgili ekrana geçerek kaydı doğrudan inceleyebilirsiniz.'}</p>
+            <div class:list={['gb-cozum__etki', 'is-' + ilkSeciliIs.ton]} data-cozum-etki-kutu>
+              <strong>Bu işin riski</strong>
+              <p data-cozum-etki>{ilkSeciliIs.etki.metin}</p>
+              {(() => { const s = sonTarihYaz(ilkSeciliIs.sonTarih); return <p class={'gb-cozum__son is-' + (s?.durum ?? 'yok')} data-cozum-son hidden={!s}><PIkon ad="saat" boyut={15} /><span data-cozum-son-yazi>{s?.metin}</span></p>; })()}
+            </div>
+            <div class="gb-cozum__aksiyon">
+              <a class="btn btn--sepet" href={ilkSeciliIs.url} data-cozum-link>
+                <span data-cozum-eylem>{ilkSeciliIs.eylem ?? 'Kaydı aç'}</span> <PIkon ad="ok-sag" boyut={16} />
+              </a>
+            </div>
+            <details class="gb-ertele-form" data-ertele-detay>
+              <summary><PIkon ad="saat" boyut={15} /> Bu işi geçici ertele (neden ve dönüş zamanı)</summary>
+              <div class="gb-ertele-ic">
+                <div class="gb-ertele-hazir">
+                  {['Tedarikçi bekleniyor', 'Kargo alımı bekleniyor', 'Müşteri yanıtı bekleniyor', 'Muhasebe teyidi'].map((n) => (
+                    <button type="button" class="gb-ertele-cip" data-ertele-hazir={n}>{n}</button>
+                  ))}
+                </div>
+                <label class="y-alan">Erteleme nedeni
+                  <input type="text" class="y-girdi" maxlength="120" placeholder="Kısa gerekçe yazın…" data-ertele-neden />
+                </label>
+                <label class="y-alan">Geri dönüş zamanı
+                  <select class="y-girdi" data-ertele-sure>
+                    <option value="2s">2 saat sonra</option>
+                    <option value="yarin">Yarın 09:00</option>
+                    <option value="3g">3 gün sonra</option>
+                  </select>
+                </label>
+                <p class="gb-ertele-uyari" data-ertele-uyari role="status" hidden></p>
+                <button type="button" class="btn btn--cizgi btn--kucuk" data-ertele-uygula>Kuyruktan geçici ertele</button>
+                <small class="muted">Erteleme yalnız bu cihazda saklanır. Dönüş zamanı gelince iş kuyruğa kendiliğinden döner; istediğiniz an geri alabilirsiniz.</small>
+              </div>
+            </details>
+            <p class="gb-cozum__kural"><PIkon ad="tik" boyut={15} />İş elle kapatılmaz: ilgili kayıtlar düzelince bir sonraki açılışta kuyruktan kendiliğinden kalkar.</p>
+          </>
+        ) : (
+          <p class="y-bos" id="gb-cozum-baslik">Bekleyen iş bulunmuyor.</p>
+        )}
+      </section>
+
+      {/* Günlük operasyon */}
+      <section class="y-kart" aria-labelledby="gb-op-b">
+        <div class="y-kart__bas"><h2 id="gb-op-b"><PIkon ad="kutu" />Günlük operasyon</h2><a class="y-link" href="/yonetim/siparisler">Siparişler</a></div>
+        <ul class="gb-op">{akis.map((x) => <li><a href={x.href}><PIkon ad={x.ikon} boyut={23} /><span>{x.ad}<small>{x.alt}</small></span><b class:list={{ 'is-onemli': x.onemli && x.sayi > 0 }}>{x.sayi.toLocaleString('tr-TR')}</b><PIkon ad="sag" boyut={17} /></a></li>)}</ul>
+      </section>
+
+      <div class="y-kart gb-hizli">
+        <h2>Hızlı erişim</h2>
+        <a href={YOL.hazirlik + '/paketle'}><PIkon ad="kutu" />Barkodla paketle<PIkon ad="sag" /></a>
+        <a href={YOL.senkron + '#stok-farklari'}><PIkon ad="katman" />Stok farklarını incele<PIkon ad="sag" /></a>
+        <a href="/yonetim/kanallar/otomasyon"><PIkon ad="takvim-tik" />Otomasyon Merkezi<PIkon ad="sag" /></a>
+      </div>
+    </aside>
+  </div> : <>
+  <a id="acil-isler" class:list={['gb-ozet-is', { 'gb-acil': acilIsler.length > 0 }]} href={YOL.isKuyrugu + (donemEki ? '&' + donemEki : '')}>
+    <PIkon ad={acilIsler.length ? "uyari" : "notlar"} boyut={20} />
+    <span><b>{acilIsler.length} öncelikli iş</b>{acilIsler[0] && <span class="gb-ilk"> · {acilIsler[0].ad}</span>}</span>
+    <span class="gb-rutin">{rutinIsler.length} sırada</span>
+    <strong>İş Merkezi <PIkon ad="ok-sag" boyut={16} /></strong>
+  </a>
+  {/* Finansal performans ve günlük operasyon ayrı bölümler (Shopify Analytics + Stripe Dashboard; V2 · 2.1) */}
+  <div class="gb-bolum-bas">
+    <h2 class="gb-bolum">Finansal performans <small>{donemAdi} · {aralikYaz(ayBaslangici, donemSonu)}</small></h2>
+    <a class="y-link" href={kaynak('netkar')}>Hesabın kaynağı</a>
+  </div>
+  <section class="y-metrics y-metrics--5 gb-kpiler gb-kpiler--kompakt" aria-label="Dönem özeti">
+    <a class="y-metric" href={ayKar.musteriOdedigi === ayOzeti.toplam.kurus ? kaynak("satis") : "/yonetim/finans?ay=" + secilenAy} aria-label={`Toplam satış ${tamTL(ayOzeti.toplam.kurus)}: kaynağını aç`}>
       <PIkon ad="para" />
-      <span>Toplam satış</span>
+      <span>Toplam satış <em class="gb-kesin is-kesin" title="Sipariş kayıtlarından (KDV dahil)">Kesin</em></span>
       <strong title={kurusTL(ayOzeti.toplam.kurus)}>{tamTL(ayOzeti.toplam.kurus)}</strong>
       <small><Degisim oran={degisim(ayOzeti.toplam.kurus, gecenAyniGun.toplam.kurus)} aciklama={`${ayOzeti.toplam.adet.toLocaleString('tr-TR')} sipariş`} /></small>
     </a>
-    <a class="y-metric y-metric--yesil" href="/yonetim/finans/karlilik">
+    <a class="y-metric y-metric--yesil" href={kaynak("urunkari")} aria-label="Ürün kârı: kaynağını aç">
+      <PIkon ad="kutu" />
+      <span>Ürün kârı {ayKar.tahminiSatir > 0 ? <em class="gb-kesin is-tahmini" title={`${ayKar.tahminiSatir} satış satırı kanal ekstresi gelene kadar tahmini`}>Tahmini</em> : <em class="gb-kesin is-kesin" title="Bütün satırlar ekstreyle kesinleşti">Kesin</em>}</span>
+      <strong title={karGosterilebilir(ayKar) ? isaretli(ayKar.netKar) : undefined}>{karGosterilebilir(ayKar) ? tamTL(ayKar.netKar) : 'Hesaplanamadı'}</strong>
+      <small>{ayKar.eksikSatir ? ayKar.eksikSatir + ' satış hariç' : 'KDV hariç'}</small>
+    </a>
+    <a class="y-metric y-metric--mavi" href={kaynak("netkar")} aria-label="Net kâr: kaynağını aç">
       <PIkon ad="yukselis" />
-      <span>Net kâr <em>(KDV hariç)</em></span>
+      <span>Net kâr <em>· vergi öncesi</em> {ayKar.tahminiSatir > 0 ? <em class="gb-kesin is-tahmini" title="Kesinleşmemiş satış satırları içerir">Tahmini</em> : <em class="gb-kesin is-kesin">Kesin</em>}</span>
       <strong title={karGosterilebilir(ayKar) ? isaretli(ayKar.faaliyetKari) : undefined} class:list={{ 'y-yazi-kirmizi': karGosterilebilir(ayKar) && ayKar.faaliyetKari < 0 }}>{karGosterilebilir(ayKar) ? tamTL(ayKar.faaliyetKari) : 'Hesaplanamadı'}</strong>
-      <small>{karGosterilebilir(ayKar) ? <Degisim oran={degisim(ayKar.faaliyetKari, gecenKar.faaliyetKari)} aciklama={ayKar.eksikSatir > 0 ? `${ayKar.eksikSatir} satış eksik` : 'geçen aya göre'} /> : 'Maliyeti girilmemiş satış var'}</small>
+      <small>{karGosterilebilir(ayKar) ? <Degisim oran={degisim(ayKar.faaliyetKari, gecenKar.faaliyetKari)} aciklama={ayKar.eksikSatir > 0 ? `${ayKar.eksikSatir} satış eksik` : kiyasAdi} /> : 'Maliyeti girilmemiş satış var'}</small>
     </a>
     <a class="y-metric y-metric--altin" href={YOL.hakedis}>
       <PIkon ad="cuzdan" />
-      <span>Beklenen hakediş</span>
+      <span>Beklenen hakediş <em class="gb-kesin is-tahmini" title="Kanal ekstresi gelene kadar kesinti ve ödeme günleri tahmini">Tahmini</em></span>
       <strong title={kurusTL(hakedis.toplam)}>{tamTL(hakedis.toplam)}</strong>
-      <small>Kanalların ödeyeceği</small>
+      <small>Güncel · kanal bakiyesi</small>
     </a>
-    <div class="y-metric y-metric--mavi gb-planli-kutu">
-      <PIkon ad="banka" />
-      <span>Kullanılabilir nakit</span>
-      <strong>—</strong>
-      <small><Yapilacak aciklama="Banka bakiyesi panele bağlanınca burada görünecek. Şimdilik rakam uydurulmuyor." /></small>
-    </div>
     <a class="y-metric y-metric--kirmizi" href={YOL.alis}>
       <PIkon ad="kart" />
-      <span>Yaklaşan ödeme</span>
-      <strong class:list={{ 'y-yazi-kirmizi': !!yaklasan }}>{yaklasan ? tamTL(yaklasan.tutar) : '0 TL'}</strong>
-      <small>{yaklasan ? <><span class:list={['y-chip', yaklasan.vade < bugun ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{yaklasan.vade < bugun ? 'Vadesi geçti' : gunYaz(yaklasan.vade)}</span> {yaklasan.ad}</> : 'Açık alış borcu yok'}</small>
+      <span>Tedarikçi borcu <em class="gb-kesin is-kesin" title="Onaylı alış faturaları ve kayıtlı ödemelerden">Kesin</em></span>
+      <strong title={kurusTL(acikBorc)}>{tamTL(acikBorc)}</strong>
+      <small>{vadesiGecen ? tamTL(vadesiGecen) + ' gecikmiş' : odemeler.length + ' açık alış faturası'}</small>
     </a>
   </section>
 
   <div class="gb">
     {/* Satış ve kâr eğrisi */}
-    <section class="y-kart gb-grafik gb-7" aria-labelledby="gb-grafik-b" data-grafik>
+    <section class="y-kart gb-grafik gb-7" aria-labelledby="gb-grafik-b" data-grafik data-gun-sayisi={grafikGunu}>
       <div class="y-kart__bas">
-        <h2 id="gb-grafik-b">Satış ve kâr eğrisi</h2>
+        <h2 id="gb-grafik-b">Satış ve kârlılık eğilimi <small class="gb-donem-not" data-grafik-not data-not-gun={grafikNotu.gun} data-not-hafta={grafikNotu.hafta} data-not-ay={grafikNotu.ay}>{grafikNotu.gun}</small></h2>
         <div class="y-sekmeler gb-aralik" role="group" aria-label="Grafik aralığı">{[['gun', 'Günlük'], ['hafta', 'Haftalık'], ['ay', 'Aylık']].map(([id, ad]) => <button type="button" data-aralik={id} aria-pressed={id === 'gun' ? 'true' : 'false'}>{ad}</button>)}</div>
       </div>
+      <details class="gb-katla" open data-telefonda-kapali><summary>Grafiği göster</summary>
       <p class="gb-grafik__lejant"><span><i class="satis"></i>Satış (KDV dahil)</span><span><i class="kar"></i>Ürün kârı (KDV hariç)</span></p>
-      <div class="gb-grafik__alan" tabindex="0" role="img" aria-label={`Son 30 gün satış ve ürün kârı grafiği. Toplam satış ${kurusTL(seri30.reduce((t, x) => t + x.satis, 0))}. Ok tuşlarıyla gezin.`}>
+      <div class="gb-grafik__alan" tabindex="0" role="img" aria-label={`${grafikNotu.gun} satış ve ürün kârı grafiği. Toplam satış ${kurusTL(seri30.reduce((t, x) => t + x.satis, 0))}. Ok tuşlarıyla gezin.`}>
         <svg viewBox={`0 0 ${GRAFIK.en} ${GRAFIK.boy}`} data-cizim>
           {g.izgara.map((c) => <g><line x1={GRAFIK.sol} x2={GRAFIK.en - GRAFIK.sag} y1={c.y} y2={c.y} class:list={['izgara', { sifir: c.deger === 0 }]} /><text x={GRAFIK.sol - 10} y={c.y + 4} class="eksen-y">{kisaTL(c.deger)}</text></g>)}
           {g.gunler.map((x) => <text x={x.x} y={GRAFIK.boy - 8} class="eksen-x" text-anchor={x.i === 0 ? 'start' : x.i === seri30.length - 1 ? 'end' : 'middle'}>{gunYaz(x.gun)}</text>)}
@@ -225,12 +436,14 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
         </svg>
         <div class="gb-ipucu" hidden></div>
       </div>
+      </details>
       <script type="application/json" data-seri set:html={JSON.stringify(seri.map((x) => [x.gun, x.satis, x.adet, x.kar]))} />
     </section>
 
     {/* Kanallara göre satış */}
     <section class="y-kart gb-kanallar gb-5" aria-labelledby="gb-kanal-b">
-      <div class="y-kart__bas"><h2 id="gb-kanal-b">Kanallara göre satış</h2><a class="y-link" href="/yonetim/finans/karlilik">Ayrıntı</a></div>
+      <div class="y-kart__bas"><h2 id="gb-kanal-b">Kanal performansı <small class="gb-donem-not">Web · Trendyol · HB</small></h2><span class="gb-bas-baglanti"><a class="y-link" href={kaynak('satis')}>Kaynak</a><a class="y-link" href={'/yonetim/finans/karlilik?' + new URLSearchParams({ baslangic: ayBaslangici, bitis: donemSonu })}>Ayrıntı</a></span></div>
+      <details class="gb-katla" open data-telefonda-kapali><summary>Kanal dağılımını göster</summary>
       {dilimler.length ? <div class="gb-kanal-govde">
         <svg class="gb-halka" viewBox="0 0 200 200" role="img" aria-label={`Satış: ${dilimler.map((d) => `${d.ad} ${kurusTL(d.kurus)}`).join(', ')}`}>
           {dilimler.map((d) => <path d={d.yol} fill={d.renk} stroke="#fff" stroke-width="3"><title>{d.ad}: {kurusTL(d.kurus)} · %{Math.round(d.pay * 100)} · {d.adet} sipariş</title></path>)}
@@ -238,7 +451,20 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
           <text x="100" y="119" class="gb-halka__et">Toplam satış</text>
         </svg>
         <ul class="gb-kanal-lejant">{dilimler.map((d) => <li><a href={`/yonetim/siparisler?kanal=${d.kanal}&durum=gercek`}><i style={`background:${d.renk}`}></i><span>{d.ad}<small>{d.adet} sipariş</small></span><b>%{Math.round(d.pay * 100)}</b><strong>{tamTL(d.kurus)}</strong></a></li>)}</ul>
-      </div> : <p class="y-bos">Bu ay henüz satış yok.</p>}
+      </div> : <p class="y-bos">Bu dönemde henüz satış yok.</p>}
+      </details>
+    </section>
+
+    <h2 class="gb-bolum gb-tam">Operasyon ve dikkat gerekenler <small>Şu anki durum · dönemden bağımsız</small></h2>
+    {/* Dikkat gerekenler: stok, fatura, hakediş ve vadesi geçen ödeme tek kartta; her satır kendi ekranına götürür */}
+    <section class="y-kart gb-4 gb-dikkat" aria-labelledby="gb-dikkat-b">
+      <div class="y-kart__bas"><h2 id="gb-dikkat-b"><PIkon ad="uyari" />Dikkat gerekenler</h2><a class="y-link" href={YOL.isKuyrugu}>İş Merkezi</a></div>
+      <ul class="gb-op">
+        <li><a href="/yonetim/urunler?filtre=kritik"><PIkon ad="katman" boyut={23} /><span>Stok<small>Azalan veya tükenen ürün</small></span><b class:list={{ 'is-onemli': stokUyariToplami > 0 }}>{stokUyariToplami}</b></a></li>
+        <li><a href="/yonetim/finans/faturalar?durum=kesilecek"><PIkon ad="fatura" boyut={23} /><span>Fatura<small>Kesilecek veya aktarılacak</small></span><b class:list={{ 'is-onemli': faturasiz.length > 0 }}>{faturasiz.length}</b></a></li>
+        <li><a href={YOL.hakedis}><PIkon ad="cuzdan" boyut={23} /><span>Hakediş<small>{gunuBelirsiz > 0 ? 'Ödeme günü belli olmayan' : 'Ödeme günleri belli'}</small></span><b class:list={{ 'is-onemli': gunuBelirsiz > 0 }}>{gunuBelirsiz > 0 ? tamTL(gunuBelirsiz) : '0'}</b></a></li>
+        {vadesiGecen > 0 && <li><a href={YOL.alis}><PIkon ad="kart" boyut={23} /><span>Tedarikçi ödemesi<small>Vadesi geçen</small></span><b class="is-onemli">{tamTL(vadesiGecen)}</b></a></li>}
+      </ul>
     </section>
 
     {/* Günlük operasyon */}
@@ -274,40 +500,23 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
       </dl>
     </section>
 
-    {/* Yapılacaklar: acil, sıradaki ve bilgi işleri tek kartta; hiçbir görev çıkarılmadı */}
-    <section class="y-kart gb-isler gb-7" id="acil-isler" aria-labelledby="gb-is-b" data-is-sekme>
-      <div class="y-kart__bas">
-        <h2 id="gb-is-b"><PIkon ad="notlar" />Yapılacaklar</h2>
-        <div class="y-sekmeler" role="tablist" aria-label="İş önceliği">{isSekmeleri.map((s) => <button type="button" role="tab" id={`is-sekme-${s.id}`} aria-controls={`is-${s.id}`} aria-selected={s.id === ilkSekme ? 'true' : 'false'}>{s.ad} <b>{s.sayi}</b></button>)}</div>
-      </div>
-      <div id="is-acil" role="tabpanel" aria-labelledby="is-sekme-acil" hidden={ilkSekme !== 'acil'}>
-        {acilIsler.length === 0 && <p class="y-bos">Acil iş yok. Her şey yolunda.</p>}
-        <ul class="gb-liste">{acilIsler.map((x) => <li><a href={x.url} class="is-acil">
-          {x.kanal && x.kanal !== 'web' ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <i class="gb-nokta"></i>}
-          <span class="gb-liste__ad"><strong>{x.ad}</strong>{x.aciklama && <small title={x.aciklama}>{x.aciklama}</small>}</span>
-          <b class="y-chip y-chip--kirmizi">{typeof x.sayi === 'number' ? `${x.sayi} kayıt` : x.sayi}</b>
-          <span class="gb-eylem">{x.eylem ?? 'Şimdi Çöz'}<PIkon ad="ok-sag" boyut={15} /></span>
-        </a></li>)}</ul>
-      </div>
-      <div id="is-bugun" role="tabpanel" aria-labelledby="is-sekme-bugun" hidden={ilkSekme !== 'bugun'}>
-        {gruplar.length === 0 && <p class="y-bos">{acilIsler.length === 0 ? 'Bekleyen sipariş, fatura veya stok göreviniz yok. Her şey yolunda.' : 'Acil işler dışında görev yok.'}</p>}
-        {gruplar.map((gr) => <>
-          <h3 class="gb-grup">{gr.ad}</h3>
-          <ul class="gb-liste">{gr.liste.map((x) => <li><a href={x.url} title={x.aciklama}>
-            {x.kanal && x.kanal !== 'web' ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <i class="gb-nokta"></i>}
-            <span class="gb-liste__ad">{x.ad}</span><b class="y-chip">{x.sayi}</b><span class="gb-eylem">{x.eylem ?? 'Aç'}<PIkon ad="ok-sag" boyut={15} /></span>
-          </a></li>)}</ul>
-        </>)}
-      </div>
-      <div id="is-bilgi" role="tabpanel" aria-labelledby="is-sekme-bilgi" hidden>
-        {bilgiIsleri.length === 0 && <p class="y-bos">Bilgi notu yok.</p>}
-        <ul class="gb-liste">{bilgiIsleri.map((x) => <li><a href={x.url} title={x.aciklama}>
-          {x.kanal && x.kanal !== 'web' ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <i class="gb-nokta"></i>}
-          <span class="gb-liste__ad">{x.ad}</span><b class="y-chip y-chip--gri">{x.sayi}</b><span class="gb-eylem">{x.eylem ?? 'Aç'}<PIkon ad="ok-sag" boyut={15} /></span>
-        </a></li>)}</ul>
-      </div>
+    <section class="y-kart gb-7 gb-odemeler" aria-label="Ödeme takibi">
+      <div class="y-kart__bas"><h2><PIkon ad="cuzdan" />Ödeme takibi</h2><a class="y-link" href={YOL.hakedis}>Mutabakat</a></div>
+      <div class="y-metrics">    <a class="y-metric y-metric--kirmizi" href={YOL.alis}>
+      <PIkon ad="kart" />
+      <span>Yaklaşan ödeme</span>
+      <strong class:list={{ 'y-yazi-kirmizi': !!yaklasan }}>{yaklasan ? tamTL(yaklasan.tutar) : '0 TL'}</strong>
+      <small>{yaklasan ? <><span class:list={['y-chip', yaklasan.vade < bugun ? 'y-chip--kirmizi' : 'y-chip--turuncu']}>{yaklasan.vade < bugun ? 'Vadesi geçti' : gunYaz(yaklasan.vade)}</span> {yaklasan.ad}</> : 'Açık alış borcu yok'}</small>
+    </a>
+    <div class="y-metric y-metric--mavi gb-planli-kutu">
+      <PIkon ad="banka" />
+      <span>Kullanılabilir nakit</span>
+      <strong>—</strong>
+      <small><Yapilacak aciklama="Banka bakiyesi panele bağlanınca burada görünecek. Şimdilik rakam uydurulmuyor." /></small>
+    </div>
+</div>
+      <a class="gb-alt-satir" href={YOL.alis}><span>Açık alış faturaları<small>Güncel borç · {odemeler.length} fatura</small></span><b>{kurusTL(acikBorc)}</b></a>
     </section>
-
     {/* Kanal sağlığı ve bağlantılar */}
     <section class="y-kart gb-5 gb-saglik" aria-labelledby="gb-bag-b">
       <div class="y-kart__bas"><h2 id="gb-bag-b"><PIkon ad="zincir" />Kanal sağlığı</h2><a class="y-link" href="/yonetim/kanallar">Tümünü gör</a></div>
@@ -341,7 +550,7 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
       </ul>
       <a class="gb-alt-satir" id="otomasyon" href="/yonetim/kanallar/senkron#gunluk">
         <span>Otomatik kontroller<small>{envanter.otomasyon.sonCalisma ? 'Son çalışma ' + saatYaz(envanter.otomasyon.sonCalisma) : 'henüz çalışmadı'}</small></span>
-        <b class:list={['y-chip', otomasyonHatasi ? 'y-chip--kirmizi' : 'y-chip--yesil']}>{otomasyonHatasi ? `${otomasyonHatasi} hata` : 'Çalışıyor'}</b>
+        <b class:list={['y-chip', otomasyonHatasi ? 'y-chip--kirmizi' : 'y-chip--gri']}>{otomasyonHatasi ? `${otomasyonHatasi} hata` : envanter.otomasyon.sonCalisma ? 'Son kayıt' : 'Kayıt yok'}</b>
       </a>
     </section>
 
@@ -371,7 +580,7 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
     <section class="y-kart gb-4" aria-labelledby="gb-perf-b">
       <div class="y-kart__bas"><h2 id="gb-perf-b"><PIkon ad="nabiz" />Performans özeti</h2></div>
       <dl class="gb-perf">
-        <div><dt>Ortalama sipariş</dt><dd>{tamTL(ortSiparis(ayOzeti))}</dd><Degisim oran={degisim(ortSiparis(ayOzeti), ortSiparis(gecenAyniGun))} aciklama="geçen aya göre" /></div>
+        <div><dt>Ortalama sipariş</dt><dd>{tamTL(ortSiparis(ayOzeti))}</dd><Degisim oran={degisim(ortSiparis(ayOzeti), ortSiparis(gecenAyniGun))} aciklama={kiyasAdi} /></div>
         <div><dt>Net kâr oranı</dt><dd>{karGosterilebilir(ayKar) && ayKar.karliGelir > 0 ? `%${((ayKar.faaliyetKari / ayKar.karliGelir) * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}` : '—'}</dd><small>KDV hariç gelire göre</small></div>
         <div><dt>Stok kaç gün yeter</dt><dd>{stokGunu === undefined ? '—' : `${stokGunu.toLocaleString('tr-TR')} gün`}</dd><small>Son 30 günde {satilan30} adet satıldı</small></div>
         <div><dt>Web dönüşüm oranı</dt><dd>—</dd><Yapilacak aciklama="Ziyaretçi sayısı panele bağlanınca hesaplanacak." /></div>
@@ -380,14 +589,14 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
 
     {/* Geçen aya göre ilerleme */}
     <section class="y-kart gb-hedef gb-4" aria-labelledby="gb-hedef-b">
-      <div class="y-kart__bas"><h2 id="gb-hedef-b"><PIkon ad="hedef" />Geçen aya göre</h2></div>
-      {ilerleme === undefined ? <p class="y-bos">{ayAdi(onceki.bas)} ayında satış kaydı yok; karşılaştırma gelecek ay başlar.</p> : <>
-        <svg viewBox="0 0 200 112" class="gb-yay" role="img" aria-label={`${ayAdi(ayBaslangici)}, ${ayAdi(onceki.bas)} ayının cirosunun yüzde ${Math.round(ilerleme * 100)} kadarına ulaştı`}>
+      <div class="y-kart__bas"><h2 id="gb-hedef-b"><PIkon ad="hedef" />{hazirDonem ? 'Önceki döneme göre' : 'Geçen aya göre'}</h2></div>
+      {ilerleme === undefined ? <p class="y-bos">{hazirDonem ? 'Önceki dönemde satış kaydı yok.' : `${ayAdi(onceki.bas)} ayında satış kaydı yok; karşılaştırma gelecek ay başlar.`}</p> : <>
+        <svg viewBox="0 0 200 112" class="gb-yay" role="img" aria-label={`${kiyas.simdi}, ${kiyas.onceki} cirosunun yüzde ${Math.round(ilerleme * 100)} kadarına ulaştı`}>
           <path d="M22,102A78,78 0 0 1 178,102" class="yol" /><path d="M22,102A78,78 0 0 1 178,102" class="dolu" stroke-dasharray={`${Math.min(1, ilerleme) * yay} ${yay}`} />
-          <text x="100" y="84" class="gb-yay__sayi">%{Math.round(ilerleme * 100)}</text><text x="100" y="102" class="gb-yay__et">{ayAdi(onceki.bas)} cirosunun</text>
+          <text x="100" y="84" class="gb-yay__sayi">%{Math.round(ilerleme * 100)}</text><text x="100" y="102" class="gb-yay__et">{kiyas.onceki} cirosunun</text>
         </svg>
-        <p class="gb-hedef__not">{ilerleme >= 1 ? <>Geçen ayı <b>{kurusTL(toplamKurus - gecenTam.toplam.kurus)}</b> geçtiniz.</> : <>Geçen aya yetişmek için <b>{kurusTL(gecenTam.toplam.kurus - toplamKurus)}</b> kaldı.</>}</p>
-        <dl class="gb-hedef__alt"><div><dt>{ayAdi(onceki.bas)}</dt><dd>{kurusTL(gecenTam.toplam.kurus)}</dd></div><div><dt>{ayAdi(ayBaslangici)}</dt><dd>{kurusTL(toplamKurus)}</dd></div></dl>
+        <p class="gb-hedef__not">{ilerleme >= 1 ? <>{hazirDonem ? 'Önceki dönemi' : 'Geçen ayı'} <b>{kurusTL(toplamKurus - gecenTam.toplam.kurus)}</b> geçtiniz.</> : <>{hazirDonem ? 'Önceki döneme' : 'Geçen aya'} yetişmek için <b>{kurusTL(gecenTam.toplam.kurus - toplamKurus)}</b> kaldı.</>}</p>
+        <dl class="gb-hedef__alt"><div><dt>{kiyas.onceki}</dt><dd>{kurusTL(gecenTam.toplam.kurus)}</dd></div><div><dt>{kiyas.simdi}</dt><dd>{kurusTL(toplamKurus)}</dd></div></dl>
       </>}
     </section>
 
@@ -401,6 +610,7 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
       </> : <p class="y-bos">Maliyeti bilinen satış olunca görünür.</p>}
     </section>
   </div>
+  </>}
 </Yonetim>
 
 <script>
@@ -428,6 +638,144 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
     });
   }
 
+  /* İş Merkezi çözüm çalışma alanı ve tarayıcı içi geçici erteleme (PB-04) */
+  const cozumPanel = document.querySelector<HTMLElement>('[data-is-cozum]');
+  if (cozumPanel) {
+    type IsVeri = { kimlik: string; ad: string; aciklama: string; eylem: string; url: string; ton: 'kirmizi' | 'turuncu' | 'gri'; sayi: string; kanalAd: string; etkiMetin: string };
+    type Erteleme = { neden: string; bitis: number; ad: string };
+    const DEPO_ANAHTAR = 'allulu_is_ertele_v1';
+    const satirlar = [...document.querySelectorAll<HTMLElement>('[data-is-satir]')];
+    const veriHaritasi = new Map<string, IsVeri>();
+    for (const s of satirlar) {
+      try {
+        const v = JSON.parse(s.dataset.isVeri ?? '{}') as IsVeri;
+        if (v.kimlik) veriHaritasi.set(v.kimlik, v);
+      } catch { /* yoksay */ }
+    }
+    const ertelemeOku = (): Record<string, Erteleme> => {
+      try {
+        const ham = JSON.parse(localStorage.getItem(DEPO_ANAHTAR) ?? '{}') as Record<string, Erteleme>;
+        const simdi = Date.now();
+        const aktif: Record<string, Erteleme> = {};
+        for (const [k, v] of Object.entries(ham)) if (v && typeof v.bitis === 'number' && v.bitis > simdi) aktif[k] = v;
+        return aktif;
+      } catch { return {}; }
+    };
+    const ertelemeYaz = (veri: Record<string, Erteleme>) => {
+      try { localStorage.setItem(DEPO_ANAHTAR, JSON.stringify(veri)); } catch { /* depolama kapalı */ }
+    };
+    const oncelikEl = cozumPanel.querySelector<HTMLElement>('[data-cozum-oncelik]');
+    const kanalEl = cozumPanel.querySelector<HTMLElement>('[data-cozum-kanal]');
+    const sayiEl = cozumPanel.querySelector<HTMLElement>('[data-cozum-sayi]');
+    const adEl = cozumPanel.querySelector<HTMLElement>('[data-cozum-ad]');
+    const aciklamaEl = cozumPanel.querySelector<HTMLElement>('[data-cozum-aciklama]');
+    const etkiKutu = cozumPanel.querySelector<HTMLElement>('[data-cozum-etki-kutu]');
+    const etkiEl = cozumPanel.querySelector<HTMLElement>('[data-cozum-etki]');
+    const linkEl = cozumPanel.querySelector<HTMLAnchorElement>('[data-cozum-link]');
+    const eylemEl = cozumPanel.querySelector<HTMLElement>('[data-cozum-eylem]');
+    const nedenGirdi = cozumPanel.querySelector<HTMLInputElement>('[data-ertele-neden]');
+    const sureSec = cozumPanel.querySelector<HTMLSelectElement>('[data-ertele-sure]');
+    const erteleDetay = cozumPanel.querySelector<HTMLDetailsElement>('[data-ertele-detay]');
+    const erteleKutu = document.querySelector<HTMLElement>('[data-ertele-liste-kutu]');
+    const erteleSayi = document.querySelector<HTMLElement>('[data-ertele-sayi]');
+    const erteleListe = document.querySelector<HTMLElement>('[data-ertele-liste]');
+    let aktifKimlik = satirlar.find((x) => x.classList.contains('is-secili'))?.dataset.isKimlik ?? satirlar[0]?.dataset.isKimlik ?? '';
+
+    const sec = (kimlik: string) => {
+      const v = veriHaritasi.get(kimlik);
+      if (!v) return;
+      aktifKimlik = kimlik;
+      satirlar.forEach((s) => s.classList.toggle('is-secili', s.dataset.isKimlik === kimlik));
+      if (oncelikEl) {
+        oncelikEl.textContent = v.ton === 'kirmizi' ? 'Kritik öncelik' : v.ton === 'turuncu' ? 'Sıradaki iş' : 'Bilgi notu';
+        oncelikEl.className = 'y-chip ' + (v.ton === 'kirmizi' ? 'y-chip--kirmizi' : v.ton === 'turuncu' ? 'y-chip--turuncu' : 'y-chip--gri');
+      }
+      if (kanalEl) kanalEl.textContent = v.kanalAd;
+      if (sayiEl) sayiEl.textContent = /^\d+$/.test(v.sayi) ? `${v.sayi} kayıt` : v.sayi;
+      if (adEl) adEl.textContent = v.ad;
+      if (aciklamaEl) aciklamaEl.textContent = v.aciklama || 'İlgili ekrana geçerek kaydı doğrudan inceleyebilirsiniz.';
+      if (etkiKutu) etkiKutu.className = 'gb-cozum__etki is-' + v.ton;
+      if (etkiEl) etkiEl.textContent = v.etkiMetin;
+      if (linkEl) linkEl.href = v.url;
+      if (eylemEl) eylemEl.textContent = v.eylem;
+      if (nedenGirdi) nedenGirdi.value = '';
+    };
+
+    const zamanYaz = (ms: number) => new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+
+    const ertelemeleriCiz = () => {
+      const ertelenen = ertelemeOku();
+      for (const s of satirlar) {
+        const k = s.dataset.isKimlik ?? '';
+        s.hidden = Boolean(ertelenen[k]);
+      }
+      const kayitlar = Object.entries(ertelenen).filter(([k]) => veriHaritasi.has(k));
+      if (erteleKutu && erteleSayi && erteleListe) {
+        erteleKutu.hidden = kayitlar.length === 0;
+        erteleSayi.textContent = String(kayitlar.length);
+        erteleListe.replaceChildren();
+        for (const [k, e] of kayitlar) {
+          const li = document.createElement('li');
+          const span = document.createElement('span');
+          const strong = document.createElement('strong');
+          strong.textContent = e.ad;
+          const small = document.createElement('small');
+          small.textContent = `Neden: ${e.neden} · Dönüş: ${zamanYaz(e.bitis)}`;
+          span.append(strong, small);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn--cizgi btn--kucuk';
+          btn.textContent = 'Kuyruğa geri al';
+          btn.addEventListener('click', () => {
+            const guncel = ertelemeOku();
+            delete guncel[k];
+            ertelemeYaz(guncel);
+            ertelemeleriCiz();
+            sec(k);
+          });
+          li.append(span, btn);
+          erteleListe.append(li);
+        }
+      }
+      const aktifSatir = satirlar.find((s) => s.dataset.isKimlik === aktifKimlik && !s.hidden);
+      if (!aktifSatir) {
+        const siradaki = satirlar.find((s) => !s.hidden);
+        if (siradaki?.dataset.isKimlik) sec(siradaki.dataset.isKimlik);
+      }
+    };
+
+    satirlar.forEach((s) => {
+      s.querySelector<HTMLButtonElement>('[data-is-sec]')?.addEventListener('click', () => {
+        if (s.dataset.isKimlik) sec(s.dataset.isKimlik);
+      });
+    });
+    cozumPanel.querySelectorAll<HTMLButtonElement>('[data-ertele-hazir]').forEach((b) => {
+      b.addEventListener('click', () => { if (nedenGirdi) { nedenGirdi.value = b.dataset.erteleHazir ?? ''; nedenGirdi.focus(); } });
+    });
+    cozumPanel.querySelector<HTMLButtonElement>('[data-ertele-uygula]')?.addEventListener('click', () => {
+      const v = veriHaritasi.get(aktifKimlik);
+      if (!v) return;
+      const neden = (nedenGirdi?.value ?? '').trim() || 'Daha sonra incelenecek';
+      const sure = sureSec?.value ?? '2s';
+      const simdi = new Date();
+      let bitis = simdi.getTime() + 2 * 3_600_000;
+      if (sure === 'yarin') {
+        const y = new Date(simdi);
+        y.setDate(y.getDate() + 1);
+        y.setHours(9, 0, 0, 0);
+        bitis = y.getTime();
+      } else if (sure === '3g') {
+        bitis = simdi.getTime() + 3 * 86_400_000;
+      }
+      const guncel = ertelemeOku();
+      guncel[aktifKimlik] = { neden, bitis, ad: v.ad };
+      ertelemeYaz(guncel);
+      if (erteleDetay) erteleDetay.open = false;
+      ertelemeleriCiz();
+    });
+    ertelemeleriCiz();
+  }
+
   /* Satış grafiği: aralık seçimi, üstüne gelince gün dökümü, klavyeyle gezinme */
   const kart = document.querySelector<HTMLElement>('[data-grafik]');
   if (kart) {
@@ -445,7 +793,8 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
     const baslikYazi = (g: string) => tur === 'ay' ? ayUzun.format(tarih(g)) : tur === 'hafta' ? `${gunKisa.format(tarih(g))} haftası` : gunUzun.format(tarih(g));
     const tarih = (g: string) => new Date(g + 'T00:00:00Z');
     const kisa = (k: number) => { const v = k / 100; const b = Math.abs(v); return b >= 1e6 ? (v / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' Mn' : b >= 1000 ? (v / 1000).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' B' : tl.format(v); };
-    let seri = tumu.slice(-30);
+    const gunSayisi = Number(kart.dataset.gunSayisi) || 30;
+    let seri = tumu.slice(-gunSayisi);
     let c = cizgiGrafik(seri);
     let secili = -1;
     const ciz = () => {
@@ -484,7 +833,9 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
     for (const b of dugmeler) b.addEventListener('click', () => {
       for (const x of dugmeler) x.setAttribute('aria-pressed', String(x === b));
       tur = b.dataset.aralik as typeof tur;
-      seri = tur === 'gun' ? tumu.slice(-30) : tur === 'hafta' ? donemle(tumu.slice(-91), 'hafta') : donemle(tumu, 'ay').slice(-12);
+      const not = kart.querySelector<HTMLElement>('[data-grafik-not]');
+      if (not) not.textContent = (tur === 'gun' ? not.dataset.notGun : tur === 'hafta' ? not.dataset.notHafta : not.dataset.notAy) ?? '';
+      seri = tur === 'gun' ? tumu.slice(-gunSayisi) : tur === 'hafta' ? donemle(tumu.slice(-91), 'hafta') : donemle(tumu, 'ay').slice(-12);
       gizle(); ciz();
     });
   }
@@ -510,6 +861,41 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
   .gb-7 { grid-column: span 7; }
   .gb-5 { grid-column: span 5; }
   .gb-4 { grid-column: span 4; }
+  .gb-tam { grid-column: 1 / -1; }
+  /* Bölüm başlıkları: finans ve operasyon ayrı (V2 · 2.1) */
+  .gb-bolum { margin: 18px 0 10px; color: var(--y-ink); font-size: 18px; font-weight: 750; letter-spacing: -.01em; }
+  .gb > .gb-bolum { margin: 10px 0 -4px; }
+  .gb-donem-not { margin-left: 6px; color: var(--y-muted); font-size: var(--yb-mini); font-weight: 550; }
+  .gb-kesin { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-style: normal; font-weight: 650; vertical-align: 1px; }
+  .gb-kesin.is-kesin { background: var(--y-yesil-zemin, #e9f8ee); color: #15803d; }
+  .gb-kesin.is-tahmini { background: #fff4e5; color: #b45309; }
+  /* Beş temel sayı kompakt: kart yok, düz satır (Stripe) */
+  .gb-kpiler--kompakt { gap: 0 !important; margin-bottom: 18px; padding: 4px 0 16px; border-bottom: 1px solid var(--y-border); }
+  .gb-bolum-bas, .gb-bas-baglanti { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; }
+  .gb-bolum-bas { margin-block: 16px 12px; }
+  .gb-bolum-bas h2.gb-bolum { margin: 0; }
+  .gb-bolum-bas small { color: var(--y-muted); font-size: 13px; font-weight: 500; }
+  .gb-bolum-bas a, .gb-bas-baglanti a { white-space: nowrap; }
+  @media (max-width: 720px) {
+    .gb-bolum-bas small { display: block; margin-top: 4px; }
+    .gb-bolum-bas a { font-size: 12px; }
+  }
+  .gb-kpiler--kompakt > .y-metric { min-height: 0 !important; padding: 4px 18px !important; border: 0 !important; border-left: 1px solid var(--y-border) !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; }
+  .gb-kpiler--kompakt > .y-metric:first-child { border-left: 0 !important; padding-left: 0 !important; }
+  .gb-kpiler--kompakt > .y-metric > :global(svg:first-child), .gb-kpiler--kompakt :global(.y-metric__hayalet) { display: none !important; }
+  .gb-kpiler--kompakt > .y-metric > span { grid-column: 1 / -1 !important; color: var(--y-muted); font-size: var(--yb-kucuk) !important; }
+  .gb-kpiler--kompakt > .y-metric > strong { grid-column: 1 / -1 !important; margin-top: 4px !important; font-size: 25px !important; }
+  .gb-kpiler--kompakt > .y-metric > small { grid-column: 1 / -1 !important; }
+  .gb-kpiler--kompakt > a.y-metric:hover > span { color: #c2410c; text-decoration: underline; }
+  .gb-planli-kutu { display: none !important; }
+  .gb-katla > summary { display: none; }
+  .gb-grafik:has(details.gb-katla:not([open])) .gb-aralik { display: none; }
+  @media (max-width: 759px) {
+    .gb-kpiler--kompakt { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 14px 12px !important; }
+    .gb-kpiler--kompakt > .y-metric, .gb-kpiler--kompakt > .y-metric:first-child { padding: 0 !important; border-left: 0 !important; }
+    .gb-kpiler--kompakt > .y-metric > strong { font-size: 21px !important; }
+    .gb-katla > summary { display: flex; align-items: center; min-height: 44px; color: var(--y-vurgu-yazi, #b54708); font-weight: 650; cursor: pointer; }
+  }
   .gb h2 small { color: var(--y-muted); font-size: var(--yb-kucuk); font-weight: 500; }
   .gb-bas-not { color: var(--y-muted); font-size: var(--yb-kucuk); }
   .gb-bas-not b { color: var(--y-ink); }
@@ -705,5 +1091,87 @@ const akis: { ad: string; sayi: number; alt: string; href: string; ikon: PanelIk
     .gb-kpiler .y-metric:last-child { grid-column: auto !important; }
     .gb-donem > summary { width: 100%; justify-content: center; }
     .gb-donem > div { right: auto !important; left: 0; width: 100% !important; }
+  }
+  .gb-ozet-is { display:flex; align-items:center; gap:10px; margin:0 0 16px; padding:11px 16px; background:#f4f7fb; color:#26394f; border:1px solid #d7e0ee; border-radius:12px; font-size:14px; text-decoration:none; }
+  .gb-ozet-is.gb-acil { color:#84281d; background:linear-gradient(105deg,#fff2ea,#fffaf7); border-color:#f6d6c7; }
+  .gb-ozet-is:hover { border-color:currentColor; }
+  .gb-ozet-is > span:first-of-type { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .gb-ozet-is strong { margin-left:auto; display:flex; gap:7px; align-items:center; }
+  .gb-ozet-is strong, .gb-rutin, .gb-ozet-is > :global(svg) { flex:none; }
+  .gb-rutin { padding-left:12px; border-left:1px solid #c6b6aa; color:#564a42; }
+  .gb-kuyruk { display:grid; align-items:start; gap:18px; grid-template-columns:minmax(0,1.65fr) minmax(340px,1fr); }
+  .gb-kuyruk > * { min-width:0; }
+  .gb-kuyruk aside { display:grid; gap:16px; }
+  .gb-kuyruk .gb-isler .y-kart__bas {flex-wrap:wrap;gap:12px}
+  .gb-kuyruk .gb-isler > [role="tabpanel"] { max-height:none; }
+  .gb-is-satir { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; padding:4px 6px; border-radius:var(--y-r2); border-left:3px solid transparent; transition:background .15s, border-color .15s; }
+  .gb-is-satir[hidden] { display:none; }
+  .gb-is-satir:hover { background:var(--y-soft); }
+  .gb-is-satir.is-secili { background:#fff8f1; border-left-color:var(--y-vurgu-canli); }
+  .gb-is-sec { display:grid; grid-template-columns:22px minmax(0,1fr) auto; align-items:center; gap:11px; min-height:66px; padding:8px 4px; border:0; background:none; color:var(--y-ink); font:inherit; text-align:left; cursor:pointer; min-width:0; }
+  .gb-kuyruk .gb-liste__ad strong { font-size:14.5px; }
+  .gb-kuyruk .gb-liste__ad small { white-space:normal; font-size:12.5px; line-height:1.45; overflow-wrap:anywhere; }
+  .gb-etki-satir { display:inline-block; margin-top:3px; font-size:11.5px; font-weight:600; color:var(--y-ink-2); }
+  .gb-is-satir.is-acil .gb-etki-satir { color:#9a3412; }
+  /* Kompakt kuyruk (Linear): satırda başlık tek satır, sayı ve işlem. Açıklama ve etki seçilen işin sağ panelinde.
+     Sağ panelin altta kaldığı dar ekranlarda açıklama tek satır kalır. */
+  .gb-kuyruk .gb-liste__ad strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .gb-kuyruk .gb-liste__ad small, .gb-kuyruk .gb-etki-satir { display:none; }
+  .gb-kuyruk .gb-is-satir { padding-block:2px; }
+  .gb-kuyruk .gb-is-sec { min-height:48px; }
+  @media(max-width:1120px) {
+    .gb-kuyruk .gb-liste__ad small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap !important; }
+  }
+  .gb-kuyruk .gb-liste a.gb-eylem { display:inline-flex; align-items:center; justify-content:flex-end; gap:6px; grid-template-columns:none; min-height:36px; font-size:13px; padding:6px 10px; border-radius:var(--y-r1); white-space:nowrap; color:var(--y-vurgu-yazi); font-weight:600; text-decoration:none; }
+  .gb-kuyruk .gb-liste a.gb-eylem:hover { background:#ffedd5; }
+  .gb-kuyruk .gb-liste .is-acil .gb-nokta { background:#bd382a; box-shadow:0 0 0 4px #fceae7; }
+  .gb-cozum { display:grid; gap:12px; border:1px solid #f2dfd2; background:linear-gradient(180deg, #fffdfb, #fff); }
+  .gb-cozum__ust { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .gb-cozum__sayi { margin-left:auto; font-size:12.5px; font-weight:700; color:var(--y-ink-2); }
+  .gb-cozum h2 { margin:0; font-size:18px; line-height:1.3; }
+  .gb-cozum__aciklama { margin:0; font-size:var(--yb-kucuk); color:var(--y-ink-2); line-height:1.5; }
+  .gb-cozum__etki { padding:10px 12px; border-radius:var(--y-r2); border:1px solid var(--y-border); background:var(--y-surface-2); display:grid; gap:3px; }
+  .gb-cozum__etki.is-kirmizi { border-color:#fecaca; background:#fff5f5; }
+  .gb-cozum__etki.is-turuncu { border-color:#fed7aa; background:#fff8f0; }
+  .gb-cozum__etki strong { font-size:11.5px; text-transform:uppercase; letter-spacing:.03em; color:var(--y-muted); }
+  .gb-cozum__etki.is-kirmizi strong { color:#b91c1c; }
+  .gb-cozum__etki p { margin:0; font-size:13px; font-weight:600; color:var(--y-ink); }
+  .gb-cozum__aksiyon { display:flex; flex-wrap:wrap; gap:8px; }
+  .gb-cozum__aksiyon .btn { flex:1; justify-content:center; }
+  .gb-ertele-form { border-top:1px solid var(--y-border); padding-top:10px; }
+  .gb-ertele-form > summary { display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; font-weight:600; color:var(--y-ink-2); }
+  .gb-ertele-ic { display:grid; gap:9px; margin-top:10px; }
+  .gb-ertele-hazir { display:flex; flex-wrap:wrap; gap:6px; }
+  .gb-ertele-cip { padding:4px 9px; border-radius:999px; border:1px solid var(--y-border); background:var(--y-surface-2); font:inherit; font-size:11.5px; color:var(--y-ink-2); cursor:pointer; }
+  .gb-ertele-cip:hover { border-color:var(--y-accent); color:var(--y-vurgu-yazi); }
+  .gb-ertelenen-kutu { margin-top:14px; padding-top:12px; border-top:1px dashed var(--y-border-strong); }
+  .gb-ertelenen-kutu > summary { display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; font-weight:650; color:var(--y-muted); }
+  .gb-ertelenen-liste { list-style:none; margin:8px 0 0; padding:0; display:grid; gap:6px; }
+  .gb-ertelenen-liste :global(li) { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border-radius:var(--y-r2); background:var(--y-surface-2); border:1px solid var(--y-border); }
+  .gb-ertelenen-liste :global(span) { display:grid; gap:2px; min-width:0; }
+  .gb-ertelenen-liste :global(strong) { font-size:13px; }
+  .gb-ertelenen-liste :global(small) { font-size:11.5px; color:var(--y-muted); }
+  .gb-hizli a { display:grid; grid-template-columns:24px 1fr 20px; align-items:center; gap:9px; color:var(--y-ink); min-height:46px; border-top:1px solid var(--y-border); font-size:14px; text-decoration:none; }
+  .gb-hizli a:hover { color:var(--y-vurgu-yazi); }
+  .gb-hizli h2 { margin:0 0 10px; }
+  .gb-odemeler > .y-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .gb-kpiler .y-metric > strong { font-variant-numeric:tabular-nums; white-space:normal; overflow-wrap:anywhere; }
+  @media(min-width:1300px) {
+    .gb-kpiler .y-metric > strong {font-size:clamp(25px,1.9vw,31px)!important}
+  }
+  @media(max-width:1120px) { .gb-kuyruk {grid-template-columns:minmax(0,1fr)} .gb-kuyruk aside {grid-template-columns:repeat(2,minmax(0,1fr))} }
+  @media(max-width:760px) {
+    .gb-aralik {display:none}
+    .gb-aksiyon.gb-aksiyon {flex-wrap:wrap!important}
+    .gb-aksiyon .gb-donem > div {right:0!important;left:auto!important; width:min(260px,85vw)!important}
+    .gb-aksiyon > .btn, .gb-aksiyon .gb-donem > summary {padding-inline:10px}
+    .gb-ozet-is {font-size:13px; gap:7px; padding:12px;}
+    .gb-ilk,.gb-rutin {display:none}
+    .gb-kuyruk aside,.gb-odemeler > .y-metrics {grid-template-columns:minmax(0,1fr)}
+    .gb-kuyruk .gb-is-satir { grid-template-columns:minmax(0,1fr); gap:4px; padding:6px 4px; }
+    .gb-kuyruk .gb-is-sec { grid-template-columns:20px minmax(0,1fr) auto; gap:6px 10px; min-height:54px; padding:4px 2px; }
+    .gb-kuyruk .gb-eylem { display:inline-flex; justify-content:start; padding-left:30px; }
+    .gb-kuyruk .gb-isler .y-kart__bas {flex-direction:column;align-items:start}
+    .gb-kuyruk .gb-isler .y-sekmeler {max-width:100%; flex-wrap:wrap}
   }
 </style>

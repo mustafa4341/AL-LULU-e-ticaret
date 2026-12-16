@@ -40,9 +40,9 @@ const farklar = stokKarsilastirma(v);
 const risk = farklar.filter(fazlaStok);
 const durumlar = KANAL_LISTESI.map(kanal => ({kanal,d:v.durum(kanal)}));
 const eksik = new Set(durumlar.flatMap(({d}) => d.eslesmeyen.map(u => u.id))).size;
-const bagli = durumlar.reduce((n,{d})=>n+d.bagli.length,0);
 const kapasite = urunler.length * KANAL_LISTESI.length;
-const oran = kapasite ? Math.round(100 * bagli / kapasite) : 0;
+/** 7.1: katalog kapsamı adetle anlatılır; bağlantının çalışma yüzdesi gibi halka/çubuk gösterilmez */
+const satistaDegil = (kanal: (typeof KANAL_LISTESI)[number]) => urunler.filter((u) => v.ayar.kanallar[kanal].urunler[u.id]?.satista === false && !v.ayar.kanallar[kanal].urunler[u.id]?.kod).length;
 const log = v.ayar.otomasyon.sonOzet.slice(0,4);
 const goster = (x:number) => depoHazir ? x.toLocaleString('tr-TR') : '—';
 ---
@@ -58,20 +58,26 @@ const goster = (x:number) => depoHazir ? x.toLocaleString('tr-TR') : '—';
     { ad:'Stok farkı', deger:v.ayrilan?goster(farklar.length):'—', not:'Ürün ve kanal bazında', ton:'altin', ikon:'katman', href:YOL.senkron+'#stok-farklari' },
     { ad:'Hedefin üzerinde', deger:v.ayrilan?goster(risk.length):'—', not:'Fazla satış riski', ton:risk.length?'kirmizi':'yesil', ikon:risk.length?'uyari':'tik-daire', href:YOL.senkron+'?risk=1#stok-farklari' },
   ]}/>
+  {depoHazir && v.ayrilan && risk.length > 0 && <section class="kd-risk" aria-label="Fazla satış riski">
+    <div><PIkon ad="uyari" boyut={21} /><span><strong>{risk.length} ilan hedef stoktan fazla gösteriyor</strong>
+    <small>Ortak depoyu değiştirmeden önce kanal adetlerini karşılaştırın.</small></span></div>
+    <div>{durumlar.map(({kanal}) => {
+      const adet = risk.filter(r => r.kanal === kanal).length;
+      return adet > 0 && <a href={YOL.senkron + '?kanal=' + kanal + '&risk=1#stok-farklari'}>
+        <KanalLogo kanal={kanal} boyut="kucuk" />{KANALLAR[kanal]} <b>{adet}</b><PIkon ad="sag" boyut={16}/>
+      </a>;
+    })}</div>
+  </section>}
   <div class="kd-izgara">
     <section class="y-kart kd-kart kd-kart--web">
       <header><KanalLogo kanal="web" boyut="buyuk" /><div><h2>Web sitesi</h2><small>{magaza.site.url.replace(/^https?:\/\//, '')}</small></div>
         <span class:list={['y-chip', 'y-chip--nokta', magaza.site.tadilat.aktif ? 'y-chip--turuncu' : 'y-chip--yesil']}>{magaza.site.tadilat.aktif ? 'Bakımda' : 'Yayında'}</span></header>
-      <div class="kd-kutular">
-        <a href="/yonetim/siparisler?kanal=web&durum=islem"><small>Bekleyen sipariş</small><strong>{webDurum.hazirlanacak === undefined ? '—' : webDurum.hazirlanacak + (webDurum.kargolanacak ?? 0)}</strong></a>
-        <a href="/yonetim/urunler"><small>Yayındaki ürün</small><strong>{urunler.filter((u) => u.durum === 'yayinda').length}<i> / {urunler.length}</i></strong></a>
-        <a href="/yonetim/siparisler?kanal=web&durum=islem"><small>Stoğu ayrılamayan</small><strong class:list={{ 'y-yazi-kirmizi': !!webDurum.stokEksik }}>{sayi(webDurum.stokEksik)}</strong></a>
-        <a href="/yonetim/urunler/stok"><small>Depodaki adet</small><strong>{urunler.reduce((t, u) => t + (u.durum === 'gizli' ? 0 : u.stok), 0)}</strong></a>
-      </div>
-      <dl>
-        <div><dt>Stok düşümü</dt><dd><span class="y-chip y-chip--yesil">Anlık, ortak depo</span></dd></div>
-        <div><dt>Sipariş alımı</dt><dd><span class:list={['y-chip', magaza.site.tadilat.aktif ? 'y-chip--turuncu' : 'y-chip--yesil']}>{magaza.site.tadilat.aktif ? 'Bakımda, kapalı' : 'Açık'}</span></dd></div>
-        <div><dt>Ücretsiz kargo sınırı</dt><dd>{magaza.site.kargo.ucretsizEsik.toLocaleString('tr-TR')} TL</dd></div>
+      <dl class="kd-saglik">
+        <div><dt>Bağlantı sağlığı</dt><dd><span class:list={['y-chip', 'y-chip--nokta', magaza.site.tadilat.aktif ? 'y-chip--turuncu' : 'y-chip--yesil']}>{magaza.site.tadilat.aktif ? 'Bakımda, sipariş kapalı' : 'Sipariş alımı açık'}</span><small>Stok düşümü anlık, ortak depodan</small></dd></div>
+        <div><dt>Son başarılı işlem</dt><dd><small>Web sitesi kanala bağlanmaz; siparişler ödemeyle anında düşer.</small></dd></div>
+        <div><dt>Katalog kapsamı</dt><dd><a href="/yonetim/urunler"><strong>{urunler.filter((u) => u.durum === 'yayinda').length} ürün yayında</strong></a><small>Katalog {urunler.length} ürün · depoda {urunler.reduce((t, u) => t + (u.durum === 'gizli' ? 0 : u.stok), 0)} adet</small></dd></div>
+        <div><dt>Stok farkı</dt><dd><strong class:list={{ 'y-yazi-kirmizi': !!webDurum.stokEksik }}>{sayi(webDurum.stokEksik)} sipariş</strong><small>Stoğu ayrılamayan web siparişi</small></dd></div>
+        <div><dt>Bekleyen işlemler</dt><dd><a href="/yonetim/siparisler?kanal=web&durum=islem"><strong>{webDurum.hazirlanacak === undefined ? '—' : webDurum.hazirlanacak + (webDurum.kargolanacak ?? 0)} sipariş</strong></a><small>Ücretsiz kargo sınırı {magaza.site.kargo.ucretsizEsik.toLocaleString('tr-TR')} TL</small></dd></div>
       </dl>
       <div class="kd-kisayol"><a class="btn btn--cizgi btn--kucuk" href="/yonetim/siparisler?kanal=web">Siparişler</a><a class="btn btn--cizgi btn--kucuk" href="/yonetim/site-duzeni">Mağaza görünümü</a><a class="btn btn--cizgi btn--kucuk" href="/yonetim/ayarlar?bolum=kargo">Kargo ayarı</a></div>
     </section>
@@ -86,17 +92,17 @@ const goster = (x:number) => depoHazir ? x.toLocaleString('tr-TR') : '—';
           <header><KanalLogo kanal={kanal} boyut="buyuk" /><div><h2>{KANALLAR[kanal]}</h2><small>{d.bulutBagli ? 'Canlı sunucuda bağlı' : BAGLANTI_ADI[d.api]}</small></div>
             <span class={'y-chip y-chip--nokta y-chip--' + (depoHazir?d.renk:'gri')}>{depoHazir?d.ad:'Doğrulanamadı'}</span></header>
           {(k.sonApiHata || d.stokHata || d.neden) && <p class="y-uyari" role="alert">{k.sonApiHata ?? d.stokHata ?? d.neden} <a class="y-link" href={YOL.senkron}>Hataları aç</a></p>}
-          <div class="kd-kutular">
-            <a href={`/yonetim/siparisler?kanal=${kanal}&durum=islem`}><small>Bekleyen sipariş</small><strong>{sayi(d.bekleyenSiparis)}</strong></a>
-            <a href={YOL.eslestirme + '?kanal=' + kanal}><small>Eşleşen ürün</small><strong>{goster(d.bagli.length)}<i> / {urunler.length}</i></strong><span class="y-cubuk"><i style={`width:${urunler.length ? Math.round(d.bagli.length / urunler.length * 100) : 0}%`}></i></span></a>
-            <a href={YOL.eslestirme + '?kanal=' + kanal + '&filtre=bekliyor'}><small>Eşleşme bekleyen</small><strong class:list={{ 'y-yazi-turuncu': d.eslesmeyen.length > 0 }}>{goster(d.eslesmeyen.length)}</strong></a>
-            <a href={YOL.senkron + '?kanal=' + kanal + '#stok-farklari'}><small>Stok farkı</small><strong class:list={{ 'y-yazi-kirmizi': farklar.some(s=>s.kanal===kanal) }}>{v.ayrilan?goster(farklar.filter(s=>s.kanal===kanal).length):'—'}</strong></a>
-          </div>
-          <dl>
-            <div><dt>Son başarılı eşitleme</dt><dd>{zaman(k.sonApi)}</dd></div>
-            <div><dt>Otomatik eşitleme</dt><dd><span class:list={['y-chip', d.gecikti ? 'y-chip--turuncu' : otomatik === 'Çalışıyor' ? 'y-chip--yesil' : 'y-chip--gri']}>{otomatik}</span></dd></div>
-            <div><dt>Stok gönderimi</dt><dd><span class:list={['y-chip', stok === 'Otomatik' ? 'y-chip--yesil' : stok === 'Kanal onayı bekleniyor' ? 'y-chip--turuncu' : 'y-chip--gri']}>{stok}</span></dd></div>
-            {kanal === 'trendyol' && <div><dt>Anlık sipariş bildirimi</dt><dd>{k.bildirim.kurulum ? (k.bildirim.son ? `Açık · ${zaman(k.bildirim.son)}` : 'Açık') : zamanlayici ? 'Kapalı (5 dk kontrol)' : 'Kapalı'}</dd></div>}
+          <dl class="kd-saglik">
+            <div><dt>Bağlantı sağlığı</dt><dd><span class={'y-chip y-chip--nokta y-chip--' + (depoHazir ? d.renk : 'gri')}>{depoHazir ? d.ad : 'Doğrulanamadı'}</span><small>{d.bulutBagli ? 'Canlı sunucuda bağlı' : BAGLANTI_ADI[d.api]} · otomatik eşitleme: {otomatik}</small></dd></div>
+            <div><dt>Son başarılı işlem</dt><dd><strong>{zaman(k.sonApi)}</strong><small>{k.sonOtomatikApi ? `Son otomatik kontrol ${zaman(k.sonOtomatikApi)}` : 'Otomatik kontrol kaydı yok'}</small></dd></div>
+            <div><dt>Katalog kapsamı</dt><dd><a href={YOL.eslestirme + '?kanal=' + kanal}><strong>{goster(d.bagli.length)} ürün eşleşti</strong></a><small>{d.eslesmeyen.length > 0 ? <a class="y-yazi-turuncu" href={YOL.eslestirme + '?kanal=' + kanal + '&filtre=bekliyor'}>{goster(d.eslesmeyen.length)} eşleşme bekliyor</a> : 'Eşleşme bekleyen yok'}{satistaDegil(kanal) > 0 && ` · ${satistaDegil(kanal)} bu kanalda satılmıyor`} · katalog {urunler.length} ürün</small></dd></div>
+            <div><dt>Stok farkı</dt><dd><a href={YOL.senkron + '?kanal=' + kanal + '#stok-farklari'}><strong class:list={{ 'y-yazi-kirmizi': farklar.some((x) => x.kanal === kanal) }}>{v.ayrilan ? `${goster(farklar.filter((x) => x.kanal === kanal).length)} ilan` : '—'}</strong></a><small>{risk.some((x) => x.kanal === kanal) ? `${risk.filter((x) => x.kanal === kanal).length} ilanda fazla satış riski` : 'Kanal adedi hedefle karşılaştırılır'}</small></dd></div>
+            <div><dt>Bekleyen işlemler</dt><dd><a href={`/yonetim/siparisler?kanal=${kanal}&durum=islem`}><strong>{sayi(d.bekleyenSiparis)} sipariş</strong></a><small>{[
+              `Stok gönderimi: ${stok}`,
+              d.disStok.length > 0 && `${d.disStok.length} kanal stok değişikliği onay bekliyor`,
+              d.bildirimler.length > 0 && `${d.bildirimler.length} bildirim işlenmedi`,
+            ].filter(Boolean).join(' · ')}</small></dd></div>
+            {kanal === 'trendyol' && <div><dt>Anlık sipariş bildirimi</dt><dd><small>{k.bildirim.kurulum ? (k.bildirim.son ? `Açık · ${zaman(k.bildirim.son)}` : 'Açık') : zamanlayici ? 'Kapalı (5 dk kontrol)' : 'Kapalı'}</small></dd></div>}
           </dl>
           <div class="kd-kisayol"><a class="btn btn--cizgi btn--kucuk" href={'/yonetim/siparisler?kanal=' + kanal}>Siparişler</a><a class="btn btn--cizgi btn--kucuk" href={kanal === 'trendyol' ? YOL.tyIlanlar : YOL.hbIlanlar}>İlanlar</a><a class="btn btn--cizgi btn--kucuk" href={YOL.fiyatlar + '?gorunum=' + kanal}>Fiyatlar</a></div>
           <details class="y-aciklama" open={acikKanal === kanal || !k.stokBaslangic}>
@@ -133,13 +139,16 @@ const goster = (x:number) => depoHazir ? x.toLocaleString('tr-TR') : '—';
   <div class="kd-analiz">
     <section class="y-kart">
       <div class="y-kart__bas"><h2><PIkon ad="zincir" /> Katalog eşleşmeleri</h2><a class="y-link" href={YOL.eslestirme}>İncele</a></div>
-      {depoHazir && kapasite ? <div class="kd-oran">
-        <div class="kd-halka" style={'--pay:'+oran+'%'}><b>%{oran}</b></div>
-        <div><strong>{bagli} / {kapasite} ürün ve kanal çifti</strong>
-          {durumlar.map(({kanal,d})=><a href={YOL.eslestirme+'?kanal='+kanal}><KanalLogo kanal={kanal} boyut="kucuk" ad/><b>{d.bagli.length} / {urunler.length}</b></a>)}
-        </div>
-      </div> : <p class="y-help">Eşleşme oranı hesaplanamadı.</p>}
-      <p class="y-help">Her ürün iki kanalda ayrı sayılır. Taslaklar ve satışa kapalı ürünler toplamda yer alır.</p>
+      {depoHazir && kapasite ? <div class="y-tablo-kap"><table class="y-tablo kd-kapsam">
+        <thead><tr><th>Kanal</th><th class="y-sayi">Eşleşen</th><th class="y-sayi">Eşleşme bekleyen</th><th class="y-sayi">Satılmıyor</th></tr></thead>
+        <tbody>{durumlar.map(({kanal,d}) => <tr>
+          <td><a href={YOL.eslestirme+'?kanal='+kanal}><KanalLogo kanal={kanal} boyut="kucuk" ad/></a></td>
+          <td class="y-sayi"><strong>{d.bagli.length}</strong></td>
+          <td class="y-sayi">{d.eslesmeyen.length ? <a class="y-yazi-turuncu" href={YOL.eslestirme+'?kanal='+kanal+'&filtre=bekliyor'}>{d.eslesmeyen.length}</a> : '0'}</td>
+          <td class="y-sayi">{satistaDegil(kanal)}</td>
+        </tr>)}</tbody>
+      </table></div> : <p class="y-help">Eşleşme sayıları okunamadı.</p>}
+      <p class="y-help">Katalogda {urunler.length} ürün var; her kanal ayrı sayılır. Bu sayılar ürünlerin kanaldaki ilanla eşleşip eşleşmediğini gösterir, bağlantının çalıştığını göstermez (bağlantı sağlığı kanal kartındadır).</p>
     </section>
     <section class="y-kart">
       <div class="y-kart__bas"><h2><PIkon ad="gecmis" /> Son otomatik işlemler</h2><a class="y-link" href={YOL.senkron+'#gunluk'}>Günlüğü aç</a></div>
@@ -150,13 +159,20 @@ const goster = (x:number) => depoHazir ? x.toLocaleString('tr-TR') : '—';
 </Yonetim>
 
 <style>
+  .kd-risk { margin:0 0 16px; padding:14px 16px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; background:#fff6ef; border:1px solid #f3d0bc; border-radius:12px; color:#8b301a; }
+  .kd-risk div, .kd-risk a { display:flex; align-items:center; gap:10px; }
+  .kd-risk div:last-child { flex-wrap:wrap; }
+  .kd-risk div > :global(svg) { flex:none; }
+  .kd-risk strong {font-size:15px}
+  .kd-risk small {display:block; font-size:13px; color:#644536; margin-top:3px}
+  .kd-risk a { background:white; color:var(--y-ink); border:1px solid #e8cab6; font-size:13px; font-weight:600; border-radius:9px; padding:9px 12px; text-decoration:none; }
+  .kd-risk a:hover {border-color:#ac410c}
+  .kd-risk b {color:#a3351b}
+  @media(max-width:550px) { .kd-risk div:last-child, .kd-risk a {width:100%} .kd-risk b {margin-left:auto} }
+
   .kd-analiz { display:grid; grid-template-columns: minmax(0,2fr) minmax(0,3fr); gap:16px; margin-top:16px }
   .kd-analiz .y-kart {margin:0; min-width:0; overflow-wrap:anywhere}
-  .kd-oran {display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:center;font-size:var(--yb-kucuk)}
-  .kd-oran a {display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:9px;text-decoration:none;color:var(--y-ink)}
-  .kd-halka {width:98px;aspect-ratio:1;border-radius:50%;background:conic-gradient(#0eab65 var(--pay),#edf1f5 0);display:grid;place-items:center}
-  .kd-halka b {display:grid;place-items:center;background:white;border-radius:50%;width:77%;aspect-ratio:1;font-size:21px}
-  @media(max-width:1100px){.kd-analiz{grid-template-columns:1fr}.kd-halka{width:76px}.kd-oran{gap:12px}}
+  @media(max-width:1100px){.kd-analiz{grid-template-columns:1fr}}
   .kd-izgara { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 18px; align-items: stretch; }
   .kd-kart { display: flex; flex-direction: column; gap: 14px; margin: 0; }
   .kd-kart { position: relative; overflow: hidden; padding-top: 22px !important; }
@@ -164,6 +180,24 @@ const goster = (x:number) => depoHazir ? x.toLocaleString('tr-TR') : '—';
   .kd-kart--trendyol::before { background: var(--k-trendyol); }
   .kd-kart--hepsiburada::before { background: var(--k-hepsiburada); }
   .kd-kart header { display: flex; align-items: center; gap: 12px; }
+  .kd-saglik { display: grid; gap: 0; margin: 0; border: 1px solid var(--y-border); border-radius: var(--y-r2); overflow: hidden; }
+  .kd-saglik > div { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 10px; align-items: start; padding: 9px 12px; background: #fff; }
+  .kd-saglik > div + div { border-top: 1px solid var(--y-border); }
+  .kd-saglik dt { color: var(--y-muted); font-size: var(--yb-mini); font-weight: 600; padding-top: 2px; }
+  .kd-saglik dd { display: grid; gap: 2px; justify-items: start; margin: 0; min-width: 0; }
+  .kd-saglik dd a { color: inherit; text-decoration: none; }
+  .kd-saglik dd a:hover strong { text-decoration: underline; }
+  .kd-saglik strong { font-size: var(--yb-metin); font-weight: 700; }
+  .kd-saglik small { color: var(--y-muted); font-size: var(--yb-mini); line-height: 1.4; overflow-wrap: anywhere; }
+  .kd-saglik small a { color: inherit; }
+  .kd-kapsam td a { text-decoration: none; color: inherit; }
+  @media (max-width: 760px) { .kd-kapsam th, .kd-kapsam td { padding-inline: 8px; font-size: var(--yb-mini); } }
+  @media (max-width: 760px) {
+    .kd-izgara { gap: 12px; }
+    .kd-kart { gap: 10px; padding-top: 18px !important; }
+    .kd-saglik > div { grid-template-columns: 1fr; gap: 2px; padding: 8px 11px; }
+    .kd-kisayol .btn { flex: 1 1 30%; }
+  }
   .kd-kutular { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1px; overflow: hidden; border: 1px solid var(--y-border); border-radius: var(--y-r2); background: var(--y-border); }
   .kd-kutular a { display: grid; gap: 2px; align-content: start; padding: 11px 14px; background: #fff; color: var(--y-ink); text-decoration: none; }
   .kd-kutular a:hover { background: var(--y-vurgu-zemin); }

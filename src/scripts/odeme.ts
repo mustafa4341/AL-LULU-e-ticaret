@@ -28,6 +28,7 @@ if (!sepetKalemleri().length) {
   bosSepet();
   document.addEventListener(DEGISTI, () => { if (sepetKalemleri().length) location.reload(); });
 } else baslat();
+kok.setAttribute("data-odeme-hazir", "");
 
 function baslat(): void {
   /* ---------- Özet ---------- */

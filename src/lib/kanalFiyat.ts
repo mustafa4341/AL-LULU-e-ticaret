@@ -12,7 +12,7 @@
  */
 import { setKoduMu } from './setKalem';
 import { magazaOku } from './depo';
-import { KANALLAR, KANAL_LISTESI, kanalHedefFiyati, kodNormal, type Kanal, type KanalAyari, ilanKodlari, stokOnayiBekliyor } from './pazaryeri';
+import { KANALLAR, KANAL_LISTESI, eslesmeGecmisiYaz, kanalHedefFiyati, kodNormal, type Kanal, type KanalAyari, ilanKodlari, stokOnayiBekliyor } from './pazaryeri';
 import { PazaryeriApiHatasi, hbTumIlanlar, kanalFiyatGonder, kanalFiyatSonucu, kanalStokOku, pazaryeriApiDurumu, trendyolTumIlanlar, type FiyatKalemi } from './pazaryeriApi';
 import { envanterAyarlariGuncelle, envanterAyarlariOku, sonKargoFirmalari } from './pazaryeriDepo';
 import { finansOku } from './finansDepo';
@@ -379,6 +379,7 @@ export async function trendyolIlanlariniEsle(bagla: boolean, yalniz?: string[]):
           ...(s.kanalFiyat !== undefined ? { kanalFiyat: s.kanalFiyat, kanalFiyatTarih: tarih } : {}),
         };
         a.eslesmeler[kodNormal(s.barkod)] = s.urunId!;
+        eslesmeGecmisiYaz(a, { kanal: 'trendyol', urunId: s.urunId!, islem: 'otomatik', yeniKod: s.barkod, not: 'Barkod/stok kodu sitedeki ürünle aynı' });
         kullanilan.add(s.barkod);
         baglananlar.add(s);
       }
@@ -392,7 +393,11 @@ export async function trendyolIlanlariniEsle(bagla: boolean, yalniz?: string[]):
  * Hepsiburada'daki aktif ilanları okur; satıcı stok kodu (merchantSku), barkod (GTIN) veya eşleştirme tablosu üzerinden
  * sitedeki ürünlerle (satista === false işaretliler hariç) eşleştirir. Fiyata dokunmaz; yalnız ortak stok bağlantısını kurar.
  */
-export async function hepsiburadaIlanlariniEsle(bagla = false): Promise<{ ilanSayisi: number; baglanan: number; eslesmeyenIlanlar: string[] }> {
+export async function hepsiburadaIlanlariniEsle(bagla = false): Promise<{
+  ilanSayisi: number; baglanan: number; eslesmeyenIlanlar: string[];
+  /** 7.2 önizleme: bağlanacak (tek adaylı) ve birden çok ilan düştüğü için bağlanmayacak ürünler */
+  onizleme: { urunId: string; kod: string; hbSku: string; fiyat?: number }[]; cokAdayli: { urunId: string; kodlar: string[] }[];
+}> {
   const sinyal = AbortSignal.timeout(35_000);
   const [ilanlar, ayar, magaza] = await Promise.all([hbTumIlanlar(sinyal), envanterAyarlariOku(), magazaOku(true)]);
   const k = ayar.kanallar.hepsiburada;
@@ -445,10 +450,15 @@ export async function hepsiburadaIlanlariniEsle(bagla = false): Promise<{ ilanSa
         };
         a.eslesmeler[mNorm] = urunId;
         a.eslesmeler[kodNormal(secim.hbSku)] = urunId;
+        eslesmeGecmisiYaz(a, { kanal: 'hepsiburada', urunId, islem: 'otomatik', yeniKod: secim.kod, not: 'Satıcı stok kodu/barkod sitedeki ürünle aynı' });
         kullanilan.add(mNorm);
         baglanan++;
       }
     });
   }
-  return { ilanSayisi: ilanlar.length, baglanan, eslesmeyenIlanlar };
+  return {
+    ilanSayisi: ilanlar.length, baglanan, eslesmeyenIlanlar,
+    onizleme: tekilAdaylar.map(([urunId, [x]]) => ({ urunId, kod: x!.kod, hbSku: x!.hbSku, fiyat: x!.fiyat })),
+    cokAdayli: [...adaylar.entries()].filter(([, l]) => l.length > 1).map(([urunId, l]) => ({ urunId, kodlar: l.map((x) => x.kod) })),
+  };
 }

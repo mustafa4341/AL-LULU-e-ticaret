@@ -1,6 +1,7 @@
 ---
 import Yonetim from '../../../layouts/Yonetim.astro';
-import Olculer from '../../../components/yonetim/Olculer.astro';
+import FinansGrup from '../../../components/yonetim/FinansGrup.astro';
+import FormCekmece from '../../../components/yonetim/FormCekmece.astro';
 import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import type { PanelIkonAdi } from '../../../components/yonetim/panelIkon';
@@ -89,6 +90,35 @@ const urunu = (h: (typeof secili.hareketler)[number]) => {
 /* Tür süzgeci (tarayıcıda): yalnız o gün olan türler, sayılarıyla */
 const turSayisi = [...Map.groupBy(secili.hareketler, (h) => h.tur)].map(([t, l]) => [t, l.length] as const).sort((a, b) => b[1] - a[1]);
 const nakitFark = o.nakitGiris - o.nakitCikis;
+/* Borç değişimi (bölüm 6.4): tedarikçi ve kart borcu kâr/nakitten ayrı */
+const borcDegisimi = secili.hareketler.reduce((t, h) => t + (h.borc ?? 0), 0);
+const kartDegisimi = secili.hareketler.reduce((t, h) => t + (h.kartBorc ?? 0), 0);
+/** Hareketin etkilediği alanlar: türü açıkça gösterir (gider ≠ borç ödemesi) */
+const etkiler = (h: (typeof secili.hareketler)[number]): [string, string][] => [
+  ...(h.kar !== undefined ? [['kar', 'Kâr']] as [string, string][] : []),
+  ...(h.nakit !== undefined ? [['nakit', 'Nakit']] as [string, string][] : []),
+  ...(h.borc !== undefined || h.kartBorc !== undefined ? [['borc', 'Borç']] as [string, string][] : []),
+  ...(h.kar === undefined && h.nakit === undefined && h.borc === undefined && h.kartBorc === undefined ? [['bilgi', 'Bilgi']] as [string, string][] : []),
+];
+const saatYaz = new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
+/** İşlem saati: yalnız gün bilgisi olan kayıtlarda (00.00) gösterilmez */
+const saat = (ms: number) => { if (!Number.isFinite(ms) || !ms) return ''; const s = saatYaz.format(ms); return s === '00:00' || s === '03:00' ? '' : s; };
+const anYaz = (t: string) => new Date(t).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'medium', timeStyle: 'short' });
+/* Kapanış ve düzeltme geçmişi: olay kaydındaki kapanış ve her "yeni rakamları onayla" adımı (eski rakamlar silinmez) */
+const gunOlaylari = finans.olaylar.filter((x) => x.islem === 'gun-kapatildi:' + gun || x.islem.startsWith('gun-revize:' + gun + ':')).sort((a, b) => a.tarih.localeCompare(b.tarih));
+const revizeOzetleri = gunOlaylari.filter((x) => x.islem.startsWith('gun-revize:')).map((x) => { try { return JSON.parse(x.islem.slice(('gun-revize:' + gun + ':').length)) as Record<string, number>; } catch { return {}; } });
+type GecmisKaydi = { tarih: string; tur: 'kapatildi' | 'revize'; ozet: Record<string, number>; degisen: { alan: keyof GunSonu; eski: number; yeni: number }[] };
+const gecmisKayitlari: GecmisKaydi[] = (() => {
+  const l: GecmisKaydi[] = []; let r = 0;
+  for (const x of gunOlaylari) {
+    if (x.islem.startsWith('gun-kapatildi:')) l.push({ tarih: x.tarih, tur: 'kapatildi', ozet: revizeOzetleri[0] ?? kapanis?.ozet ?? {}, degisen: [] });
+    else {
+      const eski = revizeOzetleri[r] ?? {}; const yeni = revizeOzetleri[r + 1] ?? kapanis?.ozet ?? {}; r++;
+      l.push({ tarih: x.tarih, tur: 'revize', ozet: yeni, degisen: (Object.keys(ALAN_ADI) as (keyof GunSonu)[]).filter((a) => eski[a] !== undefined && yeni[a] !== undefined && eski[a] !== yeni[a]).map((a) => ({ alan: a, eski: eski[a]!, yeni: yeni[a]! })) });
+    }
+  }
+  return l.reverse();
+})();
 const TUR_IKON: Record<string, PanelIkonAdi> = { gider: 'cuzdan', 'reklam-bakiye': 'simsek', 'alis-faturasi': 'fatura', 'tedarikci-odemesi': 'banka', tahsilat: 'banka', 'pazaryeri-kesinti': 'yuzde', satis: 'sepet', iade: 'iade', 'iade-kaybi': 'iade' };
 ---
 <Yonetim baslik="Günlük Çetele" altBaslik="Günün bütün para hareketleri, gün sonu özeti ve gün kapanışı." aktif="finans" genis basari={q.get('ok')} {hatalar}>
@@ -99,43 +129,46 @@ const TUR_IKON: Record<string, PanelIkonAdi> = { gider: 'cuzdan', 'reklam-bakiye
       {gun < bugun ? <a class="y-icon-button" href={'?gun=' + kaydir(gun, 1)} aria-label="Sonraki gün">›</a> : <span class="y-icon-button" aria-hidden="true" style="opacity:.3">›</span>}
     </div>
     {gun !== bugun && <a class="btn btn--cizgi" href="?">Bugün</a>}
-    <details class="y-tarih">
-      <summary class="btn btn--sepet"><PIkon ad="arti" boyut={16} />Hareket ekle</summary>
-      <div>
-        <a class="y-link" href={YOL.giderler + '?' + new URLSearchParams({ ay: gun.slice(0, 7), gun }) + '#gider-formu'}>Gider</a>
-        <a class="y-link" href={YOL.alis + '?yeni=1#fatura-form'}>Alış faturası</a>
-        <a class="y-link" href={YOL.alis + '?sekme=cari'}>Tedarikçi ödemesi</a>
-        <a class="y-link" href={YOL.hakedis + '#banka'}>Banka tahsilatı</a>
-      </div>
-    </details>
+    <a class="btn btn--cizgi" href="#gun-kapanisi" data-cekmece-ac="gun-kapanisi"><PIkon ad="takvim-tik" boyut={17} />{kapanis ? (farklar.length ? 'Kapanış · değişti' : 'Kapanış ve geçmiş') : 'Günü kapat'}</a>
+    <a class="btn btn--sepet" href="#yeni-hareket" data-cekmece-ac="yeni-hareket"><PIkon ad="arti" boyut={16} />Yeni hareket</a>
   </div>
 
-  <Olculer etiket="Gün özeti" kutular={[
-    { ad: 'Satış', deger: finansPara(o.satis), not: `${o.siparis} sipariş · ${o.adet} adet`, ikon: 'sepet' },
-    { ad: 'Ürün satış kârı', deger: isaretli(o.urunKari), not: 'KDV hariç' + (o.eksikSatir ? ` · ${o.eksikSatir} satış eksik bilgili` : ''), ikon: 'yukselis', ton: o.urunKari < 0 ? 'kirmizi' : 'yesil' },
-    { ad: 'Giderler', deger: isaretli(-o.gider), not: 'Reklam, hasar, diğer', ikon: 'cuzdan', ton: 'altin' },
-    { ad: 'Faaliyet kârı', deger: isaretli(o.faaliyetKari), not: 'Ekstreler gelince kesinleşir', ikon: 'para', ton: o.faaliyetKari < 0 ? 'kirmizi' : 'yesil' },
+  <FinansGrup etiket="Gün özeti" gruplar={[
+    { baslik: 'Kâr', ikon: 'yukselis', tur: 'kar', alt: 'KDV hariç', rozet: o.eksikSatir ? { tur: 'eksik', metin: `${o.eksikSatir} satış eksik bilgili` } : secili.defter.some((r) => r.durum === 'tahmini') ? { tur: 'tahmini', metin: 'Ekstre gelince kesinleşir' } : undefined, ogeler: [
+      { ad: 'Satış (KDV dahil)', deger: finansPara(o.satis), not: `${o.siparis} sipariş · ${o.adet} adet` },
+      { ad: 'Ürün satış kârı', deger: isaretli(o.urunKari), ton: o.urunKari < 0 ? 'kirmizi' : 'yesil' },
+      { ad: 'Giderler', deger: isaretli(-o.gider), not: 'Reklam, hasar, diğer' },
+      { ad: 'Faaliyet kârı', deger: isaretli(o.faaliyetKari), ton: o.faaliyetKari < 0 ? 'kirmizi' : undefined, ana: true },
+    ] },
+    { baslik: 'Nakit', ikon: 'banka', tur: 'nakit', alt: 'hesaba giren ve çıkan', ogeler: [
+      { ad: 'Giriş', deger: finansPara(o.nakitGiris), not: 'Banka tahsilatı', ton: o.nakitGiris > 0 ? 'yesil' : undefined },
+      { ad: 'Çıkış', deger: (o.nakitCikis ? '−' : '') + finansPara(o.nakitCikis), not: 'Gider ve tedarikçi ödemesi' },
+      { ad: 'Net nakit', deger: (nakitFark > 0 ? '+' : '') + isaretli(nakitFark), ton: nakitFark < 0 ? 'kirmizi' : nakitFark > 0 ? 'yesil' : undefined, ana: true },
+    ] },
+    { baslik: 'Borç değişimi', ikon: 'cuzdan', tur: 'borc', alt: 'gider değildir', telefondaKapali: true, ogeler: [
+      { ad: 'Tedarikçi borcu', deger: (borcDegisimi > 0 ? '+' : '') + isaretli(borcDegisimi), not: o.alis > 0 ? `${finansPara(o.alis)} ürün alışı borç yazıldı` : 'Alış faturası borç artırır, ödeme azaltır', href: YOL.alis + '?sekme=cari', ton: borcDegisimi > 0 ? 'kirmizi' : borcDegisimi < 0 ? 'yesil' : undefined },
+      { ad: 'Kart borcu', deger: (kartDegisimi > 0 ? '+' : '') + isaretli(kartDegisimi), not: 'Tedarikçi alışlarının kart ekstresi', href: YOL.alis + '?sekme=cari#kart-ekstresi' },
+    ] },
   ]} />
 
   {kapanis && farklar.length > 0 && (
     <section class="y-uyari ct-revize">
       <strong>Bu gün {new Date(kapanis.kapanis).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })} tarihinde kapatıldı; sonra gelen kayıtlarla rakamlar değişti:</strong>
       <ul>{farklar.map((x) => <li>{ALAN_ADI[x.alan]}: {deger(x.alan, x.kapanis)} → <strong>{deger(x.alan, x.simdi)}</strong></li>)}</ul>
-      <p>Eski kayıtlar silinmedi; geç gelen ekstre, iade veya gider bu günü düzeltti.</p>
+      <p>Eski kayıtlar silinmedi; geç gelen ekstre, iade veya gider bu günü düzeltti. Onayladığınızda eski rakamlar düzeltme geçmişinde kalır.</p>
       <form method="post"><input type="hidden" name="eylem" value="revize" /><input type="hidden" name="gun" value={gun} /><button class="btn btn--cizgi btn--kucuk">Yeni rakamları onayla</button></form>
     </section>
   )}
 
-  <div class="yp-iki yp-iki--yan">
   <section class="y-kart ct-hareketler">
-    <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> Günün hareketleri</h2><p class="y-kart__alt">Kâr KDV hariçtir. Nakit, paranın hesaba girip çıktığı tutardır. Alış faturası borçtur, gider değildir.</p></div></div>
-    {turSayisi.length > 1 && <div class="y-filtreler ct-turler" role="group" aria-label="Hareket türü"><button type="button" class="y-hap-sekme" data-ct-tur="" aria-current="true">Tümü<b>{secili.hareketler.length}</b></button>{turSayisi.map(([t, n]) => <button type="button" class="y-hap-sekme" data-ct-tur={t}>{CETELE_TUR_ADLARI[t]}<b>{n}</b></button>)}</div>}
-    {secili.hareketler.length ? (
-      <div class="y-tablo-kap y-tablo-kap--kart">
+    <div class="y-kart__bas"><div><h2><PIkon ad="liste" /> Günün hareketleri</h2><p class="y-kart__alt">Her hareketin neyi etkilediği ayrı yazılır: <span class="fk-etki"><span class="kar">Kâr</span><span class="nakit">Nakit</span><span class="borc">Borç</span></span>. Alış faturası borçtur, gider değildir.</p></div></div>
+    {turSayisi.length > 1 && <div class="y-filtreler y-sekme-cizgi ct-turler" role="group" aria-label="Hareket türü"><button type="button" class="y-hap-sekme" data-ct-tur="" aria-current="true">Tümü<b>{secili.hareketler.length}</b></button>{turSayisi.map(([t, n]) => <button type="button" class="y-hap-sekme" data-ct-tur={t}>{CETELE_TUR_ADLARI[t]}<b>{n}</b></button>)}</div>}
+    {secili.hareketler.length ? (<>
+      <div class="y-tablo-kap y-tablo-kap--kart fk-masaustu">
         <table class="y-tablo ct-tablo">
           <thead>
-            <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Hareket</th><th class="bolge--kar">Kâr</th><th colspan="3" class="bolge--satis">Para</th><th class="bolge--islem">Durum</th></tr>
-            <tr><th>Açıklama</th><th>Tür ve kayıt</th><th class="y-sayi bolge--kar">Kâra etkisi</th><th class="y-sayi bolge--satis">Nakit</th><th class="y-sayi bolge--satis">Tedarikçi borcu</th><th class="y-sayi bolge--satis">Kart borcu</th><th class="bolge--islem">Kesinlik</th></tr>
+            <tr class="bolge-baslik"><th colspan="2" class="bolge--urun">Hareket</th><th class="bolge--kar">Kâr</th><th colspan="3" class="bolge--satis">Para ve borç</th><th class="bolge--islem">Durum</th></tr>
+            <tr><th>Açıklama</th><th>Tür ve etki</th><th class="y-sayi bolge--kar">Kâra etkisi</th><th class="y-sayi bolge--satis">Nakit</th><th class="y-sayi bolge--satis">Tedarikçi borcu</th><th class="y-sayi bolge--satis">Kart borcu</th><th class="bolge--islem">Kesinlik</th></tr>
           </thead>
           <tbody>
             {secili.hareketler.map((h) => (
@@ -143,7 +176,7 @@ const TUR_IKON: Record<string, PanelIkonAdi> = { gider: 'cuzdan', 'reklam-bakiye
                 <td data-etiket="Açıklama">{urunu(h)
                   ? <UrunHucre urun={urunu(h)} ad={h.aciklama} marka="" href={h.href ?? null} kanal={h.kanal} boyut="kucuk" />
                   : <div class="y-ikonlu"><span class="y-harf"><PIkon ad={TUR_IKON[h.tur] ?? 'liste'} boyut={20} /></span><div>{h.href ? <a class="uh__ad" href={h.href}>{h.aciklama}</a> : <strong>{h.aciklama}</strong>}</div></div>}</td>
-                <td data-etiket="Tür">{CETELE_TUR_ADLARI[h.tur]}<small class="y-table-note">{[h.kanal && (DEFTER_KANAL_ADLARI[h.kanal as DefterKanali] ?? h.kanal), h.siparisNo, h.belge].filter(Boolean).join(' · ')}</small></td>
+                <td data-etiket="Tür"><strong class="ct-tur">{CETELE_TUR_ADLARI[h.tur]}</strong><span class="fk-etki">{etkiler(h).map(([s, a]) => <span class={s}>{a}</span>)}</span><small class="y-table-note">{[saat(h.zamanMs), h.kanal && (DEFTER_KANAL_ADLARI[h.kanal as DefterKanali] ?? h.kanal), h.siparisNo, h.belge].filter(Boolean).join(' · ')}</small></td>
                 <td data-etiket="Kâr" class="y-sayi bolge--kar">{h.kar === undefined ? (h.tur === 'satis' || h.tur === 'iade' ? <span class="y-kar-rozet y-kar-rozet--gri">Eksik</span> : '—') : <span class:list={['y-kar-rozet', h.kar < 0 && 'y-kar-rozet--zarar']}>{isaretli(h.kar)}</span>}</td>
                 <td data-etiket="Nakit" class="y-sayi bolge--satis">{h.nakit === undefined ? '—' : <strong>{isaretli(h.nakit)}</strong>}</td>
                 <td data-etiket="Tedarikçi borcu" class="y-sayi bolge--satis">{h.borc === undefined ? '—' : isaretli(h.borc)}</td>
@@ -154,31 +187,59 @@ const TUR_IKON: Record<string, PanelIkonAdi> = { gider: 'cuzdan', 'reklam-bakiye
           </tbody>
         </table>
       </div>
-    ) : <p class="y-bos">Bu gün için finans hareketi yok.</p>}
+      <ul class="fk-kartlar fk-telefon ct-kartlar" aria-label="Günün hareketleri">{secili.hareketler.map((h) => {
+        const ana = h.kar ?? h.nakit ?? h.borc ?? h.kartBorc;
+        return <li data-tur={h.tur}>
+          <div class="fk-kart__ust"><span><strong>{h.href ? <a class="uh__ad" href={h.href}>{h.aciklama}</a> : h.aciklama}</strong><small>{[CETELE_TUR_ADLARI[h.tur], saat(h.zamanMs), h.kanal && (DEFTER_KANAL_ADLARI[h.kanal as DefterKanali] ?? h.kanal), h.siparisNo].filter(Boolean).join(' · ')}</small></span><b class:list={[(ana ?? 0) < 0 && 'y-yazi-kirmizi']}>{ana === undefined ? '—' : isaretli(ana)}</b></div>
+          <span class="fk-etki">{etkiler(h).map(([s, a]) => <span class={s}>{a}</span>)}{h.durum && <span class="bilgi">{DEFTER_DURUM_ADLARI[h.durum as 'kesin']}</span>}</span>
+          <div class="fk-kart__alt">
+            {h.kar !== undefined && <span>Kâr <b>{isaretli(h.kar)}</b></span>}
+            {h.nakit !== undefined && <span>Nakit <b>{isaretli(h.nakit)}</b></span>}
+            {h.borc !== undefined && <span>Tedarikçi borcu <b>{isaretli(h.borc)}</b></span>}
+            {h.kartBorc !== undefined && <span>Kart borcu <b>{isaretli(h.kartBorc)}</b></span>}
+          </div>
+        </li>;
+      })}</ul>
+    </>) : <p class="y-bos">Bu gün için finans hareketi yok. <a class="y-link" href="#yeni-hareket" data-cekmece-ac="yeni-hareket">Yeni hareket ekle</a></p>}
   </section>
 
-  <aside class="yp-yigin" aria-label="Nakit ve gün kapanışı">
-    <section class="y-kart">
-      <div class="y-kart__bas"><h2><PIkon ad="banka" /> Nakit</h2><b class:list={[nakitFark < 0 ? 'y-yazi-kirmizi' : nakitFark > 0 ? 'y-yazi-yesil' : 'muted']}>{nakitFark > 0 ? '+' : ''}{isaretli(nakitFark)}</b></div>
-      <dl class="yp-sade">
-        <div><dt>Giriş<small>Banka tahsilatı</small></dt><dd class="y-yazi-yesil">{finansPara(o.nakitGiris)}</dd></div>
-        <div><dt>Çıkış<small>Gider ve tedarikçi ödemesi</small></dt><dd class="y-yazi-kirmizi">{o.nakitCikis ? '−' : ''}{finansPara(o.nakitCikis)}</dd></div>
-        {o.alis > 0 && <div><dt>Ürün alışı<small>Borç yazıldı, gider değil</small></dt><dd>{finansPara(o.alis)}</dd></div>}
-      </dl>
-    </section>
-    <section class="y-kart ct-kapanis">
-      <div class="y-kart__bas"><h2><PIkon ad="takvim-tik" /> Gün kapanışı</h2>{kapanis
-        ? <span class:list={['y-chip', 'y-chip--nokta', farklar.length ? 'y-chip--turuncu' : 'y-chip--yesil']}>{farklar.length ? 'Sonradan değişti' : 'Kapalı'}</span>
-        : <span class="y-chip y-chip--nokta y-chip--gri">Açık</span>}</div>
-      {kapanis ? <p class="y-help">{new Date(kapanis.kapanis).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'medium', timeStyle: 'short' })} tarihinde kapatıldı{kapanis.not ? `: ${kapanis.not}` : ''}. Sonradan gelen kayıtlar silinmez, fark olarak gösterilir.</p> : <form method="post" class="y-izgara">
-        <input type="hidden" name="eylem" value="kapat" /><input type="hidden" name="gun" value={gun} />
-        <p class="y-help">Gün sonu rakamları saklanır. Sonradan gelen ekstre ve iade silinmez, farkı görürsünüz.</p>
-        <label class="y-alan">Not (isteğe bağlı)<input name="not" maxlength="300" /></label>
-        <button class="btn btn--sepet" type="submit" data-onayla={`${yaz(gun)} kapatılsın mı? Satış ${finansPara(o.satis)}, faaliyet kârı ${isaretli(o.faaliyetKari)}. Sonradan gelen kayıtlar fark olarak gösterilir.`}><PIkon ad="takvim-tik" boyut={17} />Günü kapat</button>
-      </form>}
-    </section>
-  </aside>
-  </div>
+  {gecmisKayitlari.length > 0 && <details class="y-kart" id="duzeltme-gecmisi" open={farklar.length > 0}>
+    <summary><PIkon ad="gecmis" boyut={20} />Kapanış ve düzeltme geçmişi ({gecmisKayitlari.length})</summary>
+    <ol class="ct-gecmis">{gecmisKayitlari.map((g) => <li>
+      <time>{anYaz(g.tarih)}</time>
+      <strong>{g.tur === 'kapatildi' ? 'Gün kapatıldı' : 'Düzeltme onaylandı'}</strong>
+      {g.tur === 'kapatildi' ? <small>Satış {deger('satis', g.ozet.satis ?? 0)} · faaliyet kârı {deger('faaliyetKari', g.ozet.faaliyetKari ?? 0)} · nakit giriş {deger('nakitGiris', g.ozet.nakitGiris ?? 0)}</small>
+        : <small>{g.degisen.length ? g.degisen.map((d) => `${ALAN_ADI[d.alan]}: ${deger(d.alan, d.eski)} → ${deger(d.alan, d.yeni)}`).join(' · ') : 'Rakam farkı kaydı yok'}</small>}
+    </li>)}</ol>
+    <p class="y-help">Kapanış rakamları silinmez; her düzeltme işlem zamanıyla burada kalır.</p>
+  </details>}
+
+  <FormCekmece id="yeni-hareket" baslik="Yeni hareket ekle" alt={yaz(gun)} ikon="arti">
+    <p class="y-help" style="margin:0">Hareketin türünü seçin. Her tür kendi kayıt ekranında, doğrulamasıyla girilir; kâr, nakit ve borç birbirine karışmaz.</p>
+    <ul class="ct-secenekler">
+      <li><a href={YOL.giderler + '?' + new URLSearchParams({ ay: gun.slice(0, 7), gun }) + '#gider-formu'}><span class="y-harf"><PIkon ad="cuzdan" boyut={20} /></span><span><strong>Gider</strong><small>Reklam, ambalaj, yazılım, hasar… Kârdan düşer.</small><span class="fk-etki"><span class="kar">Kâr −</span><span class="nakit">Nakit −</span></span></span><PIkon ad="ok-sag" boyut={18} /></a></li>
+      <li><a href={YOL.alis + '?yeni=1#fatura-form'}><span class="y-harf"><PIkon ad="fatura" boyut={20} /></span><span><strong>Ürün alış faturası</strong><small>Tedarikçiden satmak için alınan ürün. Gider değildir; satılınca maliyet olur.</small><span class="fk-etki"><span class="borc">Borç +</span></span></span><PIkon ad="ok-sag" boyut={18} /></a></li>
+      <li><a href={YOL.alis + '?sekme=cari'}><span class="y-harf"><PIkon ad="banka" boyut={20} /></span><span><strong>Tedarikçiye ödeme</strong><small>Borcu azaltır; ikinci kez gider veya maliyet yazmaz.</small><span class="fk-etki"><span class="nakit">Nakit −</span><span class="borc">Borç −</span></span></span><PIkon ad="ok-sag" boyut={18} /></a></li>
+      <li><a href={YOL.hakedis + '#banka'}><span class="y-harf"><PIkon ad="banka" boyut={20} /></span><span><strong>Banka tahsilatı</strong><small>Pazaryeri veya PayTR ödemesi bankaya geçti. Gelir değildir; satış gününde yazıldı.</small><span class="fk-etki"><span class="nakit">Nakit +</span></span></span><PIkon ad="ok-sag" boyut={18} /></a></li>
+    </ul>
+  </FormCekmece>
+
+  <FormCekmece id="gun-kapanisi" baslik="Gün kapanışı" alt={yaz(gun)} ikon="takvim-tik">
+    <p>{kapanis
+      ? <span class:list={['y-chip', 'y-chip--nokta', farklar.length ? 'y-chip--turuncu' : 'y-chip--yesil']}>{farklar.length ? 'Kapatıldı · sonradan değişti' : 'Kapalı'}</span>
+      : <span class="y-chip y-chip--nokta y-chip--gri">Açık</span>}</p>
+    <dl class="y-hesap">
+      <div><dt>Satış</dt><dd>{finansPara(o.satis)}</dd></div>
+      <div><dt>Faaliyet kârı</dt><dd>{isaretli(o.faaliyetKari)}</dd></div>
+      <div><dt>Nakit giriş / çıkış</dt><dd>{finansPara(o.nakitGiris)} / {finansPara(o.nakitCikis)}</dd></div>
+    </dl>
+    {kapanis ? <p class="y-help">{new Date(kapanis.kapanis).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'medium', timeStyle: 'short' })} tarihinde {gecmisKayitlari.some((g) => g.tur === 'revize') ? 'son kez onaylandı' : 'kapatıldı'}{kapanis.not ? `: ${kapanis.not}` : ''}. Sonradan gelen kayıtlar silinmez, fark olarak gösterilir. <a class="y-link" href="#duzeltme-gecmisi">Düzeltme geçmişi</a></p> : <form method="post" class="y-izgara">
+      <input type="hidden" name="eylem" value="kapat" /><input type="hidden" name="gun" value={gun} />
+      <p class="y-help">Gün sonu rakamları saklanır. Sonradan gelen ekstre ve iade silinmez, farkı görürsünüz.</p>
+      <label class="y-alan">Not (isteğe bağlı)<input name="not" maxlength="300" /></label>
+      <button class="btn btn--sepet" type="submit" data-onayla={`${yaz(gun)} kapatılsın mı? Satış ${finansPara(o.satis)}, faaliyet kârı ${isaretli(o.faaliyetKari)}. Sonradan gelen kayıtlar fark olarak gösterilir.`}><PIkon ad="takvim-tik" boyut={17} />Günü kapat</button>
+    </form>}
+  </FormCekmece>
 
   <section class="y-kart">
     <div class="y-kart__bas"><div><h2><PIkon ad="takvim" /> Son {LISTE_GUN} gün</h2></div></div>
@@ -210,7 +271,7 @@ const TUR_IKON: Record<string, PanelIkonAdi> = { gider: 'cuzdan', 'reklam-bakiye
   const turler = [...document.querySelectorAll<HTMLButtonElement>('[data-ct-tur]')];
   for (const b of turler) b.addEventListener('click', () => {
     for (const x of turler) x.toggleAttribute('aria-current', x === b);
-    document.querySelectorAll<HTMLElement>('.ct-tablo tbody tr').forEach((r) => { r.hidden = !!b.dataset.ctTur && r.dataset.tur !== b.dataset.ctTur; });
+    document.querySelectorAll<HTMLElement>('.ct-tablo tbody tr, .ct-kartlar > li').forEach((r) => { r.hidden = !!b.dataset.ctTur && r.dataset.tur !== b.dataset.ctTur; });
   });
 </script>
 <style>
@@ -222,5 +283,17 @@ const TUR_IKON: Record<string, PanelIkonAdi> = { gider: 'cuzdan', 'reklam-bakiye
   .ct-turler button { min-height: 38px; padding: 6px 14px; font: 550 var(--yb-kucuk)/1.3 var(--y-yazi); cursor: pointer; }
   .ct-tablo tr[hidden] { display: none !important; }
   .ct-revize ul { margin: 6px 0; padding-left: 18px; }
-  .ct-kapanis .btn { justify-content: center; }
+  .ct-tur { display: block; font-weight: 600; }
+  .ct-tablo .fk-etki { margin: 3px 0 2px; }
+  .ct-gecmis { display: grid; gap: 0; margin: 4px 0 8px; padding: 0; list-style: none; }
+  .ct-gecmis li { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 2px 14px; padding: 9px 0; border-top: 1px solid var(--y-border); }
+  .ct-gecmis time { grid-row: span 2; color: var(--y-muted); font-size: var(--yb-kucuk); font-variant-numeric: tabular-nums; }
+  .ct-gecmis small { color: var(--y-ink-2); font-size: var(--yb-mini); overflow-wrap: anywhere; }
+  .ct-secenekler { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .ct-secenekler a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--y-border); border-radius: var(--y-r2); color: var(--y-ink); text-decoration: none; transition: border-color 120ms, background-color 120ms; }
+  .ct-secenekler a:hover { border-color: #f5b988; background: #fffbf7; }
+  .ct-secenekler a:active { transform: scale(.995); transition-duration: 80ms; }
+  .ct-secenekler a > span:nth-child(2) { display: grid; gap: 3px; }
+  .ct-secenekler small { color: var(--y-ink-2); font-size: var(--yb-kucuk); line-height: 1.4; }
+  @media (max-width: 560px) { .ct-gecmis li { grid-template-columns: minmax(0, 1fr); } .ct-gecmis time { grid-row: auto; } }
 </style>

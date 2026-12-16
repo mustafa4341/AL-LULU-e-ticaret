@@ -38,12 +38,12 @@ export function psql(db, sql) {
 const q = (v) => { if (v === null || v === undefined) return 'null'; let t; do { t = '$q' + randomBytes(4).toString('hex').replace(/^\d/, 'a') + '$'; } while (String(v).includes(t)); return t + String(v) + t; };
 const ad = (x) => { if (!/^[a-z_][a-z0-9_]*$/.test(x)) throw Object.assign(new Error('geçersiz ad'), { kod: '42602' }); return '"' + x + '"'; };
 
-export async function baslat(db, port) {
+export async function baslat(db, port, sorgu = psql) {
   const islevler = new Map();
-  for (const r of JSON.parse(await psql(db, `select coalesce(jsonb_agg(jsonb_build_object('ad', p.proname, 'kume', p.proretset, 'tip', p.prorettype::regtype::text,
+  for (const r of JSON.parse(await sorgu(db, `select coalesce(jsonb_agg(jsonb_build_object('ad', p.proname, 'kume', p.proretset, 'tip', p.prorettype::regtype::text,
       'arg', coalesce(p.proargnames[1:p.pronargs], '{}'), 'argtip', (select coalesce(jsonb_agg(t::regtype::text order by o), '[]') from unnest(p.proargtypes::oid[]) with ordinality x(t, o)))), '[]')
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public';`))) islevler.set(r.ad, r);
-  const pk = JSON.parse(await psql(db, `select coalesce(jsonb_object_agg(t, k), '{}') from (select c.relname t, jsonb_agg(a.attname) k from pg_index i join pg_class c on c.oid = i.indrelid
+  const pk = JSON.parse(await sorgu(db, `select coalesce(jsonb_object_agg(t, k), '{}') from (select c.relname t, jsonb_agg(a.attname) k from pg_index i join pg_class c on c.oid = i.indrelid
     join pg_namespace n on n.oid = c.relnamespace join pg_attribute a on a.attrelid = c.oid and a.attnum = any(i.indkey) where n.nspname = 'public' and i.indisprimary group by 1) x;`));
   const tablolar = new Set(Object.keys(pk));
   const gecikme = { ms: 0 };
@@ -84,7 +84,7 @@ export async function baslat(db, port) {
       const rol = istek.headers['x-sunucu-anahtari'] === TEST_ANAHTARI ? 'service_role' : 'anon';
       const basliklar = Object.fromEntries(Object.entries(istek.headers).filter(([k]) => k.startsWith('x-')));
       const on = `begin;\nset local role ${rol};\ndo $bas$ begin perform set_config('request.headers', ${q(JSON.stringify(basliklar))}, true); end $bas$;\n`;
-      const calistir = (sql) => psql(db, on + sql + ';\ncommit;\n');
+      const calistir = (sql) => sorgu(db, on + sql + ';\ncommit;\n');
       if (yol.startsWith('rpc/')) {
         const f = islevler.get(yol.slice(4));
         if (!f) return gonder(404, { code: 'PGRST202', message: 'Could not find the function public.' + yol.slice(4) });
@@ -106,7 +106,7 @@ export async function baslat(db, port) {
       // Gerçek Supabase PostgREST'te uygulama SUPABASE_KEY (anon JWT) ile bağlanır; anon rolünden REVOKE edilmiş tablo (ör. zamanlayici_ayari)
       // x-sunucu-anahtari başlığı taşısa bile PostgREST katmanında HTTP 401 (42501 permission denied) döndürür.
       const izin = istek.method === 'GET' || istek.method === 'HEAD' ? 'SELECT' : istek.method === 'POST' ? 'INSERT' : istek.method === 'PATCH' ? 'UPDATE' : 'DELETE';
-      const anonIzinli = await psql(db, `select has_table_privilege('anon', 'public.' || ${q(ad(yol))}, ${q(izin)});`);
+      const anonIzinli = await sorgu(db, `select has_table_privilege('anon', 'public.' || ${q(ad(yol))}, ${q(izin)});`);
       if (anonIzinli !== 't') return gonder(401, { code: '42501', message: `permission denied for table ${yol}`, details: null, hint: null });
       const sp = u.searchParams;
       const tercih = istek.headers.prefer ?? '';

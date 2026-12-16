@@ -412,6 +412,26 @@ export const TahsilatSema = z.object({
   id: uuid, kanal: z.enum(['trendyol', 'hepsiburada', 'web', 'diger']), tarih, tutar: k.refine((x) => x > 0, 'Tutar sıfırdan büyük olmalı'),
   aciklama: z.string().max(300).default(''), referans: z.string().max(120).optional(), kaynak: z.enum(['elle', 'csv']).default('elle'), olusturma: z.string(),
 });
+/**
+ * Hakediş ↔ banka dağıtımı (bölüm 6.5 · PE-01, 15.12.2026). Bir banka hareketi birden fazla ödeme bildirimine, bir bildirim birden
+ * fazla banka hareketine bölüştürülebilir (çoktan çoğa). Kayıt SİLİNMEZ: geri alma, aynı tutarda "ters" kayıtla yapılır.
+ * `bildirim` = kanal + ':' + kanalın ödeme kimliği (Trendyol ödeme emri / Hepsiburada aktarım kaydı). Satış kârını değiştirmez.
+ */
+export const HakedisDagitimSema = z.object({
+  id: uuid, bildirim: z.string().min(3).max(160), kanal: z.enum(['trendyol', 'hepsiburada', 'web']), tahsilatId: uuid,
+  tur: z.enum(['dagitim', 'ters']), tutar: k.refine((x) => x > 0, 'Tutar sıfırdan büyük olmalı'),
+  /** Ters kaydın geri aldığı dağıtım */
+  tersId: uuid.optional(), neden: z.string().max(300).optional(), olusturma: z.string(), kaydeden: z.string().max(60).optional(),
+});
+export const SONRADAN_KESINTI_TURLERI = { 'kargo-farki': 'Kargo farkı', ceza: 'Ceza', 'iade-kesintisi': 'İade kesintisi', reklam: 'Reklam', diger: 'Diğer' } as const;
+/** Ödeme bildiriminden sonra kanalın ayrıca düştüğü kesinti (bankaya beklenenden az geçmesinin nedeni). Silinmez; ters kayıtla geri alınır. */
+export const HakedisKesintiSema = z.object({
+  id: uuid, bildirim: z.string().min(3).max(160), kanal: z.enum(['trendyol', 'hepsiburada', 'web']), tarih,
+  tur: z.enum(['kargo-farki', 'ceza', 'iade-kesintisi', 'reklam', 'diger', 'ters']), tutar: k.refine((x) => x > 0, 'Tutar sıfırdan büyük olmalı'),
+  aciklama: z.string().max(300).default(''), tersId: uuid.optional(), olusturma: z.string(), kaydeden: z.string().max(60).optional(),
+});
+export type HakedisDagitim = z.infer<typeof HakedisDagitimSema>;
+export type HakedisKesinti = z.infer<typeof HakedisKesintiSema>;
 export const GunKapanisiSema = z.object({
   gun: tarih, kapanis: z.string(), not: z.string().max(300).optional(),
   /** Kapanış anındaki gün sonu rakamları (kuruş); sonradan gelen kayıt bu rakamları değiştirirse gün "revize" görünür */
@@ -521,8 +541,9 @@ export type OnMuhasebeAyar = z.infer<typeof OnMuhasebeAyarSema>;
  * (migration 20261202100000): eski yayına dönülürse finans okunur ama yazılamaz, yeni alanlar silinmez.
  * 1: ön muhasebe + QA-01 alanları · 2: sürüm damgası · 3: (QA-04) alış stok kilidi, PayTR taksit matrisi, kart iadeleri, kampanyalar
  *    + (03.12 maliyet denetimi) paketleme, paket ölçüsü, Trendyol kargo faturası detayları — ikisi birlikte canlıya çıkar
+ * 7: (15.12 bölüm 6.5) hakediş ↔ banka dağıtımları ve sonradan kesintiler (ters kayıtlı, silinmez)
  */
-export const FINANS_SEMA_SURUMU = 6;
+export const FINANS_SEMA_SURUMU = 7;
 export const FinansSema = z.looseObject({
   semaSurumu: z.number().int().min(0).default(0),
   belgeler: z.array(belge), giderler: z.array(gider).transform((giderler) => giderler.map((g) => {
@@ -547,6 +568,12 @@ export const FinansSema = z.looseObject({
   kargoEtiketleri: z.record(z.string().max(60), z.object({
     ilk: z.string(), son: z.string(), sayi: z.number().int().min(1),
     barkodlar: z.array(z.string().max(40)).max(10).optional(), kaydeden: z.string().max(60).optional(),
+    /** PD-01 geriye uyumlu yaşam döngüsü damgaları: PDF açılması fiziksel baskı sayılmaz */
+    olusturuldu: z.string().optional(),
+    acildi: z.string().optional(),
+    baskiDogrulandi: z.string().optional(),
+    baskiDogrulayan: z.string().max(60).optional(),
+    paketHazir: z.string().optional(),
   })).default({}),
   ayarlar: bosIseVarsayilan(BelgeAyarSema),
   /** Belge türü ve yıla göre son verilen sıra numarası, ör. { "ozet-2026": 12 } */
@@ -611,6 +638,8 @@ export const FinansSema = z.looseObject({
   tedarikciOdemeleri: z.array(TedarikciOdemesiSema).default([]),
   kartEkstreOdemeleri: z.array(KartEkstreOdemesiSema).default([]),
   tahsilatlar: z.array(TahsilatSema).default([]),
+  hakedisDagitimlari: z.array(HakedisDagitimSema).default([]),
+  hakedisKesintileri: z.array(HakedisKesintiSema).default([]),
   kapaliGunler: z.array(GunKapanisiSema).default([]),
   onMuhasebe: bosIseVarsayilan(OnMuhasebeAyarSema),
   /** Sipariş no → PayTR'nin bildirdiği gerçek kesinti */
@@ -751,14 +780,7 @@ export const finansPara = (kurus: number) => {
   const tam = Math.round(kurus) % 100 === 0;
   return (tam ? trTamPara : trKurusPara).format(kurus / 100) + ' TL';
 };
-export function paraOku(v: string) {
-  const s = v.trim().replace(/\s/g, '');
-  const duz = s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '') : s;
-  if (!/^\d+(?:\.\d{1,2})?$/.test(duz)) throw new Error('Tutarı TL olarak girin. Örnek 249,90.');
-  const tutar = Math.round(Number(duz) * 100);
-  if (!Number.isSafeInteger(tutar) || tutar > 1_000_000_000_000) throw new Error('Tutar geçerli aralıkta değil.');
-  return tutar;
-}
+export { paraOku } from './paraOku';
 export function hakEdis(s: TrendyolSatiri) {
   return s.brut - s.indirim - s.iade - s.komisyon - s.hizmet - s.kargo - s.diger - (s.stopaj ?? 0);
 }

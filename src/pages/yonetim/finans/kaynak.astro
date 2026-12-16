@@ -26,29 +26,56 @@ const [ad, aciklama] = KAYNAK_TURLERI[tur];
 const para = (n: number) => isaretliPara(n, finansPara);
 const tarih = (t: string) => t ? new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(t + 'T00:00:00Z')) : '';
 const uzun = (t: string) => new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(t + 'T00:00:00Z'));
-const BOY = 60; const sayfaSon = Math.max(1, Math.ceil(k.satirlar.length / BOY)); const sayfa = Math.min(sayfaSon, Math.max(1, Math.trunc(Number(q.get('sayfa'))) || 1));
+const BOY = 150; const sayfaSon = Math.max(1, Math.ceil(k.satirlar.length / BOY)); const sayfa = Math.min(sayfaSon, Math.max(1, Math.trunc(Number(q.get('sayfa'))) || 1));
 const adres = (ek: Record<string, string>) => YOL.kaynak + '?' + new URLSearchParams({ tur, baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}), ...ek });
 const gosterilen = k.satirlar.slice((sayfa - 1) * BOY, sayfa * BOY);
 const kayitAdresi = (x: { kayit: string; siparisNo?: string; tarih: string }) => x.kayit === 'gider' ? YOL.giderler + (x.tarih ? '?ay=' + x.tarih.slice(0, 7) : '') : Astro.locals.rol === 'muhasebeci' ? undefined : YOL.siparisler + '?durum=tumu&q=' + encodeURIComponent(x.siparisNo ?? '');
 const tahmini = k.satirlar.filter((x) => x.tahmini).length;
 const haricAdresi = tur === 'gider' ? YOL.giderler : YOL.maliyetGecmisi;
+/* Hesap kalemleri (bölüm 6.3): kayıtlar türüne göre gruplanır; her grubun ara toplamı özetle kuruşu kuruşuna tutar */
+const satirBul = new Map(icinde.map((r) => [r.anahtar, r]));
+const GRUP_ADI = { satis: 'Sipariş satırları', iade: 'İade ve iptal ters kayıtları', 'iade-kaybi': 'İade kayıpları', kesinti: 'Pazaryeri sipariş dışı kesintileri', gider: 'Gider fişleri' } as const;
+type Grup = keyof typeof GRUP_ADI;
+const grubu = (x: (typeof k.satirlar)[number]): Grup => x.kayit === 'gider' ? (x.anahtar === 'ty-disi' ? 'kesinti' : 'gider') : (satirBul.get(x.anahtar)?.tur ?? 'satis');
+const gruplar = (Object.keys(GRUP_ADI) as Grup[]).map((g) => { const l = k.satirlar.filter((x) => grubu(x) === g); return { g, sayi: l.length, toplam: l.reduce((t, x) => t + x.tutar, 0) }; }).filter((x) => x.sayi > 0);
+const kanalDagilimi = (['trendyol', 'hepsiburada', 'web'] as const).map((kn) => { const l = k.satirlar.filter((x) => x.kanal === kn); return { kanal: kn, sayi: l.length, toplam: l.reduce((t, x) => t + x.tutar, 0) }; }).filter((x) => x.sayi > 0);
+const tahminiToplam = k.satirlar.filter((x) => x.tahmini).reduce((t, x) => t + x.tutar, 0);
+const gosterilenGruplar = (Object.keys(GRUP_ADI) as Grup[]).map((g) => ({ g, l: gosterilen.filter((x) => grubu(x) === g) })).filter((x) => x.l.length);
+/** Sipariş satırının kâr dökümü (KDV hariç): gelir − maliyet − pazaryeri kesintisi − paketleme */
+const dokum = (anahtar: string) => {
+  const r = satirBul.get(anahtar);
+  if (!r || r.tur !== 'satis' || r.netKar === undefined || !['urunkari', 'netkar', 'maliyetkesinti', 'kesinti', 'maliyet'].includes(tur)) return undefined;
+  const pazar = (r.kesintiKdvHaric ?? 0) - (r.paketlemeKdvHaric ?? 0);
+  return [`Gelir ${finansPara(r.kdvHaricGelir)}`, `maliyet −${finansPara(r.maliyet ?? 0)}`, `komisyon, kargo, hizmet −${finansPara(pazar)}${r.durum === 'tahmini' ? ' (tarife)' : ' (ekstre)'}`, r.paketlemeKdvHaric ? `paketleme −${finansPara(r.paketlemeKdvHaric)}` : ''].filter(Boolean).join(' · ');
+};
 ---
-<Yonetim baslik={ad} altBaslik={`${uzun(bas)} – ${uzun(son)} · ${kanal ? DEFTER_KANAL_ADLARI[kanal] : 'Tüm kanallar'}`} aktif="finans" {hatalar}>
+<Yonetim baslik={ad} altBaslik={`${uzun(bas)} – ${uzun(son)} · ${kanal ? DEFTER_KANAL_ADLARI[kanal] : 'Tüm kanallar'}`} aktif="finans" genis {hatalar}>
   <div slot="ust-sag" class="y-ust-aksiyonlar"><a class="btn btn--cizgi" href={YOL.karlilik + '?' + new URLSearchParams({ baslangic: bas, bitis: son, ...(kanal ? { kanal } : {}) })}><PIkon ad="ok-sol" boyut={18} />Satış ve Kârlılık</a></div>
   <section class="y-kart kk" data-kaynak-icerik data-baslik={ad} data-donem={`${uzun(bas)} – ${uzun(son)}${kanal ? ' · ' + DEFTER_KANAL_ADLARI[kanal] : ''}`}>
+    <div class="kk-hesap">
     {hatalar.map((h) => <p class="y-uyari kk-hata" role="alert">{h}</p>)}
-    <p class="kk-toplam"><strong class:list={[k.toplam < 0 && 'y-yazi-kirmizi']}>{para(k.toplam)}</strong>{tahmini > 0 && <span class="y-chip y-chip--mavi">{tahmini} kayıt tahmini</span>}</p>
+    <p class="kk-toplam"><strong class:list={[k.toplam < 0 && 'y-yazi-kirmizi']}>{para(k.toplam)}</strong>{tahmini > 0 ? <span class="fk-kesinlik fk-kesinlik--tahmini">{tahmini} kayıt tahmini</span> : k.satirlar.length > 0 && <span class="fk-kesinlik fk-kesinlik--kesin">Kesin</span>}</p>
     <p class="y-help">{aciklama}</p>
     <dl class="kk-kontrol">
-      <div><dt>{k.satirlar.length.toLocaleString('tr-TR')} kaydın toplamı</dt><dd>{para(k.satirToplami)}</dd></div>
+      {gruplar.map((g) => <div><dt>{GRUP_ADI[g.g]} <small>{g.sayi.toLocaleString('tr-TR')} kayıt</small></dt><dd>{para(g.toplam)}</dd></div>)}
       {k.yuvarlama !== 0 && <div><dt>Dağıtım farkı <small>kesinti komisyon, kargo ve hizmete bölünürken oluşur</small></dt><dd>{para(k.yuvarlama)}</dd></div>}
       <div class="sonuc"><dt><PIkon ad="tik-daire" boyut={18} />Özetteki tutar</dt><dd>{para(k.satirToplami + k.yuvarlama)}</dd></div>
     </dl>
-    {gosterilen.length ? <ul class="kk-liste" aria-label="Tutarı oluşturan kayıtlar">{gosterilen.map((x) => { const href = kayitAdresi(x); const E = href ? 'a' : 'div'; return <li><E href={href}>
-      {x.kanal ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <span class="kk-ikon"><PIkon ad="cuzdan" boyut={17} /></span>}
-      <span><strong>{x.ad}</strong><small>{[tarih(x.tarih), x.siparisNo, x.alt, x.tahmini && 'tahmini'].filter(Boolean).join(' · ')}</small></span>
-      <b class:list={[x.tutar < 0 && 'y-yazi-kirmizi']}>{para(x.tutar)}</b>
-    </E></li>; })}</ul> : <p class="y-bos">Bu dönemde bu tutarı oluşturan kayıt yok.</p>}
+    {(kanalDagilimi.length > 1 || tahmini > 0) && <dl class="kk-kontrol kk-dagilim">
+      {kanalDagilimi.length > 1 && kanalDagilimi.map((x) => <div><dt><span class="kk-kanal"><KanalLogo kanal={x.kanal} boyut="kucuk" />{DEFTER_KANAL_ADLARI[x.kanal]}</span> <small>{x.sayi} kayıt</small></dt><dd>{para(x.toplam)}</dd></div>)}
+      {tahmini > 0 && <div><dt>Tahmini kısım <small>ekstre gelince kesinleşir</small></dt><dd>{para(tahminiToplam)}</dd></div>}
+    </dl>}
+    </div>
+    <div class="kk-satirlar">
+    <h2>Hesaba giren kayıtlar <small>({k.satirlar.length})</small></h2>
+    {gosterilenGruplar.length ? gosterilenGruplar.map(({ g, l }) => <details class="kk-grup" open data-telefonda-kapali={gosterilenGruplar.length > 1 ? '' : undefined}>
+      <summary><span>{GRUP_ADI[g]} <small>({sayfaSon > 1 ? `bu sayfada ${l.length} / ${gruplar.find((x) => x.g === g)?.sayi ?? l.length}` : l.length})</small></span><b>{para(l.reduce((t, x) => t + x.tutar, 0))}</b></summary>
+      <ul class="kk-liste" aria-label={GRUP_ADI[g]}>{l.map((x) => { const href = kayitAdresi(x); const E = href ? 'a' : 'div'; const d = dokum(x.anahtar); return <li><E href={href}>
+        {x.kanal ? <KanalLogo kanal={x.kanal} boyut="kucuk" /> : <span class="kk-ikon"><PIkon ad="cuzdan" boyut={17} /></span>}
+        <span><strong>{x.ad}</strong><small>{[tarih(x.tarih), x.siparisNo && 'Sipariş ' + x.siparisNo, x.alt, x.tahmini && 'tahmini'].filter(Boolean).join(' · ')}</small>{d && <small class="kk-dokum">{d}</small>}</span>
+        <b class:list={[x.tutar < 0 && 'y-yazi-kirmizi']}>{para(x.tutar)}</b>
+      </E></li>; })}</ul>
+    </details>) : <p class="y-bos">Bu dönemde bu tutarı oluşturan kayıt yok.</p>}
     {sayfaSon > 1 && <nav class="kk-sayfa" aria-label="Kayıt sayfaları">{sayfa > 1 ? <a class="btn btn--cizgi btn--kucuk" href={adres({ sayfa: String(sayfa - 1) })} rel="prev">Önceki</a> : <span></span>}<span>{sayfa} / {sayfaSon}</span>{sayfa < sayfaSon ? <a class="btn btn--cizgi btn--kucuk" href={adres({ sayfa: String(sayfa + 1) })} rel="next">Sonraki</a> : <span></span>}</nav>}
     {k.haric.length > 0 && <details class="kk-haric">
       <summary>Hesaba girmeyen {k.haric.length} kayıt</summary>
@@ -56,5 +83,20 @@ const haricAdresi = tur === 'gider' ? YOL.giderler : YOL.maliyetGecmisi;
       {k.haric.length > 40 && <p class="y-help">İlk 40 kayıt gösteriliyor.</p>}
       <a class="y-link" href={haricAdresi}>{tur === 'gider' ? 'Giderleri aç' : 'Eksik maliyetleri tamamla'}</a>
     </details>}
+    </div>
   </section>
 </Yonetim>
+<style>
+  .kk-satirlar h2 { font-size:16px; margin:0 0 8px; }
+  .kk-satirlar h2 small { color:var(--y-muted); }
+  .kk-dagilim { margin-top: 0; }
+  .kk-kanal { display:inline-flex; align-items:center; gap:6px; }
+  @media(min-width:1000px) {
+    .y-kart.kk[data-kaynak-icerik] { display:grid; max-width:none !important; grid-template-columns:minmax(300px,34%) minmax(0,1fr); gap:24px; align-items:start; }
+    .kk-hesap { position:sticky; top:86px; padding-right:24px; border-right:1px solid var(--y-border); }
+  }
+  @media(max-width:999px) {
+    .kk-satirlar h2 { margin-top:18px; }
+    .kk-hesap, .kk-satirlar { min-width:0; overflow-wrap:anywhere; }
+  }
+</style>

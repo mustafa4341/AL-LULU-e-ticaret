@@ -7,7 +7,7 @@ import KararDestegi from '../../../../components/yonetim/KararDestegi.astro';
 import { magazaOku, siparisleriOku } from '../../../../lib/depo';
 import { satisDefteri } from '../../../../lib/satisDefteri';
 import { finansGunu } from '../../../../lib/finans';
-import type { FiyatKanali } from '../../../../lib/fiyatMotoru';
+import { urunKanalHesabi, type FiyatKanali } from '../../../../lib/fiyatMotoru';
 import { finansPara } from '../../../../lib/finans';
 import { finansOku } from '../../../../lib/finansDepo';
 import { metin } from '../../../../lib/form';
@@ -116,6 +116,19 @@ const bugunKd = finansGunu();
 const kdDefter = secili && envAyar ? satisDefteri({ webSiparisleri, pazaryeriSiparisleri: pySiparisleri, magaza, finans, envanter: envAyar, bas: new Date(Date.now() - 181 * 86_400_000).toISOString().slice(0, 10), son: bugunKd }) : [];
 const kdBaglam = envAyar ? { finans, ayar: envAyar, firmalar: sonFirmalar, webKargo: magaza.site.kargo } : undefined;
 const kdAdres = hbHesaplayiciYolu + '?' + new URLSearchParams([...sorgu].filter(([a]) => !['ok', 'kd_kanal'].includes(a)));
+/*
+ * Tek hesap kaynağı denetimi (5.7): ekrandaki girdiler ürünün kayıtlı değerleriyse, aynı ürün fiyat tablosu ve deneme modunun
+ * kullandığı ortak motorla (fiyatMotoru.urunKanalHesabi → hepsiburadaTarife.satisHesabi) yeniden hesaplanır; sonuç ekranda yazılır.
+ * Girdi değiştirildiyse karşılaştırma yapılmaz (simülasyon), yalnız kaynak belirtilir.
+ */
+const girdiDegisti = ['fiyat', 'desi', 'kategori', 'oran', 'kdv', 'maliyet'].some((k) => sorgu.has(k) && sorgu.get(k) !== '');
+const ekranFiyatKurus = tlKurus(fiyatGirdi);
+const motorKarsilastirma = secili && kdBaglam && hesap && !hesap.kargoBulunamadi && !girdiDegisti && ekranFiyatKurus !== undefined
+  ? (() => {
+    const m = urunKanalHesabi(kdBaglam, secili, 'hepsiburada', { fiyatTL: ekranFiyatKurus / 100 });
+    return { ayni: m.netKar === hesap.netKar && m.hesap?.hesabaYatan === hesap.hesabaYatan, netKar: m.netKar, yatan: m.hesap?.hesabaYatan };
+  })()
+  : undefined;
 
 ---
 <Yonetim baslik="Kâr Hesaplayıcı" altBaslik="Bir ürün için tahmini kârı ve başabaş fiyatını hesaplayın." aktif={saltOkunur ? 'finans' : 'urunler'} genis basari={q.get('ok')} {hatalar}>
@@ -125,15 +138,15 @@ const kdAdres = hbHesaplayiciYolu + '?' + new URLSearchParams([...sorgu].filter(
     <a class="btn btn--cizgi" href="/yonetim/finans/hakedis?kanal=hepsiburada">Hakediş ve Tahsilat</a>
   </div>
   {!saltOkunur && <FiyatSekmeleri aktif="hesaplayici" />}
-  <div class="y-hesap-izgara" id="hesap" style="margin-bottom:18px">
-    <section class="y-kart">
+  <div class="hh-duzen" id="hesap">
+    <section class="y-kart hh-girdi">
       <div class="y-kart__bas">
         <div>
           <h2><PIkon ad="kutu" /> Ürün Kâr ve Başabaş Hesaplayıcı</h2>
           <p class="y-kart__alt">“Bu fiyattan satarsam elime ne kalır?” — Ürünü seçin, komisyon veya fiyatı değiştirip anında görün.</p>
         </div>
       </div>
-      <form method="get" class="y-izgara" action={hbHesaplayiciYolu + "#hesap"}>
+      <form method="get" class="y-izgara" id="hh-form" action={hbHesaplayiciYolu + "#hesap"}>
         <label class="y-alan">Ürün seçin
           <select name="urun" onchange="this.form.querySelectorAll('[data-urun-bagli]').forEach((e) => { e.disabled = true; }); this.form.submit()">
             {urunler.filter((u) => u.durum === 'yayinda').map((u) => (
@@ -171,7 +184,14 @@ const kdAdres = hbHesaplayiciYolu + '?' + new URLSearchParams([...sorgu].filter(
       </form>
     </section>
 
-    <section class="y-kart">
+    {hesap && !hesap.kargoBulunamadi && <div class="hh-yapiskan" aria-live="polite">
+      <div><span>{hesap.netKar !== undefined ? 'Net kâr' : 'Hakediş'}</span><strong class:list={{ 'y-negatif': hesap.netKar !== undefined && hesap.netKar < 0 }}>{hesap.netKar !== undefined ? isaretli(hesap.netKar) : finansPara(hesap.hesabaYatan)}</strong></div>
+      <div><span>Marj</span><strong>{hesap.marj !== undefined ? '%' + (hesap.marj * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : '—'}</strong></div>
+      <div><span>Zararsız alt</span><strong>{basaBas !== undefined ? finansPara(basaBas) : '—'}</strong></div>
+      <button class="btn btn--sepet btn--kucuk" type="submit" form="hh-form">Hesapla</button>
+    </div>}
+
+    <section class="y-kart hh-sonuc" id="hh-sonuc">
       <div class="y-kart__bas">
         <div>
           <h2><PIkon ad="grafik" /> Hesaplama Sonucu{secili ? `: ${secili.marka} ${secili.kisaAd}` : ''}</h2>
@@ -213,7 +233,7 @@ const kdAdres = hbHesaplayiciYolu + '?' + new URLSearchParams([...sorgu].filter(
       </>}
     </section>
 
-    <aside class="y-kart">
+    <aside class="y-kart hh-varsayim">
       <div class="y-kart__bas"><div><h2><PIkon ad="ayarlar-cubuk" /> Hesaplama Varsayımları</h2><p class="y-kart__alt">Bu hesapta kullanılan temel oranlar.</p></div></div>
       <ul class="y-varsayim">
         <li><PIkon ad="yuzde" /><span>Platform komisyonu<small>{kategori === 'elle' ? 'Elle girilen oran' : hbKategori(kategori)?.ad ?? 'Kategori seçilmedi'}</small></span><strong>{oranBp !== undefined && !Number.isNaN(oranBp) ? yuzde(oranBp) : '—'}</strong></li>
@@ -226,7 +246,14 @@ const kdAdres = hbHesaplayiciYolu + '?' + new URLSearchParams([...sorgu].filter(
       </ul>
       {tarifeEski && <p class="y-uyari">Kargo ücret tablosu {tarifeGun} gün önce alındı; satıcı panelindeki güncel desi tablosuyla karşılaştırın.</p>}
       {gercek && <p class="y-help">Gerçek HB kayıtlarınıza göre (son {gercek.siparis} sipariş): işlem bedeli ort. {finansPara(gercek.islem)}, hizmet bedeli ort. {finansPara(gercek.hizmet)}, komisyon ort. {yuzde(gercek.komisyonBp)}.</p>}
-      <a class="btn btn--cizgi" href="/yonetim/fiyatlar/kurallar#kesintiler"><PIkon ad="ayar" boyut={18} />Kargo ve Hizmet Ayarlarını Düzenle</a>
+      <p class:list={['hh-kaynak', { 'is-uyari': motorKarsilastirma && !motorKarsilastirma.ayni }]}>
+        <strong>Hesap kaynağı:</strong> Fiyat tablosu, deneme modu ve kayıt öncesi zarar kilidiyle aynı ortak fiyat motoru.
+        {motorKarsilastirma && (motorKarsilastirma.ayni
+          ? <span> Bu ürünün kayıtlı değerleriyle fiyat tablosu da aynı sonucu veriyor ✓</span>
+          : <span> Fiyat tablosundaki sonuç farklı (net kâr {motorKarsilastirma.netKar !== undefined ? finansPara(motorKarsilastirma.netKar) : '—'}, hakediş {motorKarsilastirma.yatan !== undefined ? finansPara(motorKarsilastirma.yatan) : '—'}); lütfen bildirin.</span>)}
+        {girdiDegisti && <span> Ekrandaki değerler değiştirildi: sonuç simülasyondur, kayıtlı değerler değişmedi.</span>}
+      </p>
+      <a class="btn btn--cizgi" href="/yonetim/fiyatlar/kurallar#kargo"><PIkon ad="ayar" boyut={18} />Kargo ve Hizmet Ayarlarını Düzenle</a>
     </aside>
   </div>
 
@@ -234,5 +261,36 @@ const kdAdres = hbHesaplayiciYolu + '?' + new URLSearchParams([...sorgu].filter(
 </Yonetim>
 <style>
   .y-negatif { color: var(--y-kirmizi); }
-  .y-hesap-izgara > * { min-width: 0; }
+  /* 5.7: masaüstünde girişler (ve varsayımlar) solda, sonuç sağda */
+  .hh-duzen { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); grid-template-areas: 'girdi sonuc' 'varsayim sonuc'; gap: 20px; align-items: start; margin-bottom: 18px; scroll-margin-top: calc(var(--y-top-height) + 20px); }
+  .hh-duzen > * { min-width: 0; margin: 0; }
+  .hh-girdi { grid-area: girdi; }
+  .hh-sonuc { grid-area: sonuc; }
+  .hh-varsayim { grid-area: varsayim; }
+  .hh-yapiskan { display: none; }
+  .hh-duzen h3 { margin: 18px 0 4px; font-size: var(--yb-metin); }
+  .hh-duzen :global(.y-hesap) { max-width: none; font-size: var(--yb-metin); }
+  /* Altında yardım metni olan "Desi" alanı yüzünden komşu kutu aşağı kaymasın */
+  .hh-girdi .y-izgara > label.y-alan { align-content: start; }
+  .hh-kaynak { margin: 12px 0; padding: 10px 12px; border-radius: var(--y-r2); background: var(--y-surface-2); color: var(--y-ink-2); font-size: var(--yb-kucuk); }
+  .hh-kaynak.is-uyari { background: var(--y-kirmizi-zemin); color: var(--y-kirmizi); }
+  .hh-sonuc :global(.y-sonuc-kutular) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 1100px) {
+    .hh-sonuc :global(.y-sonuc-kutular) { grid-template-columns: minmax(0, 1fr); }
+  }
+  /* Telefon/tablet: girişler → yapışkan sonuç özeti → döküm → varsayımlar */
+  @media (max-width: 900px) {
+    .hh-duzen { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'girdi' 'yapiskan' 'sonuc' 'varsayim'; }
+    .hh-yapiskan {
+      grid-area: yapiskan; position: sticky; bottom: calc(var(--y-bottom-height, 0px) + 8px); z-index: 5;
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: center; gap: 8px;
+      padding: 10px 12px; border: 1px solid var(--y-border-strong); border-radius: var(--y-r3); background: var(--y-surface); box-shadow: var(--y-shadow-pop);
+    }
+    .hh-yapiskan span { display: block; color: var(--y-muted); font-size: 11px; font-weight: 600; }
+    .hh-yapiskan strong { display: block; font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  }
+  @media (max-width: 420px) {
+    .hh-yapiskan { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .hh-yapiskan .btn { grid-column: 1 / -1; }
+  }
 </style>

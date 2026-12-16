@@ -7,11 +7,13 @@ import PIkon from '../../../components/yonetim/PIkon.astro';
 import UrunHucre from '../../../components/yonetim/UrunHucre.astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { ESKI_MALIYET_BASLANGICI, finansGunu, finansPara, gecerliGun, paraOku } from '../../../lib/finans';
-import { finansOku, maliyetGecerlilikDuzelt, topluMaliyetGecerlilikDuzelt } from '../../../lib/finansDepo';
+import { CEREZ, maliyetOnayImzasi } from '../../../lib/oturum';
+import { maliyetSurumu, finansOku, maliyetGecerlilikDuzelt, topluMaliyetGecerlilikDuzelt } from '../../../lib/finansDepo';
 import { metin } from '../../../lib/form';
 import { YOL } from '../../../lib/panelNavigasyon';
 import { envanterAyarlariOku, pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import { satisDefteri } from '../../../lib/satisDefteri';
+import { maliyetOzeti, topluMaliyetEtkisi, type MaliyetEtkisi } from '../../../lib/maliyetEtkisi';
 import { TopluMaliyetSatirSema, topluMaliyetOnizle, type TopluMaliyetOnizleme } from '../../../lib/topluMaliyet';
 import { csvOku, excelOku } from '../../../lib/trendyolDosya';
 
@@ -28,6 +30,31 @@ let taslak: FormData | undefined;
 let excelOnizleme: TopluMaliyetOnizleme | undefined;
 const muhasebeci = Astro.locals.rol === 'muhasebeci';
 const gun = (g: string) => g.split('-').reverse().join('.');
+/** 6.7: maliyeti zaten kayıtlı geçmiş satışların kârı sessizce değişmez; etkisi gösterilir, ayrıca onay istenir */
+let beklenenSurum: string | undefined;
+let onayBekleyen: { imza: string; etkiler: MaliyetEtkisi[]; alanlar: [string, string][] } | undefined;
+const defterOku = async () => {
+  const [m, fin, w, p, env] = await Promise.all([magazaOku(), finansOku(), siparisleriOku(), pazaryeriSiparisleriOku(), envanterAyarlariOku()]);
+  return { fin, defter: satisDefteri({ webSiparisleri: w, pazaryeriSiparisleri: p, magaza: m, finans: fin, envanter: env }) };
+};
+/** Onay yoksa ve kârı değişecek satış varsa true döner (kayıt yapılmaz, onay kartı gösterilir) */
+const onayGerekli = async (f: FormData, kayitlar: { urunId: string; gecerlilik: string; maliyet: number }[]) => {
+  const { fin, defter } = await defterOku();
+  beklenenSurum = maliyetSurumu(fin);
+  const etkiler = topluMaliyetEtkisi(fin, defter, kayitlar);
+  const onay = metin(f, 'etkiOnay');
+  if (!etkiler.length) {
+    if (onay) throw new Error('Önizleme artık geçerli değil. Güncel kayıtları kontrol edin.');
+    return false;
+  }
+  const alanlar = [...f.entries()].filter((x): x is [string, string] => typeof x[1] === 'string' && x[0] !== 'etkiOnay');
+  const imza = maliyetOnayImzasi(Astro.cookies.get(CEREZ)?.value, JSON.stringify([alanlar, etkiler, beklenenSurum]));
+  if (onay === imza) return false;
+  if (onay) hatalar.push('Önizleme değişti. Yeni etkiyi kontrol edip tekrar onaylayın.');
+  onayBekleyen = { imza, etkiler, alanlar };
+  return true;
+};
+const etkiNotu = (f: FormData) => metin(f, 'etkiOnay') ? ' Maliyeti kayıtlı geçmiş satışların kârı onayınızla yeniden hesaplandı.' : '';
 
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
@@ -56,11 +83,12 @@ if (Astro.request.method === 'POST') {
       if (!sonuc.success) throw new Error('Uygulanacak geçerli maliyet satırı bulunamadı.');
       const katalog = new Set((await magazaOku(true)).urunler.map((u) => u.id));
       if (sonuc.data.some((x) => !katalog.has(x.urunId))) throw new Error('Dosyadaki bir ürün artık katalogda yok; dosyayı yeniden yükleyin.');
+      if (await onayGerekli(f, sonuc.data.map((x) => ({ urunId: x.urunId, gecerlilik: x.gecerlilik, maliyet: x.yeniMaliyet })))) throw null;
       const { guncellenen } = await topluMaliyetGecerlilikDuzelt(sonuc.data.map((x) => ({
         urunId: x.urunId, gecerlilik: x.gecerlilik, maliyet: x.yeniMaliyet, kdv: x.kdv,
         gerekce: x.gerekce + (x.kaynakBirim === 'kdv-dahil' ? ' (KDV dahil fiyattan ayrıştırıldı)' : ''),
-      })), Astro.locals.rol);
-      return don(`Excel ile ${guncellenen} maliyet kaydı işlendi; stok adetleri değişmedi.`);
+      })), Astro.locals.rol, beklenenSurum);
+      return don(`Excel ile ${guncellenen} maliyet kaydı işlendi; stok adetleri değişmedi.${etkiNotu(f)}`);
     } else if (eylem === 'toplu-site-onayla') {
       const secilenler = [...new Set(f.getAll('secili').map((x) => String(x).trim()).filter(Boolean))];
       if (!secilenler.length) throw new Error('Onaylamak için en az bir ürün seçin.');
@@ -73,22 +101,26 @@ if (Astro.request.method === 'POST') {
         const maliyet = metin(f, 'birim_' + urunId) === 'kdv-dahil' ? Math.round((girilen * 100) / (100 + kdv)) : girilen;
         return { urunId, gecerlilik, maliyet, kdv, gerekce: metin(f, 'gerekce_' + urunId).trim() };
       });
-      const { guncellenen } = await topluMaliyetGecerlilikDuzelt(kayitlar, Astro.locals.rol);
-      return don(`${guncellenen} ürünün maliyeti seçilen tarihten itibaren onaylandı; o günden sonraki satışların kârı hesaplandı. Stok değişmedi.`);
+      if (await onayGerekli(f, kayitlar)) throw null;
+      const { guncellenen } = await topluMaliyetGecerlilikDuzelt(kayitlar, Astro.locals.rol, beklenenSurum);
+      return don(`${guncellenen} ürünün maliyeti seçilen tarihten itibaren onaylandı; o günden sonraki satışların kârı hesaplandı. Stok değişmedi.${etkiNotu(f)}`);
     } else {
       const urunId = metin(f, 'urun');
       const gecerlilik = metin(f, 'gecerlilik');
       if (!gecerliGun(gecerlilik)) throw new Error('Geçerlilik tarihini seçin.');
+      const maliyet = paraOku(metin(f, 'maliyet'));
+      if (maliyet > 0 && await onayGerekli(f, [{ urunId, gecerlilik, maliyet }])) throw null;
       await maliyetGecerlilikDuzelt(urunId, {
         gecerlilik,
-        maliyet: paraOku(metin(f, 'maliyet')),
+        maliyet,
         gerekce: metin(f, 'gerekce'),
         kaydeden: Astro.locals.rol,
-      });
-      return don(`Maliyet ${gun(gecerlilik)} tarihinden itibaren geçerli olarak kaydedildi; o günden sonraki satışların kârı hesaplandı.`);
+      }, beklenenSurum);
+      return don(`Maliyet ${gun(gecerlilik)} tarihinden itibaren geçerli olarak kaydedildi; o günden sonraki satışların kârı hesaplandı.${etkiNotu(f)}`);
     }
   } catch (e) {
-    hatalar = [e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.'];
+    // throw null = kayıt yapılmadı, kârı değişecek satışlar için onay kartı gösterilecek
+    if (e !== null) hatalar = [e instanceof Error && e.name !== 'ZodError' ? e.message : 'Girilen değerleri kontrol edin.'];
   }
 }
 
@@ -151,6 +183,12 @@ const duzeltmeler = Object.entries(finans.maliyetGecmisi)
   .sort((a, b) => (b.kayitAni ?? '').localeCompare(a.kayitAni ?? ''))
   .slice(0, 50);
 const urunBul = new Map(magaza.urunler.map((u) => [u.id, u]));
+const KAYNAK_ADI: Record<string, string> = { alis: 'Alış faturası', duzeltme: 'Geçmiş düzeltmesi', elle: 'Elle (Fiyatlandırma)' };
+const faturaNo = new Map(finans.alisFaturalari.map((x) => [x.id, x.no]));
+const kayitTarihi = (iso?: string) => iso ? new Date(iso).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' }) : '';
+const maliyetSatirlari = magaza.urunler
+  .filter((u) => !urunFiltresi || u.id === urunFiltresi)
+  .map((u) => ({ u, stokBirim: finans.hbUrunler[u.id]?.maliyet, alis: sonAlis(u.id, bugun), ozet: maliyetOzeti(finans, u.id), gosterim: alisGosterimi(finans, u.id) }));
 const maliyetliler = magaza.urunler.filter((u) => finans.hbUrunler[u.id]?.maliyet !== undefined).length;
 ---
 <Yonetim baslik="Ürün Maliyetleri" altBaslik="Satış anındaki alış maliyeti kayıtlı olmayan satışlar ve gerekçeli maliyet düzeltmeleri." aktif="finans" genis basari={q.get('ok')} {hatalar}>
@@ -163,6 +201,30 @@ const maliyetliler = magaza.urunler.filter((u) => finans.hbUrunler[u.id]?.maliye
     { ad: 'Düzeltme bekleyen satış', deger: String(eksikler.reduce((t, e) => t + e.satir, 0)), not: eksikler.length ? `${eksikler.length} üründe` : 'Bekleyen yok', ikon: 'gecmis', ton: eksikler.length ? 'kirmizi' : 'yesil' },
     { ad: 'Eldeki stoğun maliyeti', deger: finansPara(magaza.urunler.reduce((t, u) => t + u.stok * (finans.hbUrunler[u.id]?.maliyet ?? 0), 0)), not: 'KDV hariç', ikon: 'kutu' },
   ]} />
+  {onayBekleyen && (
+    <section class="y-kart mg-onay" id="etki-onay" role="alert">
+      <div class="y-kart__bas"><div><h2><PIkon ad="uyari" /> Bu düzeltme geçmiş satışların kârını değiştirir</h2>
+        <p class="y-kart__alt">Aşağıdaki satışların maliyeti zaten kayıtlıydı. <strong>Henüz hiçbir şey kaydedilmedi.</strong> Onaylarsanız bu satışların kârı yeni maliyetle yeniden hesaplanır; eski değer düzeltme kaydında “önceki maliyet” olarak saklanır.</p></div></div>
+      <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+        <thead><tr><th>Ürün</th><th class="y-sayi">Etkilenen satış</th><th>Tarih aralığı</th><th class="y-sayi">Toplam maliyet (eski → yeni)</th><th class="y-sayi">Kâr farkı</th></tr></thead>
+        <tbody>{onayBekleyen.etkiler.map((e) => (
+          <tr>
+            <td data-etiket="Ürün"><strong>{urunAdi.get(e.urunId) ?? e.urunId}</strong></td>
+            <td data-etiket="Satış" class="y-sayi">{e.degisenSatir} satır · {e.degisenAdet} adet{e.tamamlananSatir > 0 && <small class="y-table-note">+ {e.tamamlananSatir} eksik satır tamamlanacak</small>}</td>
+            <td data-etiket="Tarih">{e.ilkGun && gun(e.ilkGun)}{e.sonGun && e.sonGun !== e.ilkGun && ' – ' + gun(e.sonGun)}</td>
+            <td data-etiket="Maliyet" class="y-sayi">{finansPara(e.eskiMaliyet)} → <strong>{finansPara(e.yeniMaliyet)}</strong></td>
+            <td data-etiket="Kâr farkı" class="y-sayi"><strong class:list={['y-tutar', e.karFarki < 0 ? 'y-negatif' : 'y-pozitif']}>{e.karFarki > 0 ? '+' : ''}{finansPara(e.karFarki)}</strong></td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+      <form method="post" class="mg-onay__eylem" data-tek-gonder>
+        {onayBekleyen.alanlar.map(([ad, deger]) => <input type="hidden" name={ad} value={deger} />)}
+        <input type="hidden" name="etkiOnay" value={onayBekleyen.imza} />
+        <button class="btn btn--sepet" type="submit"><PIkon ad="tik" boyut={16} />Anladım, kaydet ve kârları yeniden hesapla</button>
+        <a class="btn btn--cizgi" href="/yonetim/finans/maliyet-gecmisi">Vazgeç</a>
+      </form>
+    </section>
+  )}
   <nav class="y-sekmeler" aria-label="Görünüm" style="margin:6px 0 14px">
     <a href="/yonetim/finans/alis">Alış faturaları</a>
     <a href="/yonetim/finans/alis?sekme=cari">Tedarikçiler ve borçlar</a>
@@ -300,28 +362,46 @@ const maliyetliler = magaza.urunler.filter((u) => finans.hbUrunler[u.id]?.maliye
 
   </section>
 
-  {!urunFiltresi && <section class="y-kart">
-    <div class="y-kart__bas"><div><h2><PIkon ad="etiket" /> Güncel alış maliyetleri</h2><p class="y-kart__alt">Maliyet Fiyatlandırma ekranından ya da onaylı alış faturasından değişir; burada yalnız görünür.</p></div><a class="y-link" href={YOL.fiyatlar}>Fiyatlandırma</a></div>
-    <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo">
+  <section class="y-kart" id="urun-maliyetleri">
+    <div class="y-kart__bas"><div><h2><PIkon ad="etiket" /> Ürün maliyetleri</h2><p class="y-kart__alt">Son alış faturası, bir önceki maliyet, stokta kullanılan (ortalama) maliyet ve son değişiklik ayrı gösterilir. Her ürünün geçmişi satırda açılır. Değerler Fiyatlandırma ekranından ya da alış faturasından değişir.</p></div><a class="y-link" href={YOL.fiyatlar}>Fiyatlandırma</a></div>
+    <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo mg-tablo">
       <thead>
-        <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th colspan="2" class="bolge--gider">Birim maliyet</th><th colspan="2" class="bolge--stok">Ortak depo</th><th class="bolge--islem">Son kayıt</th></tr>
-        <tr><th>Ürün</th><th class="y-sayi bolge--gider">KDV hariç</th><th class="y-sayi bolge--gider">KDV dahil</th><th class="y-sayi bolge--stok">Stok</th><th class="y-sayi bolge--stok">Stok maliyeti</th><th class="bolge--islem">Kaynak ve tarih</th></tr>
+        <tr class="bolge-baslik"><th class="bolge--urun">Ürün</th><th colspan="2" class="bolge--gider">Alış</th><th colspan="1" class="bolge--stok">Stok</th><th colspan="2" class="bolge--islem">Değişiklik</th></tr>
+        <tr><th>Ürün</th><th class="y-sayi bolge--gider">Son alış maliyeti</th><th class="y-sayi bolge--gider">Önceki maliyet</th><th class="y-sayi bolge--stok">Stok maliyeti</th><th class="bolge--islem">Değişim tarihi</th><th class="bolge--islem">Geçmiş</th></tr>
       </thead>
-      <tbody>{magaza.urunler.map((u) => {
-        const m = finans.hbUrunler[u.id]?.maliyet;
-        const alis = alisGosterimi(finans, u.id);
-        const kayit = finans.maliyetGecmisi[u.id]?.at(-1);
-        return <tr>
-          <td data-etiket="Ürün"><UrunHucre urun={u} etiketler={[u.sku, u.durum !== 'yayinda' && 'Taslak']} href={YOL.fiyatlar + '#f-' + encodeURIComponent(u.id)} /></td>
-          <td data-etiket="KDV hariç" class="y-sayi bolge--gider">{m === undefined ? <a class="y-chip y-chip--turuncu" href={YOL.fiyatlar + '#f-' + encodeURIComponent(u.id)}>Maliyet girin</a> : <strong class="y-tutar">{finansPara(m)}</strong>}</td>
-          <td data-etiket="KDV dahil" class="y-sayi bolge--gider"><span title={alis.aciklama}>{alis.dahil === undefined ? '—' : (alis.tahmini ? '≈ ' : '') + finansPara(alis.dahil)}</span></td>
-          <td data-etiket="Stok" class="y-sayi bolge--stok"><span class:list={['y-stok-rozet', u.stok === 0 ? 'y-stok-rozet--tukendi' : 'y-stok-rozet--normal']}>{u.stok} adet</span></td>
-          <td data-etiket="Stok maliyeti" class="y-sayi bolge--stok">{m === undefined ? '—' : finansPara(m * u.stok)}</td>
-          <td data-etiket="Son kayıt" class="bolge--islem">{kayit ? <>{kayit.kaynak === 'alis' ? 'Alış faturası' : kayit.kaynak === 'duzeltme' ? 'Geçmiş düzeltmesi' : 'Elle'}<small class="y-table-note">{gun(finansGunu(Date.parse(kayit.kayitAni ?? kayit.an)))}</small></> : <span class="muted">Kayıt yok</span>}</td>
+      <tbody>{maliyetSatirlari.map(({ u, stokBirim, alis, ozet, gosterim }) => {
+        const href = YOL.fiyatlar + '#f-' + encodeURIComponent(u.id);
+        return <tr id={'m-' + u.id}>
+          <td data-etiket="Ürün"><UrunHucre urun={u} etiketler={[u.sku, u.durum !== 'yayinda' && 'Taslak']} href={href} /></td>
+          <td data-etiket="Son alış" class="y-sayi bolge--gider">{alis
+            ? <><strong class="y-tutar">{finansPara(alis.kalem.birimNet)}</strong><small class="y-table-note">{alis.fatura.no} · {gun(malGirisi(alis.fatura))}</small></>
+            : <span class="muted">Alış faturası yok</span>}</td>
+          <td data-etiket="Önceki" class="y-sayi bolge--gider">{ozet.onceki != null
+            ? <>{finansPara(ozet.onceki)}{ozet.son?.maliyet != null && ozet.son.maliyet !== ozet.onceki && <small class:list={['y-table-note', ozet.son.maliyet > ozet.onceki ? 'y-negatif' : 'y-pozitif']}>{ozet.son.maliyet > ozet.onceki ? '▲' : '▼'} {finansPara(Math.abs(ozet.son.maliyet - ozet.onceki))}</small>}</>
+            : <span class="muted">—</span>}</td>
+          <td data-etiket="Stok maliyeti" class="y-sayi bolge--stok">{stokBirim === undefined
+            ? <a class="y-chip y-chip--turuncu" href={href}>Maliyet girin</a>
+            : <><strong class="y-tutar">{finansPara(stokBirim)}</strong><small class="y-table-note" title={gosterim.aciklama}>KDV dahil {gosterim.dahil === undefined ? '—' : (gosterim.tahmini ? '≈ ' : '') + finansPara(gosterim.dahil)}</small><small class="y-table-note">{u.stok} adet · {finansPara(stokBirim * u.stok)}</small></>}</td>
+          <td data-etiket="Değişim" class="bolge--islem">{ozet.son
+            ? <>{gun(finansGunu(Date.parse(ozet.son.kayitAni ?? ozet.son.an)))}<small class="y-table-note">{KAYNAK_ADI[ozet.son.kaynak ?? 'elle']}{ozet.son.kaynak === 'duzeltme' && ` · ${gun(finansGunu(Date.parse(ozet.son.an)))}’den geçerli`}</small></>
+            : <span class="muted">Kayıt yok</span>}</td>
+          <td data-etiket="Geçmiş" class="bolge--islem">{ozet.tarihce.length === 0 ? <span class="muted">—</span> : (
+            <details class="mg-gecmis" open={!!urunFiltresi}>
+              <summary>{ozet.tarihce.length} kayıt</summary>
+              <ol>{ozet.tarihce.map((x) => (
+                <li>
+                  <span class="mg-gecmis__tutar">{x.maliyet == null ? 'Silindi' : finansPara(x.maliyet)}{x.oncekiMaliyet != null && <small> (önce {finansPara(x.oncekiMaliyet)})</small>}</span>
+                  <span class="mg-gecmis__not">{x.belgesiz ? 'Eski sürümün belgesiz başlangıç kaydı (kâra uygulanmaz)' : `${gun(finansGunu(Date.parse(x.an)))}’den geçerli · ${KAYNAK_ADI[x.kaynak ?? 'elle']}`}{x.belgeId && faturaNo.get(x.belgeId) && ` ${faturaNo.get(x.belgeId)}`}{x.gerekce && ` · ${x.gerekce}`}</span>
+                  {x.kayitAni && <small class="mg-gecmis__an">Kaydedildi {kayitTarihi(x.kayitAni)}{x.kaydeden && ` (${x.kaydeden})`}</small>}
+                </li>
+              ))}</ol>
+            </details>
+          )}</td>
         </tr>;
       })}</tbody>
     </table></div>
-  </section>}
+    <p class="y-help">Stok maliyeti, alış faturası işlendiğinde eldeki stokla ağırlıklı ortalama alınarak güncellenir. Geçmiş satışın kârı satış günü geçerli maliyetle hesaplanır; bugünkü değişiklik geçmişe kendiliğinden uygulanmaz.</p>
+  </section>
 
   {duzeltmeler.length > 0 && (
     <details class="y-kart">
@@ -330,7 +410,7 @@ const maliyetliler = magaza.urunler.filter((u) => finans.hbUrunler[u.id]?.maliye
         {duzeltmeler.map((d) => (
           <li>
             {urunAdi.get(d.urunId) ?? d.urunId}: {gun(finansGunu(Date.parse(d.an)))} gününden itibaren {finansPara(d.maliyet ?? 0)}
-            {d.oncekiMaliyet != null ? ` (önce ${finansPara(d.oncekiMaliyet)})` : ' (önce kayıt yoktu)'} · {d.gerekce}
+            {d.oncekiMaliyet != null ? ` (önce ${finansPara(d.oncekiMaliyet)})` : ' (önceki maliyet bilinmiyor)'} · {d.gerekce}
             {d.kayitAni ? ` · kaydedildi ${new Date(d.kayitAni).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' })}` : ''}{d.kaydeden ? ` (${d.kaydeden})` : ''}
           </li>
         ))}
@@ -338,3 +418,17 @@ const maliyetliler = magaza.urunler.filter((u) => finans.hbUrunler[u.id]?.maliye
     </details>
   )}
 </Yonetim>
+
+<style>
+  .mg-onay { border-color: var(--y-turuncu, #d97706); }
+  .mg-onay__eylem { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  .mg-tablo td { vertical-align: top; }
+  .mg-gecmis summary { cursor: pointer; font-weight: 600; color: var(--y-link, #2563eb); }
+  .mg-gecmis ol { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; min-width: 240px; }
+  .mg-gecmis li { display: grid; gap: 2px; padding-left: 10px; border-left: 2px solid var(--y-border, #e5e7eb); }
+  .mg-gecmis__tutar { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .mg-gecmis__not { font-size: 12.5px; }
+  .mg-gecmis__an { font-size: 11.5px; color: var(--y-muted, #6b7280); }
+  .y-negatif { color: var(--y-kirmizi, #b91c1c); }
+  .y-pozitif { color: var(--y-yesil, #15803d); }
+</style>

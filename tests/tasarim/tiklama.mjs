@@ -14,12 +14,12 @@ await s.goto(K + '/yonetim'); await s.fill('#parola', fs.readFileSync(parolaYolu
 let gecti = 0; const dene = async (ad, is) => { try { await is(); gecti++; console.log('  ✓', ad); } catch (e) { process.exitCode = 1; console.log('  ✗', ad, '\n     ', String(e.message).split('\n')[0]); } };
 const git = (yol) => s.goto(K + yol, { waitUntil: 'load' }).then(() => s.waitForTimeout(350));
 
-await dene('İş Merkezi: dönem seçici geçen aya geçer ve rakam değişir', async () => {
+await dene('Genel Bakış: dönem seçici geçen aya geçer ve rakam değişir', async () => {
   await git('/yonetim'); const once = await s.textContent('.gb-kpiler strong');
-  await s.click('.gb-donem > summary'); await s.click('.gb-donem > div a:nth-child(2)'); await s.waitForLoadState();
+  await s.click('.gb-donem > summary'); await s.locator('.gb-donem a[href*="?ay="]').first().click(); await s.waitForLoadState();
   assert.match(s.url(), /\?ay=\d{4}-\d{2}/); assert.notEqual(await s.textContent('.gb-kpiler strong'), once);
 });
-await dene('İş Merkezi: grafik haftalık ve aylık çizilir', async () => {
+await dene('Genel Bakış: grafik haftalık ve aylık çizilir', async () => {
   await git('/yonetim'); const yol = () => s.getAttribute('[data-cizim] .cizgi.satis', 'd'); const gun = await yol();
   await s.click('[data-aralik="hafta"]'); const hafta = await yol(); await s.click('[data-aralik="ay"]'); const ay = await yol();
   assert.ok(gun !== hafta && hafta !== ay && ay.length > 20);
@@ -62,7 +62,7 @@ await dene('Sorular: hazır cevap, taslak ve gönderim', async () => {
   await s.locator('.ms-detay:visible button[value="soru-cevapla"]').click(); await s.waitForURL(/ok=/); assert.match(await s.textContent('.y-toast'), /Trendyol/);
 });
 await dene('Müşteriler: telefonla arama ve tekrar alan görünümü', async () => {
-  await git('/yonetim/siparisler/musteriler?kanal=web'); const tel = (await s.locator('.mu-iletisim a').first().textContent()).trim(); await s.fill('.mu-suzgec input[type=search]', tel); await s.click('.mu-suzgec button'); await s.waitForURL(/q=/);
+  await git('/yonetim/siparisler/musteriler?kanal=web'); const tel = (await s.locator('.mu-iletisim a').first().textContent()).trim(); await s.fill('.mu-suzgec input[type=search]', tel); await s.press('.mu-suzgec input[type=search]', 'Enter'); await s.waitForURL(/q=/);
   assert.equal(await s.locator('.mu-tablo tbody tr').count(), 1); await git('/yonetim/siparisler/musteriler?gorunum=tekrar'); assert.ok(await s.locator('.mu-tablo tbody tr').count() > 0);
 });
 await dene('Faturalar: arşiv seçimi düğmeyi açar, ayrıntı açılır', async () => {
@@ -79,8 +79,8 @@ await dene('Ctrl K: arama penceresi, fatura sonucu ayrı başlıkta, Esc kapatı
   await s.keyboard.press('Escape'); assert.equal(await s.locator('dialog[open]').count(), 0);
 });
 await dene('Finans: tutara basınca kaynak çekmecesi; kayıt toplamı özetle aynı; Esc sonrası odak karta döner', async () => {
-  await s.goto(K + '/yonetim/finans'); const kart = s.locator('.y-metric[href*="tur=urunkari"]'); const tutar = (await kart.locator('strong').textContent()).trim(); await kart.click(); await s.waitForSelector('.y-cekmece[open] .kk-liste');
-  assert.equal((await s.textContent('.y-cekmece .kk-kontrol .sonuc dd')).trim(), tutar); await s.keyboard.press('Escape'); assert.ok(await s.evaluate(() => document.activeElement?.matches('.y-metric')));
+  await s.goto(K + '/yonetim/finans'); const kart = s.locator('.fk-oge[href*="tur=urunkari"]'); const tutar = (await kart.locator('strong').textContent()).trim(); await kart.click(); await s.waitForSelector('.y-cekmece[open] .kk-liste', { state: 'attached' });
+  assert.equal((await s.textContent('.y-cekmece .kk-kontrol .sonuc dd')).trim(), tutar); await s.keyboard.press('Escape'); assert.ok(await s.evaluate(() => document.activeElement?.matches('.fk-oge')));
 });
 await dene('Kampanya provası kaydetmez', async () => {
   await s.goto(K + '/yonetim/fiyatlar/kampanyalar'); const once = await s.locator('h2:has-text("Tanımlı kampanyalar")').innerText(); if (!await s.locator('#yeni').evaluate((e) => e.open)) await s.click('#yeni > summary');
@@ -93,11 +93,41 @@ await dene('Paketleme: yanlış ve fazla ürün uyarısı kalır, düğme yalnı
   assert.match(await okut('0000'), /siparişte yok/); assert.ok(await s.isDisabled('[data-pk-bitir]')); for (const k of l) for (let i = 0; i < k.adet; i++) await okut(k.kodlar[0]); assert.ok(await s.isEnabled('[data-pk-bitir]')); assert.match(await okut(l[0].kodlar[0]), /Fazla ürün/);
 });
 await dene('Otomasyon Merkezi ve Buybox süzgeçleri adreste kalır', async () => {
-  await s.goto(K + '/yonetim/kanallar/otomasyon'); await s.selectOption('select[name=kanal]', 'trendyol'); await Promise.all([s.waitForNavigation(), s.click('.ot-sec button')]); assert.match(s.url(), /kanal=trendyol/);
+  await s.goto(K + '/yonetim/kanallar/otomasyon');
+  await s.click('.fk-gorunum a[href*="gorunum=gecmis"]');
+  await s.selectOption('select[name=kanal]', 'trendyol'); await Promise.all([s.waitForNavigation(), s.click('.ot-sec button')]); assert.match(s.url(), /kanal=trendyol/);
   await s.goto(K + '/yonetim/fiyatlar/buybox?durum=eski'); for (const x of await s.locator('td[data-etiket="Karar"] .y-chip').allTextContents()) assert.equal(x.trim(), 'Veri eski'); assert.ok(!/Değerlendirilecek fiyat/.test(await s.locator('.bb-tablo').innerHTML()));
 });
-await dene('Sipariş geçmişi türe göre süzülür', async () => {
-  await s.goto(K + '/yonetim/siparisler/AL261240'); if (await s.locator('[data-sg-tur="durum"]').count()) { await s.click('[data-sg-tur="durum"]'); assert.equal(await s.locator('[data-sg-olay]:visible:not([data-sg-olay="durum"])').count(), 0); }
+await dene('İş Merkezi: kuyruk görünümü ve odak, ay seçimini koruyarak Genel Bakış’a döner', async () => {
+  await git('/yonetim');
+  await s.click('.gb-donem > summary'); await s.locator('.gb-donem a[href*="?ay="]').first().click();
+  await s.waitForSelector('.gb-ozet-is');
+  const ay = new URL(s.url()).searchParams.get('ay');
+  assert.ok(ay);
+  const kar = s.locator('.gb-kpiler a[href*="tur=urunkari"]');
+  assert.equal(new URL(await kar.getAttribute('href'), K).searchParams.get('baslangic'), ay + '-01');
+  await kar.click(); await s.waitForSelector('dialog[open] .y-cekmece__govde:not([aria-busy])');
+  assert.match(await s.textContent('#y-cekmece-baslik'), /Ürün kârı/i); await s.keyboard.press('Escape');
+  await s.click('.gb-ozet-is'); await s.waitForSelector('.gb-kuyruk');
+  assert.equal(await s.locator('.gb-kpiler').count(), 0);
+  await s.click('#is-sekme-bugun'); await s.keyboard.press('ArrowRight');
+  assert.equal(await s.getAttribute('#is-sekme-bilgi','aria-selected'), 'true');
+  assert.equal(await s.locator('[role="tabpanel"]:visible').count(), 1);
+  await s.click('.y-ust-aksiyonlar a[href*="ay="]');
+  await s.waitForSelector('.gb-kpiler');
+  assert.equal(new URL(s.url()).searchParams.get('ay'), ay);
+});
+await dene('Sipariş geçmişi: çok tür içeren sentetik pakette süz ve tümüne dön', async () => {
+  await git('/yonetim/siparisler/pazaryeri/trendyol-11900000010');
+  const tum = await s.locator('[data-sg-olay]').count();
+  const durum = await s.locator('[data-sg-olay="durum"]').count();
+  assert.ok(durum > 0 && tum > durum, 'Test siparişinde durum ve en az bir başka olay türü olmalı');
+  await s.click('[data-sg-tur="durum"]');
+  assert.equal(await s.locator('[data-sg-olay]:visible').count(), durum);
+  assert.equal(await s.locator('[data-sg-olay]:visible:not([data-sg-olay="durum"])').count(), 0);
+  await s.click('[data-sg-tur=""]');
+  assert.equal(await s.locator('[data-sg-olay]:visible').count(), tum);
 });
 await t.close();
+if (hatalar.length) process.exitCode = 1;
 console.log(`\n${gecti} adım geçti${hatalar.length ? ' · sayfa hatası: ' + [...new Set(hatalar)].join(' | ') : ' · sayfa hatası yok'}`);

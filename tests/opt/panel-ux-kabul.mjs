@@ -12,6 +12,7 @@ const D = await yukle('/src/lib/satisDefteri.ts');
 const BE = await yukle('/src/lib/bankaEslesme.ts');
 const FA = await yukle('/src/lib/faturaAsama.ts');
 const ID = await yukle('/src/lib/indirimDenetimi.ts');
+const KT = await yukle('/src/lib/katalog.ts');
 const OM = await yukle('/src/lib/otomasyonMerkezi.ts');
 const BG = await yukle('/src/lib/buyboxGecmisi.ts');
 const SO = await yukle('/src/lib/siparisOlaylari.ts');
@@ -71,13 +72,27 @@ await test('UX-03', 'Kısmi ödeme: 1.550 beklenen, 1.000 + 500 gelen → 50 aç
   const [y] = BE.odemeEslesmeleri(b, [...iki, banka('3', 5_000, '2027-01-04', 'ODM-77001')]).satirlar;
   assert.deepEqual([y.durum, y.kalan], ['eslesti', 0]);
 });
+await test('UX-03B', 'İç içe referanslarda sıra sonucu değiştirmez, ortak dekont iki bildirimi kapatmaz', () => {
+  const a = odeme('ODM10001', 10_000), b = odeme('ODM100010', 10_000);
+  const h = banka('1', 10_000, '2026-12-10', 'EFT ODM100010');
+  for (const d of [[a, b], [b, a]]) {
+    const r = BE.odemeEslesmeleri(d, [h]).satirlar;
+    assert.equal(r.find(x => x.kimlik === a.kimlik).gelen, 0);
+    assert.equal(r.find(x => x.kimlik === b.kimlik).durum, 'eslesti');
+    const k = BE.odemeEslesmeleri(d, [{ ...h, aciklama: 'ODM10001' }]).satirlar;
+    assert.ok(k.every(x => x.durum === 'coklu' && x.gelen === 0 && x.adaylar.length === 1));
+  }
+  for (const referans of ['XODM10001', 'ODM10001-2', 'ODM100010']) {
+    assert.equal(BE.odemeEslesmeleri([a], [{...h, referans}]).satirlar[0].gelen, 0);
+  }
+});
 await test('UX-04', 'Yalnız tutar eşitse kapanmaz: aday olur, kalan tutar açık durur; iki olasılıkta seçim yapılmaz; hareket iki bildirime sayılmaz', () => {
   const [a] = BE.odemeEslesmeleri([odeme('ODM88001', 90_000)], [banka('1', 90_000, '2026-12-10')]).satirlar;
   assert.deepEqual([a.durum, a.gelen, a.kalan], ['aday', 0, 90_000]);
   const [c] = BE.odemeEslesmeleri([odeme('ODM88001', 90_000)], [banka('1', 90_000, '2026-12-10'), banka('2', 90_000, '2026-12-11')]).satirlar;
   assert.equal(c.durum, 'coklu');
   const r = BE.odemeEslesmeleri([odeme('ODM88001', 90_000), odeme('ODM88002', 90_000, '2026-12-09')], [banka('1', 90_000, '2026-12-10')]);
-  assert.deepEqual(r.satirlar.map((x) => x.durum).sort(), ['aday', 'bekliyor']);
+  assert.deepEqual(r.satirlar.map((x) => x.durum).sort(), ['coklu', 'coklu']);
   const uzak = BE.odemeEslesmeleri([odeme('ODM88001', 90_000)], [banka('1', 90_000, '2026-12-30'), banka('2', 90_000, '2026-12-09', '', 'trendyol')]);
   assert.equal(uzak.satirlar[0].durum, 'bekliyor');
   assert.equal(uzak.sahipsiz.length, 2);
@@ -100,12 +115,25 @@ const urun = (oncekiFiyat, gecmis) => ({ fiyat: 900, kampanya: { baslangic: '202
 const kayit = (fiyat, tarih, dogrulandi = true) => ({ fiyat, tarih, dogrulandi });
 await test('UX-06', 'Eksik geçmişte ve kayıttan yüksek elle fiyatta indirim iddiası incelemeye gider', () => {
   const tam = [kayit(1_100, '2026-11-01T00:00:00Z'), kayit(1_000, '2026-12-05T00:00:00Z')];
-  assert.equal(ID.indirimDenetimi(urun(1_400, [])).durum, 'incele');
-  assert.deepEqual([ID.indirimDenetimi(urun(1_400, tam)).durum, ID.indirimDenetimi(urun(1_400, tam)).kayitli], ['incele', 1_000]);
+  assert.deepEqual([ID.indirimDenetimi(urun(1_400, [])).durum, ID.indirimDenetimi(urun(1_400, [])).gosterilen], ['incele', undefined]);
+  assert.deepEqual([ID.indirimDenetimi(urun(1_400, tam)).durum, ID.indirimDenetimi(urun(1_400, tam)).kayitli, ID.indirimDenetimi(urun(1_400, tam)).gosterilen], ['incele', 1_000, 1_000]);
   assert.equal(ID.indirimDenetimi(urun(1_000, tam)).durum, 'uygun');
   assert.deepEqual([ID.indirimDenetimi(urun(0, tam)).durum, ID.indirimDenetimi(urun(0, tam)).gosterilen], ['uygun', 1_000]);
   assert.equal(ID.indirimDenetimi(urun(0, [])).durum, 'gosterilmiyor');
   assert.equal(ID.indirimDenetimi({ fiyat: 1, fiyatGecmisi: [] }), undefined);
+});
+await test('UX-06B', 'Vitrin: elle girilen eski fiyat kayıt olmadan görünmez, kaydı aşamaz; yüzde ve kampanya etiketi de kaybolur', () => {
+  const tam = [kayit(1_100, '2026-11-01T00:00:00Z'), kayit(1_000, '2026-12-05T00:00:00Z')];
+  const bilgi = (elle, gecmis) => { const u = urun(elle, gecmis); u.kampanya.etiket = 'Özel Fiyat'; return KT.Katalog.prototype.fiyatBilgisi.call({ site: { indirimReferansGun: 30 }, firsatAktif: () => false }, u, Date.parse('2026-12-14T00:00:00Z')); };
+  const oz = (b) => [b.onceki, b.yuzde, b.etiket];
+  assert.deepEqual(oz(bilgi(1_400, [])), [undefined, undefined, undefined]);                                   // hiç kayıt yok
+  assert.deepEqual(oz(bilgi(1_400, [kayit(1_400, '2026-12-08T00:00:00Z')])), [undefined, undefined, undefined]); // yalnız 2 gündür satışta
+  assert.deepEqual(oz(bilgi(1_400, [...tam, kayit(1_000, '2026-12-06T00:00:00Z', false)])), [undefined, undefined, undefined]); // doğrulanmamış kayıt geçmişi sıfırlar
+  assert.deepEqual(oz(bilgi(1_400, tam)), [1_000, 10, 'Özel Fiyat']);                                        // kayıttan yüksek → kayıtlı en düşük
+  assert.deepEqual(oz(bilgi(950, tam)), [1_000, 10, 'Özel Fiyat']); // elle düşük de olsa gerçek kayıt
+  assert.equal(ID.indirimDenetimi(urun(950, tam)).durum, 'incele');
+  assert.deepEqual(oz(bilgi(0, tam)), [1_000, 10, 'Özel Fiyat']);                                            // elle giriş yok
+  assert.equal(oz(bilgi(1_400, [kayit(900, '2026-11-01T00:00:00Z')]))[0], undefined);                          // kayıt satış fiyatıyla aynı → indirim yok
 });
 
 /* ───────── Toplu işlem ───────── */

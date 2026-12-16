@@ -1,3 +1,5 @@
+import { kodNormal } from './pazaryeri';
+import { urunGtin } from './urunKimlik';
 import { ciftler, evet, istegeBagli, liste, metin, satirlar, sayi } from './form';
 import { DurumSema, IkonSema, type IkonAdi, type Urun } from './sema';
 
@@ -95,4 +97,13 @@ export function urunGorselleri(f: FormData, temel: Urun, ekler: { src: string; a
   ];
   const ana = ekler[sayi(f, 'yeniAnaFoto') - 1];
   return ana ? [ana, ...gorseller.filter((g) => g !== ana)] : gorseller;
+}
+
+/** Barkod okuyucu ve SKU aramasında yeni bir belirsizlik oluşmasını engeller. */
+export function urunKodCakismasi(aday: Urun, digerleri: Urun[], onceki?: Urun): Urun | undefined {
+  const kodlar = (u: Urun) => [u.sku, urunGtin(u)].map(k => kodNormal(k)).filter(Boolean);
+  const eski = new Set(onceki && (aday.durum !== 'yayinda' || onceki.durum === 'yayinda') ? kodlar(onceki) : []);
+  const yeni = new Set(kodlar(aday).filter(k => !eski.has(k)));
+  if (!yeni.size) return undefined;
+  return digerleri.find(u => u.id !== onceki?.id && kodlar(u).some(k => yeni.has(k)));
 }

@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { topluYanit, type CiktiDurumu } from '../../../lib/topluCikti';
 import { siparisleriOku } from '../../../lib/depo';
 import { alisEki, belgeAyarKaydet, belgeGonderildi, belgeHazirla, belgeOku, belgeOnizle, finansOku, giderEki } from '../../../lib/finansDepo';
 import { dosyaYaniti } from '../../../lib/finansDisari';
@@ -83,28 +84,52 @@ export const POST: APIRoute = async ({ request, redirect, url }) => {
       return bildir('En fazla 30 sipariş ve geçerli belge türü seçin.', true);
     }
     const tum = (await siparisleriOku()).filter((s) => !s.paytr?.test);
-    const secilenler = tum.filter((s) => numaralar.includes(s.no));
-    if (secilenler.length !== numaralar.length) return bildir('Seçilen siparişlerden bazıları bulunamadı.', true);
-    if (tur.data !== 'iade' && secilenler.some((s) => s.durum === 'iptal')) {
-      return bildir('İptal edilmiş siparişler için yalnızca iade talep formu düzenlenebilir.', true);
-    }
+    const rapor = f.get('sonuc') === '1' && f.get('indir') !== '0';
+    const durumlar = new Map<string, CiktiDurumu>();
+    const kayitlar = new Map(tum.map(s => [s.no,s]));
+    const secilenler = numaralar.flatMap(no => {
+      const s = kayitlar.get(no);
+      if (!s) durumlar.set(no, 'bulunamadi');
+      else if (tur.data !== 'iade' && s.durum === 'iptal') durumlar.set(no, 'iptal');
+      else return [s];
+      return [];
+    });
+    if (!rapor && durumlar.size) return bildir('Bazı siparişler bulunamadı veya iptal edildi. İptal edilenler için yalnızca iade formu düzenlenebilir.', true);
+    if (!secilenler.length) return topluYanit(numaralar, durumlar);
     const secenek = { not: metin(f, 'not') || undefined, fiyatGizle: f.get('fiyatGizle') === '1', yenile: f.get('yenile') === '1' };
     const oncekiler = new Set((await finansOku()).belgeler.filter((b) => b.tur === tur.data && ['duzenlendi', 'gonderildi'].includes(b.durum)).map((b) => b.siparisNo));
     const dosyalar = [];
     for (const s of secilenler) {
-      // Toplu işlemde mevcut belge tekrar düzenlenmez, var olan indirilir (mükerrer numara oluşmaz)
-      const b = await belgeHazirla(s, tur.data, secilenler.length > 1 ? { not: secenek.not, fiyatGizle: secenek.fiyatGizle } : secenek);
-      if (b.durum === 'hata') return bildir(s.no + ' için belge hazırlanamadı. Belge bölümünden “Yeniden dene”yi kullanın.', true);
-      const dosya = await belgeOku(b.id);
-      if (!dosya) return bildir('Belge okunamadı. Yeniden deneyin.', true);
-      dosyalar.push({ ad: (b.belgeNo ?? tur.data) + '_' + s.no + '.pdf', veri: dosya.veri });
+      try {
+        // Tek kaydı yeniden denerken de önce mevcut belgeyi kullan.
+        const ayarlar = rapor || numaralar.length > 1 ? {not:secenek.not, fiyatGizle:secenek.fiyatGizle} : secenek;
+        const b = await belgeHazirla(s, tur.data, ayarlar);
+        if (b.durum === 'hata') {
+          if (!rapor) return bildir(s.no + ' için belge hazırlanamadı. Belge bölümünden “Yeniden dene”yi kullanın.', true);
+          durumlar.set(s.no, 'hata');
+          continue;
+        }
+        const dosya = await belgeOku(b.id);
+        if (!dosya) {
+          if (!rapor) return bildir('Belge okunamadı. Yeniden deneyin.', true);
+          durumlar.set(s.no, 'okunamadi');
+          continue;
+        }
+        dosyalar.push({ ad: (b.belgeNo ?? tur.data) + '_' + s.no + '.pdf', veri: dosya.veri });
+        durumlar.set(s.no, 'hazir');
+      } catch (hata) {
+        if (!rapor) throw hata;
+        durumlar.set(s.no, 'belirsiz');
+      }
     }
     if (f.get('indir') === '0') {
       const yeni = secilenler.filter((s) => !oncekiler.has(s.no)).length;
       return bildir(yeni ? 'Belge düzenlendi.' : 'Bu belge zaten vardı; aynı numarayla hazır.');
     }
-    return dosyalar.length === 1 ? dosyaYaniti(dosyalar[0]!.veri, 'application/pdf', dosyalar[0]!.ad)
+    if (!dosyalar.length) return topluYanit(numaralar, durumlar);
+    const cikti = dosyalar.length === 1 ? dosyaYaniti(dosyalar[0]!.veri, 'application/pdf', dosyalar[0]!.ad)
       : dosyaYaniti(zipOlustur(dosyalar), 'application/zip', 'siparis-belgeleri.zip');
+    return rapor ? topluYanit(numaralar, durumlar, cikti) : cikti;
   } catch (e) {
     console.error('[belge]', (e as Error)?.message);
     return bildir(e instanceof Error && /Önek|önek/.test(e.message) ? 'Belge öneki 1–5 harf olmalı.' : 'Belge işlemi tamamlanamadı. Yeniden deneyin.', true);

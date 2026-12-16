@@ -1,9 +1,11 @@
 ---
 import { alisGosterimi } from '../../lib/alisGosterimi';
 import { tutarYaz } from '../../lib/fiyat';
+import { indirimDenetimi } from '../../lib/indirimDenetimi';
 import Yonetim from '../../layouts/Yonetim.astro';
 import '../../styles/fiyat-kokpiti.css';
 import FiyatKokpitiDetay from '../../components/yonetim/FiyatKokpitiDetay.astro';
+import FiyatDenemeStudyo, { type ProvaUrunVerisi } from '../../components/yonetim/FiyatDenemeStudyo.astro';
 import { fiyatKokpitiOzet, fiyatKokpitiSatislari, type KokpitKanali } from '../../lib/fiyatKokpiti';
 import { satisDefteri } from '../../lib/satisDefteri';
 import FiyatSekmeleri from '../../components/yonetim/FiyatSekmeleri.astro';
@@ -12,6 +14,8 @@ import KanalLogo from '../../components/yonetim/KanalLogo.astro';
 import KampanyaSatiri from '../../components/yonetim/KampanyaSatiri.astro';
 import ZararOnayAlani from '../../components/yonetim/ZararOnayAlani.astro';
 import BuyboxSatiri from '../../components/yonetim/BuyboxSatiri.astro';
+import Sayfalama from '../../components/yonetim/Sayfalama.astro';
+import { sayfala, sayfaAdresiOlustur, VARSAYILAN_BOYUTLAR } from '../../lib/listeSayfalama';
 import { DogrulamaHatasi, magazaGuncelle, magazaOku, siparisleriOku, webAyrilanAdetleri } from '../../lib/depo';
 import { finansGunu, finansPara, paraOku } from '../../lib/finans';
 import { finansOku, fiyatOnaylariniKaydet, hbUrunleriGuncelle } from '../../lib/finansDepo';
@@ -62,12 +66,18 @@ if (Astro.request.method === 'POST') {
     gonderilenForm = f;
     const eylem = metin(f, 'eylem');
     const donusGorunum = gorunumler.includes(metin(f, 'gorunum') as Gorunum) ? metin(f, 'gorunum') : gorunum;
-    // Kayıttan sonra arama ve durum süzgeci korunur (P0-2): istemci gizli alanlara yazar
+    // Kayıttan sonra arama, durum süzgeci, sıralama ve sayfa korunur (P0-2 + PC-03)
     const donusSuzgec = new URLSearchParams({ gorunum: donusGorunum });
     const donusAra = metin(f, 'donusAra').slice(0, 80);
     const donusDurum = metin(f, 'donusDurum');
+    const donusSira = metin(f, 'donusSira');
+    const donusSayfa = metin(f, 'donusSayfa');
+    const donusBoyut = metin(f, 'donusBoyut');
     if (donusAra) donusSuzgec.set('q', donusAra);
-    if (['zarar', 'hedef-alti', 'komisyon', 'maliyetsiz', 'fark'].includes(donusDurum)) donusSuzgec.set('durum', donusDurum);
+    if (['zarar', 'hedef-alti', 'komisyon', 'maliyetsiz', 'fark', 'buybox', 'stok'].includes(donusDurum)) donusSuzgec.set('durum', donusDurum);
+    if (['siraKar', 'siraMarj', 'siraSatis', 'siraBuybox'].includes(donusSira)) donusSuzgec.set('sira', donusSira);
+    if (/^\d+$/.test(donusSayfa) && Number(donusSayfa) > 1) donusSuzgec.set('sayfa', donusSayfa);
+    if ((VARSAYILAN_BOYUTLAR as readonly number[]).includes(Number(donusBoyut)) && Number(donusBoyut) !== 50) donusSuzgec.set('boyut', donusBoyut);
     const donus = (mesaj: string) => `${yol}?${donusSuzgec}&ok=${encodeURIComponent(mesaj)}`;
 
     if (eylem === 'ty-komisyon-yenile') {
@@ -519,6 +529,8 @@ function fiyatNotu(kanalAd: string, e: KanalKaydi | undefined, fiyatTL: number |
   };
 }
 
+/** Elle yazılan üstü çizili fiyat mağazada görünmüyor ya da kayıttan düşürülüyorsa nedeni */
+const indirimNotu = (u: Parameters<typeof indirimDenetimi>[0]) => { const d = indirimDenetimi(u); return d?.durum === 'incele' ? d.aciklama : undefined; };
 const geriDoldur = (ad: string, varsayilan: string | number) => hatalar.length && gonderilenForm?.has(ad) ? String(gonderilenForm.get(ad)) : varsayilan;
 const fiyatBaglami: FiyatBaglami = { finans, ayar: envanter, firmalar: sonFirmalar, webKargo: magaza.site.kargo };
 const urunler = [...magaza.urunler]
@@ -748,11 +760,113 @@ const ortalamaMarj = ortalama(aktifHesaplar.map(h => h?.marj));
 const ortalamaKar = ortalama(aktifHesaplar.map(h => h?.netKar));
 const kanalOrtalamasi = 'Seçili kanallardaki aktif ve hesaplanabilen fiyatların eşit ağırlıklı ortalaması';
 const ozetKartlari = [
-  { ad: 'Listelenen ürün', deger: satirlar.length.toLocaleString('tr-TR'), ikon: 'kutu', renk: 'mavi' },
   { ad: 'Toplam depo stoğu', deger: satirlar.reduce((n,s) => n + s.u.stok, 0).toLocaleString('tr-TR'), ikon: 'katman', renk: 'yesil' },
   { ad: 'Ortalama kâr marjı', deger: yuzde(ortalamaMarj) || '—', ikon: 'grafik', renk: 'mor', not: kanalOrtalamasi },
   { ad: 'Ortalama net kâr', deger: para(ortalamaKar === undefined ? undefined : Math.round(ortalamaKar)), ikon: 'para', renk: 'turuncu', not: kanalOrtalamasi },
 ] as const;
+
+// PC-03: Arama, durum filtresi ve sıralama HER ZAMAN tüm katalog üzerinde sunucuda uygulanır; sayfalama bundan sonra alınır.
+const aramaSorgu = (q.get('q') ?? '').trim();
+const aramaKucuk = aramaSorgu.toLocaleLowerCase('tr');
+const siraSecenekleri = ['siraKar', 'siraMarj', 'siraSatis', 'siraBuybox'] as const;
+type SiraSecenegi = (typeof siraSecenekleri)[number];
+const siraOlcutu: SiraSecenegi | '' = siraSecenekleri.includes(q.get('sira') as SiraSecenegi) ? (q.get('sira') as SiraSecenegi) : '';
+const satirDurumlari = (s: (typeof satirlar)[number]) => [
+  satirZararda(s) ? 'zarar' : '',
+  satirHedefAlti(s) ? 'hedef-alti' : '',
+  s.ty.komDegisti || s.hb.komDegisti ? 'komisyon' : '',
+  s.maliyet === undefined ? 'maliyetsiz' : '',
+  s.ty.farkVar || s.hb.farkVar ? 'fark' : '',
+  buyboxGeride(s) ? 'buybox' : '',
+  rutinStokUyarisiVarMi(s.u, envanter) ? 'stok' : '',
+].filter(Boolean);
+const satirSiraMetrikleri = (s: (typeof satirlar)[number]) => {
+  const kanallar = satirKanallari.get(s.u.id)!;
+  return {
+    siraKar: Math.max(...kanallar.map(k => fiyatKokpitiOzet(k).hesap?.netKar ?? -Infinity)),
+    siraMarj: Math.max(...kanallar.map(k => fiyatKokpitiOzet(k).hesap?.marj ?? -Infinity)),
+    siraSatis: kanallar.reduce((n, k) => n + (k.gerceklesen?.adet ?? 0), 0),
+    siraBuybox: Math.min(...kanallar.map(k => k.goruntu?.sira ?? Infinity)),
+  };
+};
+
+let filtrelenmisSatirlar = satirlar.filter((s) => {
+  if (aramaKucuk && !`${s.u.marka} ${s.u.kisaAd} ${s.u.sku}`.toLocaleLowerCase('tr').includes(aramaKucuk)) return false;
+  if (seciliFiltre && !satirDurumlari(s).includes(seciliFiltre)) return false;
+  return true;
+});
+if (siraOlcutu) {
+  filtrelenmisSatirlar = [...filtrelenmisSatirlar].sort((a, b) => {
+    const fark = satirSiraMetrikleri(a)[siraOlcutu] - satirSiraMetrikleri(b)[siraOlcutu];
+    return siraOlcutu === 'siraBuybox' ? fark : -fark;
+  });
+}
+const sayfaSonucu = sayfala(filtrelenmisSatirlar, q, 50);
+const tekAyrinti = Boolean(ayrintiSecimi && ayrintiSecimi !== 'tumu');
+const gorunenSatirlar = tekAyrinti ? filtrelenmisSatirlar : sayfaSonucu.gorunen;
+const cokluSayfa = sayfaSonucu.toplamSayfa > 1 || Boolean(aramaSorgu || seciliFiltre || siraOlcutu);
+const fiyatUrlParamlari: Record<string, string | undefined> = {
+  gorunum: gorunum === 'tumu' ? undefined : gorunum,
+  durum: seciliFiltre || undefined,
+  q: aramaSorgu || undefined,
+  sira: siraOlcutu || undefined,
+  boyut: sayfaSonucu.boyut === 50 ? undefined : String(sayfaSonucu.boyut),
+};
+const sayfaAdresi = (n: number) => sayfaAdresiOlustur(yol, fiyatUrlParamlari, { sayfa: String(n) }, 50);
+const boyutAdresi = (b: number) => sayfaAdresiOlustur(yol, fiyatUrlParamlari, { sayfa: '1', boyut: String(b) }, 50);
+const gorunumAdresi = (g: Gorunum) => sayfaAdresiOlustur(yol, fiyatUrlParamlari, { gorunum: g === 'tumu' ? undefined : g, sayfa: '1' }, 50);
+
+const denemeModu = q.get('mod') === 'deneme';
+const provaUrunId = q.get('urun') ?? undefined;
+const provaMinMarj = Math.min(0.05, Math.max(0.02, Math.round((hedefMarj / 2) * 1000) / 1000));
+const baslangicFiyatlar = {
+  ortak: ondalikOku(q.get('fiyat') ?? ''),
+  web: ondalikOku(q.get('webFiyat') ?? ''),
+  ty: ondalikOku(q.get('tyFiyat') ?? ''),
+  hb: ondalikOku(q.get('hbFiyat') ?? ''),
+};
+// 5.000 ürünlü katalogda HTML şişmesini önlemek için prova listesi aktif sayfa ürünleriyle sınırlanır (istenen ?urun= varsa başa eklenir)
+const provaAdaylari = [...gorunenSatirlar];
+if (provaUrunId && !provaAdaylari.some((s) => s.u.id === provaUrunId)) {
+  const secilen = satirlar.find((s) => s.u.id === provaUrunId);
+  if (secilen) provaAdaylari.unshift(secilen);
+}
+const provaUrunleri: ProvaUrunVerisi[] = provaAdaylari.map((s) => {
+  const paketler = JSON.parse(s.istemciGirdi) as ProvaUrunVerisi['girdi'];
+  return {
+    id: s.u.id,
+    kisaAd: s.u.kisaAd,
+    marka: s.u.marka,
+    sku: s.u.sku || '',
+    gorsel: s.u.gorseller[0]?.src,
+    stok: s.u.stok,
+    desi: s.desi,
+    kdv: s.urunKdv,
+    maliyet: s.maliyet,
+    alisDahil: s.alis.dahil,
+    paketleme: s.paketlemeNet,
+    paketlemeBrut: s.paketleme,
+    mevcut: { web: s.u.fiyat, ty: s.ty.fiyatTL, hb: s.hb.fiyatTL },
+    bagli: { web: s.u.durum === 'yayinda', ty: s.ty.bagli, hb: s.hb.bagli },
+    kanalDurum: {
+      web: s.u.durum === 'yayinda' ? 'Yayında' : 'Taslak',
+      ty: s.ty.bagli ? 'Bağlı' : s.ty.bekliyor ? 'Onay bekliyor' : s.ty.disi ? 'Kanal dışı' : 'Bağlı değil',
+      hb: s.hb.bagli ? 'Bağlı' : s.hb.disi ? 'Kanal dışı' : 'Bağlı değil',
+    },
+    kargoNot: {
+      web: `${s.desi} desi · tahmin`,
+      ty: `${s.tyKargo.firmaAdi} · ${s.ty.barem ? 'barem' : s.desi + ' desi'}`,
+      hb: `${kargoFirmaAdi(hbKargoFirmasi)} · ${s.desi} desi`,
+    },
+    lider: { ty: s.ty.buyboxGoruntu?.fiyatlar[0], hb: s.hb.buyboxGoruntu?.fiyatlar[0] },
+    girdi: paketler,
+    kampanyalar: {
+      web: s.kampanya.web?.kampanyalar ?? [],
+      ty: s.kampanya.ty?.kampanyalar ?? [],
+      hb: s.kampanya.hb?.kampanyalar ?? [],
+    },
+  };
+});
 
 ---
 
@@ -780,8 +894,41 @@ const ozetKartlari = [
       </div>
     </details>
   </div>
+  {/* Sekmeler ve çalışma modu tek satırda (V2 · süzgeç düzeni) */}
+  <div class="fkm-ust">
   <FiyatSekmeleri aktif="tablo" />
 
+  <div class="fkm-mod-serit" role="region" aria-label="Çalışma modu: deneme ve yayın ayrımı">
+    <div class="fkm-mod-secici" role="group" aria-label="Fiyatlandırma modu">
+      <button type="button" class="fkm-mod-btn" data-mod-sec="yayin" aria-pressed={!denemeModu ? 'true' : 'false'}>
+        <PIkon ad="liste" boyut={16} />
+        <span>Yayın tablosu</span>
+        <small>Kaydet ve kanala gönder</small>
+      </button>
+      <button type="button" class="fkm-mod-btn fkm-mod-btn--prova" data-mod-sec="deneme" aria-pressed={denemeModu ? 'true' : 'false'}>
+        <PIkon ad="terazi" boyut={16} />
+        <span>Deneme modu (Prova)</span>
+        <small>Yayınlamaz · 3 kanallı simülatör</small>
+      </button>
+    </div>
+    <p class="fkm-mod-durum" data-mod-aciklama>
+      {denemeModu
+        ? 'Deneme modu açık: hiçbir fiyat kaydedilmez ve pazaryerlerine gönderilmez.'
+        : 'Yayın tablosu: yaptığınız değişiklikler siz alttan onaylayana kadar canlıya gitmez.'}
+    </p>
+  </div>
+  </div>
+
+  <FiyatDenemeStudyo
+    urunler={provaUrunleri}
+    {hedefMarj}
+    varsayilanMinMarj={provaMinMarj}
+    baslangicUrunId={provaUrunId}
+    acik={denemeModu}
+    {baslangicFiyatlar}
+  />
+
+  <div data-yayin-alani hidden={denemeModu}>
   <dl class="fiyat-ozet-kartlari" aria-label="Katalog özeti. Kâr ortalamaları seçili aktif kanalların hesaplanabilen fiyatlarına dayanır. Arama ve durum süzgeçleri bu özeti etkilemez.">
     {ozetKartlari.map(k => <div class:list={['fiyat-ozet-karti', k.renk]} title={'not' in k ? k.not : undefined}>
       <span class="fiyat-ozet-ikon"><PIkon ad={k.ikon} boyut={21} /></span>
@@ -797,27 +944,33 @@ const ozetKartlari = [
     </form>
   )}
 
-  <details class="y-suzgec y-suzgec--sabit kokpit-filtre" open data-kokpit-filtre>
+  <details class="y-suzgec y-suzgec--sabit kokpit-filtre" open data-kokpit-filtre data-coklu-sayfa={cokluSayfa ? '1' : '0'}>
     <summary>Ürünleri ara ve filtrele</summary>
     <div class="y-suzgec__govde">
-      <div class="y-suzgec__cipler kokpit-kanal-sec" role="group" aria-label="Kanal">
-        {([['tumu', 'Tüm kanallar'], ['web', 'Web'], ['trendyol', 'Trendyol'], ['hepsiburada', 'Hepsiburada']] as const).map(([id, ad]) => <a href={'?gorunum=' + id} aria-current={gorunum === id ? 'true' : undefined}>{ad}</a>)}
+      <div class="y-suzgec__cipler y-segment kokpit-kanal-sec" role="group" aria-label="Kanal">
+        {([['tumu', 'Tüm kanallar'], ['web', 'Web'], ['trendyol', 'Trendyol'], ['hepsiburada', 'Hepsiburada']] as const).map(([id, ad]) => <a href={gorunumAdresi(id)} aria-current={gorunum === id ? 'true' : undefined}>{ad}</a>)}
       </div>
-      <div class="y-suzgec__cipler" role="group" aria-label="Durum" data-fkm-durumlar hidden>
+      <div class="y-suzgec__cipler y-sekme-cizgi" role="group" aria-label="Durum" data-fkm-durumlar hidden>
         {filtreler.map(([id, ad, adet]) => <button type="button" data-fkm-durum={id} aria-pressed={id === seciliFiltre}>{ad} <strong>{adet}</strong></button>)}
       </div>
       <input class="y-girdi kokpit-arama" type="search" placeholder="Ürün veya SKU ara…" aria-label="Ürün ara" data-fkm-ara value={q.get('q') ?? ''} hidden />
-      <label class="kokpit-siralama"><span class="visually-hidden">Sırala</span><select class="y-girdi" data-fkm-sirala>
-        <option value="">Ürün sırası</option><option value="siraKar">Net kâr</option><option value="siraMarj">Marj</option>
-        <option value="siraSatis">Satılan adet (30 gün)</option><option value="siraBuybox">Buybox sırası</option>
+      <label class="kokpit-siralama"><span class="visually-hidden">Sırala</span><select class="y-girdi" data-fkm-sirala data-sirala-menu aria-label="Sıralama">
+        <option value="" selected={!siraOlcutu}>Ürün sırası</option>
+        <option value="siraKar" selected={siraOlcutu === 'siraKar'}>Net kâr</option>
+        <option value="siraMarj" selected={siraOlcutu === 'siraMarj'}>Marj</option>
+        <option value="siraSatis" selected={siraOlcutu === 'siraSatis'}>Satılan adet (30 gün)</option>
+        <option value="siraBuybox" selected={siraOlcutu === 'siraBuybox'}>Buybox sırası</option>
       </select></label>
     </div>
   </details>
 
   <form method="post" class="fkm-form" data-fkm-form>
     <input type="hidden" name="gorunum" value={gorunum} />
-    <input type="hidden" name="donusAra" value={q.get('q') ?? ''} data-fkm-donus-ara />
-    <input type="hidden" name="donusDurum" value={q.get('durum') ?? ''} data-fkm-donus-durum />
+    <input type="hidden" name="donusAra" value={aramaSorgu} data-fkm-donus-ara />
+    <input type="hidden" name="donusDurum" value={seciliFiltre} data-fkm-donus-durum />
+    <input type="hidden" name="donusSira" value={siraOlcutu} data-fkm-donus-sira />
+    <input type="hidden" name="donusSayfa" value={String(sayfaSonucu.sayfa)} />
+    <input type="hidden" name="donusBoyut" value={String(sayfaSonucu.boyut)} />
 
     {gosterHb && hbApi !== 'canli' && (
       <p class="y-veri-not fkm-hb-bant"><PIkon ad="bilgi" boyut={18} /><span><strong>Hepsiburada fiyatları yalnız panele kaydedilir.</strong> {hbApi === 'test' ? 'Bu sunucu test/SIT hesabına bağlı. ' : 'Bu sunucuda canlı API kapalı. '}Kanal fiyatını satıcı panelinden güncelleyin.</span></p>
@@ -837,7 +990,9 @@ const ozetKartlari = [
             <button class="btn btn--cizgi" type="button" data-toplu-onizle>Önizle</button>
             <button class="btn btn--cizgi" type="button" data-toplu-geri hidden>Önizlemeyi geri al</button>
           </div>
-          <p class="y-help" role="status" data-toplu-sonuc>Yalnız listede görünen ürünlere uygulanır. Önce tabloda görürsünüz; kaydedene kadar hiçbir fiyat değişmez.</p>
+          <p class="y-help" role="status" data-toplu-sonuc>
+            Kapsam: <strong>Bu sayfadaki {gorunenSatirlar.length} ürün</strong>{sayfaSonucu.toplamSayfa > 1 ? ` (filtreye uyan toplam ${sayfaSonucu.toplam} ürünün ${sayfaSonucu.sayfa}. sayfası; diğer sayfalar etkilenmez)` : ''}. Önce tabloda görürsünüz; kaydedene kadar hiçbir fiyat değişmez.
+          </p>
         </details>
       </div>
       <div class="y-tablo-kap kokpit-kaydir">
@@ -850,22 +1005,28 @@ const ozetKartlari = [
             <th scope="col" class="kokpit-bas-alis">Alış (TL) <small>KDV hariç / dahil</small></th>
             {gorunenKanallar.map(k => <th scope="col" class={'bolge--' + k.bolge}>
               <span class="kokpit-kanal-baslik"><span aria-hidden="true"><KanalLogo kanal={k.kanal} boyut="kucuk" /></span>{k.ad}</span>
-              <span class="kokpit-alt-baslik" title="Liste fiyatı KDV dahil (TL); net kâr KDV hariç"><span>Fiyat (TL)</span><span>Net kâr / marj</span></span>
+              <span class="kokpit-alt-baslik" title="Liste fiyatı KDV dahil (TL); ürün satış kârı KDV hariç"><span>Fiyat (TL)</span><span>Ürün kârı / marj</span></span>
             </th>)}
             <th scope="col"><span class="visually-hidden">Ayrıntı</span></th>
           </tr></thead>
-            {satirlar.map((s) => {
+            {gorunenSatirlar.length === 0 && (
+              <tbody><tr><td colspan={kokpitSutunSayisi} class="muted" style="padding:28px 18px;text-align:center">
+                Seçili arama veya durum filtresine uyan ürün bulunamadı. <a class="y-link" href={gorunum === 'tumu' ? yol : `${yol}?gorunum=${gorunum}`}>Filtreleri sıfırla</a>
+              </td></tr></tbody>
+            )}
+            {gorunenSatirlar.map((s) => {
               const { u, ty, hb } = s;
               const kanallar = satirKanallari.get(u.id)!;
+              const metrik = satirSiraMetrikleri(s);
               return (
                 <tbody
                   data-fkm-satir
                   data-aranan={`${u.marka} ${u.kisaAd} ${u.sku}`}
-                  data-durumlar={[satirZararda(s) ? 'zarar' : '', satirHedefAlti(s) ? 'hedef-alti' : '', ty.komDegisti || hb.komDegisti ? 'komisyon' : '', s.maliyet === undefined ? 'maliyetsiz' : '', ty.farkVar || hb.farkVar ? 'fark' : '', buyboxGeride(s) ? 'buybox' : '', rutinStokUyarisiVarMi(u, envanter) ? 'stok' : ''].filter(Boolean).join(' ')}
-                  data-sira-kar={Math.max(...kanallar.map(k => fiyatKokpitiOzet(k).hesap?.netKar ?? -Infinity))}
-                  data-sira-marj={Math.max(...kanallar.map(k => fiyatKokpitiOzet(k).hesap?.marj ?? -Infinity))}
-                  data-sira-satis={kanallar.reduce((n,k) => n + (k.gerceklesen?.adet ?? 0), 0)}
-                  data-sira-buybox={Math.min(...kanallar.map(k => k.goruntu?.sira ?? Infinity))}
+                  data-durumlar={satirDurumlari(s).join(' ')}
+                  data-sira-kar={metrik.siraKar}
+                  data-sira-marj={metrik.siraMarj}
+                  data-sira-satis={metrik.siraSatis}
+                  data-sira-buybox={metrik.siraBuybox}
                   data-hedef-marj={hedefMarj}
                   data-hedef-web={s.webHedef ?? ''}
                   data-hedef-ty={ty.hedef ?? ''}
@@ -911,7 +1072,7 @@ const ozetKartlari = [
                           </div>
                           <div class="kokpit-hucre-alt">
                             <span title="Müşterinin ödediği tutar (KDV dahil)">Öder <b data-kokpit-ozet={k.bolge + '-musteri'}>{kisaPara(o.musteri)}</b></span>
-                            <span class="kokpit-yatan" title="Kesintiler sonrası hesabınıza yatacak tahmini tutar (KDV dahil)">Yatacak <b data-kokpit-ozet={k.bolge + '-yatan'}>{kisaPara(o.yatan)}</b></span>
+                            <span class="kokpit-yatan" title="Hakediş: kesintiler sonrası hesabınıza yatacak tahmini tutar (KDV dahil). Kârla aynı şey değildir.">Hakediş <b data-kokpit-ozet={k.bolge + '-yatan'}>{kisaPara(o.yatan)}</b></span>
                             <span title="Toplam kesinti (KDV dahil)">Kesinti <b data-kokpit-ozet={k.bolge + '-kesinti'}>{kisaPara(o.kesinti)}</b></span>
                             <span title={k.oranKaynak}>{k.bolge === 'web' ? 'PayTR' : <abbr title="Komisyon">Kom.</abbr>} <b data-kokpit-ozet={k.bolge + '-oran'}>{k.oranBp === undefined ? '—' : '%' + (k.oranBp / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}</b></span>
                             {k.bolge !== 'web' && <span class="kokpit-buybox-ozet" title={k.buybox?.not ?? k.durum}>Buybox <b>{k.goruntu?.sira ? '#' + k.goruntu.sira : k.durum === 'Bağlı' ? '—' : k.durum}</b></span>}
@@ -920,7 +1081,10 @@ const ozetKartlari = [
                       </>;
                     })}
                     <td class="kokpit-ac-hucre">
-                      <button class="kokpit-ac" type="button" data-fkm-ac aria-expanded={ayrintiyiAc} aria-controls={'kokpit-' + u.id} aria-label={u.kisaAd + ' fiyat ayrıntıları'} title="Fiyat ayrıntıları"><PIkon ad="asagi" boyut={16} /></button>
+                      <div class="kokpit-satir-arac">
+                        <button class="kokpit-prova-btn" type="button" data-fkm-prova-ac={u.id} aria-label={`${u.kisaAd} için deneme modunu aç`} title="Deneme modunda 3 kanalı karşılaştır"><PIkon ad="terazi" boyut={15} /></button>
+                        <button class="kokpit-ac" type="button" data-fkm-ac aria-expanded={ayrintiyiAc} aria-controls={'kokpit-' + u.id} aria-label={u.kisaAd + ' fiyat ayrıntıları'} title="Fiyat ayrıntıları"><PIkon ad="asagi" boyut={16} /></button>
+                      </div>
                     </td>
                   </tr>
                   <tr id={'kokpit-' + u.id} data-fiyat-detay data-urun-id={u.id} hidden={!ayrintiyiAc}>
@@ -1005,6 +1169,7 @@ const ozetKartlari = [
                         />
                         <span class="fkm-birim">TL</span>
                       </label>
+                      {indirimNotu(u) && <small class="y-table-note">{indirimNotu(u)}</small>}
                       <div class="fkm-kar-satir" data-fkm-web-ozet>
                         {s.webNetKar !== undefined ? (
                           <span class:list={[s.webNetKar < 0 ? 'y-yazi-kirmizi' : s.webHedefAlti ? 'y-yazi-turuncu' : 'y-yazi-yesil']}>
@@ -1217,25 +1382,44 @@ const ozetKartlari = [
         </table>
       </div>
 
+      {!tekAyrinti && (
+        <Sayfalama
+          toplam={sayfaSonucu.toplam}
+          sayfa={sayfaSonucu.sayfa}
+          boyut={sayfaSonucu.boyut}
+          gorunen={gorunenSatirlar.length}
+          birim={aramaSorgu || seciliFiltre ? `filtrelenen ürün (toplam ${satirlar.length})` : 'ürün'}
+          adres={sayfaAdresi}
+          boyutlar={VARSAYILAN_BOYUTLAR}
+          boyutAdresi={boyutAdresi}
+          etiket="Fiyatlandırma sayfaları"
+        />
+      )}
+
       <div class="fkm-alt-cubuk">
         <div>
           <p class="y-help" style="margin:0">
-            <span class="fkm-not">Web fiyatını değiştirmek pazaryeri fiyatını değiştirmez. </span><span data-fkm-degisen></span>
+            <span class="fkm-not">Kutulara yazılan fiyat henüz kaydedilmedi ve kanala gitmedi. Web fiyatı pazaryeri fiyatını değiştirmez. </span><span data-fkm-degisen></span>
           </p>
+          <details class="fkm-degisim" data-fkm-degisim hidden>
+            <summary>Değişiklikleri önizle</summary>
+            <table><thead><tr><th>Ürün</th><th>Kanal</th><th class="y-sayi">Şimdiki</th><th class="y-sayi">Yeni</th><th class="y-sayi">Ürün kârı</th></tr></thead><tbody data-fkm-degisim-liste></tbody></table>
+          </details>
           <ZararOnayAlani acik={hatalar.some((h) => h.includes('zarar'))} />
           {hatalar.length > 0 && gonderilenForm && <span data-geri-dolduruldu hidden></span>}
         </div>
         <div class="fkm-aksiyonlar">
           <button type="submit" name="eylem" value="kaydet" class="btn btn--cizgi">
-            <PIkon ad="tik" boyut={17} />Yalnız kaydet
+            <PIkon ad="tik" boyut={17} />Yalnız kaydet <small class="fkm-dugme-not">kanala gitmez</small>
           </button>
           <button type="submit" name="eylem" value="kaydet-ve-gonder" class="btn btn--sepet">
-            <PIkon ad="gonder" boyut={17} />Kaydet ve kanallara gönder
+            <PIkon ad="gonder" boyut={17} />Kaydet ve kanallara gönder <small class="fkm-dugme-not">canlı</small>
           </button>
         </div>
       </div>
     </section>
   </form>
+  </div>
 </Yonetim>
 
 <script>
@@ -1318,7 +1502,7 @@ const ozetKartlari = [
         karYuvasi?.classList.toggle('is-zarar', zarar);
         karYuvasi?.classList.toggle('is-hedef-alti', kar !== undefined && kar >= 0 && marj !== undefined && marj < Number(satir.dataset.hedefMarj));
         const degerler = {
-          musteri: para(o.musteri), kesinti: para(o.kesinti), yatan: para(o.yatan),
+          musteri: para(o.musteri), kesinti: para(o.kesinti), yatan: para(o.yatan), fiyat: para(fiyat),
           kar: (zarar ? 'Zarar ' : '') + para(kar),
           oran: kanal === 'web' ? satir.querySelector('[data-kokpit-ozet=web-oran]')?.textContent ?? '—' : (sonuc?.oranBp ?? oranBp) === undefined ? '—' : yuzdeYaz(tlBicim.format((sonuc?.oranBp ?? oranBp)! / 100)),
           marj: marj === undefined ? '—' : yuzdeYaz(tlBicim.format(marj * 100)),
@@ -1380,9 +1564,29 @@ const ozetKartlari = [
     b.closest('.fkm-oran')?.remove();
     etiket.querySelector('input')?.focus();
   });
+  const kokpitFiltre = document.querySelector<HTMLDetailsElement>('[data-kokpit-filtre]');
+  const cokluSayfa = kokpitFiltre?.dataset.cokluSayfa === '1';
   const siralama = document.querySelector<HTMLSelectElement>('[data-fkm-sirala]');
+  const donusSira = document.querySelector<HTMLInputElement>('[data-fkm-donus-sira]');
+  const araKutu = document.querySelector<HTMLInputElement>('[data-fkm-ara]');
+  const durumKap = document.querySelector<HTMLElement>('[data-fkm-durumlar]');
+  let seciliDurum = durumKap?.querySelector<HTMLElement>('[data-fkm-durum][aria-pressed="true"]')?.dataset.fkmDurum ?? '';
+  const sunucudaSuz = (yeni?: { q?: string; durum?: string; sira?: string }) => {
+    const u = new URL(location.href);
+    const ham = (yeni?.q ?? araKutu?.value ?? '').trim();
+    const durum = yeni?.durum ?? seciliDurum;
+    const sira = yeni?.sira ?? siralama?.value ?? '';
+    if (ham) u.searchParams.set('q', ham); else u.searchParams.delete('q');
+    if (durum) u.searchParams.set('durum', durum); else u.searchParams.delete('durum');
+    if (sira) u.searchParams.set('sira', sira); else u.searchParams.delete('sira');
+    u.searchParams.delete('sayfa');
+    u.searchParams.delete('ok');
+    location.assign(u.pathname + u.search);
+  };
   siralama?.addEventListener('change', () => {
     const olcut = siralama.value;
+    if (donusSira) donusSira.value = olcut;
+    if (cokluSayfa) { sunucudaSuz({ sira: olcut }); return; }
     const sirali = [...satirlar];
     if (olcut) {
       sirali.sort((a, b) => {
@@ -1393,11 +1597,7 @@ const ozetKartlari = [
     const tablo = document.querySelector('.fiyat-kokpiti');
     for (const grup of sirali) tablo?.append(grup);
   });
-  const araKutu = document.querySelector<HTMLInputElement>('[data-fkm-ara]');
-  const kokpitFiltre = document.querySelector<HTMLDetailsElement>('[data-kokpit-filtre]');
-  if (kokpitFiltre && matchMedia('(max-width: 759px)').matches && !araKutu?.value && !new URLSearchParams(location.search).has('durum')) kokpitFiltre.open = false;
-  const durumKap = document.querySelector<HTMLElement>('[data-fkm-durumlar]');
-  let seciliDurum = durumKap?.querySelector<HTMLElement>('[data-fkm-durum][aria-pressed="true"]')?.dataset.fkmDurum ?? '';
+  if (kokpitFiltre) kokpitFiltre.dataset.hazir = '';
   const donusAra = document.querySelector<HTMLInputElement>('[data-fkm-donus-ara]');
   const donusDurum = document.querySelector<HTMLInputElement>('[data-fkm-donus-durum]');
   const suz = () => {
@@ -1415,16 +1615,33 @@ const ozetKartlari = [
     u.searchParams.delete('ok');
     history.replaceState(history.state, '', u.pathname + u.search + u.hash);
   };
-  if (araKutu) { araKutu.hidden = false; araKutu.addEventListener('input', suz); araKutu.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); }); }
+  let aramaZaman: number | undefined;
+  if (araKutu) {
+    araKutu.hidden = false;
+    araKutu.addEventListener('input', () => {
+      if (cokluSayfa) {
+        clearTimeout(aramaZaman);
+        aramaZaman = window.setTimeout(() => sunucudaSuz(), 380);
+      } else {
+        suz();
+      }
+    });
+    araKutu.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (cokluSayfa) { clearTimeout(aramaZaman); sunucudaSuz(); }
+      }
+    });
+  }
   if (durumKap) {
     durumKap.hidden = false;
     for (const b of durumKap.querySelectorAll<HTMLButtonElement>('[data-fkm-durum]')) b.addEventListener('click', () => {
       seciliDurum = b.dataset.fkmDurum ?? '';
       for (const y of durumKap.querySelectorAll('[data-fkm-durum]')) y.setAttribute('aria-pressed', y === b ? 'true' : 'false');
-      suz();
+      if (cokluSayfa) sunucudaSuz({ durum: seciliDurum }); else suz();
     });
   }
-  if ((araKutu?.value ?? '') || seciliDurum) suz();
+  if (!cokluSayfa && ((araKutu?.value ?? '') || seciliDurum)) suz();
 
   const ayrintiIstekleri = new Map<string, Promise<Document>>();
   const ayrintiOku = (id: string) => {
@@ -1463,7 +1680,7 @@ const ozetKartlari = [
   const kesintiler = document.querySelector<HTMLInputElement>('[data-kesintiler]');
   const tablo = document.getElementById('fiyat-karsilastirma');
   if (kesintiler && tablo) {
-    const goster = () => tablo.classList.toggle('kokpit-ozet', !kesintiler.checked);
+    const goster = () => { tablo.classList.toggle('kokpit-ozet', !kesintiler.checked); tablo.dataset.hazir = ''; };
     kesintiler.closest('label')?.removeAttribute('hidden');
     // Seçim bu tarayıcıda hatırlanır; ilk açılışta sade görünüm
     const ANAHTAR = 'y-fiyat-kesinti';
@@ -1514,6 +1731,16 @@ const ozetKartlari = [
     if (k.key === 'Enter' && k.target instanceof HTMLInputElement && k.target.type === 'text') k.preventDefault();
   });
 
+  /* Ayrıntı dökümü iki seviyeli: “Tüm kalemler” vergi, gelir ve maliyet satırlarını açar (ayrıntı sonradan yüklense de çalışır) */
+  document.addEventListener('click', (e) => {
+    const d = (e.target as Element).closest<HTMLButtonElement>('[data-fd-tum]');
+    if (!d) return;
+    const acik = d.getAttribute('aria-expanded') !== 'true';
+    d.setAttribute('aria-expanded', String(acik));
+    d.textContent = acik ? 'Yalnız ana kalemler' : `Tüm kalemler (${d.dataset.sayi})`;
+    for (const tr of d.closest('.kokpit-ayrinti')?.querySelectorAll<HTMLElement>('.fd-ikincil') ?? []) tr.hidden = !acik;
+  });
+
   /* Kaydedilmemiş değişiklik: fiyat sayısı yazılır; herhangi bir alan değişince kaydet çubuğu ekrana yapışır */
   const fiyatKutulari = [...document.querySelectorAll<HTMLInputElement>('[data-fkm-web], [data-fkm-ty], [data-fkm-hb]')];
   const degisenYazi = document.querySelector<HTMLElement>('[data-fkm-degisen]');
@@ -1524,6 +1751,23 @@ const ozetKartlari = [
     const n = new Set(degisenFiyatlar.map(k => k.closest('[data-fkm-satir]'))).size;
     for (const k of fiyatKutulari) k.classList.toggle('fkm-kutu--degisti', k.value.trim() !== k.defaultValue.trim());
     if (degisenYazi) degisenYazi.textContent = n ? `${n} ürünün fiyatı değişti.` : '';
+    // Değişiklik önizlemesi: eski → yeni ve canlı hesaplanan ürün kârı (yalnız gösterir; kaydetmez)
+    const degisim = document.querySelector<HTMLDetailsElement>('[data-fkm-degisim]');
+    const liste = degisim?.querySelector('[data-fkm-degisim-liste]');
+    if (degisim && liste) {
+      degisim.hidden = degisenFiyatlar.length === 0;
+      degisim.querySelector('summary')!.textContent = `Değişiklikleri önizle (${degisenFiyatlar.length})`;
+      liste.replaceChildren(...degisenFiyatlar.map((k) => {
+        const satir = k.closest<HTMLElement>('[data-fkm-satir]');
+        const kanal = k.matches('[data-fkm-web]') ? 'web' : k.matches('[data-fkm-ty]') ? 'ty' : 'hb';
+        const tr = document.createElement('tr');
+        const hucre = (metin: string, sinif = '') => { const td = document.createElement('td'); td.textContent = metin; if (sinif) td.className = sinif; return td; };
+        const kar = satir?.querySelector(`[data-fiyat-ozet] [data-kokpit-ozet="${kanal}-kar"]`)?.textContent?.trim() ?? '—';
+        tr.append(hucre(satir?.querySelector('.kokpit-urun-metni strong')?.textContent?.trim() ?? ''), hucre({ web: 'Web', ty: 'Trendyol', hb: 'Hepsiburada' }[kanal]),
+          hucre(k.defaultValue.trim() || '—', 'y-sayi'), hucre(k.value.trim() || '—', 'y-sayi fkm-yeni'), hucre(kar, 'y-sayi' + (/^Zarar|^-/.test(kar) ? ' y-yazi-kirmizi' : '')));
+        return tr;
+      }));
+    }
     const kirli = formAlanlari.some((k) => k.type === 'checkbox' ? k.checked !== k.defaultChecked : k.value.trim() !== k.defaultValue.trim());
     altCubuk?.classList.toggle('is-kirli', kirli || !!document.querySelector('[data-geri-dolduruldu]'));
   };
@@ -1564,6 +1808,66 @@ const ozetKartlari = [
     history.replaceState(history.state, '', adres.pathname + adres.search + adres.hash);
   }
   degisenleriSay();
+
+  /* Deneme (Prova) ↔ Yayın modu ayrımı (Paket A) */
+  const provaAlani = document.querySelector<HTMLElement>('[data-prova-studyo]');
+  const yayinAlani = document.querySelector<HTMLElement>('[data-yayin-alani]');
+  const modAciklama = document.querySelector<HTMLElement>('[data-mod-aciklama]');
+  const modDugmeleri = [...document.querySelectorAll<HTMLButtonElement>('[data-mod-sec]')];
+  const modAyarla = (mod: 'yayin' | 'deneme', urlGuncelle = true) => {
+    const deneme = mod === 'deneme';
+    if (provaAlani) provaAlani.hidden = !deneme;
+    if (yayinAlani) yayinAlani.hidden = deneme;
+    for (const b of modDugmeleri) b.setAttribute('aria-pressed', String(b.dataset.modSec === mod));
+    if (modAciklama) {
+      modAciklama.textContent = deneme
+        ? 'Deneme modu açık: hiçbir fiyat kaydedilmez ve pazaryerlerine gönderilmez.'
+        : 'Yayın tablosu: yaptığınız değişiklikler siz alttan onaylayana kadar canlıya gitmez.';
+    }
+    if (urlGuncelle) {
+      const u = new URL(location.href);
+      if (deneme) u.searchParams.set('mod', 'deneme'); else u.searchParams.delete('mod');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    }
+  };
+  for (const b of modDugmeleri) {
+    b.addEventListener('click', () => modAyarla(b.dataset.modSec === 'deneme' ? 'deneme' : 'yayin'));
+  }
+  document.addEventListener('click', (e) => {
+    const btn = (e.target instanceof Element ? e.target : null)?.closest<HTMLButtonElement>('[data-fkm-prova-ac]');
+    if (!btn) return;
+    const urunId = btn.dataset.fkmProvaAc;
+    const satir = btn.closest<HTMLElement>('[data-fkm-satir]');
+    const fiyatlar: Partial<Record<Kanal, number>> = {};
+    for (const k of ['web', 'ty', 'hb'] as const) {
+      const v = sayiOku(satir?.querySelector<HTMLInputElement>(`[data-fkm-${k}]`)?.value ?? '');
+      if (v && v > 0) fiyatlar[k] = v;
+    }
+    modAyarla('deneme');
+    window.dispatchEvent(new CustomEvent('fiyat:prova-ac', { detail: { urunId, fiyatlar } }));
+    provaAlani?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  window.addEventListener('fiyat:provadan-aktar', (ev) => {
+    const { urunId, degerler } = (ev as CustomEvent<{ urunId: string; degerler: Partial<Record<Kanal, number>> }>).detail ?? {};
+    if (!urunId) return;
+    modAyarla('yayin');
+    const satir = document.querySelector<HTMLElement>(`#f-${CSS.escape(urunId)}`)?.closest<HTMLElement>('[data-fkm-satir]');
+    if (!satir) return;
+    let ilkKutu: HTMLInputElement | null = null;
+    for (const k of ['web', 'ty', 'hb'] as const) {
+      const tl = degerler?.[k];
+      const kutu = satir.querySelector<HTMLInputElement>(`[data-fkm-${k}]`);
+      if (kutu && tl !== undefined && tl > 0) {
+        kutu.value = tlBicim.format(tl);
+        kutu.dispatchEvent(new Event('input', { bubbles: true }));
+        ilkKutu ??= kutu;
+      }
+    }
+    ayrintiGoster(satir, true);
+    satir.scrollIntoView({ block: 'center' });
+    ilkKutu?.focus({ preventScroll: true });
+    if (modAciklama) modAciklama.textContent = 'Deneme fiyatları yayın tablosundaki kutulara aktarıldı. Onaylayıp kaydetmeden canlıya gitmez.';
+  });
 
   /* Toplu değişiklik: kutulara yazar (önizleme). Kaydetme ve zarar kilidi sunucuda aynen çalışır. */
   const toplu = document.querySelector<HTMLDetailsElement>('[data-fkm-toplu]');
@@ -1726,4 +2030,16 @@ const ozetKartlari = [
     .fkm-aksiyonlar .btn { justify-content: center; padding-inline: 8px; font-size: var(--yb-kucuk); line-height: 1.2; white-space: normal; }
     /* Kompakt satır (P2-1): yalnız ürün + kanal başına fiyat kutusu ve kâr. Girdiler formda kalır (değerler kaybolmaz). */
   }
+  /* Kayıttan önce değişiklik önizlemesi (yayın ile deneme ayrımı: kutuya yazmak kaydetmek değildir) */
+  .fkm-degisim { margin-top: 6px; }
+  .fkm-degisim > summary { cursor: pointer; color: var(--y-vurgu-yazi); font-size: 13px; font-weight: 650; }
+  .fkm-degisim table { margin-top: 6px; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .fkm-degisim :is(th, td) { padding: 4px 10px 4px 0; border-bottom: 1px solid var(--y-border); text-align: left; white-space: nowrap; }
+  .fkm-degisim th { color: var(--y-muted); font-weight: 600; }
+  .fkm-degisim .y-sayi { text-align: right; }
+  .fkm-degisim .fkm-yeni { font-weight: 700; color: var(--y-ink); }
+  .fkm-dugme-not { margin-left: 2px; padding: 1px 6px; border-radius: 999px; background: rgba(0,0,0,.06); font-size: 11px; font-weight: 600; opacity: .85; }
+  .btn--sepet .fkm-dugme-not { background: rgba(255,255,255,.22); }
+  /* Dar ekranda yatay kaydırmada ürün sütunu sabit kalır */
+  .kokpit-kaydir .fiyat-kokpiti > thead > tr > th:first-child, .kokpit-kaydir .fiyat-kokpiti [data-fiyat-ozet] > th[scope="row"] { position: sticky; left: 0; z-index: 2; background: var(--y-kutu, #fff); box-shadow: 1px 0 0 var(--y-border); }
 </style>

@@ -2,6 +2,7 @@
 /* Yalnızca panelde: üç fiyat sunumunu ÖRNEK rakamlarla yan yana gösterir. Sitedeki gerçek fiyatı etkilemez. */
 import Yonetim from '../../layouts/Yonetim.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
+import MagazaOnizlemeSeridi from '../../components/yonetim/MagazaOnizlemeSeridi.astro';
 import Fiyat from '../../components/Fiyat.astro';
 import Ikon from '../../components/Ikon.astro';
 import UrunHucre from '../../components/yonetim/UrunHucre.astro';
@@ -54,26 +55,52 @@ const incelenecek = denetim.filter((x) => x.d.durum === 'incele').length;
   <div slot="ust-sag" class="y-ust-aksiyonlar">
     <a class="btn btn--cizgi" href="/yonetim/site-duzeni?bolum=duyuru"><PIkon ad="ok-sol" boyut={18} />Duyurular ve Fiyat Görünümü'ne dön</a>
   </div>
-  {urun && fiyat && rozet && <section class="y-kart">
+  <MagazaOnizlemeSeridi
+    aktif="fiyat"
+    fiyatStili={SECENEKLER.find((x) => x.id === secili)?.ad}
+  />
+  {urun && fiyat && rozet && <section class="y-kart" data-vitrin-onizleme>
     <div class="y-kart__bas">
-      <h2><PIkon ad="goz"/> Mağazada görünen değerler</h2>
-      <form method="get" class="fr-urun"><select class="y-girdi" name="urun" aria-label="Vitrin ürünü">
-        {urunler.map(u=><option value={u.id} selected={urun.id===u.id}>{u.marka} · {u.kisaAd}</option>)}
-      </select><button type="submit" class="btn btn--cizgi btn--kucuk">Göster</button></form>
-    </div>
-    <div class="fr-ozet">
-      <UrunHucre urun={urun} etiketler={[urun.sku]}/>
-      <div><Fiyat bilgi={fiyat} boyut="kucuk" sunum={secili}/>
-        {fiyat.sepette && <small class="y-table-note">Sepette {formatTL(fiyat.sepette.fiyat)}</small>}
-        <small class="y-table-note">{fiyat.onceki ? urun.kampanya?.oncekiFiyat ? 'Önceki fiyat elle girildi. Geçmişi kontrol edin.' : 'Önceki fiyat · '+YASAL_INDIRIM_GUN+' günlük geçmiş' : 'Üstü çizili fiyat yok'}</small>
+      <div>
+        <h2><PIkon ad="goz"/> Mağazada görünen ürün kartı, fiyat ve rozet önizlemesi</h2>
+        <p class="y-kart__alt">Gerçek mağaza ile aynı <code>Katalog.fiyatBilgisi</code> ve <code>Katalog.rozetler</code> kurallarını kullanır.</p>
       </div>
-      <div class="fr-rozet">{[rozet.damga,rozet.serit,rozet.stokSeridi,...rozet.kucuk].filter(Boolean).map(t=><span class="y-chip y-chip--turuncu">{t}</span>)}
-        <a class="y-link" href={'/yonetim/urunler/'+encodeURIComponent(urun.id)}>Ürün ve rozetleri düzenle →</a>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+        <div class="y-sekmeler" role="group" aria-label="Önizleme cihazı" style="margin:0">
+          <button type="button" data-vitrin-cihaz="masaustu" aria-pressed="true">Masaüstü</button>
+          <button type="button" data-vitrin-cihaz="mobil" aria-pressed="false">Mobil (390 px)</button>
+        </div>
+        <form method="get" class="fr-urun"><select class="y-girdi" name="urun" aria-label="Vitrin ürünü">
+          {urunler.map(u=><option value={u.id} selected={urun.id===u.id}>{u.marka} · {u.kisaAd}</option>)}
+        </select><button type="submit" class="btn btn--cizgi btn--kucuk">Göster</button></form>
+      </div>
+    </div>
+    <div class="fr-sahne" data-vitrin-sahne data-cihaz="masaustu">
+      <article class="fr-kart-onizleme">
+        <div class="fr-kart-medya">
+          {rozet.damga && <span class="fr-kart-damga">{rozet.damga}</span>}
+          {urun.gorseller[0] ? <img src={urun.gorseller[0].src} alt={urun.kisaAd} width="160" height="160" loading="lazy" /> : <span class="muted">Görsel yok</span>}
+        </div>
+        <div class="fr-kart-govde">
+          <small class="fr-kart-marka">{urun.marka}</small>
+          <strong>{urun.kisaAd}</strong>
+          <Fiyat bilgi={fiyat} boyut="kucuk" sunum={secili}/>
+          {fiyat.sepette && <small class="y-table-note">Sepette {formatTL(fiyat.sepette.fiyat)}</small>}
+          <div class="fr-rozet">{[rozet.serit, rozet.stokSeridi, ...rozet.kucuk].filter(Boolean).map(t=><span class="y-chip y-chip--turuncu">{t}</span>)}</div>
+        </div>
+      </article>
+      <div class="fr-ozet-detay">
+        <UrunHucre urun={urun} etiketler={[urun.sku]}/>
+        <p class="y-help" style="margin:0">{indirimDenetimi(urun)?.aciklama ?? 'Üstü çizili fiyat yok; mağazada tek satış fiyatı görünür.'}</p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <a class="btn btn--cizgi btn--kucuk" href={'/yonetim/urunler/'+encodeURIComponent(urun.id)}>Ürün ve rozetleri düzenle →</a>
+          <a class="btn btn--cizgi btn--kucuk" href={`/urun/${encodeURIComponent(urun.id)}`} target="_blank" rel="noopener">Gerçek ürün sayfası ↗</a>
+        </div>
       </div>
     </div>
   </section>}
   <section class="y-kart" id="indirim-denetimi">
-    <div class="y-kart__bas"><div><h2><PIkon ad="terazi" /> İndirim referansı denetimi</h2><p class="y-kart__alt">Üstü çizili fiyat, sitenin kendi {YASAL_INDIRIM_GUN} günlük fiyat kaydıyla karşılaştırılır. Yalnız gösterir; fiyatı değiştirmez.</p></div><span class={'y-chip y-chip--' + (incelenecek ? 'turuncu' : 'yesil')}>{incelenecek ? `${incelenecek} ürün incelenmeli` : 'İncelenecek ürün yok'}</span></div>
+    <div class="y-kart__bas"><div><h2><PIkon ad="terazi" /> İndirim referansı denetimi</h2><p class="y-kart__alt">Mağaza, üstü çizili fiyatı yalnız sitenin kendi {YASAL_INDIRIM_GUN} günlük kaydı doğruluyorsa gösterir. Elle girilen tutar yalnızca karşılaştırma içindir.</p></div><span class={'y-chip y-chip--' + (incelenecek ? 'turuncu' : 'yesil')}>{incelenecek ? `${incelenecek} ürün incelenmeli` : 'İncelenecek ürün yok'}</span></div>
     {denetim.length ? <div class="y-tablo-kap y-tablo-kap--kart"><table class="y-tablo"><thead><tr><th>Ürün</th><th class="y-sayi">Satış fiyatı</th><th class="y-sayi">Gösterilen eski fiyat</th><th class="y-sayi">Kayıtlı en düşük</th><th>Sonuç</th><th><span class="sr-only">İşlem</span></th></tr></thead>
       <tbody>{denetim.map(({ u, d }) => <tr>
         <td data-etiket="Ürün"><UrunHucre urun={u} /></td>
@@ -81,7 +108,7 @@ const incelenecek = denetim.filter((x) => x.d.durum === 'incele').length;
         <td data-etiket="Gösterilen eski fiyat" class="y-sayi">{d.gosterilen ? formatTL(d.gosterilen) : '—'}{d.gosterilen && <small class="y-table-note">{d.kaynak === 'elle' ? 'Elle girildi' : 'Geçmişten'}</small>}</td>
         <td data-etiket="Kayıtlı en düşük" class="y-sayi">{d.kayitli ? formatTL(d.kayitli) : '—'}</td>
         <td data-etiket="Sonuç"><span class={'y-chip y-chip--' + RENK[d.durum]}>{d.ad}</span><small class="y-table-note">{d.aciklama}</small></td>
-        <td class="y-islem"><a class="btn btn--cizgi btn--kucuk" href={'/yonetim/urunler/' + encodeURIComponent(u.id)}>{d.durum === 'incele' ? 'Düzelt' : 'Ürünü aç'}</a></td>
+        <td class="y-islem"><a class="btn btn--cizgi btn--kucuk" href={(d.durum === 'incele' ? '/yonetim/fiyatlar?gorunum=web&ayrinti=' : '/yonetim/urunler/') + encodeURIComponent(u.id)}>{d.durum === 'incele' ? 'Düzelt' : 'Ürünü aç'}</a></td>
       </tr>)}</tbody></table></div> : <p class="y-help">Kampanya tanımlı ürün yok. Ürün sayfasında kampanya başlatınca burada denetlenir.</p>}
   </section>
   <div class="y-veri-not" style="margin-bottom:14px">
@@ -122,11 +149,32 @@ const incelenecek = denetim.filter((x) => x.d.durum === 'incele').length;
     <div class="urun-fiyat" style="max-width:420px"><Fiyat bilgi={normal} boyut="buyuk" /><p class="urun-fiyat__alt">Vergiler dahil · <strong class="yesil">Kargo Bedava</strong> · 2 yıl garanti</p></div>
   </section>
 </Yonetim>
+<script>
+  const vitrin = document.querySelector<HTMLElement>('[data-vitrin-onizleme]');
+  const sahne = vitrin?.querySelector<HTMLElement>('[data-vitrin-sahne]');
+  if (vitrin && sahne) {
+    const dugmeler = [...vitrin.querySelectorAll<HTMLButtonElement>('[data-vitrin-cihaz]')];
+    dugmeler.forEach((btn) => btn.addEventListener('click', () => {
+      const cihaz = btn.dataset.vitrinCihaz ?? 'masaustu';
+      sahne.dataset.cihaz = cihaz;
+      dugmeler.forEach((d) => d.setAttribute('aria-pressed', String(d === btn)));
+    }));
+  }
+</script>
 <style>
   .fr-urun,.fr-rozet{display:flex;align-items:center;gap:8px;max-width:100%;min-width:0}
   .fr-rozet{flex-wrap:wrap}
   .fr-rozet a{flex-basis:100%}
   .fr-urun select{max-width:340px;min-width:0}
-  .fr-ozet{display:grid;grid-template-columns:1.2fr 1fr 1.2fr;gap:20px;align-items:center}
-  @media(max-width:850px){.fr-ozet{grid-template-columns:1fr;gap:12px}.fr-urun{width:100%}.fr-urun select{width:0;flex:1}}
+  .fr-sahne{display:grid;grid-template-columns:minmax(260px, 320px) minmax(0, 1fr);gap:18px;align-items:start}
+  .fr-sahne[data-cihaz="mobil"]{grid-template-columns:minmax(0, 356px) minmax(0, 1fr)}
+  .fr-sahne[data-cihaz="mobil"] .fr-kart-onizleme{max-width:356px;border:2px solid var(--y-koyu);border-radius:18px;padding:12px;box-shadow:0 8px 24px -12px rgba(22,33,49,.28)}
+  .fr-kart-onizleme{display:grid;gap:10px;padding:14px;border:1px solid var(--y-border);border-radius:var(--y-r3);background:#fff}
+  .fr-kart-medya{position:relative;display:grid;place-items:center;height:160px;border-radius:var(--y-r2);background:var(--y-surface-2);overflow:hidden}
+  .fr-kart-medya img{max-width:140px;max-height:140px;object-fit:contain;mix-blend-mode:multiply}
+  .fr-kart-damga{position:absolute;top:8px;left:8px;padding:4px 9px;border-radius:999px;background:var(--y-vurgu-canli);color:#fff;font-size:11px;font-weight:700}
+  .fr-kart-govde{display:grid;gap:5px}
+  .fr-kart-marka{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#b45309}
+  .fr-ozet-detay{display:grid;gap:10px;align-content:start}
+  @media(max-width:850px){.fr-sahne,.fr-sahne[data-cihaz="mobil"]{grid-template-columns:1fr;gap:12px}.fr-urun{width:100%}.fr-urun select{width:0;flex:1}}
 </style>

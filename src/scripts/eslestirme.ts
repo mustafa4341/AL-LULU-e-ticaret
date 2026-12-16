@@ -13,6 +13,12 @@ if (arac && hepsi && pencere) {
   const incele = arac.querySelector<HTMLButtonElement>('[data-es-incele]')!;
   const bos = document.querySelector<HTMLElement>('[data-es-bos]')!;
   const sonuc = pencere.querySelector<HTMLElement>('[data-es-ozet]')!;
+  const kapsamKutu = document.querySelector<HTMLElement>('[data-es-kapsam]');
+  const kapsamMetin = document.querySelector<HTMLElement>('[data-es-kapsam-metin]');
+  const kapsamBtn = document.querySelector<HTMLButtonElement>('[data-es-kapsam-degistir]');
+  const toplamFiltre = Number(arac.dataset.toplamFiltre ?? 0);
+  const cokSayfali = toplamFiltre > 0 && toplamFiltre > document.querySelectorAll('[data-es-satir]').length;
+  let tumFiltreSecili = false;
   const satirlar = [...document.querySelectorAll<HTMLElement>('[data-es-satir]')].map(el => {
     const sec = el.querySelector<HTMLInputElement>('[data-es-sec]')!;
     sec.hidden = false;
@@ -25,14 +31,31 @@ if (arac && hepsi && pencere) {
   function guncelle() {
     const n = gorunen().length;
     const a = secilen().length;
-    sayac.textContent = n + ' ürün' + (a ? ' · ' + a + ' seçili' : '');
-    hepsi!.checked = n > 0 && n === a;
+    const tumSayfa = n > 0 && n === a;
+    if (!tumSayfa) tumFiltreSecili = false;
+    const toplamGoster = cokSayfali ? toplamFiltre : n;
+    sayac.textContent = tumFiltreSecili
+      ? `Filtreye uyan tüm ${toplamFiltre} ürün seçili`
+      : toplamGoster + ' ürün' + (a ? ` · ${a} seçili${cokSayfali ? ' (bu sayfa)' : ''}` : '');
+    if (kapsamKutu && kapsamMetin && kapsamBtn) {
+      const gosterKapsam = cokSayfali && tumSayfa;
+      kapsamKutu.hidden = !gosterKapsam;
+      if (gosterKapsam) {
+        kapsamMetin.textContent = tumFiltreSecili
+          ? `Filtreye uyan tüm ${toplamFiltre} ürün seçili (CSV dışa aktarımı şu an yalnızca bu sayfadaki ${a} satırı indirir).`
+          : `Bu sayfadaki ${a} ürün seçili (filtreye uyan toplam: ${toplamFiltre}).`;
+        kapsamBtn.textContent = tumFiltreSecili ? `Yalnız bu sayfadaki ${a} ürünü seç` : `Filtreye uyan tüm ${toplamFiltre} ürünü seç`;
+      }
+    }
+    hepsi!.checked = tumSayfa;
     hepsi!.indeterminate = a > 0 && n > a;
     hepsi!.disabled = !n;
     incele.disabled = !a;
     bos.hidden = !!n;
   }
+  kapsamBtn?.addEventListener('click', () => { tumFiltreSecili = !tumFiltreSecili; guncelle(); });
   function filtrele() {
+    if (cokSayfali) { guncelle(); return; }
     const q = aramaMetni(ara.value);
     for (const s of satirlar) {
       s.el.hidden = !s.ara.includes(q) || !!marka.value && s.el.dataset.marka !== marka.value
@@ -41,9 +64,10 @@ if (arac && hepsi && pencere) {
     }
     guncelle();
   }
-  arac.addEventListener('input',filtrele);
+  arac.addEventListener('input', filtrele);
   hepsi.addEventListener('change', () => {
     for (const s of gorunen()) s.sec.checked = hepsi.checked;
+    if (!hepsi.checked) tumFiltreSecili = false;
     guncelle();
   });
   for (const s of satirlar) s.sec.addEventListener('change',guncelle);

@@ -1,12 +1,14 @@
 ---
-import '../../styles/kanal-ozet.css';
+
 import Yonetim from '../../layouts/Yonetim.astro';
 import PIkon from '../../components/yonetim/PIkon.astro';
 import { tumYorumlar, yorumGuncelle, type YorumDurumu } from '../../lib/yorum';
 import { yTarih } from '../../lib/yonetimRapor';
 
 let hatalar: string[] = [];
-let basari: string | null = Astro.url.searchParams.get('ok');
+const q = Astro.url.searchParams;
+let basari: string | null = Astro.request.method === 'POST' ? null : q.get('ok');
+let taslak: string | undefined;
 let sonIslemId = '';
 if (Astro.request.method === 'POST') {
   const f = await Astro.request.formData();
@@ -16,38 +18,52 @@ if (Astro.request.method === 'POST') {
   try {
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Yorum bulunamadı.');
     if (eylem === 'yanit') {
-      const yanit = String(f.get('yanit') ?? '').trim().slice(0, 1000);
-      await yorumGuncelle(id, { yanit: yanit || null });
+      taslak = String(f.get('yanit') ?? '').trim();
+      if (!taslak || taslak.length > 1000) throw new Error('Yanıt 1–1000 karakter olmalı.');
+      await yorumGuncelle(id, { yanit: taslak });
       basari = 'Mağaza yanıtı kaydedildi.';
+    } else if (eylem === 'yanit-sil') {
+      await yorumGuncelle(id, { yanit: null });
+      basari = 'Mağaza yanıtı kaldırıldı.';
     } else if (eylem === 'yayinda' || eylem === 'reddedildi' || eylem === 'bekliyor') {
       await yorumGuncelle(id, { durum: eylem as YorumDurumu });
       basari = eylem === 'yayinda' ? 'Yorum yayınlandı.' : eylem === 'reddedildi' ? 'Yorum yayından kaldırıldı.' : 'Yorum beklemeye alındı.';
     }
     // Kayıttan sonra aynı sayfaya yönlendirilir: sayfa yenilenince işlem tekrar gönderilmez (denetim AUD-020)
     if (basari) {
-      const q = new URLSearchParams({ durum: Astro.url.searchParams.get('durum') ?? 'bekliyor', sec: id, ok: basari });
-      for (const k of ['puan','yanitsiz']) {
-        const deger = Astro.url.searchParams.get(k);
-        if (deger && /^[1-5]$/.test(deger)) q.set(k, deger);
+      const geri = new URLSearchParams({ sec: id, ok: basari });
+      for (const k of ['durum', 'puan', 'yanitsiz', 'q']) {
+        const deger = q.get(k);
+        if (deger) geri.set(k, deger.slice(0, 100));
       }
-      return Astro.redirect('/yonetim/yorumlar?' + q, 303);
+      return Astro.redirect('/yonetim/yorumlar?' + geri, 303);
     }
   } catch (e) { hatalar = [(e as Error).message]; }
 }
-const filtre = (Astro.url.searchParams.get('durum') ?? 'bekliyor') as YorumDurumu | 'tumu';
+const filtre = ['bekliyor','yayinda','reddedildi','tumu'].find(d => d === q.get('durum')) ?? 'bekliyor';
 const okunan = await tumYorumlar({ hataBildir: true }).catch(() => null);
 const tum = okunan ?? [];
 const puan = [1,2,3,4,5].find(n=>String(n)===Astro.url.searchParams.get('puan'));
 const yanitsiz = Astro.url.searchParams.get('yanitsiz')==='1';
-const liste = tum.filter(y => (filtre==='tumu'||y.durum===filtre) && (!puan||y.puan===puan) && (!yanitsiz||!y.yanit));
-const oran = (n:number) => tum.length ? Math.round(n*100/tum.length) : 0;
-const yanitli = tum.filter(y=>!!y.yanit).length;
-const secim = (p?: number, bekle=false) => '/yonetim/yorumlar?durum=tumu'+(p?'&puan='+p:'')+(bekle?'&yanitsiz=1':'');
-const sayi = (d: YorumDurumu) => tum.filter((y) => y.durum === d).length;
 const urunBul = (id: string) => Astro.locals.katalog.urunBul(id);
 const urunAdi = (id: string) => urunBul(id)?.kisaAd ?? id;
-const seciliParam = sonIslemId || Astro.url.searchParams.get('sec') || '';
-const seciliYorum = liste.find((y) => y.id === seciliParam) ?? liste[0] ?? tum.find((y) => y.id === seciliParam);
+const arama = (q.get('q') ?? '').trim().slice(0,100);
+const terim = arama.toLocaleLowerCase('tr');
+const arananlar = tum.filter(y => !terim || [y.ad, urunAdi(y.urunId), y.metin, y.siparisNo, y.yanit]
+  .join(' ').toLocaleLowerCase('tr').includes(terim));
+const kapsam = arananlar.filter(y => (filtre === 'tumu' || y.durum === filtre) && (!yanitsiz || !y.yanit));
+const liste = kapsam.filter(y => !puan || y.puan === puan);
+const oran = (n:number) => kapsam.length ? Math.round(n * 100 / kapsam.length) : 0;
+const ortalama = kapsam.length ? (kapsam.reduce((t,y) => t + y.puan,0) / kapsam.length).toLocaleString('tr-TR',{minimumFractionDigits:1,maximumFractionDigits:1}) : '—';
+const sayi = (d: YorumDurumu) => tum.filter(y => y.durum === d).length;
+const secim = (ek: Record<string,string> = {}) => {
+  const params = new URLSearchParams({durum:filtre, puan:puan ? String(puan) : '', yanitsiz:yanitsiz?'1':'', q:arama, ...ek});
+  for (const k of [...params.keys()]) if (!params.get(k)) params.delete(k);
+  return '/yonetim/yorumlar?' + params;
+};
+const seciliParam = sonIslemId || q.get('sec');
+const secilen = liste.find(y => y.id === seciliParam);
+const seciliYorum = secilen ?? liste[0];
 const sekmeler: [YorumDurumu | 'tumu', string][] = [
   ['bekliyor', `Onay bekleyen (${sayi('bekliyor')})`],
   ['yayinda', `Yayında (${sayi('yayinda')})`],
@@ -60,7 +76,7 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
   reddedildi: ['Yayınlanmayan', 'gri'],
 };
 ---
-<Yonetim baslik="Müşteri Değerlendirmeleri" altBaslik="Teslim edilmiş web siparişlerine bırakılan müşteri yorumlarını inceleyin ve mağaza yanıtı yazın." aktif="yorumlar" basari={basari} hatalar={hatalar}>
+<Yonetim baslik="Müşteri Değerlendirmeleri" aktif="yorumlar" basari={basari} hatalar={hatalar}>
   {okunan === null ? (
     <section class="y-kart" role="alert">
       <h2>Yorumlar okunamadı</h2>
@@ -68,48 +84,38 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
       <a class="btn btn--cizgi" href={Astro.url.pathname + Astro.url.search}>Tekrar dene</a>
     </section>
   ) : <>
-  <div class="y-metrics y-metrics--finans">
-    <a class:list={['y-metric', { 'y-metric--turuncu': sayi('bekliyor') > 0 }]} href="/yonetim/yorumlar?durum=bekliyor"><PIkon ad="saat" /><span>Onay bekleyen</span><strong>{sayi('bekliyor')}</strong><small>Yayınlamadan önce okuyun</small></a>
-    <a class="y-metric y-metric--yesil" href="/yonetim/yorumlar?durum=yayinda"><PIkon ad="tik-daire" /><span>Yayında</span><strong>{sayi('yayinda')}</strong><small>Ürün sayfasında görünüyor</small></a>
-    <a class="y-metric" href="/yonetim/yorumlar?durum=reddedildi"><PIkon ad="carpi-daire" /><span>Yayınlanmayan</span><strong>{sayi('reddedildi')}</strong><small>Kurala uymayan yorumlar</small></a>
-    <a class="y-metric" href="/yonetim/yorumlar?durum=tumu"><PIkon ad="yildiz" /><span>Ortalama puan</span><strong>{tum.length ? (tum.reduce((n, y) => n + y.puan, 0) / tum.length).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : '—'}</strong><small>{tum.length} değerlendirme</small></a>
-  </div>
-
-  {tum.length > 0 && <section class="y-kart ym-ozet" aria-label="Değerlendirme analizi">
-    <div>
-      <h2><PIkon ad="yildiz"/> Puan dağılımı</h2>
-      <p class="y-help">Tüm durumlar · {tum.length===500?'Son 500':tum.length} kayıt</p>
-      {[5,4,3,2,1].map(p=>{
-        const n=tum.filter(y=>y.puan===p).length;
-        return <a href={secim(p)} class="ym-bar" aria-label={p+' yıldız, '+n+' yorum'} aria-current={puan===p?'true':undefined}>
-          <span>{p} ★</span><span><i style={'width:'+oran(n)+'%'}></i></span><strong>%{oran(n)} ({n})</strong>
-        </a>
-      })}
-    </div>
-    <div>
-      <h2><PIkon ad="sohbet"/> Mağaza yanıtları</h2>
-      <div class="ym-yanitlar">
-        <div style={'--oran:'+oran(yanitli)+'%'}><b>%{oran(yanitli)}</b></div>
-        <div><strong>{yanitli} yanıtlı</strong><p>{tum.length-yanitli} yanıtsız değerlendirme</p>
-          <a href={secim(undefined,true)} class="y-link">Yanıtsızları aç →</a></div>
+    <div class:list={['ym-alan',{'ym-acik':!!secilen}]}>
+      <div class="ym-ust">
+        <nav class="y-filtreler" aria-label="Yorum durumu">
+          {sekmeler.map(([d,ad]) => <a href={secim({durum:d})} aria-current={d === filtre ? 'page' : undefined}>{ad}</a>)}
+        </nav>
+        <form class="ym-arac" method="get">
+          <input type="hidden" name="durum" value={filtre} />
+          <input type="search" name="q" value={arama} maxlength="100" class="y-girdi" placeholder="Ürün, müşteri, yorum veya sipariş ara" aria-label="Yorum ara" data-ym-ara />
+          <select name="puan" class="y-girdi" aria-label="Yıldız puanı">
+            <option value="">Tüm puanlar</option>
+            {[5,4,3,2,1].map(n => <option selected={puan === n} value={n}>{n} yıldız</option>)}
+          </select>
+          <label class="y-secim"><input name="yanitsiz" type="checkbox" checked={yanitsiz} value="1" />Yanıtsız</label>
+          <button class="btn btn--cizgi" type="submit">Uygula</button>
+          {(arama || puan || yanitsiz) && <a class="y-link" href={secim({q:'',puan:'',yanitsiz:''})}>Temizle</a>}
+        </form>
+        <small class="muted">Son 500 web yorumu taranır · Durum sayıları tüm kayıtlara, puanlar seçili durum ve aramaya aittir.</small>
       </div>
-    </div>
-  </section>}
-  <div class="ym-bolunmus">
-    {/* SOL SÜTUN: YORUM LİSTESİ */}
-    <section class="y-kart ym-sol">
-      <div class="y-kart__bas">
-        <h2><PIkon ad="yildiz" /> Yorumlar</h2>
-        <span class="y-chip y-chip--gri" data-ym-sayac>{liste.length} kayıt</span>
-      </div>
-
-      {(puan||yanitsiz) && <p class="y-help">{puan?puan+' yıldız':'Yanıtsız yorumlar'} · <a href={secim()} class="y-link">Filtreyi kaldır</a></p>}
-      <div class="ym-filtre-cubuk">
-        <input type="search" class="y-girdi" placeholder="Yorum, müşteri veya ürün ara…" aria-label="Yorum ara" data-ym-ara />
-        <select class="y-girdi ym-durum-sec" aria-label="Durum filtresi" onchange="location.href='/yonetim/yorumlar?durum='+this.value">
-          {sekmeler.map(([d, ad]) => <option value={d} selected={d === filtre}>{ad}</option>)}
-        </select>
-      </div>
+      <div class="ym-bolunmus">
+        <section class="y-kart ym-sol">
+          <div class="y-kart__bas">
+            <h2><PIkon ad="yildiz" /> {ortalama} / 5</h2>
+            <span class="y-chip y-chip--gri" data-ym-sayac>{liste.length} yorum</span>
+          </div>
+          <div class="ym-puanlar" aria-label="Puan dağılımı">
+            {[5,4,3,2,1].map(p => {
+              const n = kapsam.filter(y => y.puan === p).length;
+              return <a href={secim({puan:puan === p ? '' : String(p)})} class="ym-bar" aria-label={p+' yıldız, '+n+' yorum'} aria-current={puan === p?'true':undefined}>
+                <span>{p} ★</span><span><i style={'width:'+oran(n)+'%'}></i></span><strong>{n}</strong>
+              </a>;
+            })}
+          </div>
 
       {liste.length === 0 ? (
         <p class="y-bos-satir"><PIkon ad="yildiz" boyut={20} />Bu görünümde müşteri değerlendirmesi yok.</p>
@@ -120,10 +126,10 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
             const aktifMi = seciliYorum?.id === y.id;
             return (
               <a
-                href={`/yonetim/yorumlar?durum=${filtre}${puan?'&puan='+puan:''}${yanitsiz?'&yanitsiz=1':''}&sec=${y.id}#secili-yorum`}
+                  href={secim({sec:y.id})} aria-current={secilen?.id === y.id ? 'true' : undefined}
                 class:list={['ym-satir-kart', { 'is-secili': aktifMi }]}
                 data-ym-kart
-                data-ym-aranan={`${y.ad} ${urunAdi(y.urunId)} ${y.metin ?? ''} ${y.siparisNo}`}
+
               >
                 <div class="ym-satir-kart__ust">
                   <strong>{y.ad}</strong>
@@ -145,6 +151,7 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
 
     {/* SAĞ SÜTUN: SEÇİLEN YORUM DETAYI + MAĞAZA YANITI + KURALLAR */}
     <div class="ym-sag" id="secili-yorum">
+        <a class="y-link ym-geri" href={secim()}>← Yorum listesine dön</a>
       {seciliYorum ? (() => {
         const [dMetin, dRenk] = DURUM_ETIKET[seciliYorum.durum];
         const urun = urunBul(seciliYorum.urunId);
@@ -176,9 +183,7 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
                 {seciliYorum.metin ? `“${seciliYorum.metin}”` : '(Müşteri yazılı yorum bırakmadan yalnızca puan verdi.)'}
               </blockquote>
 
-              <div class="ym-kural-notu">
-                Yorumun değerlendirme puanı ve müşteri deneyimi korunmalıdır. Olumsuz bir yorum yalnızca olumsuz olduğu için gizlenmemelidir.
-              </div>
+
 
               <div class="ym-karar-butonlar">
                 {seciliYorum.durum !== 'yayinda' && (
@@ -206,20 +211,27 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
               <div class="y-kart__bas">
                 <div>
                   <h2>Mağaza yanıtı</h2>
-                  <p class="y-kart__alt">Yanıtınız ürün sayfasında müşteri yorumunun hemen altında gösterilir.</p>
+                <p class="y-kart__alt">Yanıt, yorum yayındayken ürün sayfasında görünür.</p>
                 </div>
                 <span class:list={['y-chip', seciliYorum.yanit ? 'y-chip--yesil' : 'y-chip--gri']}>{seciliYorum.yanit ? 'Yanıtlandı' : 'Yanıt yok'}</span>
               </div>
               <form method="post" class="ym-yanit-form">
                 <input type="hidden" name="id" value={seciliYorum.id} />
                 <label class="y-alan">Müşteriye yanıt
-                  <textarea name="yanit" rows="3" maxlength="1000" placeholder="Değerli değerlendirmeniz için teşekkür ederiz. Keyifle kullanmanızı dileriz.">{seciliYorum.yanit ?? ''}</textarea>
+                  <textarea name="yanit" rows="4" required maxlength="1000" placeholder="Değerli değerlendirmeniz için teşekkür ederiz. Keyifle kullanmanızı dileriz.">{taslak ?? seciliYorum.yanit ?? ''}</textarea>
                 </label>
                 <div class="ym-yanit-alt">
-                  <small class="muted">Yanıt müşteriye ve tüm ziyaretçilere açık olacak.</small>
+                <small class="muted" data-ym-uzunluk></small>
                   <button class="btn btn--sepet" name="eylem" value="yanit" type="submit"><PIkon ad="tik" boyut={16} />{seciliYorum.yanit ? 'Yanıtı güncelle' : 'Yanıtı kaydet'}</button>
                 </div>
               </form>
+            {seciliYorum.yanit && <details>
+              <summary class="y-link">Yanıtı kaldır</summary>
+              <form method="post">
+                <input type="hidden" name="id" value={seciliYorum.id} />
+                <button class="btn btn--cizgi" name="eylem" value="yanit-sil">Yanıtı kaldırmayı onayla</button>
+              </form>
+            </details>}
             </section>
           </>
         );
@@ -235,46 +247,41 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
       </section>
     </div>
   </div>
+    </div>
   </>}
 </Yonetim>
 
 <script>
-  const ara = document.querySelector<HTMLInputElement>('[data-ym-ara]');
-  const sayac = document.querySelector<HTMLElement>('[data-ym-sayac]');
-  const kartlar = [...document.querySelectorAll<HTMLElement>('[data-ym-kart]')];
-  if (ara && kartlar.length) {
-    ara.addEventListener('input', () => {
-      const q = ara.value.trim().toLocaleLowerCase('tr');
-      let n = 0;
-      for (const k of kartlar) {
-        const es = (k.dataset.ymAranan ?? '').toLocaleLowerCase('tr').includes(q);
-        k.hidden = !es;
-        if (es) n++;
-      }
-      if (sayac) sayac.textContent = `${n} kayıt`;
-    });
+  const metin = document.querySelector<HTMLTextAreaElement>('.ym-yanit-form textarea');
+  const uzunluk = document.querySelector('[data-ym-uzunluk]');
+  if (metin && uzunluk) {
+    const say = () => { uzunluk.textContent = metin.value.length + ' / 1000'; };
+    metin.addEventListener('input', say);
+    say();
   }
+  const satir = document.querySelector<HTMLElement>('[data-ym-kart][aria-current]');
+  if (satir && satir.offsetParent) satir.scrollIntoView({block:'nearest'});
 </script>
-
 <style>
-  .ym-ozet {display:grid;grid-template-columns:1fr 1fr;gap:clamp(20px,6vw,100px);align-items:start}
-  .ym-ozet h2{display:flex;gap:8px;align-items:center;font-size:16px}
-  .ym-bar {display:grid;grid-template-columns:36px 1fr 80px;align-items:center;min-height:27px;gap:8px;text-decoration:none;color:var(--y-ink);font-size:13px}
+  .ym-ust { display:grid; gap:10px; margin-bottom:14px; }
+  .ym-arac { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .ym-arac input[type=search] { flex:1 1 280px; min-width:0; }
+  .ym-arac select { width:auto; }
+  .ym-geri { display:none; }
+  .ym-sol, .ym-sag { min-width:0; overflow-wrap:anywhere; }
+  .ym-puanlar { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:5px; margin-bottom:12px; }
+  .ym-bar { display:grid; gap:4px; align-items:center; grid-template-columns:1fr auto; border:1px solid var(--y-border); border-radius:8px; padding:7px; font-size:12px; color:var(--y-ink); text-decoration:none; }
   .ym-bar:hover,.ym-bar[aria-current]{background:#fff5e8}
   .ym-bar span:first-child{color:#ab4504;font-weight:700}
-  .ym-bar span:nth-child(2){height:8px;background:#f0f1f5;border-radius:6px;overflow:hidden}
+  .ym-bar span:nth-child(2){grid-column:1/-1;grid-row:2;height:5px;background:#f0f1f5;border-radius:6px;overflow:hidden}
   .ym-bar i {display:block;height:100%;background:#ff8617;border-radius:6px}
   .ym-bar strong{text-align:right;font-variant-numeric:tabular-nums}
-  .ym-yanitlar{display:flex;align-items:center;gap:24px;font-size:14px;margin-top:25px}
-  .ym-yanitlar>div:first-child{flex-shrink:0;width:106px;aspect-ratio:1;display:grid;place-items:center;background:conic-gradient(#129865 var(--oran),#eef1f5 0);border-radius:50%}
-  .ym-yanitlar b{display:grid;place-items:center;width:80%;aspect-ratio:1;background:white;border-radius:50%;font-size:22px}
-  @media(max-width:760px){.ym-ozet{grid-template-columns:1fr}.ym-yanitlar{margin-top:10px;gap:14px}.ym-yanitlar>div:first-child{width:78px}.ym-bar{min-height:36px}}
+
 
   .ym-bolunmus { display: grid; grid-template-columns: minmax(340px, 0.92fr) minmax(0, 1.25fr); gap: 18px; align-items: start; }
   .ym-sol, .ym-sag > .y-kart { margin: 0; }
   .ym-sag { display: grid; gap: 16px; scroll-margin-top: 5rem; }
-  .ym-filtre-cubuk { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-bottom: 12px; }
-  .ym-durum-sec { min-width: 175px; }
+
   .ym-liste { display: grid; gap: 10px; max-height: 680px; overflow: auto; padding-right: 2px; }
   .ym-satir-kart { display: grid; gap: 5px; padding: 14px; border: 1px solid var(--y-border); border-radius: var(--y-r3); background: var(--y-kutu); color: inherit; text-decoration: none; transition: border-color .15s, background .15s; }
   .ym-satir-kart:hover { border-color: var(--y-border-strong); background: var(--y-surface-2); }
@@ -291,10 +298,18 @@ const DURUM_ETIKET: Record<YorumDurumu, [string, string]> = {
   .ym-urun-gorsel { display: grid; place-items: center; width: 52px; height: 52px; border-radius: var(--y-r2); background: var(--y-kutu); border: 1px solid var(--y-border); overflow: hidden; flex: none; }
   .ym-urun-gorsel img { width: 100%; height: 100%; object-fit: contain; }
   .ym-alinti { margin: 0 0 12px; font-size: var(--yb-metin); line-height: 1.6; color: var(--y-ink); white-space: pre-line; }
-  .ym-kural-notu { padding: 10px 14px; border-radius: var(--y-r2); background: var(--y-surface-2); border: 1px solid var(--y-border); color: var(--y-muted); font-size: var(--yb-kucuk); margin-bottom: 14px; }
+
   .ym-karar-butonlar { display: flex; gap: 8px; flex-wrap: wrap; }
   .ym-yanit-form { display: grid; gap: 10px; }
   .ym-yanit-alt { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
   .ym-kurallar-kart h3 { margin: 0 0 6px; font-size: var(--yb-metin); }
-  @media (max-width: 1024px) { .ym-bolunmus { grid-template-columns: 1fr; } }
+  @media (max-width: 1024px) {
+    .ym-bolunmus { grid-template-columns:minmax(0,1fr); }
+    .ym-alan:not(.ym-acik) .ym-sag, .ym-acik .ym-ust, .ym-acik .ym-sol { display:none; }
+    .ym-geri { display:flex; align-items:center; min-height:44px; }
+    .ym-liste { max-height:none; overflow:visible; }
+    .ym-arac { gap:8px; }
+    .ym-arac .btn, .ym-karar-butonlar .btn { min-height:44px; }
+    .ym-alan .ym-satir-kart.is-secili { background:var(--y-kutu); border-color:var(--y-border); box-shadow:none; }
+  }
 </style>

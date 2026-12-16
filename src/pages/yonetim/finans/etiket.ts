@@ -1,3 +1,4 @@
+import { topluYanit, type CiktiDurumu } from '../../../lib/topluCikti';
 import type { APIRoute } from 'astro';
 import { magazaOku, siparisleriOku } from '../../../lib/depo';
 import { dosyaYaniti } from '../../../lib/finansDisari';
@@ -9,6 +10,8 @@ export const GET: APIRoute = async ({ url }) => {
   const sku = url.searchParams.get('sku');
   const bicim = url.searchParams.get('bicim') === 'etiket' ? 'etiket' : 'a4';
   const tur = url.searchParams.get('tur');
+  const rapor = !sku && url.searchParams.get('sonuc') === '1';
+  const durumlar = new Map<string, CiktiDurumu>();
   const sayfalar: PdfSayfasi[] = [];
   if (sku) {
     const urun = (await magazaOku()).urunler.find((u) => u.sku === sku);
@@ -16,11 +19,19 @@ export const GET: APIRoute = async ({ url }) => {
     sayfalar.push({ baslik: 'Ürün SKU etiketi', satirlar: [{ metin: urun.marka + ' ' + urun.kisaAd }], barkodlar: [sku], etiket: 'Mağaza içi stok etiketi' });
   } else {
     if (no.length < 1 || no.length > 30) return new Response('1–30 sipariş seçin.', { status: 400 });
-    const siparisler = (await siparisleriOku()).filter((s) => no.includes(s.no) && !s.paytr?.test);
-    if (siparisler.length !== no.length) return new Response('Sipariş bulunamadı.', { status: 404 });
-    if (siparisler.some((s) => s.durum === 'iptal' || iadeEdildi(s))) {
-      return new Response('İptal veya iade kaydı olan siparişler hazırlık etiketine eklenemez.', { status: 409 });
+    const kayitlar = new Map((await siparisleriOku()).filter(s => !s.paytr?.test).map(s => [s.no,s]));
+    const siparisler = no.flatMap(n => {
+      const s = kayitlar.get(n);
+      if (!s) durumlar.set(n, 'bulunamadi');
+      else if (s.durum === 'iptal' || iadeEdildi(s)) durumlar.set(n, 'iptal');
+      else { durumlar.set(n, 'hazir'); return [s]; }
+      return [];
+    });
+    if (!rapor && durumlar.size !== siparisler.length) {
+      if ([...durumlar.values()].includes('bulunamadi')) return new Response('Sipariş bulunamadı.', { status:404 });
+      return new Response('İptal veya iade kaydı olan siparişler hazırlık etiketine eklenemez.', { status:409 });
     }
+    if (!siparisler.length) return topluYanit(no, durumlar);
     if (tur === 'toplama') {
       const m = await magazaOku();
       const adetler = new Map<string, number>();
@@ -52,5 +63,6 @@ export const GET: APIRoute = async ({ url }) => {
     }
   }
   const veri = await pdfUret(sayfalar, tur === 'toplama' ? 'a4' : bicim);
-  return dosyaYaniti(veri, 'application/pdf', tur === 'toplama' ? 'urun-toplama-listesi.pdf' : 'magaza-etiketi.pdf', true);
+  const cikti = dosyaYaniti(veri, 'application/pdf', tur === 'toplama' ? 'urun-toplama-listesi.pdf' : 'magaza-etiketi.pdf', true);
+  return rapor ? topluYanit(no, durumlar, cikti) : cikti;
 };

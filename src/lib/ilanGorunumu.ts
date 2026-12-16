@@ -69,3 +69,35 @@ export function ilanFiltrele(liste: Ilan[], q: URLSearchParams) {
   const satirlar = sonuc.slice((sayfa - 1) * boyut, sayfa * boyut);
   return { bulunan, alt, sonuc, boyut, sayfa, say, satirlar };
 }
+
+/**
+ * 7.3 Ürün merkezli görünüm (15.12.2026): her ürün tek satır; her kanal için yayın, stok, fiyat, içerik eksikliği ve son doğrulama.
+ * Kanal API'sine istek atmaz; aynı ilanListesi sonucunu ürün bazında toplar. İçerik eksikliği kuralları sabittir (yapay zekâ yok):
+ * barkod (GTIN), görsel sayısı, açıklama, teknik özellik.
+ */
+export function icerikEksikleri(u: Urun): string[] {
+  return [
+    !urunGtin(u) && 'Barkod (GTIN) yok',
+    u.gorseller.length === 0 ? 'Görsel yok' : u.gorseller.length < 3 && `Az görsel (${u.gorseller.length})`,
+    !u.ozet?.trim() && 'Açıklama yok',
+    u.teknik.length === 0 && 'Teknik özellik yok',
+  ].filter((x): x is string => typeof x === 'string');
+}
+export type KanalHucresi = { durum: keyof typeof DURUM | 'eslesmedi' | 'satilmiyor'; ilanlar: Ilan[] };
+export type UrunSatiri = { u: Urun; kanallar: Record<IlanKaynagi, KanalHucresi>; eksikler: string[] };
+export function urunMerkezli(v: KanalPanelVerisi, liste: Ilan[]): UrunSatiri[] {
+  const grup = new Map<string, Ilan[]>();
+  for (const s of liste) (grup.get(s.u.id) ?? grup.set(s.u.id, []).get(s.u.id)!).push(s);
+  // Öncelik: sorun > fark > bekliyor > kapalı > yayında/eşleşti
+  const agirlik = { sorun: 0, fark: 1, bekliyor: 2, kapali: 3, bagli: 4, web: 4 } as const;
+  return v.urunler.filter((u) => u.durum !== 'taslak').map((u) => {
+    const ilanlar = grup.get(u.id) ?? [];
+    const hucre = (k: IlanKaynagi): KanalHucresi => {
+      const l = ilanlar.filter((x) => x.kanal === k);
+      if (l.length) return { durum: [...l].sort((a, b) => agirlik[a.durum] - agirlik[b.durum])[0]!.durum, ilanlar: l };
+      if (k === 'web') return { durum: 'kapali', ilanlar: [] };
+      return { durum: v.depoHazir && v.ayar.kanallar[k].urunler[u.id]?.satista === false ? 'satilmiyor' : 'eslesmedi', ilanlar: [] };
+    };
+    return { u, kanallar: { web: hucre('web'), trendyol: hucre('trendyol'), hepsiburada: hucre('hepsiburada') }, eksikler: icerikEksikleri(u) };
+  });
+}

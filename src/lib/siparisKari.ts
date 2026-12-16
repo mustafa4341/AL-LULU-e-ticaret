@@ -14,8 +14,14 @@ export function siparisKari(g: { web?: Siparis; pazaryeri?: PazaryeriSiparisi; m
   if (satirlar.some((r) => r.netKar === undefined)) return { durum: 'eksik' as const };
   const iadeli = satirlar.some((r) => r.tur !== 'satis');
   const t = defterToplami(satirlar);
+  const nedenler: string[] = [];
+  if (satirlar.some(r => r.kargoTahmini)) nedenler.push('Kargo tutarı tahmini');
+  if (satirlar.some(r => r.hizmetTahmini)) nedenler.push('Hizmet bedeli tahmini');
+  if (satirlar.some(r => r.paketlemeEksik)) nedenler.push('Paketleme maliyeti eksik');
+  if (satirlar.some(r => r.durum !== 'kesin')) nedenler.push('Satış defteri henüz kesinleşmedi');
   return {
-    durum: satirlar.some((r) => r.durum !== 'kesin' || r.kargoTahmini || r.hizmetTahmini || r.paketlemeEksik) ? 'tahmini' as const : 'kesin' as const,
+    durum: nedenler.length ? 'tahmini' as const : 'kesin' as const,
+    nedenler,
     net: satirlar.reduce((n, r) => n + (r.netKar ?? 0), 0), iadeli, marj: iadeli ? undefined : t.marj,
     dagilim: iadeli ? undefined : gelirDagilimi(t),
   };

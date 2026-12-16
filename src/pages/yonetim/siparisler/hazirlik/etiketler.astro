@@ -36,13 +36,20 @@ const cizimler = etiketler.map((e) => {
   catch (x) { engeller.push({ anahtar: e.anahtar, kanal: e.kanal, siparisNo: e.siparisNo, neden: x instanceof Error ? x.message : 'Etiket çizilemedi.' }); return undefined; }
 }).filter((x): x is NonNullable<typeof x> => !!x);
 const basilabilir = [...new Set(cizimler.map((c) => c.e.anahtar))];
+const yeniden = [...new Set(engeller.map(e => e.anahtar).filter(id => id && !basilabilir.includes(id)))];
+const kalan = idler.slice(ETIKET_SINIRI);
+const tekrarYolu = (id: string[]) => '?' + new URLSearchParams(id.map(x => ['id', x]));
 const sorgu = (ek: Record<string, string>) => '?' + new URLSearchParams([...basilabilir.map((id) => ['id', id] as [string, string]), ...Object.entries(ek)]);
 const pdf = (boy: string) => '/yonetim/siparisler/kargo-etiketi' + sorgu({ boy });
 const zplVar = cizimler.filter((c) => c.e.orijinal === 'ty-zpl').length;
 const hbVar = cizimler.filter((c) => c.e.orijinal === 'hb-pdf').length;
 const tekrar = cizimler.filter((c) => basimlar[c.e.anahtar]).length;
 // A4 görünümü açılınca yazdırma penceresi kendiliğinden açılır: bu da bir basımdır (PDF'teki gibi kaydedilir)
-if (a4 && cizimler.length) await kargoEtiketiBasildi(cizimler.map((c) => ({ anahtar: c.e.anahtar, barkod: c.e.barkod })), Astro.locals.rol).catch(() => undefined);
+let kayitHatasi = false;
+if (a4 && cizimler.length) {
+  try { await kargoEtiketiBasildi(cizimler.map(c => ({ anahtar: c.e.anahtar, barkod: c.e.barkod })), Astro.locals.rol); }
+  catch { kayitHatasi = true; }
+}
 ---
 <!doctype html>
 <html lang="tr">
@@ -52,7 +59,7 @@ if (a4 && cizimler.length) await kargoEtiketiBasildi(cizimler.map((c) => ({ anah
   <meta name="robots" content="noindex, nofollow" />
   <title>Kargo etiketleri · {cizimler.length}</title>
   <style is:inline set:html={`
-    @page { size: ${a4 ? 'A4' : '100mm 100mm'}; margin: ${a4 ? '8mm' : '0'}; }
+    @page { size: ${a4 ? 'A4' : '100mm 100mm'}; margin: ${a4 ? '4mm' : '0'}; }
     :root { color-scheme: light; }
     * { box-sizing: border-box; }
     body { margin: 0; background: #f3efe6; color: #1d160f; font: 15px/1.4 Arial, Helvetica, sans-serif; }
@@ -70,11 +77,17 @@ if (a4 && cizimler.length) await kargoEtiketiBasildi(cizimler.map((c) => ({ anah
     .etiket { position: relative; width: 100mm; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.15); break-after: page; }
     .etiket svg { display: block; width: 100mm; height: 100mm; }
     .etiket figcaption { position: absolute; top: 4px; right: -8px; transform: translateX(100%); font-size: 12.5px; color: #5d5040; max-width: 180px; }
-    @media (max-width: 720px) { .etiket figcaption { position: static; transform: none; padding: 6px 8px; max-width: none; } }
+      @media screen {
+        .sayfalar { grid-template-columns:minmax(0,1fr); }
+        .etiket { max-width:100%; }
+        .etiket svg { width:100%; height:auto; aspect-ratio:1; }
+        .not, figcaption { overflow-wrap:anywhere; }
+      }
+    @media (max-width: 840px) { .etiket figcaption { position: static; transform: none; padding: 6px 8px; max-width: none; } }
     @media print {
       body { background: #fff; }
       .arac { display: none; }
-      .sayfalar { display: ${a4 ? 'grid' : 'block'}; grid-template-columns: repeat(2, 100mm); gap: ${a4 ? '6mm' : '0'}; padding: 0; justify-content: center; }
+      .sayfalar { display: ${a4 ? 'grid' : 'block'}; grid-template-columns: repeat(2, 100mm); gap: ${a4 ? '2mm' : '0'}; padding: 0; justify-content: center; }
       .etiket { box-shadow: none; outline: ${a4 ? '.2mm dashed #999' : '0'}; break-after: ${a4 ? 'auto' : 'page'}; break-inside: avoid; }
       .etiket figcaption { display: none; }
     }
@@ -83,20 +96,28 @@ if (a4 && cizimler.length) await kargoEtiketiBasildi(cizimler.map((c) => ({ anah
 <body>
   <div class="arac">
     <h1>Kargo etiketleri ({cizimler.length})</h1>
-    {fazla && <p class="not">Tek seferde en fazla {ETIKET_SINIRI} sipariş basılır; ilk {ETIKET_SINIRI} sipariş alındı.</p>}
+    {fazla && <p class="not">İlk {ETIKET_SINIRI} sipariş işlendi. <a href={tekrarYolu(kalan)}>Kalan {kalan.length} siparişi önizle</a></p>}
+    {kayitHatasi && <p role="alert" class="not not--hata">A4 açıldı ancak çıktı geçmişi kaydedilemedi.</p>}
     {!idler.length && <p class="not not--hata">Sipariş seçilmedi. Listeden sipariş işaretleyip yeniden deneyin.</p>}
-    {engeller.length > 0 && <div class="not not--hata"><strong>{engeller.length} etiket basılmadı:</strong><ul>{engeller.map((n) => <li><strong>{n.kanal ? ETIKET_KANAL_ADLARI[n.kanal] + ' ' : ''}{n.siparisNo}:</strong> {n.neden}</li>)}</ul></div>}
+    {engeller.length > 0 && <div class="not not--hata" role="alert">
+      <strong>{engeller.length} etiket hazırlanamadı</strong>
+      <ul>{engeller.map(n => <li>
+        <strong>{n.kanal ? ETIKET_KANAL_ADLARI[n.kanal] + ' ' : ''}{n.siparisNo || n.anahtar}</strong> · {n.neden}
+        {basilabilir.includes(n.anahtar) && ' Diğer paketler hazır. Yeniden baskıdan önce paket numarasını kontrol edin.'}
+      </li>)}</ul>
+      {yeniden.length > 0 && <a href={tekrarYolu(yeniden)} data-etiket-tekrar>Yalnızca başarısız siparişleri yeniden dene ({yeniden.length})</a>}
+    </div>}
     {cizimler.length > 0 && <>
       <div class="dugmeler">
-        <a class="dugme dugme--ana" href={pdf('10x10')} target="_blank" rel="noopener" data-pdf>10×10 PDF yazdır<small>{cizimler.length} etiket</small></a>
-        <a class="dugme" href={pdf('10x15')} target="_blank" rel="noopener" data-pdf>10×15 PDF</a>
+        <a class="dugme dugme--ana" href={pdf('10x10')} target="_blank" rel="noopener" data-pdf>10×10 PDF · 100×100 mm<small>{cizimler.length} etiket</small></a>
+        <a class="dugme" href={pdf('10x15')} target="_blank" rel="noopener" data-pdf>10×15 PDF · 100×150 mm</a>
         <a class="dugme" href={sorgu({ kagit: 'a4' })} data-a4>A4 kâğıda yazdır</a>
       </div>
       {(zplVar > 0 || hbVar > 0) && <div class="dugmeler">
         {zplVar > 0 && <a class="dugme" href={'/yonetim/siparisler/kargo-etiketi' + sorgu({ bicim: 'zpl' })} title="Trendyol’un kendi ortak etiketi; ZPL destekli termal yazıcıya gönderilir">Trendyol orijinal etiketi (ZPL, {zplVar})</a>}
         {hbVar > 0 && <a class="dugme" href={'/yonetim/siparisler/kargo-etiketi' + sorgu({ bicim: 'hb' })} target="_blank" rel="noopener" title="Hepsiburada’nın kendi ortak barkodlu etiketi (Aras / hepsiJET)">Hepsiburada orijinal etiketi (PDF, {hbVar})</a>}
       </div>}
-      <p class="not not--bilgi">PDF’i termal yazıcıda <strong>ölçek %100 / gerçek boyut</strong> ile basın (sayfaya sığdır kapalı). Barkod Trendyol, Hepsiburada ya da kargo firmasının verdiği gerçek gönderi numarasıdır.{(zplVar > 0 || hbVar > 0) && ' Orijinal etiketi olan paketlerde (Trendyol TEX/Aras, Hepsiburada Aras/hepsiJET) önce orijinal etiketi kullanın.'}{tekrar > 0 && ` ${tekrar} etiket daha önce basılmış; tekrar basım “basım” sayacını artırır.`}</p>
+      <p class="not not--bilgi" data-etiket-asama-not><strong>PDF açmak veya indirmek fiziksel baskı kanıtı değildir:</strong> bu işlem etiketi yalnızca <em>“Açıldı / indirildi”</em> aşamasına taşır. Fiziksel çıktı onayı, barkodla paketleme sırasında veya Hazırlık listesinden toplu <em>“Baskıyı doğrula”</em> ile kaydedilir. Termal yazıcıda <strong>ölçek %100 / gerçek boyut</strong> kullanın.{(zplVar > 0 || hbVar > 0) && ' Orijinal etiketi olan paketlerde (Trendyol TEX/Aras, Hepsiburada Aras/hepsiJET) önce orijinal etiketi kullanın.'}{tekrar > 0 && ` ${tekrar} etiket daha önce açılmış; tekrar açma sayacı artırır.`}</p>
     </>}
     <p><a class="dugme" href={geri}>← Geri dön</a></p>
   </div>
@@ -104,7 +125,7 @@ if (a4 && cizimler.length) await kargoEtiketiBasildi(cizimler.map((c) => ({ anah
     {cizimler.map((c) => <figure class="etiket" style="margin:0" aria-label={'Etiket ' + c.e.siparisNo}>
       <Fragment set:html={c.svg} />
       <figcaption>
-        {[ETIKET_KANAL_ADLARI[c.e.kanal] + ' ' + c.e.siparisNo, etiketBasimNotu(basimlar[c.e.anahtar])].filter(Boolean).join(' · ')}
+        {[ETIKET_KANAL_ADLARI[c.e.kanal] + ' ' + c.e.siparisNo, c.e.paketNo && 'Paket ' + c.e.paketNo, etiketBasimNotu(basimlar[c.e.anahtar])].filter(Boolean).join(' · ')}
         {c.e.uyarilar.map((u) => <div>⚠ {u}</div>)}
       </figcaption>
     </figure>)}

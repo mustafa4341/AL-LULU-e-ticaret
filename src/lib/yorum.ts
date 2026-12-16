@@ -91,6 +91,7 @@ export async function tumYorumlar(secenek: { hataBildir?: boolean } = {}): Promi
 export async function yorumGuncelle(id: string, d: { durum?: YorumDurumu; yanit?: string | null }): Promise<void> {
   const sb = supabaseIstemci();
   if (!sb) throw new Error('Supabase bağlı değil.');
-  const { error } = await sb.from('yorumlar').update({ ...d, guncelleme: new Date().toISOString() }).eq('id', id);
-  if (error) throw new Error(error.message);
+  const { data, error } = await sb.from('yorumlar').update({ ...d, guncelleme: new Date().toISOString() }).eq('id', id).select('id');
+  if (error) throw new Error('Yorum güncellenemedi. Tekrar deneyin.');
+  if (!data?.length) throw new Error('Yorum bulunamadı. Listeyi yenileyin.');
 }

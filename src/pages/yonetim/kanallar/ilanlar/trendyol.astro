@@ -20,6 +20,8 @@ import { OTOMATIK_KATEGORI, kategoriTahmini,
 import { tyBuybox, type TyBuybox } from '../../../../lib/trendyolApi';
 import { gtinGecerli } from '../../../../lib/urunKimlik';
 import { ekIlanKaldir } from '../../../../lib/ekIlan';
+import TopluSonuc from '../../../../components/yonetim/TopluSonuc.astro';
+import { atlananSatiri, topluSonucKodla, type TopluSonuc as TopluSatir } from '../../../../lib/topluSonuc';
 
 /**
  * Trendyol ilanları: Trendyol'daki her onaylı ilanın sitedeki karşılığı.
@@ -31,7 +33,8 @@ const hatalar: string[] = [];
 const api = pazaryeriApiDurumu('trendyol');
 const apiHazir = api === 'canli' || api === 'test';
 const depoHazir = await pazaryeriHazirMi();
-const geri = (mesaj: string, capa = '') => Astro.redirect(`${yol}?ok=${encodeURIComponent(mesaj.slice(0, 900))}${capa}`, 303);
+// 7.4: toplu işlemde her ilanın sonucu da taşınır (sn), sayfada ilan bazında listelenir
+const geri = (mesaj: string, capa = '', sonuclar?: TopluSatir[]) => Astro.redirect(`${yol}?ok=${encodeURIComponent(mesaj.slice(0, 900))}${sonuclar?.length ? '&sn=' + topluSonucKodla(sonuclar) : ''}${sonuclar?.length ? '#toplu-sonuc' : capa}`, 303);
 const hataMetni = (e: unknown) => e instanceof DogrulamaHatasi ? e.hatalar : e instanceof PazaryeriApiHatasi ? [e.message] : [e instanceof Error ? e.message.slice(0, 300) : 'İşlem tamamlanamadı.'];
 
 if (Astro.request.method === 'POST') {
@@ -59,8 +62,15 @@ if (Astro.request.method === 'POST') {
     if (eylem === 'bagla') {
       const barkod = metin(f, 'barkod');
       if (!barkod && !secili.length) throw new DogrulamaHatasi(['Bağlanacak ilanları soldaki kutulardan seçin.']);
-      const r = await trendyolIlanlariniEsle(true, barkod ? [barkod] : secili);
-      return geri(r.baglanan ? `${r.baglanan} ilan sitedeki ürünüyle bağlandı. Stok artık ortak; Trendyol fiyatına dokunulmadı.` : 'Bağlanacak uygun ilan bulunamadı (zaten bağlı ya da çakışıyor).', '#liste');
+      const hedef = barkod ? [barkod] : secili;
+      const r = await trendyolIlanlariniEsle(true, hedef);
+      const sonuclar: TopluSatir[] = hedef.length > 1 ? hedef.map((b) => {
+        const x = r.satirlar.find((y) => y.barkod === b);
+        if (!x) return { kod: b, sonuc: 'hata', not: 'Trendyol onaylı ilan listesinde bulunamadı' };
+        if (x.durum === 'bagli') return { kod: b, sonuc: 'tamam', not: `Bağlı: ${x.urunAdi ?? 'site ürünü'} · stok ortak, fiyat değişmedi` };
+        return { kod: b, sonuc: 'atlandi', not: x.not ?? (x.durum === 'yok' ? 'Sitede karşılığı yok; “Siteye çek” ile ekleyin' : 'Çakışma: ürün başka bir ilana bağlı') };
+      }) : [];
+      return geri(r.baglanan ? `${r.baglanan} ilan sitedeki ürünüyle bağlandı. Stok artık ortak; Trendyol fiyatına dokunulmadı.` : 'Bağlanacak uygun ilan bulunamadı (zaten bağlı ya da çakışıyor).', '#liste', sonuclar);
     }
     if (eylem === 'elle-bagla') {
       const barkod = metin(f, 'barkod');
@@ -114,7 +124,11 @@ if (Astro.request.method === 'POST') {
         r.atlanan.length ? `Atlanan: ${r.atlanan.join(' · ')}` : '',
       ].filter(Boolean);
       if (!r.eklenen.length) throw new DogrulamaHatasi(parcalar.length ? parcalar : ['Hiç ürün eklenmedi.']);
-      return geri(parcalar.join(' '), '#liste');
+      const sonuclar: TopluSatir[] = barkodlar.length > 1 ? [
+        ...r.eklenen.map((x): TopluSatir => ({ kod: x.ad, sonuc: 'tamam', not: x.durum === 'yayinda' ? `Siteye çekildi ve yayında (${x.gorsel} görsel)` : `Siteye taslak olarak eklendi (${x.gorsel} görsel)` })),
+        ...r.atlanan.map(atlananSatiri),
+      ] : [];
+      return geri(parcalar.join(' '), '#liste', sonuclar);
     }
     throw new DogrulamaHatasi(['Geçersiz işlem.']);
   } catch (e) {
@@ -175,6 +189,7 @@ const ciftGruplari = (() => {
     <a class="btn btn--cizgi" href={yol} data-astro-prefetch="false"><PIkon ad="yenile" boyut={18} />Yenile</a>
   </div>
   <IlanSekmeleri kanal="trendyol" gorunum="ilanlar" />
+  <TopluSonuc baslik="Toplu işlem sonucu · ilan bazında" kapat={yol + '#liste'} />
 
   {!apiHazir && <div class="y-veri-not" role="status"><PIkon ad="bilgi" boyut={18} /><p><strong>Bu ekran canlı sitede çalışır.</strong> Trendyol anahtarları yalnız canlı sunucuda (Vercel) tanımlı; bu bilgisayarda Trendyol’a bağlanılamaz.</p></div>}
 

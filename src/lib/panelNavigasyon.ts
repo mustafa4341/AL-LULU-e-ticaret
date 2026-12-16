@@ -10,6 +10,7 @@ export const koliBelgeleriYolu = '/yonetim/siparisler/hazirlik/belgeler';
 
 export const YOL = {
   isMerkezi: '/yonetim',
+  isKuyrugu: '/yonetim?gorunum=isler',
   siparisler: '/yonetim/siparisler',
   hazirlik: '/yonetim/siparisler/hazirlik',
   iadeler: '/yonetim/siparisler/iadeler',
@@ -68,7 +69,10 @@ export const ANA_MENU: readonly { id: MenuBolumu; ad: string; adres: string; mob
 ];
 
 export const ALT_MENU: Readonly<Record<MenuBolumu, readonly AltSayfa[]>> = {
-  ozet: [],
+  ozet: [
+    { ad: 'Genel Bakış', ikon: 'grafik', adres: YOL.isMerkezi },
+    { ad: 'İş Kuyruğu', ikon: 'notlar', adres: YOL.isKuyrugu },
+  ],
   siparisler: [
     { ad: 'Tüm Siparişler', ikon: 'sepet', adres: YOL.siparisler, kapsar: [YOL.siparisler + '/'] },
     { ad: 'Paketleme ve Kargo', ikon: 'paket-tik', adres: YOL.hazirlik, kapsar: [YOL.hazirlik + '/'] },
