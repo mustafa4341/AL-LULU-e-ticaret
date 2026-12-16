@@ -105,10 +105,17 @@ try {
     const pdf = Buffer.from('%PDF-1.4 koli').toString('base64');
     const r = await fetchIle(() => json({ data: [pdf, pdf] }), () => hbApi.hbSiparisEtiketleri(['P1', 'P2']));
     assert.equal(r.length, 4);
-    assert.deepEqual(r.map((x) => [x.paketNo, x.koli, !!x.veri]), [['P1', 1, true], ['P1', 2, true], ['P2', 1, true], ['P2', 2, true]]);
+    assert.deepEqual(r.map((x) => [x.paketNo, x.sira, !!x.veri]), [['P1', 1, true], ['P1', 2, true], ['P2', 1, true], ['P2', 2, true]]);
     const eksik = await fetchIle(() => json({ data: [pdf, ''] }), () => hbApi.hbSiparisEtiketleri(['P1']));
     assert.equal(eksik.length, 2);
-    assert.match(eksik[1].hata, /2\. koli/);
+    assert.match(eksik[1].hata, /2\. sıradaki etiket/);
+    // HB dizi sırasını garanti etmiyor (14.12.2026): panel sırayı koli numarası diye göstermez
+    assert.ok(r.every((x) => !('koli' in x)));
+    for (const d of ['src/pages/yonetim/siparisler/kargo-etiketi.ts', 'src/pages/yonetim/siparisler/pazaryeri/[id].astro']) {
+      const s = fs.readFileSync(path.join(kok, d), 'utf8');
+      assert.doesNotMatch(s, /koli[- ]\$\{/, d);
+      assert.match(s, /HB_KOLI_NOTU[,\]]/, d);
+    }
   }));
 
   await test('HB harici fatura yalnız seçilen etkin pakete gider, eski paket numarasıyla gönderilmez', () => ortamla(HB, async () => {

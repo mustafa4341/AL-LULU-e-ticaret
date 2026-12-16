@@ -125,7 +125,7 @@ await test('HB-ZPL', 'Düz ve Base64 ZPL kolileri birlikte okunur, eksik etiket 
   try {
     const etiket = await api.hbOrtakEtiketler('TEST', 'zpl');
     assert.deepEqual(etiket.map(e => e.veri?.toString()), [zpl, zpl, undefined]);
-    assert.match(etiket[2].hata, /3\. kolinin/);
+    assert.match(etiket[2].hata, /3\. sıradaki etiket/);
   } finally {
     globalThis.fetch = once;
     for (const k of Object.keys(process.env)) if (k.startsWith('HEPSIBURADA_')) delete process.env[k];

@@ -16,7 +16,7 @@ import { dosyaYaniti } from '../../../lib/finansDisari';
 import { zipOlustur } from '../../../lib/finansArsiv';
 import { pazaryeriSiparisleriOku } from '../../../lib/pazaryeriDepo';
 import { tyKargoEtiketi } from '../../../lib/trendyolApi';
-import { hbOrtakEtiketler } from '../../../lib/hepsiburadaApi';
+import { HB_KOLI_NOTU, hbOrtakEtiketler } from '../../../lib/hepsiburadaApi';
 import { PazaryeriApiHatasi } from '../../../lib/pazaryeriApi';
 
 const metinYaniti = (durum: number, satirlar: string[]) => new Response(satirlar.join('\n'), {
@@ -76,19 +76,21 @@ export const GET: APIRoute = async ({ url, locals }) => {
   const uygun = etiketler.filter((e) => e.orijinal === 'hb-pdf' && e.paketNo);
   if (!uygun.length) return metinYaniti(409, ['Seçilenlerde Hepsiburada orijinal etiketi (Aras / hepsiJET) yok. 100×100 PDF etiketini kullanın.', ...engelSatirlari(engeller)]);
   const dosyalar: { ad: string; veri: Buffer }[] = []; const notlar: string[] = []; const alinan: KargoEtiketi[] = [];
+  let cokKoli = false;
   for (const e of uygun) {
     try {
       const k = await hbOrtakEtiketler(e.paketNo!);
       for (const x of k) {
-        if (x.veri) dosyalar.push({ ad: `hepsiburada-${guvenli(e.siparisNo)}-paket-${guvenli(x.paketNo)}-koli-${x.koli}.pdf`, veri: x.veri });
-        else notlar.push(`${e.siparisNo} paket ${x.paketNo} koli ${x.koli}: ${x.hata}`);
+        if (x.veri) dosyalar.push({ ad: `hepsiburada-${guvenli(e.siparisNo)}-paket-${guvenli(x.paketNo)}-etiket-${x.sira}.pdf`, veri: x.veri });
+        else notlar.push(`${e.siparisNo} paket ${x.paketNo}: ${x.hata}`);
       }
+      if (k.length > 1) cokKoli = true;
       if (k.some((x) => x.veri)) alinan.push(e);
     } catch (x) { notlar.push(`${e.siparisNo}: ${x instanceof PazaryeriApiHatasi ? x.message : 'Hepsiburada etiketi alınamadı.'}`); }
   }
   if (!dosyalar.length) return metinYaniti(502, ['Hepsiburada orijinal etiket vermedi:', ...notlar]);
   await basildi(alinan);
   if (dosyalar.length === 1 && !notlar.length) return dosyaYaniti(dosyalar[0]!.veri, 'application/pdf', dosyalar[0]!.ad, true);
-  const zip = zipOlustur([...dosyalar, { ad: 'NOTLAR.txt', veri: Buffer.from('﻿' + [`${dosyalar.length} koli etiketi alındı.`, ...notlar].join('\r\n'), 'utf8') }], true);
+  const zip = zipOlustur([...dosyalar, { ad: 'NOTLAR.txt', veri: Buffer.from('﻿' + [`${dosyalar.length} koli etiketi alındı.`, ...(cokKoli ? [HB_KOLI_NOTU] : []), ...notlar].join('\r\n'), 'utf8') }], true);
   return dosyaYaniti(zip, 'application/zip', `hepsiburada-etiketleri-${alinan.length}.zip`);
 };

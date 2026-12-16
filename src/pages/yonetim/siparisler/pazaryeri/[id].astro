@@ -18,7 +18,7 @@ import { urunGtin } from '../../../../lib/urunKimlik';
 import { yTarih } from '../../../../lib/yonetimRapor';
 import { PazaryeriApiHatasi, pazaryeriApiDurumu } from '../../../../lib/pazaryeriApi';
 import { tyFaturaLinki, tyKargoEtiketi, tyOrtakEtiketVar, tyPaketDurumu } from '../../../../lib/trendyolApi';
-import { HB_IPTAL_NEDENLERI, hbFaturaPaketleri, hbHariciFaturaLinki, hbKalemIptal, hbPaketBoz, hbPaketle, hbSiparisEtiketleri, hbSiparisKalemleri, hbSiparisPaketleri } from '../../../../lib/hepsiburadaApi';
+import { HB_IPTAL_NEDENLERI, HB_KOLI_NOTU, hbFaturaPaketleri, hbHariciFaturaLinki, hbKalemIptal, hbPaketBoz, hbPaketle, hbSiparisEtiketleri, hbSiparisKalemleri, hbSiparisPaketleri } from '../../../../lib/hepsiburadaApi';
 import SiparisAdimlari from '../../../../components/yonetim/SiparisAdimlari.astro';
 import { pazaryeriYolculugu } from '../../../../lib/siparisAdimlari';
 
@@ -104,12 +104,12 @@ if (kayit && Astro.request.method === 'POST') {
           const paketler = await hbSiparisPaketleri(kayit.siparisNo);
           const istenen = metin(f, 'paket');
           if (!paketler.length) throw new DogrulamaHatasi(['Sipariş henüz paketlenmedi. Önce “Hazırlamaya Başla”ya basın.']);
-          // Bütün paketlerin bütün kolileri (QA02-008): tek koliyse PDF açılır, birden çoksa koli koli adlandırılmış ZIP iner
+          // Bütün paketlerin bütün kolileri (QA02-008): tek etiketse PDF açılır, birden çoksa ZIP iner
           if (istenen && !paketler.includes(istenen)) throw new DogrulamaHatasi(['Paket değişmiş. Güncel barkodu almak için siparişi yenileyin.']);
           const etiketler = await hbSiparisEtiketleri(istenen ? [istenen] : paketler);
           const dolu = etiketler.filter((x) => x.veri);
           const guvenli = (v: string) => v.replace(/[^A-Za-z0-9_-]/g, '_');
-          await pazaryeriGecmiseEkle(id, `Hepsiburada kargo etiketi alındı: ${dolu.length}/${etiketler.length} koli${etiketler.some((x) => x.hata) ? ' · EKSİK: ' + etiketler.filter((x) => x.hata).map((x) => `${x.paketNo}/${x.koli}`).join(', ') : ''}`).catch(() => undefined);
+          await pazaryeriGecmiseEkle(id, `Hepsiburada kargo etiketi alındı: ${dolu.length}/${etiketler.length} etiket${etiketler.some((x) => x.hata) ? ' · EKSİK: ' + etiketler.filter((x) => x.hata).map((x) => `paket ${x.paketNo}, ${x.sira}. sıradaki`).join('; ') : ''}`).catch(() => undefined);
           if (etiketler.length === 1) {
             return new Response(new Uint8Array(dolu[0]!.veri!), { headers: {
               'Content-Type': 'application/pdf', 'Cache-Control': 'no-store',
@@ -117,8 +117,8 @@ if (kayit && Astro.request.method === 'POST') {
             } });
           }
           const zip = zipOlustur([
-            ...dolu.map((x) => ({ ad: `paket-${guvenli(x.paketNo)}-koli-${x.koli}.pdf`, veri: x.veri! })),
-            { ad: 'KOLI-LISTESI.txt', veri: Buffer.from('\ufeff' + [`Sipariş ${kayit.siparisNo}: ${dolu.length}/${etiketler.length} koli etiketi alındı.`, ...etiketler.map((x) => `Paket ${x.paketNo} · koli ${x.koli}: ${x.hata ? 'ALINAMADI — ' + x.hata : 'tamam'}`)].join('\r\n'), 'utf8') },
+            ...dolu.map((x) => ({ ad: `paket-${guvenli(x.paketNo)}-etiket-${x.sira}.pdf`, veri: x.veri! })),
+            { ad: 'ETIKET-LISTESI.txt', veri: Buffer.from('\ufeff' + [`Sipariş ${kayit.siparisNo}: ${dolu.length}/${etiketler.length} koli etiketi alındı.`, HB_KOLI_NOTU, ...etiketler.map((x) => `Paket ${x.paketNo} · etiket ${x.sira}: ${x.hata ? 'ALINAMADI — ' + x.hata : 'tamam'}`)].join('\r\n'), 'utf8') },
           ], true);
           return new Response(new Uint8Array(zip), { headers: {
             'Content-Type': 'application/zip', 'Cache-Control': 'no-store',

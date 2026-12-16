@@ -86,25 +86,32 @@ export async function hbPaketle(siparisNo: string, desi?: number): Promise<{ pak
 /** Ortak barkod yalnız Aras Kargo ve HepsiJet'te var (HB belgesi). Diğer firmalarda etiketi kargo firması verir. */
 export const hbOrtakEtiketVar = (kargo?: string) => /aras|hepsi ?jet/i.test(kargo ?? '');
 
-/** Bir kolinin etiketi. `hata` doluysa o kolinin etiketi gelmemiştir (diğer koliler yine kullanılabilir). */
-export type HbEtiket = { paketNo: string; koli: number; bicim: 'pdf' | 'zpl'; veri?: Buffer; hata?: string };
+/**
+ * Bir kolinin etiketi. `sira` yalnız yanıttaki yeridir, koli numarası DEĞİLDİR: HB dizinin koli sırasında geleceğini garanti etmiyor
+ * (HB teknik destek, 14.12.2026). PDF etiket tek parça resim olduğundan üzerindeki koli ibaresi (x/y) buradan okunamaz.
+ * `hata` doluysa o etiket gelmemiştir (diğerleri yine kullanılabilir).
+ */
+export type HbEtiket = { paketNo: string; sira: number; bicim: 'pdf' | 'zpl'; veri?: Buffer; hata?: string };
+
+/** Birden çok etiket verilirken kullanıcıya gösterilir: koli numarası tahmin edilmez, etiketten okunur. */
+export const HB_KOLI_NOTU = 'Dosya adındaki sıra koli numarası değildir. Hangi etiketin hangi koliye ait olduğuna etiketin üzerindeki koli yazısından (örneğin 3/1, 3/2, 3/3) bakın.';
 
 /**
  * Paketin bütün kolilerinin ortak kargo barkodu (QA02-008). HB her koli için PDF'i Base64, ZPL'yi düz metin olarak da döndürür.
- * eskiden yalnız ilki alındığı için 2. ve sonraki kolilerin etiketi kayboluyordu. Koli sırası etiketle birlikte saklanır.
- * Hiç etiket gelmediyse hata; bazı koliler boş/bozuksa o koli `hata` ile işaretlenir (eksik koli sessizce düşmez).
+ * eskiden yalnız ilki alındığı için 2. ve sonraki kolilerin etiketi kayboluyordu.
+ * Hiç etiket gelmediyse hata; bazıları boş/bozuksa `hata` ile işaretlenir (eksik koli sessizce düşmez).
  */
 export async function hbOrtakEtiketler(paketNo: string, bicim: 'pdf' | 'zpl' = 'pdf'): Promise<HbEtiket[]> {
   const { govde } = await hepsiburadaCagir('oms', `/packages/merchantid/{M}/packagenumber/${kod(paketNo)}/labels?format=${bicim}`, 'Hepsiburada kargo etiketi', sinyal(30_000));
   const veri = nesne(govde).data;
   const dizi: unknown[] = Array.isArray(veri) ? veri : typeof veri === 'string' ? [veri] : [];
   const etiketler = dizi.map((x, i): HbEtiket => {
-    const temel = { paketNo, koli: i + 1, bicim };
+    const temel = { paketNo, sira: i + 1, bicim };
     const ham = yazi(x) ?? yazi(nesne(x).label) ?? yazi(nesne(x).data);
-    if (!ham) return { ...temel, hata: `${i + 1}. kolinin etiketi boş geldi` };
+    if (!ham) return { ...temel, hata: `${i + 1}. sıradaki etiket boş geldi` };
     const buf = Buffer.from(ham, bicim === 'zpl' && ham.startsWith('^XA') ? 'utf8' : 'base64');
     const gecerli = bicim === 'pdf' ? buf.subarray(0, 4).toString('latin1') === '%PDF' : /\^XA[\s\S]*\^XZ/.test(buf.toString('utf8'));
-    return gecerli ? { ...temel, veri: buf } : { ...temel, hata: `${i + 1}. kolinin etiketi ${bicim.toUpperCase()} olarak gelmedi` };
+    return gecerli ? { ...temel, veri: buf } : { ...temel, hata: `${i + 1}. sıradaki etiket ${bicim.toUpperCase()} olarak gelmedi` };
   });
   if (!etiketler.some((e) => e.veri)) {
     throw new PazaryeriApiHatasi(etiketler[0]?.hata ? `Hepsiburada etiketi okunamadı: ${etiketler[0].hata}.` : 'Hepsiburada etiket döndürmedi. Kargo firması ortak barkod vermiyor olabilir; etiketi Hepsiburada panelinden alın.');
@@ -117,7 +124,7 @@ export async function hbSiparisEtiketleri(paketler: string[]): Promise<HbEtiket[
   const sonuc: HbEtiket[] = [];
   for (const p of paketler) {
     try { sonuc.push(...await hbOrtakEtiketler(p)); } catch (e) {
-      sonuc.push({ paketNo: p, koli: 1, bicim: 'pdf', hata: e instanceof PazaryeriApiHatasi ? e.message : 'Etiket alınamadı.' });
+      sonuc.push({ paketNo: p, sira: 1, bicim: 'pdf', hata: e instanceof PazaryeriApiHatasi ? e.message : 'Etiket alınamadı.' });
     }
   }
   if (!sonuc.some((e) => e.veri)) throw new PazaryeriApiHatasi(sonuc[0]?.hata ?? 'Etiket alınamadı.');
